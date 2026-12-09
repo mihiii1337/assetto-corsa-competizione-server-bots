@@ -1,5 +1,11 @@
-# ACCD Bot Client
+# Assetto Corsa Competizione Bot Client
 
-A standalone Windows application for running AI opponents in private Assetto Corsa Competizione sessions. Bots connect to ACCD using game connections. The application runs on the bot host.
+A standalone Windows application for running AI opponents in private Assetto Corsa Competizione multiplayer sessions. Bots connect through the standard game protocol. The project targets the official Assetto Corsa Competizione Dedicated Server and compatible implementations, including ACCD. ACCD has been tested. Compatibility with the official dedicated server and other servers is planned.
 
-Windows builds will be distributed as ZIP files on the [Releases page](https://github.com/mihiii1337/accd-bot-client/releases). The first build is in development.
+## Requirements
+
+The computer running the bots needs Windows and a licensed, installed copy of Assetto Corsa Competizione. Drivers join through their regular Assetto Corsa Competizione client. The current prototype also requires a circuit-specific bot profile.
+
+## Downloads
+
+Windows builds will be distributed as ZIP files on the [Releases page](https://github.com/mihiii1337/accd-bot-client/releases). The first public build is in development.
