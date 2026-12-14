@@ -1,10 +1,19 @@
 # Assetto Corsa Competizione Server Bots
 
-A standalone Windows application for running AI opponents in private Assetto Corsa Competizione multiplayer sessions. Bots connect through the standard game protocol. The project targets the official Assetto Corsa Competizione Dedicated Server and compatible implementations, including ACCD. ACCD has been tested. Compatibility with the official dedicated server and other servers is planned.
+A Windows desktop app by [mihiii1337](https://github.com/mihiii1337) for adding AI drivers to private Assetto Corsa Competizione sessions. Each bot joins as a separate participant. The server assigns its pit box and grid position. You can add and remove drivers while the session runs.
+
+**[Download the Windows x64 preview](https://github.com/mihiii1337/assetto-corsa-competizione-server-bots/releases/tag/v0.1.0-preview.4)** · [Build from source](BUILDING.md) · [Known issues](https://github.com/mihiii1337/assetto-corsa-competizione-server-bots/issues)
+
+> [!IMPORTANT]
+> **An existing Misano profile and a matching local scene cache are required to drive.** The preview cannot generate them on a fresh installation. Neither the ZIP nor the source includes game data. See [issue #5](https://github.com/mihiii1337/assetto-corsa-competizione-server-bots/issues/5) for first-run setup progress.
 
 ## Requirements
 
-The computer running the bots needs Windows and a licensed, installed copy of Assetto Corsa Competizione. Drivers join through their regular Assetto Corsa Competizione client. The current prototype also requires a circuit-specific bot profile.
+- Windows x64 with DirectX 12 and Windows Hypervisor Platform enabled.
+- A licensed copy of Assetto Corsa Competizione installed on the bot computer. The driver checks for the tested 1.10.4 executable.
+- A server you manage, reachable through loopback or a private IPv4 address. Human drivers use their regular game clients.
+
+The Windows package includes its native runtime. No Python installation or Rust toolchain is needed to run it.
 
 ## Supported tracks
 
@@ -12,8 +21,27 @@ The computer running the bots needs Windows and a licensed, installed copy of As
 
 | Track | Tested on |
 | --- | --- |
-| Misano World Circuit Marco Simoncelli | ACCD · qualifying and short formation race starts |
+| Misano World Circuit Marco Simoncelli | ACCD · qualifying, changes to the driver roster and short rolling starts |
 
-## Downloads
+Compatibility with the official Assetto Corsa Competizione Dedicated Server is a goal. Testing so far has used ACCD.
 
-Windows builds will be distributed as ZIP files on the [Releases page](https://github.com/mihiii1337/assetto-corsa-competizione-server-bots/releases). The first public build is in development.
+## Run a session
+
+1. Extract the whole ZIP. Keep the `engine` folder next to `Server Bots.exe`.
+2. Launch **Server Bots.exe** and open **Setup & files**. Select `AC2-Win64-Shipping.exe` and your prepared Misano profile folder.
+3. Select **Check profile**. This checks the local files without joining the server.
+4. In **Session garage**, enter the server IPv4 address and game ports. The defaults are TCP 9232 and UDP 9231. Enter the driver join password only if the server requires one.
+5. Choose 1–24 bots within the available slots and press **Start bots**. Use **Add driver** or **Remove driver** to adjust the field. **Stop session** disconnects the bots and leaves the game server running.
+
+## Files on your PC
+
+The app stores user data under `%LOCALAPPDATA%\ACCD Bot Client\`. Use **Open data folder** to find it. The join password stays in memory.
+
+| Location | Contents |
+| --- | --- |
+| `settings.json` | Game and profile paths, host, ports, bot count and diagnostic preference |
+| `scene-cache\` | Installation-specific Misano scene, also accepted in the profile folder |
+| `opponent-models\` | Optional local vehicle references |
+| `runs\` | A directory per run with the worker log, session state and optional diagnostics |
+
+If a session fails, select **Open session folder**. Include the app version, game version, session type and steps to reproduce in your report. Remove identifying details from any log excerpts. Keep game files, profiles and server credentials private.

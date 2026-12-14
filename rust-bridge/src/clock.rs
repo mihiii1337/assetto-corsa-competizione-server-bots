@@ -1,0 +1,248 @@
+//! Timing all completed laps, with a separate track-limit verdict.
+use super::INVALID;
+
+const ELIGIBLE: u32 = 1;
+const MISSING: u32 = 2;
+const OUTSIDE: u32 = 4;
+const PIT: u32 = 5;
+const GAP: u32 = 6;
+
+fn invalid(reason: u32) -> bool {
+    matches!(reason, OUTSIDE | PIT)
+}
+
+#[repr(C)]
+#[derive(Default, Copy, Clone)]
+pub struct Sample {
+    pub time: f64,
+    pub position: f64,
+    pub serial: u64,
+    pub reason: u32,
+    pub gap_ms: f64,
+}
+
+#[repr(C)]
+#[derive(Default, Copy, Clone)]
+pub struct Crossing {
+    pub sector: u32, // 0 and 1 are splits; 2 finishes a full lap
+    pub reason: u32,
+    pub stamp: i64,
+    pub splits: [i64; 3],
+}
+
+#[repr(C)]
+#[derive(Default)]
+pub struct Clock {
+    gates: [f64; 3],
+    length: f64,
+    previous: Sample,
+    has_previous: u32,
+    reason: u32,
+    count: u32,
+    stamps: [i64; 3],
+    completed: u64,
+    last: Crossing,
+    first_issue: Sample,
+    first_invalid: Sample,
+    last_issue: Sample,
+    last_invalid: Sample,
+}
+
+impl Clock {
+    pub(crate) fn new(gates: [f64; 3], length: f64) -> Option<Self> {
+        (length.is_finite()
+            && length > 0.
+            && 0. < gates[0]
+            && gates[0] < gates[1]
+            && gates[1] < gates[2]
+            && gates[2] == 1.)
+            .then(|| Self {
+                gates,
+                length,
+                reason: MISSING,
+                ..Self::default()
+            })
+    }
+    fn include(&mut self, s: Sample) {
+        if s.reason != ELIGIBLE && self.first_issue.reason == 0 {
+            self.first_issue = s;
+        }
+        if invalid(s.reason) && self.first_invalid.reason == 0 {
+            self.first_invalid = s;
+        }
+        if self.reason == ELIGIBLE || (invalid(s.reason) && !invalid(self.reason)) {
+            self.reason = s.reason;
+        }
+    }
+    fn observe(&mut self, s: Sample, events: &mut [Crossing; 3]) -> usize {
+        let prev = self.previous;
+        let had_previous = self.has_previous != 0;
+        self.previous = s;
+        if !s.time.is_finite() || !(0.0..=1.0).contains(&s.position) {
+            self.has_previous = 0;
+            self.count = 0;
+            return 0;
+        }
+        self.has_previous = 1;
+        if !had_previous {
+            return 0;
+        }
+        let elapsed = s.time - prev.time;
+        let mut advance = s.position - prev.position;
+        let wrapped = advance < -0.5;
+        if wrapped {
+            advance += 1.;
+        }
+        let allowance = if s.position == 1. || prev.position == 0. {
+            3.1
+        } else {
+            1.
+        };
+        if elapsed <= 0.
+            || elapsed > 600.
+            || advance.abs() * self.length > allowance + 130. * elapsed / 1000.
+            || (advance < 0.
+                && self
+                    .gates
+                    .iter()
+                    .any(|&g| s.position < g && g <= prev.position))
+        {
+            self.count = 0;
+            return 0;
+        }
+        let gap = Sample {
+            reason: GAP,
+            gap_ms: elapsed,
+            ..s
+        };
+        self.include(s);
+        if elapsed > 20. {
+            self.include(gap);
+        }
+        if advance <= 0. && !wrapped {
+            return 0;
+        }
+        let mut emitted = 0;
+        for index in 0..3 {
+            let gate = self.gates[index];
+            let fraction = if index == 2 && wrapped {
+                if advance == 0. {
+                    0.5
+                } else {
+                    (1. - prev.position) / advance
+                }
+            } else if index < 2 && prev.position < gate && gate <= prev.position + advance {
+                (gate - prev.position) / advance
+            } else {
+                continue;
+            };
+            let at = (prev.time + elapsed * fraction).round_ties_even() as i64;
+            if self.count == index as u32 + 1 {
+                let mut event = Crossing {
+                    sector: index as u32,
+                    reason: self.reason,
+                    stamp: at,
+                    ..Crossing::default()
+                };
+                for j in 0..index {
+                    event.splits[j] = self.stamps[j + 1] - self.stamps[j];
+                }
+                event.splits[index] = at - self.stamps[index];
+                events[emitted] = event;
+                emitted += 1;
+                if index == 2 {
+                    self.completed += 1;
+                    self.last = event;
+                    self.last_issue = self.first_issue;
+                    self.last_invalid = self.first_invalid;
+                } else {
+                    self.stamps[index + 1] = at;
+                    self.count += 1;
+                }
+            } else {
+                self.count = 0;
+            }
+            if index == 2 {
+                self.count = 1;
+                self.stamps[0] = at;
+                self.first_issue = Sample::default();
+                self.first_invalid = Sample::default();
+                self.reason = ELIGIBLE;
+                self.include(prev);
+                self.include(s);
+                if elapsed > 20. {
+                    self.include(gap);
+                }
+            }
+        }
+        emitted
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn bridge_clock_init(
+    clock: *mut Clock,
+    gates: *const [f64; 3],
+    length: f64,
+    size: usize,
+) -> i32 {
+    if size != std::mem::size_of::<Clock>() || clock.is_null() || gates.is_null() {
+        return INVALID;
+    }
+    match Clock::new(*gates, length) {
+        Some(c) => {
+            clock.write(c);
+            0
+        }
+        None => INVALID,
+    }
+}
+#[no_mangle]
+pub unsafe extern "C" fn bridge_clock_observe(
+    clock: *mut Clock,
+    sample: *const Sample,
+    output: *mut [Crossing; 3],
+) -> i32 {
+    let (Some(c), Some(s), Some(out)) = (clock.as_mut(), sample.as_ref(), output.as_mut()) else {
+        return INVALID;
+    };
+    if !(1..=6).contains(&s.reason) {
+        return INVALID;
+    }
+    c.observe(*s, out) as i32
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn reverse_between_gates_preserves_time_and_invalidation() {
+        for value in [ELIGIBLE, OUTSIDE] {
+            let mut clock = Clock::new([0.22, 0.62, 1.], 4160.).unwrap();
+            let mut out = [Crossing::default(); 3];
+            let mut last = None;
+            for i in 0..10003 {
+                let s = Sample {
+                    time: (10 * i) as f64,
+                    position: if i == 952 {
+                        0.0948
+                    } else {
+                        ((i + 9999) % 10000) as f64 / 10000.
+                    },
+                    reason: if i == 952 { value } else { ELIGIBLE },
+                    serial: i,
+                    ..Default::default()
+                };
+                let n = clock.observe(s, &mut out);
+                for &e in &out[..n] {
+                    if e.sector == 2 {
+                        last = Some(e)
+                    }
+                }
+            }
+            let result = last.unwrap();
+            assert_eq!(result.splits.iter().sum::<i64>(), 100000);
+            assert_eq!(result.reason, value);
+        }
+    }
+}

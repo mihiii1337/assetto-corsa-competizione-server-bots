@@ -1,0 +1,137 @@
+//! Restore a validated, locally captured Misano scene into a fresh world.
+use super::*;
+use flate2::read::GzDecoder;
+use sha2::{Digest, Sha256};
+use std::{
+    fs,
+    io::{BufReader, Read},
+    path::{Path, PathBuf},
+};
+
+#[derive(Deserialize)]
+struct Identity {
+    track: String,
+    version: u8,
+    build: String,
+    line: String,
+    install: PathBuf,
+    packages: Vec<(String, u64, i64)>,
+}
+#[derive(Deserialize)]
+struct Cache {
+    identity: Identity,
+    scene: Scene,
+}
+#[derive(Deserialize)]
+struct Scene {
+    lane: line::Reference,
+    routes: BTreeMap<String, Route>,
+    merge: BTreeMap<String, f32>,
+    pit_grid: Grid,
+    brakes: Vec<f32>,
+    environment: Conditions,
+    surfaces: Vec<surface::Surface>,
+    models: BTreeMap<i32, Json>,
+}
+fn verify_packages(content: &Path, expected: &[(String, u64, i64)]) -> Result<()> {
+    let mut installed = BTreeMap::new();
+    for entry in fs::read_dir(content.join("Paks")).map_err(|_| INVALID)? {
+        let e = entry.map_err(|_| INVALID)?;
+        if !e
+            .path()
+            .extension()
+            .is_some_and(|n| n.eq_ignore_ascii_case("pak"))
+        {
+            continue;
+        }
+        let meta = e.metadata().map_err(|_| INVALID)?;
+        let time = meta
+            .modified()
+            .map_err(|_| INVALID)?
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_err(|_| INVALID)?;
+        let ns = i64::try_from(time.as_nanos()).map_err(|_| INVALID)?;
+        installed.insert(
+            e.file_name().into_string().map_err(|_| INVALID)?,
+            (meta.len(), ns),
+        );
+    }
+    if expected.is_empty()
+        || installed.len() != expected.len()
+        || !expected
+            .iter()
+            .all(|(name, len, time)| installed.remove(name) == Some((*len, *time)))
+    {
+        return Err(INVALID);
+    }
+    Ok(())
+}
+pub(crate) fn restore(
+    builder: &mut WorldBuilder,
+    game: &Path,
+    cache: &Path,
+    engine: u64,
+    track: u64,
+) -> Result<BTreeMap<i32, Json>> {
+    let file = fs::File::open(cache).map_err(|_| INVALID)?;
+    let reader = BufReader::new(GzDecoder::new(file).take(512 * 1024 * 1024));
+    let Cache { identity, scene } = serde_json::from_reader(reader).map_err(|_| INVALID)?;
+    let content = game.ancestors().nth(3).ok_or(INVALID)?.join("Content");
+    if identity.version != 1
+        || identity.track != "misano"
+        || identity.build != crate::installation::GAME_HASH
+        || fs::canonicalize(identity.install).map_err(|_| INVALID)?
+            != fs::canonicalize(game).map_err(|_| INVALID)?
+        || identity.line != scene.lane.hash
+        || scene.surfaces.is_empty()
+        || scene.models.is_empty()
+        || !(1..=65536).contains(&scene.brakes.len())
+        || scene.brakes.iter().any(|n| !n.is_finite() || *n <= 0.)
+    {
+        return Err(INVALID);
+    }
+    for (&key, model) in &scene.models {
+        if model["carId"].as_i64() != Some(key.into()) {
+            return Err(INVALID);
+        }
+    }
+    verify_packages(&content, &identity.packages)?;
+    let blob = fs::read(content.join("Cache/misano/fastlane.ai")).map_err(|_| INVALID)?;
+    if format!("{:x}", Sha256::digest(&blob)) != identity.line {
+        return Err(INVALID);
+    }
+    let mut splines = [0; 3];
+    for p in &mut splines {
+        *p = builder.allocate(0xe8)?;
+        builder
+            .g
+            .call_limited(builder.g.base + 0x346a480, &[*p], &[], &[], 10_000_000)?;
+    }
+    builder.g.call_limited(
+        builder.g.base + 0x3476380,
+        &[track, splines[0], splines[1], splines[2]],
+        &[],
+        &[],
+        10_000_000,
+    )?;
+    let manager = builder.g.read::<u64>(track + 0x80)?;
+    if manager == 0 || builder.g.read::<u64>(manager + 0x3b0)? != engine {
+        return Err(INVALID);
+    }
+    builder.load_line(manager + 0xf8, &blob, scene.lane)?;
+    builder.routes(
+        track,
+        Routes {
+            routes: scene.routes,
+            merge: scene.merge,
+            pit_grid: scene.pit_grid,
+        },
+    )?;
+    let core = builder.g.read::<u64>(engine + 0x228)?;
+    for s in scene.surfaces {
+        builder.surface(core, track, s)?;
+    }
+    builder.environment(engine, track, scene.environment)?;
+    builder.vector(track + 0x88, &scene.brakes)?;
+    Ok(scene.models)
+}

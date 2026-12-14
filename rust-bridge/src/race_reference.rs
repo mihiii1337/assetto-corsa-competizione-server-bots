@@ -1,0 +1,462 @@
+//! Reconstruct the standing Misano field from the qualifying order, stopped
+//! race checkpoint, and two independent observations of the original start.
+use crate::{checkpoint_json::game_json, Result, INVALID};
+mod placement;
+use flate2::read::MultiGzDecoder;
+use serde::Serialize;
+use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    ffi::OsString,
+    fs,
+    io::{BufRead, BufReader, Read},
+    os::windows::ffi::OsStringExt,
+    path::{Path, PathBuf},
+    slice,
+};
+
+fn rows<'a>(obj: &'a Value, key: &str) -> Result<&'a Vec<Value>> {
+    obj[key].as_array().ok_or(INVALID)
+}
+fn integer(v: &Value) -> Result<usize> {
+    usize::try_from(v.as_u64().ok_or(INVALID)?).map_err(|_| INVALID)
+}
+fn scalar(v: &Value) -> Result<f64> {
+    v.as_f64().filter(|v| v.is_finite()).ok_or(INVALID)
+}
+fn cars(v: &Value) -> Result<&Vec<Value>> {
+    rows(v, "cars")
+}
+fn word_at<const N: usize>(v: &Value, offset: usize) -> Result<[u8; N]> {
+    let s = v.as_str().ok_or(INVALID)?.as_bytes();
+    let mut out = [0; N];
+    for (i, dst) in out.iter_mut().enumerate() {
+        let start = (offset + i) * 2;
+        let hex =
+            std::str::from_utf8(s.get(start..start + 2).ok_or(INVALID)?).map_err(|_| INVALID)?;
+        *dst = u8::from_str_radix(hex, 16).map_err(|_| INVALID)?;
+    }
+    Ok(out)
+}
+
+fn observations(blob: &[u8]) -> impl Iterator<Item = Result<Value>> + '_ {
+    let input = MultiGzDecoder::new(blob).take(512 * 1024 * 1024);
+    BufReader::new(input).lines().map(|line| {
+        let line = line.map_err(|_| INVALID)?;
+        serde_json::from_str(&line).map_err(|_| INVALID)
+    })
+}
+fn require_track(v: &Value, track: &str) -> Result<()> {
+    if v.get("track").is_some_and(|s| s.as_str() != Some(track)) {
+        return Err(INVALID);
+    }
+    Ok(())
+}
+
+#[derive(Serialize)]
+pub(crate) struct Reference {
+    physics_path: PathBuf,
+    race_path: PathBuf,
+    physics: Value,
+    race: Value,
+    hashes: BTreeMap<String, String>,
+    order: Vec<[usize; 2]>,
+    slot_sides: Vec<i32>,
+    progress: Vec<f64>,
+    drivers: BTreeMap<usize, Value>,
+    simulation_ms: f64,
+    phases: Vec<Value>,
+    modes: Vec<Value>,
+    close_order_u: f64,
+}
+
+pub(crate) struct Grid {
+    reference: Reference,
+    frames: Vec<placement::Frame>,
+    entries: BTreeMap<[usize; 2], usize>,
+}
+pub(crate) struct StartingCar<'a> {
+    pub saved: Value,
+    pub sample: &'a Value,
+    pub progress: f64,
+    pub side: i32,
+}
+impl Grid {
+    pub(crate) fn release_parameters(&self) -> Result<(f64, f64)> {
+        let phases = &self.reference.phases;
+        Ok((
+            scalar(&phases[2]["timeMs"])? - scalar(&phases[1]["timeMs"])?,
+            self.reference.close_order_u,
+        ))
+    }
+    pub(crate) fn open(dir: &Path, cache: &Path) -> Result<Self> {
+        let reference = Reference::open(dir, "misano")?;
+        let frames = reference.road_frames(cache)?;
+        let entries = rows(&reference.race["officialTiming"], "entryList")?
+            .iter()
+            .map(|e| {
+                Ok((
+                    [integer(&e["raceNumber"])?, integer(&e["carModel"])?],
+                    integer(&e["carId"])?,
+                ))
+            })
+            .collect::<Result<_>>()?;
+        Ok(Self {
+            reference,
+            frames,
+            entries,
+        })
+    }
+    pub(crate) fn header(&self) -> Result<serde_json::Map<String, Value>> {
+        Ok(self
+            .reference
+            .physics
+            .as_object()
+            .ok_or(INVALID)?
+            .iter()
+            .filter(|(k, _)| *k != "cars")
+            .map(|(k, v)| (k.clone(), v.clone()))
+            .collect())
+    }
+    pub(crate) fn starting_car(
+        &self,
+        identity: [usize; 2],
+        slot: usize,
+    ) -> Result<StartingCar<'_>> {
+        let id = *self.entries.get(&identity).ok_or(INVALID)?;
+        let dest = slot.checked_sub(1).ok_or(INVALID)?;
+        let source = self
+            .reference
+            .order
+            .iter()
+            .position(|key| *key == identity)
+            .ok_or(INVALID)?;
+        let mut saved = cars(&self.reference.physics)?
+            .get(id)
+            .cloned()
+            .ok_or(INVALID)?;
+        let from = &self.frames[source];
+        let to = self.frames.get(dest).ok_or(INVALID)?;
+        if dest != source {
+            from.place_body(to, &mut saved["body"])?;
+            from.place_body(to, &mut saved["fuelTankBody"])?;
+            let wheels = saved["suspBodies"]
+                .as_array_mut()
+                .filter(|v| v.len() == 4)
+                .ok_or(INVALID)?;
+            for wheel in wheels {
+                from.place_body(to, wheel)?;
+            }
+        }
+        Ok(StartingCar {
+            saved,
+            sample: self.reference.drivers.get(&id).ok_or(INVALID)?,
+            progress: self.reference.progress[dest],
+            side: self.reference.slot_sides[dest],
+        })
+    }
+}
+
+fn mode(sample: &Value, modes: &mut Vec<Value>) -> Result<()> {
+    let values = cars(sample)?
+        .iter()
+        .filter_map(|c| c.get("privateDriverBytes"))
+        .map(|v| word_at(v, 0x408).map(i32::from_le_bytes))
+        .collect::<Result<BTreeSet<_>>>()?;
+    if values.len() > 1 {
+        return Err(INVALID);
+    }
+    if let Some(&m) = values.first() {
+        if modes.last().is_none_or(|p| p["mode"] != m) {
+            modes.push(json!({"mode":m, "timeMs": scalar(&sample["simMs"])?}));
+        }
+    }
+    Ok(())
+}
+fn phase_sequence(blob: &[u8], track: &str) -> Result<(Value, Vec<Value>, Vec<Value>)> {
+    let mut samples = observations(blob);
+    let first = samples.next().ok_or(INVALID)??;
+    require_track(&first, track)?;
+    let mut modes = vec![];
+    mode(&first, &mut modes)?;
+    let mut phases = vec![];
+    let mut prev = None;
+    let initial_remaining = scalar(&first["remainingMs"])?;
+    for sample in samples {
+        let sample = sample?;
+        mode(&sample, &mut modes)?;
+        let commands = cars(&sample)?
+            .iter()
+            .filter(|c| c["id"] != sample["playerId"])
+            .map(|c| integer(&c["aiCommand"]))
+            .collect::<Result<BTreeSet<_>>>()?;
+        if commands.len() != 1 {
+            continue;
+        }
+        let key = (
+            *commands.first().unwrap(),
+            scalar(&sample["remainingMs"])? < initial_remaining,
+        );
+        if prev != Some(key) {
+            phases.push(json!({"command":key.0,"racing":key.1,"timeMs":scalar(&sample["simMs"])?}));
+            prev = Some(key);
+        }
+    }
+    if !modes
+        .iter()
+        .map(|v| v["mode"].as_i64())
+        .eq([1, 2, 5, 6, 1].map(Some))
+        || !phases
+            .iter()
+            .map(|v| (v["command"].as_u64(), v["racing"].as_bool()))
+            .eq([(0, false), (3, false), (2, false), (2, true)].map(|(a, b)| (Some(a), Some(b))))
+    {
+        return Err(INVALID);
+    }
+    Ok((first, phases, modes))
+}
+
+impl Reference {
+    pub(crate) fn open(dir: &Path, track: &str) -> Result<Self> {
+        let base = dir.join("grid-reference");
+        let mut headers = fs::read_dir(&base)
+            .map_err(|_| INVALID)?
+            .collect::<std::io::Result<Vec<_>>>()
+            .map_err(|_| INVALID)?
+            .into_iter()
+            .map(|e| e.path())
+            .filter(|p| {
+                p.file_name()
+                    .and_then(|s| s.to_str())
+                    .is_some_and(|s| s.ends_with("H.json"))
+            });
+        let h = headers.next().ok_or(INVALID)?;
+        if headers.next().is_some() {
+            return Err(INVALID);
+        }
+        let head = game_json(&fs::read(&h).map_err(|_| INVALID)?).map_err(|_| INVALID)?;
+        if head["trackName"] != track || head["sessionType"] != "Race" {
+            return Err(INVALID);
+        }
+        let prefix = h
+            .file_name()
+            .and_then(|s| s.to_str())
+            .and_then(|s| s.strip_suffix("H.json"))
+            .ok_or(INVALID)?;
+        let physics_path = base.join(format!("{prefix}P.json"));
+        let race_path = base.join(format!("{prefix}R.json"));
+        let mut hashes = BTreeMap::new();
+        let mut read = |p: &Path| -> Result<Vec<u8>> {
+            let bytes = fs::read(p).map_err(|_| INVALID)?;
+            hashes.insert(
+                p.file_name()
+                    .and_then(|n| n.to_str())
+                    .ok_or(INVALID)?
+                    .to_owned(),
+                format!("{:x}", Sha256::digest(&bytes)),
+            );
+            Ok(bytes)
+        };
+        let mut physics = game_json(&read(&physics_path)?).map_err(|_| INVALID)?;
+        let mut race = game_json(&read(&race_path)?).map_err(|_| INVALID)?;
+        let (first, phases, modes) = phase_sequence(
+            &read(&dir.join("original-grid-physics.private.jsonl.gz"))?,
+            track,
+        )?;
+        let rules = read(&dir.join("original-formation-slot-rules.private.jsonl.gz"))?;
+        let mut samples = observations(&rules);
+        let first_rules = samples.next().ok_or(INVALID)??;
+        require_track(&first_rules, track)?;
+        let mut qualifying = rows(&race["sessionResults"], "results")?
+            .iter()
+            .filter(|s| s["sessionDef"]["sessionType"] == 4);
+        let qual = qualifying.next().ok_or(INVALID)?;
+        if qualifying.next().is_some() {
+            return Err(INVALID);
+        }
+        let ids = rows(&qual["snapShot"], "leaderBoardLines")?
+            .iter()
+            .map(|v| integer(&v["car"]["carId"]))
+            .collect::<Result<Vec<_>>>()?;
+        let mut observed = cars(&first)?
+            .iter()
+            .map(|c| Ok((integer(&c["id"])?, scalar(&c["u"])?)))
+            .collect::<Result<Vec<_>>>()?;
+        observed.sort_by(|a, b| b.1.total_cmp(&a.1));
+        if ids.len() != 25
+            || !observed.iter().map(|row| row.0).eq(ids.iter().copied())
+            || ids.iter().collect::<BTreeSet<_>>().len() != 25
+        {
+            return Err(INVALID);
+        }
+        let progress = observed.iter().map(|row| row.1).collect();
+        let entries = rows(&race["officialTiming"], "entryList")?
+            .iter()
+            .map(|e| {
+                Ok((
+                    integer(&e["carId"])?,
+                    [integer(&e["raceNumber"])?, integer(&e["carModel"])?],
+                ))
+            })
+            .collect::<Result<BTreeMap<_, _>>>()?;
+        let order = ids
+            .iter()
+            .map(|id| entries.get(id).copied().ok_or(INVALID))
+            .collect::<Result<Vec<_>>>()?;
+        if entries.len() != 25 || order.iter().collect::<BTreeSet<_>>().len() != 25 {
+            return Err(INVALID);
+        }
+        let mut close = None;
+        for row in samples {
+            let row = row?;
+            if row["enginePhase"] == 6 {
+                let pole = cars(&row)?
+                    .iter()
+                    .find(|c| c["id"] == ids[0])
+                    .ok_or(INVALID)?;
+                close = Some(scalar(&pole["u"])?);
+                break;
+            }
+        }
+        let close_order_u = close.filter(|&v| v > 0. && v < 1.).ok_or(INVALID)?;
+        let player = integer(&first["playerId"])?;
+        let mut slot_sides = Vec::<i32>::new();
+        let phys = physics
+            .get_mut("cars")
+            .and_then(Value::as_array_mut)
+            .ok_or(INVALID)?;
+        if phys.len() != 25 {
+            return Err(INVALID);
+        }
+        for (index, &id) in ids.iter().enumerate() {
+            let c = cars(&first_rules)?
+                .iter()
+                .find(|c| c["id"] == id)
+                .ok_or(INVALID)?;
+            let side = if id == player {
+                if index != 24 || !c["playerGridBody"].is_object() {
+                    return Err(INVALID);
+                }
+                phys.get_mut(id).ok_or(INVALID)?["body"] = c["playerGridBody"].clone();
+                slot_sides[index - 2]
+            } else {
+                let raw = &c["privateFormationState"];
+                if usize::from(u16::from_le_bytes(word_at(raw, 0x1d8)?)) != index + 1 {
+                    return Err(INVALID);
+                }
+                let side = i32::from_le_bytes(word_at(raw, 0x1dc)?);
+                if !(0..=1).contains(&side) || slot_sides.last() == Some(&side) {
+                    return Err(INVALID);
+                }
+                side
+            };
+            slot_sides.push(side);
+        }
+        let states = race
+            .get_mut("carStates")
+            .and_then(Value::as_array_mut)
+            .ok_or(INVALID)?;
+        let mut drivers = BTreeMap::new();
+        let keys = ["0x1c", "0x418", "0x90", "0xe4", "0xe8", "0x3c8"];
+        for c in cars(&first)? {
+            let id = integer(&c["id"])?;
+            if id == player {
+                continue;
+            }
+            let native = &c["physical"];
+            let ignition_off =
+                native["isEngineIgnitionOn"] == false || native["isEngineIgnitionOn"] == 0;
+            if c["aiCommand"] != 0
+                || !ignition_off
+                || scalar(&c["speedKmh"])? > 0.2
+                || rows(native, "suspBodies")?.len() != 4
+            {
+                return Err(INVALID);
+            }
+            let car = phys.get_mut(id).ok_or(INVALID)?;
+            for key in [
+                "body",
+                "fuelTankBody",
+                "suspBodies",
+                "ai",
+                "isEngineIgnitionOn",
+            ] {
+                car[key] = native.get(key).ok_or(INVALID)?.clone();
+            }
+            car["drivetrain"]
+                .as_object_mut()
+                .ok_or(INVALID)?
+                .extend(native["drivetrain"].as_object().ok_or(INVALID)?.clone());
+            let state = states
+                .iter_mut()
+                .find(|s| s["carId"] == id)
+                .ok_or(INVALID)?;
+            state["aiCommand"] = c["aiCommand"].clone();
+            state["carCache"]["lerpSplinePosition"] = c["u"].clone();
+            state["carCache"]["sessionPhase"] = 0.into();
+            let mut other = c["driverFields"].as_object().ok_or(INVALID)?.clone();
+            let mut operating = serde_json::Map::new();
+            for key in keys {
+                operating.insert(key.into(), other.remove(key).ok_or(INVALID)?);
+            }
+            drivers.insert(
+                id,
+                json!({"driverFields":operating,"steeringReference":{
+                "driver":other,"controls":c["controls"],"session":first["engineSession"],
+                "isSteeringEnabled":1,"simulationTime":first["simMs"]}}),
+            );
+        }
+        if drivers.len() != 24 {
+            return Err(INVALID);
+        }
+        let simulation_ms = scalar(&first["simMs"])?;
+        race["physicsTime"] = first["simMs"].clone();
+        Ok(Self {
+            physics_path,
+            race_path,
+            physics,
+            race,
+            hashes,
+            order,
+            slot_sides,
+            progress,
+            drivers,
+            simulation_ms,
+            phases,
+            modes,
+            close_order_u,
+        })
+    }
+}
+
+/// # Safety
+/// Supply a local reference folder as UTF-16 and a byte count output. The
+/// caller owns the returned byte slice and must release it with the paired free.
+#[no_mangle]
+pub unsafe extern "C" fn bridge_race_reference(
+    path: *const u16,
+    len: usize,
+    count: &mut usize,
+) -> *mut u8 {
+    *count = 0;
+    if path.is_null() || !(1..=32767).contains(&len) {
+        return std::ptr::null_mut();
+    }
+    let path = PathBuf::from(OsString::from_wide(slice::from_raw_parts(path, len)));
+    let Ok(raw) =
+        Reference::open(&path, "misano").and_then(|r| serde_json::to_vec(&r).map_err(|_| INVALID))
+    else {
+        return std::ptr::null_mut();
+    };
+    *count = raw.len();
+    Box::into_raw(raw.into_boxed_slice()).cast::<u8>()
+}
+/// # Safety
+/// Return the same pointer and size produced by bridge_race_reference exactly once.
+#[no_mangle]
+pub unsafe extern "C" fn bridge_race_reference_free(data: *mut u8, len: usize) {
+    if !data.is_null() {
+        drop(Box::from_raw(std::ptr::slice_from_raw_parts_mut(data, len)));
+    }
+}

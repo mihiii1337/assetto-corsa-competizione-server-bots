@@ -1,0 +1,142 @@
+//! Observe the contact state from the same physics sample as the timing crossing.
+use super::{status, Guest, INVALID};
+use std::ffi::c_void;
+
+#[repr(C)]
+#[derive(Copy, Clone, Default)]
+pub struct Material {
+    pub(crate) address: u64,
+    pub(crate) category: u32,
+    pub(crate) course: u8,
+    pub(crate) pit: u8,
+}
+
+#[repr(C)]
+#[derive(Copy, Clone, Default)]
+pub struct Wheel {
+    material: Material,
+    load: f32,
+}
+
+#[repr(C)]
+#[derive(Default)]
+pub struct Course {
+    pub(crate) position: f32,
+    offset: f32,
+    left: f32,
+    right: f32,
+    pub(crate) reason: u32,
+    pub(crate) location: u32,
+    has_evidence: u32,
+    wheels: [Wheel; 4],
+}
+
+fn verdict(s: &Course) -> u32 {
+    if ![s.offset, s.left, s.right].iter().all(|v| v.is_finite()) || s.left.min(s.right) <= 0. {
+        return 2;
+    }
+    if s.offset <= -s.left || s.offset >= s.right {
+        return 4;
+    }
+    let (mut supported, mut legal) = (0, 0);
+    for wheel in s.wheels {
+        let m = wheel.material;
+        if !wheel.load.is_finite() || wheel.load < 0. {
+            return 2;
+        }
+        if m.address == 0 {
+            if wheel.load > 0. {
+                return 2;
+            }
+            continue;
+        }
+        if !matches!(m.category, 1 | 2) || m.course > 1 || m.pit > 1 {
+            return 2;
+        }
+        if m.pit == 1 {
+            return 5;
+        }
+        if wheel.load > 0. {
+            supported += 1;
+            if m.category == 1 && m.course == 1 {
+                legal += 1;
+            }
+        }
+    }
+    if supported < 2 {
+        3
+    } else if legal >= 2 {
+        1
+    } else {
+        4
+    }
+}
+
+/// The caller provides a sorted material table and a writable Course result.
+#[no_mangle]
+pub unsafe extern "C" fn bridge_course(
+    vm: *mut c_void,
+    base: u64,
+    car: u64,
+    driver: u64,
+    save_index: i32,
+    materials: *const Material,
+    count: usize,
+    out: *mut Course,
+) -> i32 {
+    status((|| {
+        let g = Guest::new(vm, base)?;
+        let s = out.as_mut().ok_or(INVALID)?;
+        if count > 4096 || (count > 0 && materials.is_null()) {
+            return Err(INVALID);
+        }
+        let table = if count == 0 {
+            &[]
+        } else {
+            std::slice::from_raw_parts(materials, count)
+        };
+        // One read keeps the position, wheel loads and current driver on the same tick.
+        const START: usize = 0x1540;
+        let block = g.read::<[u8; 0x6238 - START]>(car + START as u64)?;
+        let u64_at =
+            |a: usize| u64::from_le_bytes(block[a - START..a - START + 8].try_into().unwrap());
+        let f32_at =
+            |a: usize| f32::from_le_bytes(block[a - START..a - START + 4].try_into().unwrap());
+        *s = Course {
+            position: f32_at(0x5ff8),
+            reason: 2,
+            ..Course::default()
+        };
+        if save_index <= 0 || driver == 0 || driver != u64_at(0x6230) {
+            return Ok(());
+        }
+        for (i, wheel) in s.wheels.iter_mut().enumerate() {
+            let tyre = START + 0x1040 * i;
+            let address = u64_at(tyre + 0x4c8);
+            if address != 0 {
+                let Ok(index) = table.binary_search_by_key(&address, |m| m.address) else {
+                    return Ok(());
+                };
+                wheel.material = table[index];
+            }
+            wheel.load = f32_at(tyre + 0x2a4);
+        }
+        let first_pit = s.wheels[0].material.pit;
+        if first_pit <= 1
+            && s.wheels.iter().all(|w| {
+                w.material.address != 0
+                    && w.load.is_finite()
+                    && w.load > 0.
+                    && w.material.pit == first_pit
+            })
+        {
+            s.location = 1 + u32::from(first_pit);
+        }
+        s.offset = f32_at(0x6000);
+        s.left = f32_at(0x6010);
+        s.right = f32_at(0x6014);
+        s.reason = verdict(s);
+        s.has_evidence = u32::from(s.reason != 1);
+        Ok(())
+    })())
+}

@@ -1,0 +1,19 @@
+[package]
+name = "misano-bridge"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+flate2 = "1"
+goblin = { version = "0.10", default-features = false, features = ["std", "pe64"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["float_roundtrip"] }
+sha2 = "0.10"
+windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_System_Hypervisor", "Win32_System_Memory", "Win32_System_Performance"] }
+
+[profile.release]
+panic = "abort"

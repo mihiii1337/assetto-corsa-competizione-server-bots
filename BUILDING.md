@@ -1,0 +1,68 @@
+# Building the Windows preview
+
+The repository contains the desktop application, its Rust driving process and the adapters built into that process. You can build the application and run the ordinary unit tests without a local game profile. Driving requires the installed game and the private reference files described below.
+
+## Source layout
+
+| Path | Purpose |
+| --- | --- |
+| `rust-client/` | Desktop UI, application icon, profile checks, session management and notice generator |
+| `rust-bridge/` | Native driver, vehicle roster, timing, traffic, simulation interfaces and tests |
+| `rust-guest/` | Field and race adapters compiled by `rust-bridge/build.rs` |
+| `atomic_file.rs`, `checkpoint_json.rs` | Shared file replacement and save decoding |
+| `Build-Portable.ps1` | Builds both programs, verifies the native dependency, runs self-tests and creates the ZIP |
+
+## Toolchain and native library
+
+Use Windows x64, PowerShell 7, the Microsoft C++ build tools with the Windows SDK, and stable Rust for `x86_64-pc-windows-msvc`. The preview was built with Rust 1.99.1. Both crates have lockfiles. Run the commands below in the repository root.
+
+The packager needs the Windows x64 `unicorn.dll` from Unicorn Engine 2.1.4. You can use the copy in the extracted release under `engine`. To obtain it independently, extract `unicorn/lib/unicorn.dll` from the [Windows x64 wheel on PyPI](https://pypi.org/project/unicorn/2.1.4/#files) with a ZIP reader. The wheel is a download container. The app loads the DLL directly.
+
+| File | SHA-256 |
+| --- | --- |
+| `unicorn-2.1.4-cp37-abi3-win_amd64.whl` | `d7107500c64ce5c168fbff6bef9485b5db1350050036f4cea568650cf8bdbdf5` |
+| `unicorn.dll` | `010d85dce84b8f6ffaec3d5420f1b5f7768f859eb831be574c7da23e656ee8f1` |
+
+The release includes the [upstream source distribution](https://pypi.org/project/unicorn/2.1.4/#files) as a separate download. See `rust-bridge/UNICORN-COPYING.txt` for the library's license. The Windows ZIP also includes `THIRD-PARTY.txt` with Rust dependency notices.
+
+## Build and test
+
+Put the verified DLL in `dist/engine/`. The script refuses to overwrite an existing ZIP. Use a new output path for a subsequent build.
+
+```powershell
+$dll = (Resolve-Path .\dist\engine\unicorn.dll).Path
+$env:Path = (Split-Path $dll) + ';' + $env:Path
+cargo test --release --locked --manifest-path .\rust-bridge\Cargo.toml --lib
+cargo test --release --locked --manifest-path .\rust-client\Cargo.toml
+.\Build-Portable.ps1 -UnicornDll $dll -OutputPath "$PWD\dist\Server-Bots-windows-x64.zip" -BuildCache "$PWD\target\portable"
+```
+
+Extract the ZIP into a separate directory and start `Server Bots.exe`. The launcher starts `engine/driver.exe` as a child process. Keep the whole directory together.
+
+## Existing Misano profiles
+
+Select the profile root in **Setup & files**. This layout describes an existing reference set. Profile generation is tracked in [issue #5](https://github.com/mihiii1337/assetto-corsa-competizione-server-bots/issues/5).
+
+```text
+misano/
+  drivers.private.json
+  driver-checkpoint-hashes.private.json
+  checkpoint/                   qualifying save, cars in their boxes
+  flying/
+    drivers.private.json
+    driver-checkpoint-hashes.private.json
+    checkpoint/                 matching qualifying save on track
+  race-start/
+    grid-reference/             race save
+    original-grid-physics.private.jsonl.gz
+    original-formation-slot-rules.private.jsonl.gz
+  misano.private.json.gz        or in the local scene-cache folder
+```
+
+Each save uses a matching set of header, physics and race JSON files. The launcher checks the profile against the executable, the racing line, package metadata and checkpoint hashes. Run **Check profile** after changing your installation.
+
+## Optional integration tests
+
+The tests marked `#[ignore]` need additional local inputs. The simulator tests use `ACC_BOT_TEST_GAME`, `ACC_BOT_TEST_SCENE`, `ACC_BOT_TEST_GARAGE` and `ACC_BOT_TEST_CHECKPOINT`. Set these to the game executable, scene cache, stationary physics save and flying physics save respectively. Some cases also use local opponent models.
+
+The packaged tests in `rust-bridge/tests/portable_session.rs` use `MISANO_TEST_LAUNCHER` and `MISANO_TEST_DATA` for the extracted launcher and a data-only Misano profile. The password rejection test starts its own loopback listener. The driving tests require a disposable Misano server with ports in the 36000–65535 range. A local harness supplies `MISANO_DISPOSABLE_FIXTURE` as a JSON array containing the private IPv4 address, TCP port, UDP port and temporary join password. For non-loopback fixtures also set `MISANO_TEST_SERVER_IP` to that same address. Never point these tests at a production session.

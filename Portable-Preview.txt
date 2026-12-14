@@ -1,0 +1,79 @@
+Assetto Corsa Competizione Server Bots
+Windows x64 | 0.1.0-preview.4 | mihiii1337
+
+This preview needs an existing Misano profile and matching local scene cache.
+A fresh game installation alone cannot produce them yet. See issue #5.
+
+FIRST RUN
+
+1. Extract the complete ZIP to a writable folder. Open Server Bots.exe.
+2. Open Setup & files. Select AC2-Win64-Shipping.exe from your licensed
+   installation of Assetto Corsa Competizione. The default Steam path is
+   detected when present. The tested game version is 1.10.4.
+3. Select your local Misano profile folder containing drivers.private.json,
+   the checkpoint and flying folders, and race-start. Keep the matching
+   misano.private.json.gz in that folder or under scene-cache below.
+   Choose Check profile to verify the installation and cache without joining.
+4. Open Session garage, enter the private server IPv4 address and its game
+   ports (defaults: TCP 9232, UDP 9231). Enter the driver join password for
+   a protected server. Leave it empty on open servers. After closing the
+   app, enter the driver password again. Admin and spectator passwords
+   serve different purposes.
+   Choose 1 to 24 bots and press Start bots. Drivers wait for a gap before
+   pulling out. Use Add driver or Remove driver in the roster during a run.
+   Stop session disconnects this field. It leaves your game server running.
+   Setup & files > Save settings saves local preferences. Starting a session
+   or checking a profile also saves the settings.
+
+PREVIEW REQUIREMENTS AND COVERAGE
+
+The GUI requires DirectX 12. Driving uses Windows Hypervisor Platform and a
+matching local game installation, Misano checkpoints, grid and cached scene.
+The application does not create these files on a clean PC. This test build
+includes no game data. No Python, Rust toolchain or package manager is needed.
+Use a private LAN test server. The driver declines other circuits and endpoints
+outside loopback and private IPv4 networks. Use only on a server you manage.
+
+Track coverage: 1/25 layouts. Misano is the supported circuit.
+The driving and short rolling start checks used ACCD. Validation against the
+official Assetto Corsa Competizione Dedicated Server is pending.
+
+PACKAGE LAYOUT
+
+Server Bots.exe       Windows application and session manager
+engine/driver.exe     Rust driving, timing and network worker
+engine/unicorn.dll    Native x64 execution library
+engine/UNICORN-COPYING.txt
+README.txt            This guide
+THIRD-PARTY.txt       Third-party component notices
+
+WHERE YOUR FILES GO
+
+%LOCALAPPDATA%\ACCD Bot Client\
+  settings.json       Game and profile paths, server IPv4, TCP/UDP ports,
+                      bot count and the optional corner diagnostic setting
+  scene-cache\        Existing installation-specific circuit data
+  opponent-models\    Optional local model references for other drivers
+  runs\               A new directory for each session or profile check
+    rust-...\         worker.log, status.json and available measurements
+
+Open the data folder from Setup & files. Open session folder on the garage
+page jumps to the most recent run started in the current app session. The
+join password lives in memory. Keep the ZIP contents together when moving
+the application; settings and sessions belong to the Windows user.
+
+PROBLEMS AND FEEDBACK
+
+This build updates the driving and contact lists together when a bot joins
+or leaves while another player is on track. If a physics error occurs, keep
+worker.log from that session. It includes the simulation tick and car counts.
+
+If the server rejects the password, automatic joins stop immediately.
+Check the driver password in the server settings and press Start bots
+again. The launcher shows the reason without writing the password to disk.
+
+Use Check profile first. If the profile is missing or incompatible, check
+worker.log in the run folder. For an issue report, include the preview and
+game versions, the circuit, session type and symptoms. Review logs before
+sharing them publicly.
+https://github.com/mihiii1337/assetto-corsa-competizione-server-bots/issues
