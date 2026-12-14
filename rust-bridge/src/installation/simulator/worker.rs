@@ -3,6 +3,7 @@ use super::Simulator;
 use crate::{
     clock::Crossing,
     join::{Join, Rejection},
+    world::starter::{Car, Starters},
 };
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -18,6 +19,7 @@ use std::{
 mod atomic_file;
 mod disk;
 mod peer;
+mod recovery;
 mod release;
 use peer::Peer;
 #[derive(Deserialize)]
@@ -428,6 +430,9 @@ fn run() -> io::Result<()> {
             err(format!("Misano: physics step failed ({code})"))
         })?;
         report.measure("physics", step);
+        if report.recovery.due(w.tick, debt) {
+            report.recovery.observe(&w, &peers, stamp + 2.5, now);
+        }
         let send = Instant::now();
         if step.elapsed() > Duration::from_millis(20) {
             if report.slow.len() >= 20 {
@@ -559,6 +564,7 @@ fn transition(w: &mut Simulator, peers: &mut Peers, stamp: f64, race: &mut bool)
     Ok(())
 }
 struct Report {
+    recovery: recovery::Monitor,
     holds: u64,
     maxima: BTreeMap<&'static str, f64>,
     start: Instant,
@@ -573,6 +579,7 @@ struct Report {
 impl Report {
     fn new(hz: f64, trace: bool) -> Self {
         Self {
+            recovery: recovery::Monitor::default(),
             holds: 0,
             maxima: BTreeMap::new(),
             start: Instant::now(),
@@ -630,6 +637,9 @@ impl Report {
             measured[&k] = json!({"lastMeasuredLap":{"lapMs":t.last},"lastMeasuredVerdict":[t.verdict],"completeMeasuredLaps":t.measured});
             if let Some(s) = p.stopped_since.filter(|s| s.elapsed().as_secs() > 1) {
                 stationary[&k] = json!({"seconds":s.elapsed().as_secs_f64(),"position":p.last_pos});
+                if let Some(sample) = self.recovery.starters.stationary.get(&u32::from(n)) {
+                    stationary[&k]["engine"] = json!(sample);
+                }
             }
         }
         if let Some(a) = &w.adapters {
@@ -657,6 +667,8 @@ impl Report {
                 "slowWorkerCalls": self.slow,
                 "worstBacklogMs": self.peak,
                 "stationaryDiagnostics": stationary,
+                "engineRestartRequests": self.recovery.starters.requests,
+                "engineObservationErrors": self.recovery.errors,
                 "lapTimingDiagnostics":{"cars":measured},
                 "measuredHz": self.hz,
                 "externalUpdates": traffic.received,
@@ -670,3 +682,6 @@ impl Report {
         )
     }
 }
+
+#[cfg(test)]
+mod offline;

@@ -2,7 +2,7 @@
 
 A Windows desktop app by [mihiii1337](https://github.com/mihiii1337) for adding AI drivers to private Assetto Corsa Competizione sessions. Each bot joins as a separate participant. The server assigns its pit box and grid position. You can add and remove drivers while the session runs.
 
-**[Download the Windows x64 preview](https://github.com/mihiii1337/assetto-corsa-competizione-server-bots/releases/tag/v0.1.0-preview.4)** · [Build from source](BUILDING.md) · [Known issues](https://github.com/mihiii1337/assetto-corsa-competizione-server-bots/issues)
+**[Download the Windows x64 preview](https://github.com/mihiii1337/assetto-corsa-competizione-server-bots/releases/tag/v0.1.0-preview.5)** · [Build from source](BUILDING.md) · [Known issues](https://github.com/mihiii1337/assetto-corsa-competizione-server-bots/issues)
 
 > [!IMPORTANT]
 > **An existing Misano profile and a matching local scene cache are required to drive.** The preview cannot generate them on a fresh installation. Neither the ZIP nor the source includes game data. See [issue #5](https://github.com/mihiii1337/assetto-corsa-competizione-server-bots/issues/5) for first-run setup progress.

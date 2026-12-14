@@ -1,5 +1,5 @@
 Assetto Corsa Competizione Server Bots
-Windows x64 | 0.1.0-preview.4 | mihiii1337
+Windows x64 | 0.1.0-preview.5 | mihiii1337
 
 This preview needs an existing Misano profile and matching local scene cache.
 A fresh game installation alone cannot produce them yet. See issue #5.
@@ -63,6 +63,12 @@ join password lives in memory. Keep the ZIP contents together when moving
 the application; settings and sessions belong to the Windows user.
 
 PROBLEMS AND FEEDBACK
+
+Bots now take the first 18 metres out of the box at a target of 21 km/h.
+If a driver stalls and tries to move, the worker can operate the starter
+once. A running engine against a barrier needs a different intervention.
+For a stationary driver, check stationaryDiagnostics and
+engineRestartRequests in the session's status.json while the session runs.
 
 This build updates the driving and contact lists together when a bot joins
 or leaves while another player is on track. If a physics error occurs, keep

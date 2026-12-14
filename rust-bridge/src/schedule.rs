@@ -157,7 +157,7 @@ impl Session {
         self.valid =
             u8::from(s.present & 0x38 == 0x38 && self.finished == 0 && green < flag && flag <= end);
     }
-    fn accepts(&self, stamp: f64, start: Option<f64>, race: bool) -> bool {
+    pub(crate) fn accepts(&self, stamp: f64, start: Option<f64>, race: bool) -> bool {
         let s = &self.schedule;
         if self.valid == 0
             || if race {

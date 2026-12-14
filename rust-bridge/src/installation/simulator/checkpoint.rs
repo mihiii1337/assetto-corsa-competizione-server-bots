@@ -380,6 +380,9 @@ impl Simulator {
             return Err(INVALID);
         }
         self.parked.insert(id);
+        if let Some(adapter) = &self.adapters {
+            adapter.pit_launch(&self.g, id, None)?;
+        }
         self.grid_slots.remove(&id);
         if self.timing.is_some() {
             check(super::timing::bridge_simulator_timing_reset(self, id))?;
@@ -395,6 +398,9 @@ impl Simulator {
         }
         let &(car, driver) = self.drivers.get(&id).ok_or(INVALID)?;
         check(bridge_vehicle_depart(self.g.vm, GAME, car, driver))?;
+        if let Some(adapter) = &self.adapters {
+            adapter.pit_launch(&self.g, id, Some(self.position(id)?))?;
+        }
         self.parked.remove(&id);
         Ok(())
     }

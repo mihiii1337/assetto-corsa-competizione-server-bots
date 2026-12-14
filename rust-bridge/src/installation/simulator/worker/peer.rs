@@ -85,7 +85,7 @@ pub(super) struct Peer {
     tx: Vec<u8>,
     location: Option<(u64, u8)>,
     heartbeat: Instant,
-    connected: Instant,
+    pub(super) connected: Instant,
     ready: bool,
     pub stopped_since: Option<Instant>,
     pub last_pos: Option<[f64; 3]>,

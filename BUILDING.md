@@ -65,4 +65,10 @@ Each save uses a matching set of header, physics and race JSON files. The launch
 
 The tests marked `#[ignore]` need additional local inputs. The simulator tests use `ACC_BOT_TEST_GAME`, `ACC_BOT_TEST_SCENE`, `ACC_BOT_TEST_GARAGE` and `ACC_BOT_TEST_CHECKPOINT`. Set these to the game executable, scene cache, stationary physics save and flying physics save respectively. Some cases also use local opponent models.
 
+With those four inputs set, run the two offline Misano checks in sequence. One follows five cars as they leave boxes 2–6 and drive for 175 seconds. The other suppresses the first start for two cars and checks that each uses its starter once and moves away. Both tests use the local simulator without opening a game connection.
+
+```powershell
+cargo test --release --locked --manifest-path .\rust-bridge\Cargo.toml --lib worker::offline -- --ignored --test-threads 1 --nocapture
+```
+
 The packaged tests in `rust-bridge/tests/portable_session.rs` use `MISANO_TEST_LAUNCHER` and `MISANO_TEST_DATA` for the extracted launcher and a data-only Misano profile. The password rejection test starts its own loopback listener. The driving tests require a disposable Misano server with ports in the 36000–65535 range. A local harness supplies `MISANO_DISPOSABLE_FIXTURE` as a JSON array containing the private IPv4 address, TCP port, UDP port and temporary join password. For non-loopback fixtures also set `MISANO_TEST_SERVER_IP` to that same address. Never point these tests at a production session.

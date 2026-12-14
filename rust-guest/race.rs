@@ -18,6 +18,10 @@ pub static mut race_original_controls: Option<Controls> = None;
 pub static mut race_group_rule: Option<Rules> = None;
 #[no_mangle]
 pub static mut race_limit_kmh: f64 = 0.;
+#[no_mangle]
+// Per owned simulation id: temporary pedal limit and the actual departure
+// point. Server pit numbers and grid ranks are independent of these ids.
+pub static mut pit_launch_limits: [[f64; 4]; 25] = [[0.; 4]; 25];
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct FormationSpeed {
@@ -44,17 +48,40 @@ pub unsafe extern "C" fn race_limited_controls(
     request: *mut u8,
 ) {
     race_original_controls.unwrap_unchecked()(driver, inputs, dt, request);
-    if race_limit_kmh <= 0. {
+    let car = driver.add(0x218).cast::<*mut u8>().read_unaligned();
+    let id = car.add(0x5cd0).cast::<i32>().read_unaligned();
+    let launch = if (1..=24).contains(&id) {
+        pit_launch_limits[id as usize][0]
+    } else {
+        0.
+    };
+    if race_limit_kmh <= 0. && launch <= 0. {
         return;
     }
-    let car = driver.add(0x218).cast::<*mut u8>().read_unaligned();
     let engine = car.add(0xf48).cast::<*mut u8>().read_unaligned();
     let phase = engine.add(0x21c).cast::<i32>().read_unaligned();
-    if !matches!(phase, 5 | 6) {
+    let formation = race_limit_kmh > 0. && matches!(phase, 5 | 6);
+    if !formation && launch <= 0. {
         return;
     }
     let chassis = car.add(0xf10).cast::<*mut u8>().read_unaligned();
     let body = chassis.add(8).cast::<*mut u8>().read_unaligned();
+    if !formation && (1..=24).contains(&id) && launch > 0. {
+        let position = body.add(0x138).cast::<f64>();
+        let start = &mut pit_launch_limits[id as usize];
+        let distance2 = (0..3)
+            .map(|axis| {
+                let delta = position.add(axis).read_unaligned() - start[axis + 1];
+                delta * delta
+            })
+            .sum::<f64>();
+        // Let the regular driver take over completely after the initial turn.
+        // Clear the latch so that passing this point later cannot re-arm it.
+        if distance2 >= 18. * 18. {
+            start[0] = 0.;
+            return;
+        }
+    }
     let velocity = body.add(0x1d8).cast::<f64>();
     let v2 = (0..3)
         .map(|axis| velocity.add(axis).read_unaligned())
@@ -64,7 +91,7 @@ pub unsafe extern "C" fn race_limited_controls(
     let squared = _mm_set_sd(v2);
     let kmh = 3.6 * _mm_cvtsd_f64(_mm_sqrt_sd(squared, squared));
     let slot = car.add(0x61d8).cast::<u16>().read_unaligned();
-    if phase == 6 && (1..=25).contains(&slot) {
+    if formation && phase == 6 && (1..=25).contains(&slot) {
         let entry = &mut race_close_speeds[slot as usize - 1];
         entry.ticks += 1;
         entry.last = kmh;
@@ -72,7 +99,9 @@ pub unsafe extern "C" fn race_limited_controls(
     }
     // A common early pace prevents a wave of catch-up braking at the back
     // when the front rows are still on the original 50 km/h approach.
-    let target = if phase == 5 {
+    let target = if !formation {
+        launch
+    } else if phase == 5 {
         race_limit_kmh.min(50.)
     } else {
         race_limit_kmh

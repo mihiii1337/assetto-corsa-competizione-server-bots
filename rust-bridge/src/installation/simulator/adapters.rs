@@ -143,6 +143,17 @@ impl Adapters {
     pub(super) fn limit(&self, g: &Guest, kmh: f64) -> Result<()> {
         g.write(self.race.at("race_limit_kmh")?, kmh)
     }
+    pub(super) fn pit_launch(&self, g: &Guest, id: i32, origin: Option<[f64; 3]>) -> Result<()> {
+        if !(1..=24).contains(&id) {
+            return Err(INVALID);
+        }
+        let value = match origin {
+            Some([x, y, z]) if x.is_finite() && y.is_finite() && z.is_finite() => [21., x, y, z],
+            Some(_) => return Err(INVALID),
+            None => [0.; 4],
+        };
+        g.write(self.race.at("pit_launch_limits")? + 32 * id as u64, value)
+    }
     pub(super) fn close_data(&self) -> Result<u64> {
         self.race.at("race_close_speeds")
     }

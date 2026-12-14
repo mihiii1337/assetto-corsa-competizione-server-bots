@@ -10,6 +10,22 @@ pub struct Car {
     car: u64,
     chassis: u64,
 }
+impl Car {
+    pub(crate) fn owned(g: &Guest, number: u16, car: u64) -> Result<Self> {
+        if car == 0 {
+            return Err(INVALID);
+        }
+        let wrapper = g.read::<u64>(car + 0xf10)?;
+        if wrapper == 0 {
+            return Err(INVALID);
+        }
+        Ok(Self {
+            number: number.into(),
+            car,
+            chassis: g.read(wrapper + 8)?,
+        })
+    }
+}
 struct Condition {
     omega: f64,
     speed: f64,
@@ -100,7 +116,7 @@ impl Watch {
 }
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
-struct Observation {
+pub(crate) struct Observation {
     seconds: f64,
     rpm: i64,
     command: u8,
@@ -111,6 +127,7 @@ struct Observation {
     fuel_litres: f64,
     engine_life: f64,
     chassis_up: f64,
+    running_under_load: bool,
 }
 fn rounded(n: f64, scale: f64) -> f64 {
     (n * scale).round_ties_even() / scale
@@ -119,11 +136,15 @@ fn rounded(n: f64, scale: f64) -> f64 {
 pub struct Starters {
     #[serde(skip)]
     watch: BTreeMap<u32, Watch>,
-    requests: BTreeMap<u32, u64>,
-    stationary: BTreeMap<u32, Observation>,
+    pub(crate) requests: BTreeMap<u32, u64>,
+    pub(crate) stationary: BTreeMap<u32, Observation>,
 }
 impl Starters {
-    fn update(&mut self, g: &Guest, now: f64, cars: &[Car]) -> Result<()> {
+    pub(crate) fn forget(&mut self, n: u16) {
+        self.watch.remove(&u32::from(n));
+        self.stationary.remove(&u32::from(n));
+    }
+    pub(crate) fn update(&mut self, g: &Guest, now: f64, cars: &[Car]) -> Result<()> {
         if !now.is_finite() {
             return Err(INVALID);
         }
@@ -154,6 +175,9 @@ impl Starters {
                         fuel_litres: rounded(state.fuel, 100.),
                         engine_life: rounded(state.life, 100.),
                         chassis_up: rounded(state.up, 1000.),
+                        running_under_load: state.omega > 50.
+                            && state.throttle > 0.1
+                            && state.brake < 0.5,
                     },
                 );
             }
@@ -214,6 +238,29 @@ pub unsafe extern "C" fn bridge_starters_close(s: *mut Starters) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn stationary_car_against_barrier_never_requests_the_starter() {
+        let mut watch = Watch::default();
+        let mut state = Condition {
+            omega: 160.,
+            speed: 0.,
+            command: 2,
+            ignition: true,
+            starter: false,
+            throttle: 0.44,
+            brake: 0.,
+            fuel: 23.2,
+            life: 1000.,
+            up: 1.,
+        };
+        for second in 0..120 {
+            assert!(!watch.observe(&state, f64::from(second) * 1000.).1);
+        }
+        state.omega = 0.;
+        assert!(!watch.observe(&state, 120000.).1);
+        assert!(!watch.observe(&state, 122000.).1);
+        assert!(watch.observe(&state, 123000.).1);
+    }
     #[test]
     fn stalled_car_requires_intent_and_can_rearm_after_driving() {
         let mut w = Watch::default();

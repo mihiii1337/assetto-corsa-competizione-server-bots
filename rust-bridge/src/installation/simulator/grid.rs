@@ -99,6 +99,9 @@ impl Simulator {
         if self.timing.is_some() {
             check(timing::bridge_simulator_timing_reset(self, id))?;
         }
+        if let Some(adapter) = &self.adapters {
+            adapter.pit_launch(&self.g, id, None)?;
+        }
         self.parked.remove(&id);
         if let Some(f) = &self.formation {
             if matches!(f.command, 2 | 3) {
