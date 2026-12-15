@@ -1,7 +1,7 @@
 use server_bots_sim::{
-    field::Field,
     formation::{Formation, Start},
-    motion::MotionSink,
+    road::Road,
+    scene::start_grid,
 };
 
 #[test]
@@ -22,8 +22,8 @@ fn motion_follows_the_stalled_slot_in_both_grid_orders() -> Result<(), String> {
                 car.stall();
             }
         }
-        let mut field = Field::new(cars, vec![])?;
-        let mut sink = MotionSink::new(&slots, field.cars())?;
+        let road = Road::new(&[[-110., 0.], [100., 0.]], 3.)?;
+        let (mut field, mut sink) = start_grid(&road, &slots, cars)?;
         for tick in 1..=START_TICKS + 1 {
             let controls = grid.controls(field.cars(), true)?;
             assert!(field.step(controls)?.is_empty());

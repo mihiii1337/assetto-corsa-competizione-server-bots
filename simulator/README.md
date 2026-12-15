@@ -41,6 +41,10 @@ See [offline timing](../docs/offline-timing.md) for the reversal tests, road lim
 
 Run `server-bots-sim.exe grid-test` to compare two starts with the same 24 slots in different orders. Each start lasts 60 seconds of simulation time. The grid has two columns on a level straight. This test needs no input files.
 
+The [grid check](src/scene.rs) accepts one to 24 stationary vehicles. Give each vehicle a unique slot from 1 to 24. Use the same coordinates for all cars and the road. All four wheel centres must be on the road. A wheel in the pit lane or an overlap between car bodies prevents the start. The check keeps the assigned positions and headings.
+
+Use `MotionSink::current()` to inspect the initial poses at tick zero. Use `Sample::wheel_centers()` to get the four wheel positions in metres. The flat test road has a height of zero metres. The [placement tests](tests/flat_scene.rs) compare two starts and the first motion step. The road check applies only at the start. The [lap clock](../docs/offline-timing.md) uses its own rule during the lap.
+
 The cars must stay in their assigned positions for three seconds. They must then start together and reach 69.8 to 70 km/h within five seconds. They must stay in that range for the rest of the test. The speed limit is 70 km/h from the first tick.
 
 The [test](src/grid_test.rs) compares each sample by slot. It checks the position, speed, heading and wheel travel. A difference between the runs or contact between cars causes an error. A [separate test](tests/grid_stall.rs) stalls one engine to check that only the correct slot shows a delay.

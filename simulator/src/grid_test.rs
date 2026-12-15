@@ -6,6 +6,8 @@ use server_bots_sim::{
     field::Field,
     formation::{Formation, Start},
     motion::{MotionSink, Sample},
+    road::Road,
+    scene::start_grid,
 };
 
 const CARS: usize = 24;
@@ -27,7 +29,9 @@ impl<'a> Grid<'a> {
         let order: Vec<_> = slots.iter().copied().map(usize::from).collect();
         let formation = Formation::new(&order)?;
         let cars = formation.cars(Start::Standing)?;
-        let motion = MotionSink::new(slots, &cars)?;
+        let road = Road::new(&[[-110., 0.], [1200., 0.]], 3.)?;
+        let (field, motion) = start_grid(&road, slots, cars)?;
+        let cars = field.cars();
         let initial: Vec<_> = cars.iter().map(Vehicle::state).collect();
         for (&slot, &state) in slots.iter().zip(&initial) {
             let expected = State {
@@ -44,7 +48,7 @@ impl<'a> Grid<'a> {
         Ok(Self {
             slots,
             formation,
-            field: Field::new(cars, vec![])?,
+            field,
             initial,
             motion,
         })
@@ -126,6 +130,11 @@ pub fn run() -> Result<(), String> {
     let shuffled = std::array::from_fn(|i| (1 + (7 * i + 1) % CARS) as u8);
     let peak = compare(ordered, shuffled)?;
     println!("Synthetic race grid | {CARS} cars, 2 slot orders, {TICKS} ticks each at {HZ} Hz");
+    println!(
+        "{} wheels on the road at the start | height {} m",
+        4 * CARS,
+        Road::HEIGHT_M
+    );
     println!("3 s hold | 69.8 to 70 km/h after 5 s of driving | peak {peak:.4} km/h");
     println!("{} samples, 0 contacts", 2 * CARS * TICKS as usize);
     Ok(())

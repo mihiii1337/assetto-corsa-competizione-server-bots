@@ -1,7 +1,7 @@
 //! Flat road and pit lane checks at a single pose. Each segment has round
 //! ends. At a crossing a wheel can use either branch of the same ribbon.
 
-use crate::motion::{Sample, WHEELS};
+use crate::motion::Sample;
 
 type Point = [f64; 2];
 const MAX_POINTS: usize = 1_000_000;
@@ -22,6 +22,9 @@ pub struct Road {
 }
 
 impl Road {
+    /// All test roads lie in the same horizontal plane.
+    pub const HEIGHT_M: f64 = 0.0;
+
     /// Supply a centre line in the motion sample's ground axes. Repeat the
     /// first point at the end to close the road. Consecutive repeats are OK.
     /// Each ribbon accepts up to one million points. Coordinates must be
@@ -43,17 +46,20 @@ impl Road {
     /// two wheel centres must be on the road. The edges count as inside,
     /// with a 1 nm tolerance for rounding.
     pub fn surface(&self, sample: &Sample) -> Result<Surface, String> {
+        self.check_wheels(sample, 2)
+    }
+
+    /// Require all four wheels on the road for a standing grid.
+    pub(crate) fn grid_surface(&self, sample: &Sample) -> Result<Surface, String> {
+        self.check_wheels(sample, 4)
+    }
+
+    fn check_wheels(&self, sample: &Sample, required: usize) -> Result<Surface, String> {
         if !valid_point(sample.center) || !sample.yaw_rad.is_finite() {
             return Err(format!("invalid road pose in slot {}", sample.slot));
         }
-        let [x, y] = sample.center;
-        let (sin, cos) = sample.yaw_rad.sin_cos();
         let mut on_road = 0;
-        for [forward, left] in WHEELS {
-            let wheel = [
-                x + cos * forward - sin * left,
-                y + sin * forward + cos * left,
-            ];
+        for wheel in sample.wheel_centers() {
             if self.pit.as_ref().is_some_and(|pit| pit.contains(wheel)) {
                 return Ok(Surface::Pit);
             }
@@ -61,7 +67,7 @@ impl Road {
                 on_road += 1;
             }
         }
-        Ok(if on_road >= 2 {
+        Ok(if on_road >= required {
             Surface::Road
         } else {
             Surface::Cut
