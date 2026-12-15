@@ -270,6 +270,7 @@ fn rejected_samples_do_not_change_the_running_lap() {
 fn crossing_times_use_sub_tick_positions_and_round_once() {
     for (tick, before, after, ms) in [
         (32, -0.03125, 0.125, 80),   // 80.5 ms
+        (130, -0.03125, 0.125, 326), // 325.5 ms
         (64, -0.09375, 0.0625, 162), // 161.5 ms
         (400, -0.0625, 0.1875, 1001),
         (400, -0.125, 0.125, 1001),

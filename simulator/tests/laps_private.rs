@@ -75,7 +75,8 @@ fn check_step(
     for (i, line) in lines.iter().enumerate() {
         if let Some(fraction) = line.crossing(before, after) {
             assert_eq!([0, 1, 2, 0].get(times.len()), Some(&i), "tick {tick}");
-            let ms = (f64::from(tick - 1) + fraction) * 1000.0 / f64::from(HZ);
+            let step_ms = 1000.0 / f64::from(HZ);
+            let ms = f64::from(tick - 1) * step_ms + fraction * step_ms;
             times.push(ms.round_ties_even() as u64);
         }
     }
