@@ -1,7 +1,10 @@
 //! Line-oriented transport for local controllers. A caller can advance
 //! several ticks per message without losing lap events inside the batch.
 use super::{Entry, Worker};
-use serde::Deserialize;
+use serde::{
+    de::{value::MapAccessDeserializer, MapAccess, Visitor},
+    Deserialize, Deserializer,
+};
 use serde_json::{json, Value};
 use server_bots_sim::{race::ClosedCourse, rolling::Phase, trajectory};
 use std::{
@@ -10,6 +13,33 @@ use std::{
 };
 
 const LINE_BYTES: u64 = 8192;
+
+// A derived struct also accepts [number, slot]. Require names so that a
+// pair of small integers cannot silently exchange the car and grid slot.
+impl<'de> Deserialize<'de> for Entry {
+    fn deserialize<D: Deserializer<'de>>(input: D) -> Result<Self, D::Error> {
+        struct Car;
+        impl<'de> Visitor<'de> for Car {
+            type Value = Entry;
+
+            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str("a car with a number and a slot")
+            }
+
+            fn visit_map<A: MapAccess<'de>>(self, map: A) -> Result<Entry, A::Error> {
+                #[derive(Deserialize)]
+                #[serde(deny_unknown_fields)]
+                struct Fields {
+                    number: u16,
+                    slot: u8,
+                }
+                let Fields { number, slot } = Fields::deserialize(MapAccessDeserializer::new(map))?;
+                Ok(Entry { number, slot })
+            }
+        }
+        input.deserialize_map(Car)
+    }
+}
 
 #[derive(Deserialize)]
 #[serde(

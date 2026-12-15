@@ -140,6 +140,9 @@ fn invalid_requests_do_not_change_the_field_or_clock() {
         advance(0),
         advance(401),
         r#"{"op":"advance","epoch":2,"ticks":2}"#.to_owned(),
+        r#"{"op":"assign","epoch":1,"cars":[[23,5]]}"#.to_owned(),
+        r#"{"op":"grid","epoch":2,"cars":[[23,5]],"releaseMs":0,"greenMs":2000}"#.to_owned(),
+        r#"{"op":"assign","epoch":1,"cars":[{"number":5,"number":23,"slot":3}]}"#.to_owned(),
         r#"{"op":"assign","epoch":1,"cars":[{"number":6,"slot":1},{"number":6,"slot":2}]}"#
             .to_owned(),
         r#"{"op":"assign","epoch":1,"cars":[{"number":6,"slot":1},{"number":720,"slot":1}]}"#

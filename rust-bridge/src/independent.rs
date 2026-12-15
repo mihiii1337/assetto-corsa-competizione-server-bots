@@ -2,7 +2,7 @@
 //! clock. All cars share one physics field. This module opens no sockets.
 
 use crate::schedule::Schedule;
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use server_bots_sim::{
     dynamics::HZ,
     race::{AssignedCar, AssignedField, ClosedCourse},
@@ -17,8 +17,7 @@ mod stream;
 
 pub use stream::run;
 
-#[derive(Clone, Copy, Deserialize, Debug, PartialEq, Eq)]
-#[serde(deny_unknown_fields)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Entry {
     pub number: u16,
     pub slot: u8,
@@ -82,6 +81,7 @@ pub struct Worker<'a> {
     epoch: u64,
     phase: Phase,
     finishes: Vec<Finish>,
+    pending: Vec<Finish>,
     failed: bool,
 }
 
@@ -119,6 +119,7 @@ impl<'a> Worker<'a> {
             epoch,
             phase: Phase::Hold,
             finishes: Vec::with_capacity(24),
+            pending: Vec::with_capacity(24),
             failed: false,
         })
     }
@@ -184,7 +185,7 @@ impl<'a> Worker<'a> {
         if !(1..=HZ).contains(&ticks) {
             return Err(format!("Request 1 to {HZ} ticks."));
         }
-        self.finishes.clear();
+        self.pending.clear();
         for _ in 0..ticks {
             let phase = match self.schedule.phase(self.stamp_ms()) {
                 0 | 1 => Phase::Hold,
@@ -195,11 +196,12 @@ impl<'a> Worker<'a> {
             let cars = self.field.step(phase).inspect_err(|_| self.failed = true)?;
             for (entry, car) in self.entries.iter().zip(cars) {
                 if let Some(lap) = car.lap {
-                    self.finishes.push(Finish::new(entry.number, lap));
+                    self.pending.push(Finish::new(entry.number, lap));
                 }
             }
             self.phase = phase;
         }
+        std::mem::swap(&mut self.finishes, &mut self.pending);
         Ok(())
     }
 }

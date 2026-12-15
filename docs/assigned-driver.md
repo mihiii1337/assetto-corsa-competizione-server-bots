@@ -21,6 +21,18 @@ The driver starts both cars on **Mixed**. It leaves the other 22 slots empty. Fo
 
 To use your own road shape, replace `--field` with `--field .\positions.csv 640`. In this example, the recording crosses the straight at 640 m twice. Select a suitable distance for your file. Use the [400 Hz position format](../simulator/README.md#run-a-race-on-a-closed-circuit). The maximum file size is 24 MiB. The file can contain up to 400,000 positions. The driver calculates local timing lines.
 
+## Run on Linux
+
+Use a recent stable Rust toolchain on Linux x86-64. Run these commands from the repository root.
+
+```sh
+cargo build --manifest-path rust-bridge/Cargo.toml --no-default-features --locked --release --bin driver --target-dir target/field
+target/field/release/driver --self-test
+printf '%s\n' '{"op":"grid","epoch":1,"cars":[{"number":6,"slot":3}],"releaseMs":0,"greenMs":7000}' '{"op":"advance","epoch":1,"ticks":400}' | target/field/release/driver --field
+```
+
+The second reply shows tick 400 and phase `formation`. This check only runs the standalone driver.
+
 ## Commands
 
 Send one UTF-8 JSON object per line to standard input. Include the line ending in the limit of 8,192 bytes. Read one JSON reply per line from standard output. Close the input to stop the process. The simulation advances only when a command requests steps.
@@ -32,7 +44,7 @@ Send one UTF-8 JSON object per line to standard input. Include the line ending i
 | `advance` | `epoch`, `ticks` | Run 1 to 400 steps of 2.5 ms each. Return the last state and all lap events in the batch. |
 
 - Use a positive integer for `epoch`. Increase it for each new grid. Use the current value for all other commands.
-- Give each car a different `number` from 1 to 999 and a different `slot` from 1 to 24. The driver keeps the input order.
+- Use a JSON object for each car. Give each car a different `number` from 1 to 999 and a different `slot` from 1 to 24. The driver keeps the input order.
 - Give times as whole milliseconds from grid entry. Use zero or more for `releaseMs`. Set `greenMs` at least 1,000 ms later and at most 3,600,000 ms from entry.
 - Use the optional `startMs` on `grid` to set the initial clock reading. Its range is 0 to 4,294,967,295. The default is zero. The clock returns to zero after 4,294,967,296 ms.
 

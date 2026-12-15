@@ -82,6 +82,31 @@ fn compare(course: &ClosedCourse) {
 }
 
 #[test]
+fn failed_batch_keeps_the_last_published_laps() {
+    let course = ClosedCourse::mixed().unwrap();
+    let entries = vec![Entry { number: 6, slot: 3 }];
+    let mut worker = Worker::new(&course, entries, 1, 0, 3000, 7000).unwrap();
+    for _ in 0..95 {
+        worker.advance(1, HZ).unwrap();
+        if !worker.finishes().is_empty() {
+            break;
+        }
+    }
+    let published = worker.finishes().to_vec();
+    assert_eq!(published.len(), 1);
+    // Force a failure after the first step of the next batch. A field
+    // cannot return from green to hold without a new grid.
+    let before = worker.tick();
+    // The signed clock comparison wraps after two more milliseconds.
+    let half_clock = f64::from(1_u32 << 31);
+    worker.schedule.bounds[0] = worker.stamp_ms() - (half_clock - 2.);
+    assert!(worker.advance(1, 2).is_err());
+    assert_eq!(worker.tick(), before + 1);
+    assert_eq!(worker.finishes(), published);
+    assert!(worker.advance(1, 1).is_err());
+}
+
+#[test]
 #[ignore = "full comparison of two 24-car races"]
 fn mixed_field() {
     compare(&ClosedCourse::mixed().unwrap());
