@@ -85,6 +85,16 @@ pub(crate) fn steering(path: &[Point], state: State, progress: f64, blend: f64) 
     // Look farther ahead at speed. A short preview can keep the wheel
     // at full lock when the front tires saturate on corner exit.
     let target = progress + 3.0 + (0.65 - 0.10 * blend) * state.speed_mps;
+    steer_towards(path, state, target, blend)
+}
+
+/// In formation the next turn can start before the car leaves the
+/// previous turn. Use the shorter preview only below the formation cap.
+pub(crate) fn formation_steering(path: &[Point], state: State, progress: f64) -> f64 {
+    steer_towards(path, state, progress + 2.5 + 0.30 * state.speed_mps, 1.0)
+}
+
+fn steer_towards(path: &[Point], state: State, target: f64, blend: f64) -> f64 {
     let j = path.partition_point(|p| p.s < target).min(path.len() - 1);
     let (a, b) = (path[j - 1], path[j]);
     let t = (target - a.s) / (b.s - a.s);

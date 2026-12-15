@@ -12,6 +12,7 @@ pub mod motion;
 pub mod pit;
 pub mod recording;
 pub mod road;
+pub mod rolling;
 pub mod scene;
 pub mod timing;
 pub mod tracking;

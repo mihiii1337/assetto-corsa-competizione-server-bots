@@ -21,7 +21,7 @@ The [session test](offline-timing.md#time-a-field) connects pit departures, moti
 
 The [flat scene check](../simulator/tests/flat_scene.rs) starts the same car twice with a heading of 90 degrees. It checks all four wheel positions and the first step against a separate vehicle. All wheels must be on the road before release. The test plane has a fixed height of zero metres. This check does not cover elevation, suspension or circuit assets.
 
-The [grid test](../simulator/README.md#check-a-race-grid) starts 24 cars on a straight with two different slot orders. It compares the motion of each slot from the three-second hold through the controlled start. It checks a maximum speed of 70 km/h. The slots are local inputs. This test does not cover a full formation lap or a live session change.
+The [grid test](../simulator/README.md#check-a-race-grid) starts 24 cars on a straight with two different slot orders. It compares the motion of each slot from the three-second hold through the controlled start. The [formation test](../simulator/README.md#drive-a-formation-lap) checks the 70 km/h limit through a full lap and follows all cars for five seconds after green. Both tests use local slot assignments and signals. Neither test verifies a live session change.
 
 The [offline lap clock](offline-timing.md) checks finite lines and wheel positions on a flat test road. It accepts complete laps in sector order. Reversing across the last line and returning preserves the elapsed time and the first invalidation. The test uses local geometry. It cannot establish official track limits or sector positions.
 

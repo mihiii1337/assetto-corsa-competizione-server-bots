@@ -113,6 +113,22 @@ fn grid_test_checks_two_orders_and_writes_no_files() {
 }
 
 #[test]
+fn formation_test_checks_both_turns_and_the_start_signal() {
+    let dir = Sandbox::new();
+    let output = dir.run(&["formation-test"], true);
+    assert!(output.contains("Synthetic formation | 24 cars | 3 s hold"));
+    for side in ["Left", "Right"] {
+        assert!(output.contains(&format!("{side} turns | green at tick")));
+    }
+    assert_eq!(output.matches("0 contacts").count(), 2);
+    assert_eq!(output.matches("minimum 1 s after green").count(), 2);
+    assert_eq!(output.matches("peak brake 0.000").count(), 2);
+    assert_eq!(output.matches("all cars past the line").count(), 2);
+    dir.run(&["formation-test", "unexpected"], false);
+    assert_eq!(fs::read_dir(&dir.0).unwrap().count(), 0);
+}
+
+#[test]
 fn pit_test_checks_a_full_field_without_input_files() {
     let dir = Sandbox::new();
     let output = dir.run(&["pit-test"], true);

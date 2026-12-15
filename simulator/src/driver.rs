@@ -57,6 +57,15 @@ impl CircuitLine {
     pub fn heading(&self, s: f64) -> f64 {
         self.0.heading(s)
     }
+
+    pub(crate) fn path(&self) -> &[Point] {
+        &self.0.path
+    }
+
+    pub(crate) fn speed_at(&self, s: f64) -> f64 {
+        let i = self.path().partition_point(|p| p.s <= s).saturating_sub(1);
+        self.0.speeds[i]
+    }
 }
 
 fn sample(path: &[Point], s: f64) -> [f64; 2] {

@@ -12,6 +12,16 @@ The [Rust simulator](../simulator/README.md#drive-a-route-without-recorded-speed
 
 Only the [vehicle model](vehicle-model.md) moves the car after placement. The driver sets the throttle, brake and steering. It provides no reverse gear or recovery after a collision.
 
+## Drive in two columns
+
+Use [RollingField](../simulator/src/rolling.rs) for a start on a flat course. Supply the slots in vehicle order, the centre line, the pole distance and the road. Start the line far enough behind the pole to include the last row. Slot 24 needs 99 m. Keep any empty slots. The road check applies to the initial grid.
+
+1. Use `Phase::Hold` to keep the brakes on.
+2. Use `Phase::Formation` to start the cars. They follow lanes 1.75 m to each side of the centre line. The driver looks ahead 2.5 m plus the distance it can travel in 0.30 seconds. The shorter distance helps the car change direction in a tight turn.
+3. Send `Phase::Green` when the start signal changes. Continue to use this phase on each step. The drivers use the distance on their own lane for the transfer.
+
+The controller measures row spacing along the centre line. It subtracts the effect of each row's starting position. Cars ahead of the slowest row reduce speed. The controller never moves a car to correct the gap. A wrong phase request leaves the field unchanged. Stop the run after a simulation error. The last complete set of samples stays available.
+
 ## Transfer control at green
 
 Use `CircuitLine::new` for a lane with no pit section. Include the full distance for all planned laps and enough road after the finish. Use one line per lane. The drivers in that lane share the geometry and speed plan.

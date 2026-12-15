@@ -5,6 +5,8 @@
 use crate::dynamics::{Controls, Vehicle};
 
 pub const TARGET_KMH: f64 = 70.0;
+pub(crate) const ROW_M: f64 = 9.0;
+pub(crate) const OFFSET_M: f64 = 1.75;
 const TARGET_MPS: f64 = TARGET_KMH / 3.6;
 const MAX_CARS: usize = 24;
 
@@ -62,9 +64,9 @@ impl Formation {
             .iter()
             .map(|&slot| {
                 let row = (slot - 1) / 2;
-                let y = if slot % 2 == 1 { 1.75 } else { -1.75 };
+                let y = if slot % 2 == 1 { OFFSET_M } else { -OFFSET_M };
                 let mut car = prototype.clone();
-                car.place(-9.0 * row as f64, y, 0.0);
+                car.place(-ROW_M * row as f64, y, 0.0);
                 car
             })
             .collect())

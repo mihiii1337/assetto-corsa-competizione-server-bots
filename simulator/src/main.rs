@@ -1,7 +1,9 @@
+mod formation_test;
 mod grid_test;
 mod lap_test;
 mod pit_test;
 mod session_test;
+mod test_course;
 
 use server_bots_sim::{
     comparison,
@@ -29,6 +31,7 @@ const USAGE: &str = "server-bots-sim commands:
   drive-route <positions.csv> <merge-m> <pit-end-m>
   lap-test
   grid-test
+  formation-test
   pit-test
   session-test
   measure <run.ld> <first> <last> <signed-ratio> [gear-run.ld]
@@ -272,6 +275,7 @@ fn run(args: &[OsString]) -> Result<(), Box<dyn std::error::Error>> {
         }
         [op] if op == "lap-test" => lap_test::run()?,
         [op] if op == "grid-test" => grid_test::run()?,
+        [op] if op == "formation-test" => formation_test::run()?,
         [op] if op == "pit-test" => pit_test::run()?,
         [op] if op == "session-test" => session_test::run()?,
         [op, count] if op == "bench" => {
