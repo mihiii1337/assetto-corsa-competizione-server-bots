@@ -152,12 +152,7 @@ impl Schedule {
                 let turn = sin * pc - cos * ps;
                 let across = car.velocity[1] * cos - car.velocity[0] * sin;
                 let earlier = car.velocity[1] * pc - car.velocity[0] * ps;
-                // A slower car can still point along the lane as it
-                // starts to turn out of it. Do not follow its pace
-                // when it rotates against the bend. Allow 0.5 m/s
-                // for small changes in speed near the formation limit.
                 turn.abs() > 0.001
-                    && (turn * car.yaw_rate >= 0. || forward > SPEED - 0.5)
                     && error < 0.25
                     && across.min(earlier) < 0.1
                     && across.max(earlier) > -0.1
