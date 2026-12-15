@@ -141,6 +141,7 @@ mod tests {
             gear: vec![2; 7],
             lateral_raw: vec![4.5 / 9.81; 7],
             longitudinal_raw: vec![0.; 7],
+            yaw_rate_rps: vec![0.; 7],
         }
     }
 

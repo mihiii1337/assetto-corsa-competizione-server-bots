@@ -44,7 +44,7 @@ Each vehicle uses the slot that the caller assigns to it. For example, `[3, 15, 
 
 ### Recorded driver inputs
 
-Use [the recording procedure](../docs/recorded-inputs.md) for a supported MoTeC LD recording. The `measure` command applies the recorded throttle, brake and steering inputs. It checks the results at the original sample times. Use a separate run for optional gear calibration. Keep all recordings private.
+Use [the recording procedure](../docs/recorded-inputs.md) for a supported MoTeC LD recording. The `measure` command applies the recorded throttle, brake and steering inputs. It checks speed, rpm, gear, lateral acceleration and yaw rate at the original sample times. Use a separate run for optional gear and shift calibration. Use the `compare_runs` example to compare multiple drives. Keep all recordings private.
 
 ### Same inputs
 
@@ -87,4 +87,4 @@ The same-time error compares horizontal coordinates at the same tick. Distance t
 
 ## Model calibration
 
-The working dry-grip coefficient of 1.70 is an effective estimate from the longer car 76 measurement assuming a downforce area of 3.5 m². Several combinations of grip and downforce can describe the observed accelerations. The steering controller uses a speed-dependent lookahead and bounded gain. These settings need independent checks under different speeds, surfaces and maneuvers. They are not measured specifications for any particular car.
+The model uses dry-grip estimates of 1.55 for the front axle and 1.70 for the rear axle. Several combinations of grip and downforce can describe the observed accelerations. The steering controller looks ahead by 3 m plus 0.65 seconds of travel at the current speed. These settings need independent checks at other speeds and on other surfaces.

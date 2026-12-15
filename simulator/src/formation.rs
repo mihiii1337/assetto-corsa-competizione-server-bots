@@ -84,7 +84,9 @@ impl Formation {
             }
             *out = if released {
                 Controls {
-                    throttle: error.clamp(0.0, 1.0),
+                    // Keep the speed loss from closed-throttle drag below
+                    // 0.2 km/h during the controlled rolling start.
+                    throttle: (5.0 * error).clamp(0.0, 1.0),
                     brake: (-error).clamp(0.0, 1.0),
                     steer: 0.0,
                 }

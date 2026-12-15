@@ -16,6 +16,7 @@ pub struct Recording {
     // 20 Hz channels. Preserve the two acceleration signals as recorded.
     // Their labels say m/s2 but physical units and axis signs need verification.
     pub gear: Vec<i8>,
+    pub yaw_rate_rps: Vec<f64>,
     pub lateral_raw: Vec<f64>,
     pub longitudinal_raw: Vec<f64>,
 }
@@ -24,7 +25,7 @@ const DIRECTORY: usize = 11_336;
 const ENTRY: usize = 124;
 const COUNT: usize = 55;
 const DATA: usize = DIRECTORY + ENTRY * COUNT;
-const REQUIRED: [(&str, &str, u16); 9] = [
+const REQUIRED: [(&str, &str, u16); 10] = [
     ("THROTTLE", "%", 60),
     ("BRAKE", "%", 60),
     ("CLUTCH", "%", 60),
@@ -34,6 +35,7 @@ const REQUIRED: [(&str, &str, u16); 9] = [
     ("GEAR", "no", 20),
     ("G_LAT", "m/s2", 20),
     ("G_LON", "m/s2", 20),
+    ("ROTY", "rad/s", 20),
 ];
 
 // Only called on the fixed-size header, directory entries and 4-byte
@@ -158,6 +160,7 @@ pub fn read(bytes: &[u8]) -> Result<Recording, String> {
         gear: decode("GEAR")?.into_iter().map(|x| x as i8).collect(),
         lateral_raw: decode("G_LAT")?,
         longitudinal_raw: decode("G_LON")?,
+        yaw_rate_rps: decode("ROTY")?,
     })
 }
 
@@ -174,7 +177,7 @@ mod tests {
         put(&mut bytes, 0, 0x40);
         put(&mut bytes, 8, DIRECTORY as u32);
         put(&mut bytes, 12, DATA as u32);
-        let values: [f32; 9] = [75.0, 20.0, 0.0, -57.5, 15.0, 2250.0, 2.0, -3.0, 4.5];
+        let values: [f32; 10] = [75.0, 20.0, 0.0, -57.5, 15.0, 2250.0, 2.0, -3.0, 4.5, -0.25];
         for i in 0..COUNT {
             let offset = bytes.len() as u32;
             let start = DIRECTORY + i * ENTRY;
@@ -214,6 +217,7 @@ mod tests {
         assert_eq!(data.gear, [2; 2]);
         assert_eq!(data.lateral_raw, [-3.0; 2]);
         assert_eq!(data.longitudinal_raw, [4.5; 2]);
+        assert_eq!(data.yaw_rate_rps, [-0.25; 2]);
     }
 
     #[test]

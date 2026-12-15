@@ -18,8 +18,9 @@ const CG_HEIGHT: f64 = 0.36;
 // downforce, the 99th percentile of implied combined grip was about 1.70.
 // Positions alone cannot identify tire and aerodynamic parameters separately.
 const GRIP: f64 = 1.70;
+const FRONT_GRIP: f64 = 1.55;
 const DOWNFORCE_AREA: f64 = 3.5;
-const DRAG_AREA: f64 = 1.0;
+const DRAG_AREA: f64 = 1.05;
 pub const WHEEL_RADIUS: f64 = 0.33;
 const RATIOS: [f64; 6] = [11.2, 8.1, 6.35, 5.15, 4.30, 3.70]; // includes final drive
 const IDLE_RPM: f64 = 1000.0;
@@ -55,6 +56,7 @@ pub struct State {
 pub struct Vehicle {
     state: State,
     ratios: [f64; 6],
+    upshift_rpm: f64,
     forward: f64,
     lateral: f64,
     longitudinal_accel: f64,
@@ -70,6 +72,7 @@ impl Default for Vehicle {
                 ..State::default()
             },
             ratios: RATIOS,
+            upshift_rpm: UPSHIFT_RPM,
             forward: 0.0,
             lateral: 0.0,
             longitudinal_accel: 0.0,
@@ -88,10 +91,18 @@ fn input(value: f64, minimum: f64) -> f64 {
 
 /// Tire forces in wheel coordinates. Regularize slip near rest. Model ideal
 /// anti-lock braking by reserving lateral grip first under braking.
-fn axle(vx: f64, vy: f64, drive: f64, brake: f64, load: f64, stiffness: f64) -> (f64, f64) {
+fn axle(
+    vx: f64,
+    vy: f64,
+    drive: f64,
+    brake: f64,
+    load: f64,
+    stiffness: f64,
+    grip: f64,
+) -> (f64, f64) {
     let fx = drive - brake * (vx / 0.1).clamp(-1.0, 1.0);
     let fy = -stiffness * vy.atan2(vx.abs().max(1.5));
-    let limit = GRIP * load;
+    let limit = grip * load;
     // Cancel opposing pedal forces before choosing the tire response. A
     // barely touched brake must not give all grip to cornering under power.
     // When sliding backwards, braking can add to the forward engine force.
@@ -104,7 +115,12 @@ fn axle(vx: f64, vy: f64, drive: f64, brake: f64, load: f64, stiffness: f64) -> 
         }
     }
     let fy = fy.clamp(-limit, limit);
-    let available = (limit * limit - fy * fy).sqrt();
+    let mut available = (limit * limit - fy * fy).sqrt();
+    if vx > 0.0 {
+        // A fit to braking under lateral load. The friction circle still
+        // limits the resultant force. Driving in reverse needs no such cap.
+        available = available.min((1.38 * load - 0.44 * fy * fy / load).max(0.0));
+    }
     (fx.clamp(-available, available), fy)
 }
 
@@ -137,6 +153,15 @@ impl Vehicle {
 
     pub fn state(&self) -> State {
         self.state
+    }
+
+    /// Apply one shift threshold from a separate calibration drive.
+    pub fn with_upshift_rpm(mut self, rpm: f64) -> Result<Self, String> {
+        if !(6000.0..=8000.0).contains(&rpm) {
+            return Err("expected a shift threshold from 6000 to 8000 rpm".into());
+        }
+        self.upshift_rpm = rpm;
+        Ok(self)
     }
 
     /// Set the initial pose in the test field. Velocity is in body axes.
@@ -187,16 +212,26 @@ impl Vehicle {
         self.shaft_rpm(self.state.gear).max(IDLE_RPM)
     }
 
-    fn drive_force(&mut self, throttle: f64) -> f64 {
+    fn drive_force(&mut self, throttle: f64, brake: f64) -> f64 {
         if self.shift_ticks == 0 {
             let old = self.state.gear;
-            if self.state.rpm > UPSHIFT_RPM && (old as usize) < self.ratios.len() {
+            // Use the lower gear sooner during deceleration. Keep room
+            // below the upshift threshold after the torque cut.
+            let slowing = brake > 0.1 && self.longitudinal_accel < -0.5;
+            // A rolling test can start just above the usual upshift point
+            // under braking. Avoid an upshift followed by an immediate
+            // downshift. Keep the high-rpm limit and allow acceleration.
+            let allow_upshift = brake <= 0.1
+                || (throttle > brake && self.longitudinal_accel > 0.0)
+                || self.state.rpm > 8000.0;
+            if allow_upshift
+                && self.state.rpm > self.upshift_rpm
+                && (old as usize) < self.ratios.len()
+            {
                 self.state.gear += 1;
-            } else if self.state.rpm < DOWNSHIFT_RPM
+            } else if (self.state.rpm < DOWNSHIFT_RPM || slowing)
                 && old > 1
-                // A wide gap can put both gears beyond their shift thresholds.
-                // Leave headroom for the speed lost during the torque cut.
-                && self.shaft_rpm(old - 1) <= UPSHIFT_RPM - SHIFT_MARGIN_RPM
+                && self.shaft_rpm(old - 1) <= self.upshift_rpm - SHIFT_MARGIN_RPM
             {
                 self.state.gear -= 1;
             }
@@ -217,16 +252,27 @@ impl Vehicle {
         } else {
             (600.0 - (rpm - 6000.0) * 0.06) * ((8300.0 - rpm) / 300.0).clamp(0.0, 1.0)
         };
-        throttle * torque.max(0.0) * self.ratio() * 0.91 / WHEEL_RADIUS
+        throttle * torque.max(0.0) * self.ratio() * 0.85 / WHEEL_RADIUS
     }
 
     /// Advance exactly one tick. No wall clock or external simulation is used.
     pub fn step(&mut self, controls: Controls) {
         let brake = input(controls.brake, 0.0);
-        let throttle = input(controls.throttle, 0.0) * (1.0 - brake);
+        // Decouple at rest against a held brake. At speed the pedals
+        // request independent forces that oppose each other at the rear.
+        let coupled = (self.forward / 10.0).clamp(0.0, 1.0);
+        // Give a full stop priority at the last tenth of brake travel.
+        let cut = (brake * (1.0 - coupled)).max(10.0 * brake - 9.0);
+        let throttle = input(controls.throttle, 0.0) * (1.0 - cut);
         let (sin, cos) = (input(controls.steer, -1.0) * MAX_STEER_RAD).sin_cos();
-        let drive = self.drive_force(throttle);
-        let braking = brake * 1.55 * WEIGHT;
+        let shifting = self.shift_ticks != 0;
+        let drive = self.drive_force(throttle, brake);
+        let braking = brake * 1.65 * WEIGHT;
+        let coast = if shifting || self.shift_ticks != 0 {
+            0.0
+        } else {
+            0.16 * WEIGHT * coupled * (1.0 - throttle)
+        };
         let speed = self.state.speed_mps;
         let pressure = 0.5 * 1.225 * speed * speed;
         let downforce = pressure * DOWNFORCE_AREA;
@@ -246,7 +292,8 @@ impl Vehicle {
             0.0,
             0.68 * braking,
             front_load,
-            140_000.0,
+            120_000.0,
+            FRONT_GRIP,
         );
         let front_x = fx * cos - fy * sin;
         let front_y = fx * sin + fy * cos;
@@ -254,9 +301,10 @@ impl Vehicle {
             u,
             v - REAR_ARM * r,
             drive,
-            0.32 * braking,
+            0.32 * braking + coast,
             normal - front_load,
-            158_000.0,
+            165_000.0,
+            GRIP,
         );
 
         // Integrate in the current body's fixed axes, then rotate velocity
@@ -329,7 +377,7 @@ mod tests {
 
     #[test]
     fn simultaneous_drive_and_cornering_share_grip() {
-        let (x, y) = axle(20.0, 10.0, 10_000.0, 0.0, 4000.0, 140_000.0);
+        let (x, y) = axle(20.0, 10.0, 10_000.0, 0.0, 4000.0, 140_000.0, GRIP);
         assert!(x > 0.0 && y < 0.0);
         assert!((x.hypot(y) - 4000.0 * GRIP).abs() < 1e-8);
     }
@@ -339,14 +387,14 @@ mod tests {
         let epsilon = 1e-7;
         for lateral in [0.1, 8.0] {
             // Cross zero net force with and without saturated lateral grip.
-            let force = |brake| axle(15.0, lateral, 4000.0, brake, 3500.0, 140_000.0);
+            let force = |brake| axle(15.0, lateral, 4000.0, brake, 3500.0, 140_000.0, GRIP);
             let zero = force(4000.0);
             assert_eq!(zero.0, 0.0);
             for side in [-epsilon, epsilon] {
                 let (x, y) = force(4000.0 + side);
                 assert!(x.hypot(y - zero.1) < 2.0 * epsilon);
             }
-            let reverse = |brake| axle(-15.0, lateral, 4000.0, brake, 3500.0, 140_000.0);
+            let reverse = |brake| axle(-15.0, lateral, 4000.0, brake, 3500.0, 140_000.0, GRIP);
             let (x, y) = reverse(0.0);
             let (bx, by) = reverse(epsilon);
             assert!((bx - x).hypot(by - y) < 2.0 * epsilon);
@@ -364,6 +412,75 @@ mod tests {
         let stop = run(&mut car, Controls { brake: 1.0, ..GAS }, 6);
         assert_eq!((stop.speed_mps, stop.gear, stop.rpm), (0.0, 1, IDLE_RPM));
         assert_eq!(run(&mut car, Controls::default(), 1), stop);
+    }
+
+    #[test]
+    fn full_brake_cancels_a_pending_acceleration_upshift() {
+        let speed = 7199.0 * TAU * WHEEL_RADIUS / (60.0 * RATIOS[0]);
+        let mut car = Vehicle::rolling(speed, 1)
+            .unwrap()
+            .with_upshift_rpm(7200.0)
+            .unwrap();
+        car.step(GAS);
+        assert!(car.state().rpm > 7200.0);
+        for _ in 0..HZ / 4 {
+            car.step(Controls {
+                throttle: 0.0,
+                brake: 1.0,
+                steer: 0.0,
+            });
+            assert_eq!(car.state().gear, 1);
+        }
+    }
+
+    #[test]
+    fn braking_holds_the_current_gear_until_a_safe_downshift() {
+        let brake = Controls {
+            brake: 1.0,
+            ..Controls::default()
+        };
+        let mut car = Vehicle::rolling(32.0, 2)
+            .unwrap()
+            .with_upshift_rpm(7200.)
+            .unwrap();
+        let mut gas = car.clone();
+        assert!(car.state().rpm > 7200. && car.state().rpm < 8000.);
+        gas.step(GAS);
+        assert_eq!(gas.state().gear, 3);
+        for _ in 0..HZ {
+            let lower_rpm = car.shaft_rpm(1);
+            let old = car.state().gear;
+            car.step(brake);
+            assert!(car.state().gear <= old);
+            if car.state().gear != old {
+                assert!(lower_rpm <= 6800.);
+                assert!(lower_rpm > 6400.);
+            }
+        }
+        assert_eq!(car.state().gear, 1);
+        let mut high = Vehicle::rolling(35.0, 2).unwrap();
+        high.step(brake);
+        assert_eq!(high.state().gear, 3);
+    }
+
+    #[test]
+    fn calibrated_shifts_keep_the_rpm_margin_across_a_wide_gap() {
+        for invalid in [f64::NAN, f64::INFINITY, 5999., 8001.] {
+            assert!(Vehicle::default().with_upshift_rpm(invalid).is_err());
+        }
+        let ratios = [12., 7., 6., 5., 4., 3.7];
+        for threshold in [6000., 7250., 8000.] {
+            let mut car = Vehicle::with_ratios(23., 1, ratios)
+                .unwrap()
+                .with_upshift_rpm(threshold)
+                .unwrap();
+            for _ in 0..HZ * 3 {
+                let gear = car.state().gear;
+                car.step(GAS);
+                assert!(car.state().gear >= gear);
+            }
+            assert!(car.state().speed_mps > 30.);
+        }
     }
 
     #[test]

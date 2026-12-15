@@ -28,6 +28,7 @@ pub struct Report {
     speed: ErrorStats,
     rpm: ErrorStats,
     lateral: ErrorStats,
+    yaw: ErrorStats,
 }
 
 impl Report {
@@ -39,6 +40,9 @@ impl Report {
     }
     pub fn rpm_rms(&self) -> f64 {
         self.rpm.rms((self.last - self.first) as u64)
+    }
+    pub fn yaw_rms(&self) -> f64 {
+        self.yaw.rms(((self.last - self.first) / STRIDE) as u64)
     }
     pub fn lateral_rms(&self) -> f64 {
         self.lateral
@@ -89,6 +93,12 @@ impl fmt::Display for Report {
             "Integrated speed difference (model minus recording)   {:+.3} m",
             self.distance_error_m
         )?;
+        writeln!(
+            f,
+            "Yaw rate error at {SLOW} Hz   RMS {:.4} rad/s   Peak {:.4} rad/s",
+            self.yaw_rms(),
+            self.yaw.peak
+        )?;
         write!(f, "Lateral acceleration error at {SLOW} Hz (assumes G_LAT in g)   RMS {:.3} m/s²   Peak {:.3} m/s²",
             self.lateral_rms(), self.lateral.peak)
     }
@@ -116,6 +126,7 @@ fn validate(r: &Recording, first: usize, last: usize, ratio: f64) -> Result<(), 
     .any(|v| v.len() <= last)
         || r.gear.len() <= last / STRIDE
         || r.lateral_raw.len() <= last / STRIDE
+        || r.yaw_rate_rps.len() <= last / STRIDE
     {
         return Err("the recording does not cover the selected interval".into());
     }
@@ -138,6 +149,7 @@ fn validate(r: &Recording, first: usize, last: usize, ratio: f64) -> Result<(), 
             || !(0.0..=1.0).contains(&r.brake[i])
             || !(-MAX_STEER_RAD..=MAX_STEER_RAD).contains(&(r.steer_deg[i].to_radians() / ratio))
             || !(r.lateral_raw[i / STRIDE] * MPS2_PER_G).is_finite()
+            || !r.yaw_rate_rps[i / STRIDE].is_finite()
         {
             return Err(format!(
                 "invalid sample or steering outside model limits at frame {i}"
@@ -168,6 +180,30 @@ pub fn run(
     ratio: f64,
     gearing: Option<[f64; 6]>,
 ) -> Result<Report, String> {
+    compare(r, first, last, ratio, gearing, None)
+}
+
+/// Use fixed gear ratios and an optional shift threshold. Derive both from
+/// another drive. The gear samples after the start only measure differences.
+pub fn run_calibrated(
+    r: &Recording,
+    first: usize,
+    last: usize,
+    ratio: f64,
+    gears: [f64; 6],
+    upshift_rpm: Option<f64>,
+) -> Result<Report, String> {
+    compare(r, first, last, ratio, Some(gears), upshift_rpm)
+}
+
+fn compare(
+    r: &Recording,
+    first: usize,
+    last: usize,
+    ratio: f64,
+    gearing: Option<[f64; 6]>,
+    upshift_rpm: Option<f64>,
+) -> Result<Report, String> {
     validate(r, first, last, ratio)?;
     let speed = r.speed_mps[first];
     let gear = r.gear[first / STRIDE] as u8;
@@ -175,6 +211,9 @@ pub fn run(
         Some(ratios) => Vehicle::with_ratios(speed, gear, ratios)?,
         None => Vehicle::rolling(speed, gear)?,
     };
+    if let Some(rpm) = upshift_rpm {
+        car = car.with_upshift_rpm(rpm)?;
+    }
     let mut report = Report {
         first,
         last,
@@ -187,6 +226,7 @@ pub fn run(
         speed: ErrorStats::default(),
         rpm: ErrorStats::default(),
         lateral: ErrorStats::default(),
+        yaw: ErrorStats::default(),
     };
     let mut previous_error = 0.0;
     let mut prior = car.state();
@@ -221,6 +261,9 @@ pub fn run(
         let now = car.state();
         let k = base / STRIDE;
         report.gear_errors += usize::from(now.gear as i8 != r.gear[k + 1]);
+        report
+            .yaw
+            .record(now.yaw_rate_rps - r.yaw_rate_rps[k + 1] * ratio.signum());
         if base > first {
             let observed = r.lateral_raw[k] * MPS2_PER_G * ratio.signum();
             report.lateral.record(lateral(prior, start, now) - observed);

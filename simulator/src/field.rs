@@ -214,7 +214,9 @@ mod tests {
 
     #[test]
     fn ideal_two_columns_roll_just_below_seventy_kmh() {
+        use crate::formation::Formation;
         let target = 70.0 / 3.6;
+        let mut formation = Formation::new(&(1..=MAX_CARS).collect::<Vec<_>>()).unwrap();
         let cars = (0..MAX_CARS)
             .map(|i| {
                 let mut car = Vehicle::rolling(target, 2).unwrap();
@@ -224,12 +226,8 @@ mod tests {
             .collect();
         let mut field = Field::new(cars, vec![]).unwrap();
         for _ in 0..10 * HZ {
-            let error = target - field.cars()[0].state().speed_mps;
-            let command = Controls {
-                throttle: error.clamp(0.0, 1.0),
-                ..GAS
-            };
-            assert!(field.step(&[command; MAX_CARS]).unwrap().is_empty());
+            let commands = formation.controls(field.cars(), true).unwrap();
+            assert!(field.step(commands).unwrap().is_empty());
             let lead = field.cars()[0].state().x_m;
             for (i, car) in field.cars().iter().enumerate() {
                 let state = car.state();
