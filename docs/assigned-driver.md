@@ -60,7 +60,9 @@ An invalid command returns `ok: false` and an error message. It leaves the clock
 
 ## Run more laps
 
-Continue to send `advance` commands with the same epoch. Do not send a new `grid` for each lap. The driver reuses the circuit for as many laps as the test needs. It keeps the vehicle state, wheel angles, total distance and timing for each car. A formation lap uses the same road. It does not count as a timed lap.
+Continue to send `advance` commands with the same epoch. Do not send a new `grid` for each lap. The driver reuses the road on each lap. It keeps the vehicle state, wheel angles, total distance and timing for each car. A formation lap uses the same road. It does not count as a timed lap.
+
+After green, the driver stays in the race until a new grid, a stop or an error. A return of the clock to zero does not start another formation lap. The driver rejects changes to the grid after release.
 
 The caller decides when to stop. Read `completed` for each car. To test ten laps, continue until all cars have at least ten. A faster car can start another lap while the last car finishes. Read `laps` in every reply to keep all the results. The driver stores the best time for each car in memory.
 

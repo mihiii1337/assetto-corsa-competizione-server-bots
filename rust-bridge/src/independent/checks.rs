@@ -94,18 +94,40 @@ fn failed_batch_keeps_the_last_published_laps() {
     }
     let published = worker.finishes().to_vec();
     assert_eq!(published.len(), 1);
-    // Force a failure after the first step of the next batch. A field
-    // cannot return from green to hold without a new grid.
-    let before = worker.tick();
-    // The signed clock comparison wraps after two more milliseconds.
-    let half_clock = f64::from(1_u32 << 31);
-    worker.schedule.bounds[0] = worker.stamp_ms() - (half_clock - 2.);
+    // Force the second step of the next batch past the lap clock limit.
+    let before = u64::MAX / 1000 - 1;
+    worker.field = AssignedField::new_at(&course, &[3], before - 1).unwrap();
+    worker.field.step(Phase::Formation).unwrap();
     assert!(worker.advance(1, 2).is_err());
     assert_eq!(worker.tick(), before + 1);
     assert_eq!(worker.finishes(), published);
     assert!(worker.advance(1, 1).is_err());
 }
 
+#[test]
+fn green_survives_the_half_range_and_a_complete_clock_wrap() {
+    let course = ClosedCourse::mixed().unwrap();
+    let entry = Entry { number: 6, slot: 3 };
+    for milliseconds in [1_u64 << 31, 1_u64 << 32] {
+        let mut w = Worker::new(&course, vec![entry], 1, 0, 3000, 7000).unwrap();
+        // Seed the motion clock just before the boundary. Use the same
+        // car and controls as a normal transfer out of formation.
+        let tick = milliseconds * u64::from(HZ) / 1000;
+        w.field = AssignedField::new_at(&course, &[3], tick - 3).unwrap();
+        w.field.step(Phase::Formation).unwrap();
+        w.field.step(Phase::Green).unwrap();
+        w.phase = Phase::Green;
+        w.advance(1, 1).unwrap();
+        assert_eq!(w.phase(), Phase::Green);
+        w.advance(1, 1).unwrap();
+        assert_eq!(w.tick(), tick + 1);
+        assert!(w.assign(1, vec![entry]).is_err());
+        w.advance(1, HZ).unwrap();
+        assert_eq!(w.phase(), Phase::Green);
+        assert_eq!(w.tick(), tick + 1 + u64::from(HZ));
+        assert!(w.cars().next().unwrap().1.motion.speed_mps > 0.);
+    }
+}
 #[test]
 #[ignore = "full comparison of two 24-car races"]
 fn mixed_field() {

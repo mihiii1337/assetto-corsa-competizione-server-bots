@@ -142,6 +142,21 @@ impl<'a> Worker<'a> {
         self.phase
     }
 
+    fn next_phase(&self) -> Result<Phase, String> {
+        // Green is the last scheduled signal. A signed clock difference
+        // can only order times within half the 32-bit range. Do not
+        // compare the start times again after the cars have gone green.
+        if self.phase == Phase::Green {
+            return Ok(Phase::Green);
+        }
+        match self.schedule.phase(self.stamp_ms()) {
+            0 | 1 => Ok(Phase::Hold),
+            2 | 3 => Ok(Phase::Formation),
+            4 => Ok(Phase::Green),
+            _ => Err("No active race phase.".into()),
+        }
+    }
+
     pub fn cars(&self) -> impl ExactSizeIterator<Item = (u16, &AssignedCar)> {
         self.entries
             .iter()
@@ -168,7 +183,7 @@ impl<'a> Worker<'a> {
     /// Replace the full grid before release. Never reset the session clock.
     pub fn assign(&mut self, epoch: u64, entries: Vec<Entry>) -> Result<(), String> {
         self.check(epoch)?;
-        if self.schedule.phase(self.stamp_ms()) > 1 {
+        if self.next_phase()? != Phase::Hold {
             return Err("The grid has already been released.".into());
         }
         let next = field(self.course, &entries, self.tick())?;
@@ -187,12 +202,7 @@ impl<'a> Worker<'a> {
         }
         self.pending.clear();
         for _ in 0..ticks {
-            let phase = match self.schedule.phase(self.stamp_ms()) {
-                0 | 1 => Phase::Hold,
-                2 | 3 => Phase::Formation,
-                4 => Phase::Green,
-                _ => return Err("No active race phase.".into()),
-            };
+            let phase = self.next_phase()?;
             let cars = self.field.step(phase).inspect_err(|_| self.failed = true)?;
             for (entry, car) in self.entries.iter().zip(cars) {
                 if let Some(lap) = car.lap {
