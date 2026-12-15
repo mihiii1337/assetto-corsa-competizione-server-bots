@@ -25,6 +25,7 @@ New-Item -ItemType Directory -Path $out | Out-Null
 & $sim pit-test
 & $sim lap-test
 & $sim session-test
+& $sim roster-test
 & $sim wall-test
 & $sim crossing-test
 ```
@@ -42,6 +43,12 @@ Run `server-bots-sim.exe session-test` to check a complete offline drive from th
 Run `server-bots-sim.exe lap-test` to drive three laps on a synthetic circuit. The command needs no input files. It prints all sector times, the elapsed time and validity for each lap. The second lap must be slower than the first lap. A shortcut must invalidate the faster third lap. Only a valid lap can set the best time.
 
 See [offline timing](../docs/offline-timing.md) for the reversal tests, road limits and optional checks on local routes.
+
+## Change the cars during a session
+
+Run `server-bots-sim.exe roster-test` to remove car 10 on its second lap. Slots 3 and 24 stay on the circuit. After one second, a new car starts in box 10 with a stalled engine. It must restart and complete a valid lap. The test compares two slot orders, all four wheel angles and a separate lap clock for each drive.
+
+Use [Session](src/session.rs) to change the field between simulation steps. Read [the entry and departure rules](../docs/offline-timing.md#change-the-active-cars) before you reuse a slot. This command uses a synthetic road and no server.
 
 ## Check a race grid
 

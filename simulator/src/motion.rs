@@ -1,5 +1,5 @@
-//! In-memory motion samples for the offline field. Each input index keeps
-//! its assigned slot for the full run. Callers must preserve vehicle order.
+//! In-memory motion samples for the offline field. Each car keeps its
+//! assigned slot until it leaves. Callers must preserve vehicle order.
 
 use crate::dynamics::{Vehicle, FRONT_ARM, REAR_ARM, WHEEL_RADIUS};
 use crate::field::MAX_CARS;
@@ -40,7 +40,7 @@ impl Sample {
         })
     }
 
-    fn new(slot: u8, tick: u64, car: &Vehicle) -> Result<Self, String> {
+    pub(crate) fn new(slot: u8, tick: u64, car: &Vehicle) -> Result<Self, String> {
         let s = car.state();
         if ![s.x_m, s.y_m, s.yaw_rad, s.speed_mps]
             .into_iter()
@@ -80,6 +80,7 @@ impl Sample {
 }
 
 pub struct MotionSink {
+    tick: u64,
     current: Vec<Sample>,
     next: Vec<Sample>,
 }
@@ -93,33 +94,44 @@ impl MotionSink {
                 "expected 1 to {MAX_CARS} cars and one slot per car"
             ));
         }
-        let mut seen = [false; MAX_CARS];
-        let mut current = Vec::with_capacity(count);
+        let mut sink = Self::empty();
         for (&slot, car) in slot_by_car.iter().zip(initial) {
-            if !(1..=MAX_CARS).contains(&usize::from(slot)) {
-                return Err(format!("slot {slot} outside 1..={MAX_CARS}"));
-            }
-            let index = usize::from(slot) - 1;
-            if seen[index] {
-                return Err(format!("duplicate slot {slot}"));
-            }
-            seen[index] = true;
-            current.push(Sample::new(slot, 0, car)?);
+            sink.append(slot, car)?;
         }
-        Ok(Self {
-            current,
-            next: Vec::with_capacity(count),
-        })
+        Ok(sink)
+    }
+
+    pub(crate) fn empty() -> Self {
+        Self {
+            tick: 0,
+            current: Vec::with_capacity(MAX_CARS),
+            next: Vec::with_capacity(MAX_CARS),
+        }
+    }
+
+    /// Start wheel rotation at zero at the current session tick.
+    pub(crate) fn append(&mut self, slot: u8, car: &Vehicle) -> Result<(), String> {
+        if !(1..=MAX_CARS).contains(&usize::from(slot)) {
+            return Err(format!("slot {slot} outside 1..={MAX_CARS}"));
+        }
+        if self.current.iter().any(|sample| sample.slot == slot) {
+            return Err(format!("duplicate slot {slot}"));
+        }
+        self.current.push(Sample::new(slot, self.tick, car)?);
+        self.next.clear();
+        Ok(())
+    }
+
+    pub(crate) fn remove(&mut self, index: usize) {
+        self.current.remove(index);
+        self.next.clear();
     }
 
     /// Record one complete 400 Hz step, starting at tick 1. If the step
     /// fails, the previous samples remain valid. Retry with the same tick.
     pub fn record(&mut self, tick: u64, cars: &[Vehicle]) -> Result<&[Sample], String> {
-        if self.current[0].tick.checked_add(1) != Some(tick) {
-            return Err(format!(
-                "tick {tick} does not follow {}",
-                self.current[0].tick
-            ));
+        if self.tick.checked_add(1) != Some(tick) {
+            return Err(format!("tick {tick} does not follow {}", self.tick));
         }
         if cars.len() != self.current.len() {
             return Err("expected one vehicle per assigned slot".into());
@@ -131,6 +143,7 @@ impl MotionSink {
             self.next.push(sample);
         }
         std::mem::swap(&mut self.current, &mut self.next);
+        self.tick = tick;
         Ok(&self.current)
     }
 
@@ -142,7 +155,7 @@ impl MotionSink {
 
     /// Samples in vehicle order. Empty until the first successful step.
     pub fn latest(&self) -> &[Sample] {
-        if self.current[0].tick == 0 {
+        if self.tick == 0 {
             &[]
         } else {
             &self.current
@@ -250,6 +263,54 @@ mod tests {
         }
         cars[1].place(0.0, 0.0, f64::INFINITY);
         assert!(MotionSink::new(&[1, 2], &cars).is_err());
+    }
+
+    #[test]
+    fn a_reused_slot_starts_at_zero_while_the_other_car_keeps_rolling() {
+        let mut cars = [Vehicle::default(), Vehicle::default()];
+        let mut sink = MotionSink::new(&[24, 3], &cars).unwrap();
+        cars[0].place(0.1, 0.0, 0.0);
+        cars[1].place(0.2, 0.0, 0.0);
+        let first = sink.record(1, &cars).unwrap().to_vec();
+        for slot in [0, 25, 3] {
+            assert!(sink.append(slot, &cars[0]).is_err());
+        }
+        cars[0].place(f64::NAN, 0.0, 0.0);
+        assert!(sink.append(5, &cars[0]).is_err());
+        assert_eq!(sink.current(), first);
+
+        sink.remove(0);
+        cars[0].place(20.0, 0.0, 0.0);
+        sink.append(24, &cars[0]).unwrap();
+        assert_eq!(sink.current()[0], first[1]);
+        assert_eq!(sink.current()[1].tick, 1);
+        assert_eq!(sink.current()[1].wheel_rad, [0.0; 4]);
+
+        cars.swap(0, 1);
+        cars[0].place(0.4, 0.0, 0.0);
+        let second = sink.record(2, &cars).unwrap();
+        assert_eq!(second[0].slot, 3);
+        assert_eq!(second[0].wheel_rad, first[1].wheel_rad.map(|a| 2.0 * a));
+        assert_eq!(second[1].slot, 24);
+        assert_eq!(second[1].wheel_rad, [0.0; 4]);
+    }
+
+    #[test]
+    fn empty_steps_keep_the_session_tick() {
+        let mut sink = MotionSink::empty();
+        assert!(sink.latest().is_empty());
+        assert!(sink.record(1, &[]).unwrap().is_empty());
+        let car = Vehicle::default();
+        sink.append(1, &car).unwrap();
+        assert_eq!(sink.current()[0].tick, 1);
+        sink.record(2, std::slice::from_ref(&car)).unwrap();
+        sink.remove(0);
+        assert!(sink.latest().is_empty());
+        assert!(sink.record(4, &[]).is_err());
+        assert!(sink.record(3, &[]).unwrap().is_empty());
+        sink.append(1, &car).unwrap();
+        assert_eq!(sink.current()[0].tick, 3);
+        sink.record(4, &[car]).unwrap();
     }
 
     #[test]

@@ -14,6 +14,7 @@ pub mod recording;
 pub mod road;
 pub mod rolling;
 pub mod scene;
+pub mod session;
 pub mod timing;
 pub mod tracking;
 pub mod traffic;

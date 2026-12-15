@@ -52,6 +52,19 @@ If a sample fails, no clock advances. Correct the samples and submit the complet
 
 The [session test](../simulator/src/session_test.rs) starts the cars in slots 3, 10 and 24. It repeats the run with the same slots in a different input order. It checks the pit speed, engine restart, contact, lap times and best valid laps. These are fixed assignments for one simulated session. The test does not model a change of session or a network connection.
 
+## Change the active cars
+
+Use [Session](../simulator/src/session.rs) for a field that can change. Supply a road with a pit lane, three gates, the walls, a minimum interval between departures in ticks and zero to 24 assignments. Each slot from 1 to 24 can have one active car.
+
+1. Call `join(assignment)` between steps. Supply the assigned box at the start of the route. All four wheel centres must be in the pit lane. A car cannot overlap another car or a wall. The controller also checks the planned stopping distance of cars that have left their boxes. This check assumes that each car follows its route.
+2. Call `step(true)` to permit a departure or `step(false)` to hold the waiting cars. The session returns a complete set of timed samples in order of entry. Look up each car by slot. The index can change. Each successful step adds one tick, even when there are no cars.
+3. Read the last lap and best lap before you call `remove(slot)`. Removal discards the active clock for that occupant. Keep a separate copy of the results if you need them later.
+4. A new occupant starts at rest with zero wheel rotation and no previous times. The entry pose has the current session tick. The first step after entry sets the baseline for that lap clock. The other cars keep their motion and clocks.
+
+The lowest waiting slot with a clear exit has priority. A car keeps priority while its engine starts if its exit stays clear. If a new lower slot is blocked, another car can leave first. The minimum interval still applies if the last car leaves the session. The existing [fixed field](offline-driver.md#release-a-field) keeps strict slot order.
+
+A rejected entry or removal does not change the active cars or their results. A failed step or a contact stops the experiment. Discard that run. Start a new session to repeat the test.
+
 ## Check three local routes
 
 Use the [private recordings](offline-driver.md#repeat-the-tests) for cars 26, 76 and 93. Keep the files outside the repository. Run the following command from the `simulator` directory.

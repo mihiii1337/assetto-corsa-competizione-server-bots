@@ -1,13 +1,13 @@
-//! Ordered offline departures from a shared pit lane. Each slot identifies
-//! one car for the duration of the run. No session or network protocol.
+//! Ordered offline departures from a shared pit lane. A slot identifies
+//! its current occupant. Only a session can change the active cars.
 
-use crate::contact::{resolve, Body};
+use crate::contact::Body;
 use crate::driver::{Driver, Route};
 use crate::dynamics::{Controls, Vehicle};
 use crate::field::{Field, MAX_CARS};
 use crate::motion::{MotionSink, Sample};
 
-/// Supply slots in the range 1 to 24. Lower numbers leave first. A route
+/// Supply slots in the range 1 to 24. Lower numbers have priority. A route
 /// starts at the assigned box and must cover the entire simulated drive.
 pub struct Assignment {
     pub slot: u8,
@@ -29,7 +29,8 @@ pub struct PitField {
     entries: Vec<Entry>,
     commands: Vec<Controls>,
     order: Vec<usize>,
-    next: usize,
+    reserved: Option<u8>,
+    last_departure: Option<u64>,
     spacing: u64,
     tick: u64,
     motion: MotionSink,
@@ -48,51 +49,94 @@ impl PitField {
         if !(1..=MAX_CARS).contains(&count) {
             return Err("expected 1 to 24 pit assignments".into());
         }
-        let mut entries = Vec::with_capacity(count);
-        let mut cars: Vec<Vehicle> = Vec::with_capacity(count);
-        for Assignment {
+        let mut field = Self::empty(walls, spacing_ticks)?;
+        for assignment in assignments {
+            field.append(assignment)?;
+        }
+        Ok(field)
+    }
+
+    pub(crate) fn empty(walls: Vec<Body>, spacing_ticks: u32) -> Result<Self, String> {
+        Ok(Self {
+            field: Field::empty(walls)?,
+            entries: Vec::new(),
+            commands: Vec::new(),
+            order: Vec::new(),
+            reserved: None,
+            last_departure: None,
+            spacing: u64::from(spacing_ticks),
+            tick: 0,
+            motion: MotionSink::empty(),
+            stopped: false,
+        })
+    }
+
+    pub(crate) fn append(&mut self, assignment: Assignment) -> Result<(), String> {
+        let Assignment {
             slot,
             route,
             stalled,
-        } in assignments
-        {
-            let clear_m = route.merge_m() + 3.;
-            if route.length_m() <= clear_m {
-                return Err("route must extend beyond the merge clearance".into());
-            }
-            let mut car = route.vehicle();
-            if stalled {
-                car.stall();
-            }
-            // Check copies. An invalid assignment cannot move an existing car.
-            for mut other in cars.iter().map(Vehicle::body).chain(walls.iter().copied()) {
-                if resolve(&mut car.body(), &mut other)?.is_some() {
-                    return Err(format!("slot {slot} overlaps a vehicle or wall"));
-                }
-            }
-            cars.push(car);
-            entries.push(Entry {
-                slot,
-                driver: Driver::new(route),
-                clear_m,
-                first_motion: None,
-            });
+        } = assignment;
+        let clear_m = route.merge_m() + 3.;
+        if route.length_m() <= clear_m {
+            return Err("route must extend beyond the merge clearance".into());
         }
-        let slots: Vec<u8> = entries.iter().map(|e| e.slot).collect();
-        let motion = MotionSink::new(&slots, &cars)?;
-        let mut order: Vec<_> = (0..count).collect();
-        order.sort_unstable_by_key(|&i| slots[i]);
-        Ok(Self {
-            field: Field::new(cars, walls)?,
-            entries,
-            commands: vec![Controls::default(); count],
-            order,
-            next: 0,
-            spacing: u64::from(spacing_ticks),
-            tick: 0,
-            motion,
-            stopped: false,
-        })
+        let mut car = route.vehicle();
+        if stalled {
+            car.stall();
+        }
+        self.field
+            .check_box(&car)
+            .map_err(|e| format!("slot {slot}: {e}"))?;
+        for (entry, active) in self.entries.iter().zip(self.field.cars()) {
+            if entry.first_motion.is_some() && !entry.driver.clear_of_box(active, car.body()) {
+                return Err(format!(
+                    "box for slot {slot} is in the path of slot {}",
+                    entry.slot
+                ));
+            }
+        }
+        self.motion.append(slot, &car)?;
+        self.field.append_checked(car);
+        self.commands.push(Controls::default());
+        self.order.push(self.entries.len());
+        self.entries.push(Entry {
+            slot,
+            driver: Driver::new(route),
+            clear_m,
+            first_motion: None,
+        });
+        self.sort_order();
+        Ok(())
+    }
+
+    pub(crate) fn remove(&mut self, index: usize) {
+        self.field.remove(index);
+        self.motion.remove(index);
+        self.commands.remove(index);
+        let leaving = self.entries.remove(index);
+        if self.reserved == Some(leaving.slot) {
+            self.reserved = None;
+        }
+        // Keep the departure time even if the last car leaves.
+        self.order.clear();
+        self.order.extend(0..self.entries.len());
+        self.sort_order();
+    }
+
+    fn sort_order(&mut self) {
+        self.order.sort_unstable_by_key(|&i| {
+            let slot = self.entries[i].slot;
+            (self.reserved != Some(slot), slot)
+        });
+    }
+
+    pub(crate) fn index(&self, slot: u8) -> Option<usize> {
+        self.entries.iter().position(|e| e.slot == slot)
+    }
+
+    pub(crate) fn current(&self, index: usize) -> &Sample {
+        &self.motion.current()[index]
     }
 
     pub fn tick(&self) -> u64 {
@@ -114,48 +158,66 @@ impl PitField {
         self.motion.latest()
     }
 
-    fn candidate(&self, tick: u64) -> Option<usize> {
-        let &index = self.order.get(self.next)?;
-        if self.next > 0 {
-            let prior = &self.entries[self.order[self.next - 1]];
-            if tick - prior.first_motion? < self.spacing
-                || prior.driver.progress_m() < prior.clear_m
-            {
-                return None;
-            }
-        }
-        Some(index)
+    fn can_release(&self, tick: u64) -> bool {
+        self.last_departure.is_none_or(|t| tick - t >= self.spacing)
+            && self
+                .entries
+                .iter()
+                .all(|e| e.first_motion.is_none() || e.driver.progress_m() >= e.clear_m)
     }
 
     /// Advance one tick and return the number of contacts. If permission
     /// is withdrawn, cars that already moved continue along their routes.
     /// A contact or error ends the test. Do not retry a partial step.
     pub fn step(&mut self, allow_release: bool) -> Result<usize, String> {
+        self.advance(allow_release, false)
+    }
+
+    /// The fixed-field test requires strict slot order. A session can
+    /// receive a lower slot behind a car that is still in its box.
+    pub(crate) fn step_session(&mut self, allow_release: bool) -> Result<usize, String> {
+        self.advance(allow_release, true)
+    }
+
+    fn advance(&mut self, allow_release: bool, skip_blocked: bool) -> Result<usize, String> {
         if self.stopped {
             return Err("the pit test has stopped".into());
         }
         self.stopped = true;
         let tick = self.tick.checked_add(1).ok_or("tick overflow")?;
-        let grant = if allow_release {
-            self.candidate(tick)
-        } else {
-            None
-        };
-        for (i, entry) in self.entries.iter_mut().enumerate() {
+        let ready = allow_release && self.can_release(tick);
+        let mut grant = None;
+        for &i in &self.order {
+            let entry = &mut self.entries[i];
+            let waiting = entry.first_motion.is_none();
+            let offer = ready && waiting && grant.is_none();
             self.commands[i] = entry
                 .driver
-                .controls(self.field.cars(), i, grant == Some(i))
+                .controls(self.field.cars(), i, offer)
                 .map_err(|e| format!("slot {} at tick {tick}: {e}", entry.slot))?;
+            // A blocked box must not hold a car that can clear its exit.
+            // Reserve the first clear box while its engine starts.
+            if offer && (!skip_blocked || self.commands[i].throttle > 0.) {
+                grant = Some(i);
+            }
         }
         let contacts = self.field.step(&self.commands)?.len();
         self.motion.record(tick, self.field.cars())?;
         self.tick = tick;
         if contacts == 0 {
+            let mut reserved = self.reserved;
             if let Some(i) = grant {
                 if self.field.cars()[i].state().speed_mps > 0. {
                     self.entries[i].first_motion = Some(tick);
-                    self.next += 1;
+                    self.last_departure = Some(tick);
+                    reserved = None;
+                } else {
+                    reserved = Some(self.entries[i].slot);
                 }
+            }
+            if reserved != self.reserved {
+                self.reserved = reserved;
+                self.sort_order();
             }
             self.stopped = false;
         }

@@ -257,14 +257,18 @@ impl Route {
     // of the turn. Project the other body on each local path frame.
     // Allow half a sample between centres and 0.75 m of tracking error.
     fn exit_clear(&self, car: Body, other: Body) -> bool {
+        self.path_clear(car, other, 0., self.merge_m)
+    }
+
+    fn path_clear(&self, car: Body, other: Body, start: f64, end: f64) -> bool {
         let margin = SPACING / 2. + 0.75;
         let reach = car.half_length.hypot(car.half_width)
             + other.half_length.hypot(other.half_width)
             + margin;
-        for p in self
-            .path
+        let first = self.path.partition_point(|p| p.s < start - SPACING);
+        for p in self.path[first..]
             .iter()
-            .take_while(|p| p.s <= self.merge_m + SPACING)
+            .take_while(|p| p.s <= end + SPACING)
         {
             let dx = p.x - other.center[0];
             let dy = p.y - other.center[1];
@@ -356,6 +360,16 @@ impl Driver {
     /// True after the controller observes movement on a subsequent tick.
     pub fn departed(&self) -> bool {
         self.departed
+    }
+
+    /// Do not put a new car within a departing driver's stopping
+    /// distance or block it before it can clear the merge.
+    pub(crate) fn clear_of_box(&self, car: &Vehicle, incoming: Body) -> bool {
+        let speed = car.state().speed_mps;
+        let ahead = speed * GAP_RESPONSE_S + speed.powi(2) / (2. * DECEL);
+        let end = (self.progress + ahead).max(self.route.merge_m + 3.) + STOP_GAP_M;
+        self.route
+            .path_clear(car.body(), incoming, self.progress, end)
     }
 
     /// Only one waiting car may receive a release in a shared lane at a

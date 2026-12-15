@@ -81,6 +81,17 @@ impl Gate {
             || b.abs() > MAX_STEP + self.half_width + (c * u + s * v).abs() * other.half_width
     }
 
+    fn validate_set(gates: &[Self; 3]) -> Result<(), String> {
+        for (i, gate) in gates.iter().enumerate() {
+            for &other in &gates[..i] {
+                if !gate.separated(other) && !other.separated(*gate) {
+                    return Err("timing gates overlap or are too close".into());
+                }
+            }
+        }
+        Ok(())
+    }
+
     fn crossing(self, from: [f64; 2], to: [f64; 2]) -> Option<(bool, f64)> {
         let [a, left] = self.local(from);
         let [b, right] = self.local(to);
@@ -167,15 +178,13 @@ fn stamp(previous: u64, fraction: f64) -> u64 {
 impl LapClock {
     /// Supply the finish line, then the ends of sectors one and two.
     pub fn new(slot: u8, gates: [Gate; 3]) -> Result<Self, String> {
+        Gate::validate_set(&gates)?;
+        Self::with_validated_gates(slot, gates)
+    }
+
+    fn with_validated_gates(slot: u8, gates: [Gate; 3]) -> Result<Self, String> {
         if !(1..=MAX_CARS).contains(&usize::from(slot)) {
             return Err("invalid timing slot".into());
-        }
-        for (i, gate) in gates.iter().enumerate() {
-            for &other in &gates[..i] {
-                if !gate.separated(other) && !other.separated(*gate) {
-                    return Err("timing gates overlap or are too close".into());
-                }
-            }
         }
         Ok(Self {
             slot,
@@ -302,6 +311,7 @@ pub struct TimedSample {
 /// its own running clock, previous sample, last lap and best lap.
 pub struct FieldTiming<'a> {
     road: &'a Road,
+    gates: [Gate; 3],
     clocks: Vec<LapClock>,
     next: Vec<LapClock>,
     results: Vec<TimedSample>,
@@ -314,20 +324,41 @@ impl<'a> FieldTiming<'a> {
         if !(1..=MAX_CARS).contains(&slots.len()) {
             return Err(format!("expected 1 to {MAX_CARS} timing slots"));
         }
-        let mut clocks = Vec::with_capacity(slots.len());
-        for (i, &slot) in slots.iter().enumerate() {
-            if slots[..i].contains(&slot) {
-                return Err(format!("duplicate timing slot {slot}"));
-            }
-            clocks.push(LapClock::new(slot, gates)?);
+        let mut field = Self::empty(road, gates)?;
+        for &slot in slots {
+            field.append(slot)?;
         }
+        Ok(field)
+    }
+
+    pub(crate) fn empty(road: &'a Road, gates: [Gate; 3]) -> Result<Self, String> {
+        Gate::validate_set(&gates)?;
         Ok(Self {
             road,
-            next: clocks.clone(),
-            clocks,
-            results: Vec::with_capacity(slots.len()),
+            gates,
+            clocks: Vec::with_capacity(MAX_CARS),
+            next: Vec::with_capacity(MAX_CARS),
+            results: Vec::with_capacity(MAX_CARS),
             tick: 0,
         })
+    }
+
+    /// The first sample after entry sets the baseline for this car.
+    pub(crate) fn append(&mut self, slot: u8) -> Result<(), String> {
+        if self.clock(slot).is_some() {
+            return Err(format!("duplicate timing slot {slot}"));
+        }
+        let clock = LapClock::with_validated_gates(slot, self.gates)?;
+        self.clocks.push(clock);
+        self.next.clear();
+        self.results.clear();
+        Ok(())
+    }
+
+    pub(crate) fn remove(&mut self, index: usize) {
+        self.clocks.remove(index);
+        self.next.clear();
+        self.results.clear();
     }
 
     /// Look up a clock by assigned slot, independent of the input order.
@@ -342,9 +373,13 @@ impl<'a> FieldTiming<'a> {
         if samples.len() != self.clocks.len() {
             return Err("expected one sample per timing slot".into());
         }
-        let tick = self.tick + 1; // LapClock rejects ticks above u64::MAX / 1000.
+        // Apply the same tick limit even when there are no clocks.
+        if self.tick >= u64::MAX / 1000 {
+            return Err("timing tick exceeds the clock limit".into());
+        }
+        let tick = self.tick + 1;
         self.results.clear();
-        self.next.clone_from_slice(&self.clocks);
+        self.next.clone_from(&self.clocks);
         for (clock, &motion) in self.next.iter_mut().zip(samples) {
             if motion.tick != tick || motion.slot != clock.slot {
                 return Err(format!("expected slot {} at tick {tick}", clock.slot));
@@ -360,5 +395,87 @@ impl<'a> FieldTiming<'a> {
         std::mem::swap(&mut self.clocks, &mut self.next);
         self.tick = tick;
         Ok(&self.results)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn gates() -> [Gate; 3] {
+        [0., 0.5, 1.].map(|x| Gate::new([x, 0.], 0., 0.125).unwrap())
+    }
+
+    fn sample(slot: u8, tick: u64, x: f64, y: f64) -> Sample {
+        Sample {
+            slot,
+            tick,
+            center: [x, y],
+            yaw_rad: 0.,
+            speed_mps: 100.,
+            wheel_rad: [0.; 4],
+        }
+    }
+
+    #[test]
+    fn empty_fields_validate_gates_and_keep_the_session_tick() {
+        let road = Road::new(&[[-4., 0.], [4., 0.]], 2.).unwrap();
+        assert!(FieldTiming::new(&[], &road, gates()).is_err());
+        assert!(FieldTiming::empty(&road, [gates()[0]; 3]).is_err());
+        let mut field = FieldTiming::empty(&road, gates()).unwrap();
+        assert!(field.observe(&[]).unwrap().is_empty());
+        field.append(24).unwrap();
+        field.observe(&[sample(24, 2, -0.25, 0.)]).unwrap();
+        field.remove(0);
+        assert!(field.clock(24).is_none());
+        assert!(field.observe(&[]).unwrap().is_empty());
+        field.append(24).unwrap();
+        assert!(field.observe(&[sample(24, 3, -0.25, 0.)]).is_err());
+        field.observe(&[sample(24, 4, -0.25, 0.)]).unwrap();
+        field.observe(&[sample(24, 5, 0., 0.)]).unwrap();
+        assert_eq!(field.clock(24).unwrap().start_ms(), Some(12));
+    }
+
+    #[test]
+    fn slot_reuse_preserves_the_other_cars_invalid_lap() {
+        let road = Road::new(&[[-4., -0.8], [4., -0.8]], 0.1).unwrap();
+        let mut field = FieldTiming::new(&[7, 3], &road, gates()).unwrap();
+        // Cross all three lines on the road. Cut outside the gates on return.
+        for tick in 1..=15 {
+            let d = tick as f64 * 0.25;
+            let (x, y) = match tick {
+                1..=7 => (d - 0.5, 0.),
+                8..=14 => (3.25 - d, 0.25),
+                _ => (-0.25, 0.),
+            };
+            field
+                .observe(&[7, 3].map(|s| sample(s, tick, x, y)))
+                .unwrap();
+        }
+        for slot in [0, 25, 3] {
+            assert!(field.append(slot).is_err());
+        }
+        for slot in [7, 3] {
+            assert_eq!(field.clock(slot).unwrap().start_ms(), Some(5));
+        }
+
+        // A rejected finish can leave a lap in the scratch buffer.
+        let finish = |slot| sample(slot, 16, 0., 0.);
+        assert!(field.observe(&[finish(7), finish(7)]).is_err());
+        field.remove(0);
+        field.append(7).unwrap();
+        let reports = field.observe(&[finish(3), finish(7)]).unwrap();
+        assert_eq!(reports.len(), 2);
+        assert_eq!(reports[0].surface, Surface::Road);
+        let lap = reports[0].lap.unwrap();
+        assert_eq!((lap.slot, lap.start_ms, lap.finish_ms), (3, 5, 40));
+        assert_eq!(lap.sectors_ms, [5, 5, 25]);
+        assert_eq!(lap.invalid, Some(Invalidation::Cut));
+        assert_eq!(reports[1].lap, None);
+        let fresh = field.clock(7).unwrap();
+        assert_eq!(fresh.start_ms(), None);
+        assert_eq!(fresh.completed(), 0);
+        assert_eq!(fresh.last(), None);
+        assert_eq!(fresh.best(), None);
     }
 }

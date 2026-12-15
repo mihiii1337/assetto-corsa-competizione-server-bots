@@ -49,6 +49,18 @@ impl Road {
         self.check_wheels(sample, 2)
     }
 
+    /// A new car must start completely inside the pit lane. A single
+    /// wheel in the pit lane is sufficient only for lap invalidation.
+    pub(crate) fn pit_box(&self, sample: &Sample) -> bool {
+        valid_point(sample.center)
+            && self.pit.as_ref().is_some_and(|pit| {
+                sample
+                    .wheel_centers()
+                    .into_iter()
+                    .all(|wheel| pit.contains(wheel))
+            })
+    }
+
     /// Require all four wheels on the road for a standing grid.
     pub(crate) fn grid_surface(&self, sample: &Sample) -> Result<Surface, String> {
         self.check_wheels(sample, 4)
