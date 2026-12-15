@@ -15,6 +15,32 @@ fn rotate([x, y]: [f64; 2], yaw: f64) -> [f64; 2] {
 }
 
 #[test]
+fn centered_head_on_impact_has_no_spin_in_any_orientation() {
+    use std::f64::consts::PI;
+    for [x, y] in [[0.0, 0.0], [1250.0, -3540.0]] {
+        for yaw in [0.0, 0.1, PI / 3.0, PI / 2.0, -2.4, PI] {
+            let [dx, dy] = rotate([4.85, 0.0], yaw);
+            let mut a = Vehicle::rolling(50.0, 5).unwrap();
+            let mut b = a.clone();
+            a.place(x, y, yaw);
+            b.place(x + dx, y + dy, yaw + PI);
+            for pair in [[a.clone(), b.clone()], [b, a]] {
+                let mut field = Field::new(pair.into(), vec![]).unwrap();
+                let hits = field.step(&[Controls::default(); 2]).unwrap();
+                assert_eq!(hits.len(), 1);
+                let hit = hits[0].contact;
+                assert!(hit.impulse > 0.0);
+                close(hit.point[0], x + dx * 0.5);
+                close(hit.point[1], y + dy * 0.5);
+                for car in field.cars() {
+                    close(car.body().yaw_rate, 0.0);
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn glancing_hit_and_recovery_follow_a_change_of_world_frame() {
     let yaw = 1.13;
     let translate = |p| {

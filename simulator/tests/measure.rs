@@ -131,6 +131,7 @@ fn rejects_short_misaligned_incomplete_and_invalid_inputs() {
         |r| r.throttle.truncate(LAST),
         |r| r.gear.truncate(LAST / 3),
         |r| r.lateral_raw[3] = f64::NAN,
+        |r| r.lateral_raw[3] = f64::MAX,
         |r| r.speed_mps[30] += 1.1,
         |r| r.rpm[LAST] = f64::INFINITY,
         |r| r.gear[2] = 0,

@@ -87,7 +87,7 @@ impl Rect {
 
     // Add each clipped side's midpoint, weighted by its length. Their
     // average lies in the overlap and is centered on symmetric impacts.
-    fn boundary(&self, other: &Self, delta: Vec2) -> (Vec2, f64) {
+    fn boundary(&self, other: &Self, delta: Vec2, tolerance: f64) -> (Vec2, f64) {
         let mut sum = [0.0; 2];
         let mut weight = 0.0;
         for side in 0..2 {
@@ -95,24 +95,32 @@ impl Rect {
             for sign in [-1.0, 1.0] {
                 let mid = along([0.0; 2], self.axes[side], sign * self.half[side]);
                 let offset = along(delta, mid, -1.0);
-                let mut hi = self.half[1 - side];
+                let half_edge = self.half[1 - side];
+                let mut hi = half_edge;
                 let mut lo = -hi;
+                let mut share = 1.0;
                 for (axis, extent) in other.axes.into_iter().zip(other.half) {
                     let slope = dot(axis, edge);
                     let center = dot(axis, offset);
-                    if slope.abs() > f64::EPSILON {
+                    // Compare lengths. Opposite headings can differ from
+                    // exact parallelism by a few rounding errors. Each
+                    // body supplies half the weight of a shared edge.
+                    if slope.abs() * half_edge > tolerance {
                         let limit = extent.copysign(slope);
                         lo = lo.max((center - limit) / slope);
                         hi = hi.min((center + limit) / slope);
-                    } else if center.abs() > extent {
+                    } else if center.abs() - extent > tolerance {
                         hi = lo;
                         break;
+                    } else if (center.abs() - extent).abs() <= tolerance {
+                        share = 0.5;
                     }
                 }
                 if hi > lo {
                     let p = along(mid, edge, 0.5 * (lo + hi));
-                    sum = along(sum, p, hi - lo);
-                    weight += hi - lo;
+                    let length = share * (hi - lo);
+                    sum = along(sum, p, length);
+                    weight += length;
                 }
             }
         }
@@ -153,8 +161,12 @@ pub fn resolve(a: &mut Body, b: &mut Body) -> Result<Option<Contact>, String> {
             n = if offset < 0.0 { negate(axis) } else { axis };
         }
     }
-    let (sa, wa) = ra.boundary(&rb, delta);
-    let (sb, wb) = rb.boundary(&ra, negate(delta));
+    // Include world coordinates in the error bound for the subtraction
+    // that produced delta. Separation was already tested above.
+    let scale = ra.half.into_iter().chain(rb.half).fold(magnitude, f64::max);
+    let tolerance = 16.0 * f64::EPSILON * scale;
+    let (sa, wa) = ra.boundary(&rb, delta, tolerance);
+    let (sb, wb) = rb.boundary(&ra, negate(delta), tolerance);
     let total = along(sa, along(sb, delta, wb), 1.0);
     let pa = along([0.0; 2], total, (wa + wb).recip());
     let pb = along(pa, delta, -1.0);

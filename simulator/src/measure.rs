@@ -11,6 +11,7 @@ const FAST: usize = 60;
 const SLOW: usize = 20;
 const STRIDE: usize = FAST / SLOW;
 const STEPS: usize = HZ as usize / SLOW;
+const MPS2_PER_G: f64 = 9.81;
 const _: () = assert!(HZ as usize == STEPS * SLOW);
 
 #[derive(Debug)]
@@ -136,7 +137,7 @@ fn validate(r: &Recording, first: usize, last: usize, ratio: f64) -> Result<(), 
             || !(0.0..=1.0).contains(&r.throttle[i])
             || !(0.0..=1.0).contains(&r.brake[i])
             || !(-MAX_STEER_RAD..=MAX_STEER_RAD).contains(&(r.steer_deg[i].to_radians() / ratio))
-            || !r.lateral_raw[i / STRIDE].is_finite()
+            || !(r.lateral_raw[i / STRIDE] * MPS2_PER_G).is_finite()
         {
             return Err(format!(
                 "invalid sample or steering outside model limits at frame {i}"
@@ -221,7 +222,7 @@ pub fn run(
         let k = base / STRIDE;
         report.gear_errors += usize::from(now.gear as i8 != r.gear[k + 1]);
         if base > first {
-            let observed = r.lateral_raw[k] * 9.81 * ratio.signum();
+            let observed = r.lateral_raw[k] * MPS2_PER_G * ratio.signum();
             report.lateral.record(lateral(prior, start, now) - observed);
         }
         prior = start;
