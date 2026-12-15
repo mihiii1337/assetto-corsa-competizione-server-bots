@@ -182,6 +182,27 @@ fn keep_clear_when_a_car_beside_us_slows_and_moves_into_our_lane() {
 }
 
 #[test]
+fn stay_clear_until_a_slower_partner_finishes_crossing_our_lane() {
+    // The other car starts 0.8 m ahead. It slows to 13 m/s in one
+    // second and continues towards our lane at 1.5 m/s.
+    check_partner(90., 0.8, 1., 13., 1.5, false);
+}
+
+#[test]
+fn limit_the_overlap_when_a_slower_car_turns_against_the_bend() {
+    // These two paths still intersect. Limit the additional overlap
+    // caused by a pace correction while the other car leaves its lane.
+    for (lead, limit) in [(0., 1.62), (-0.2, 1.48)] {
+        if let Some((tick, depth)) = partner_overlap(246., lead, 2., 15., 0.2, false) {
+            assert!(
+                depth <= limit,
+                "lead {lead} m, overlap {depth} m at tick {tick}"
+            );
+        }
+    }
+}
+
+#[test]
 fn allow_for_a_car_that_starts_ahead_but_loses_its_lead() {
     for (lead, drift, ramp) in [(0.2, 1.5, 0.25), (1.5, 0.4, 0.5), (1.5, 1., 0.25)] {
         check_partner(246., lead, ramp, 13., drift, false);
@@ -193,6 +214,21 @@ fn check_turn_entry(station: f64, turn_seconds: f64) {
 }
 
 fn check_partner(station: f64, lead: f64, ramp: f64, speed: f64, drift: f64, steady: bool) {
+    if let Some((tick, depth)) = partner_overlap(station, lead, ramp, speed, drift, steady) {
+        panic!(
+            "contact at tick {tick} after {station} m with a lead of {lead} m, overlap {depth} m"
+        );
+    }
+}
+
+fn partner_overlap(
+    station: f64,
+    lead: f64,
+    ramp: f64,
+    speed: f64,
+    drift: f64,
+    steady: bool,
+) -> Option<(u32, f64)> {
     let course = ClosedCourse::mixed().unwrap();
     let mut field = AssignedField::new(&course, &[2]).unwrap();
     field.schedule_formation(0, 106_800 * u64::from(HZ) / 1000);
@@ -243,6 +279,7 @@ fn check_partner(station: f64, lead: f64, ramp: f64, speed: f64, drift: f64, ste
         }
         body
     };
+    let mut peak = None;
     for tick in 0..8 * HZ {
         let local = field
             .step_with_numbered_traffic(Phase::Formation, &[at(tick)], &[100])
@@ -257,9 +294,11 @@ fn check_partner(station: f64, lead: f64, ramp: f64, speed: f64, drift: f64, ste
             yaw_rate: local.state.yaw_rate_rps,
             ..Vehicle::default().body()
         };
-        assert!(
-            resolve(&mut body, &mut at(tick + 1)).unwrap().is_none(),
-            "contact at tick {tick} after {station} m with a lead of {lead} m"
-        );
+        if let Some(contact) = resolve(&mut body, &mut at(tick + 1)).unwrap() {
+            if peak.is_none_or(|(_, depth)| contact.penetration > depth) {
+                peak = Some((tick, contact.penetration));
+            }
+        }
     }
+    peak
 }
