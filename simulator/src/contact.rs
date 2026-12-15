@@ -1,5 +1,5 @@
 //! Frictionless, discrete contact between two planar rectangles. SI units.
-//! Resolve each pair once per step. This does not sweep between samples.
+//! The field can solve several contacts together. No sweep between samples.
 
 type Vec2 = [f64; 2];
 
@@ -157,68 +157,130 @@ impl Rect {
 /// Resolve a positive overlap. A gap, exact touch or two fixed bodies produce
 /// no contact. Separating bodies only receive geometric correction.
 pub fn resolve(a: &mut Body, b: &mut Body) -> Result<Option<Contact>, String> {
-    let ra = Rect::new(a)?;
-    let rb = Rect::new(b)?;
-    let inv_mass = a.inv_mass + b.inv_mass;
-    if inv_mass == 0.0 {
+    let Some(mut pair) = Constraint::new(a, b)? else {
         return Ok(None);
-    }
-    let delta = along(b.center, a.center, -1.0);
-    let magnitude = a
-        .center
-        .into_iter()
-        .chain(b.center)
-        .map(f64::abs)
-        .fold(0.0, f64::max);
-    let mut depth = f64::INFINITY;
-    let mut n = [0.0; 2];
-    for axis in ra.axes.into_iter().chain(rb.axes) {
-        let span = ra.radius(axis) + rb.radius(axis);
-        let offset = dot(delta, axis);
-        let overlap = span - offset.abs();
-        if !overlap.is_finite() {
-            return Err("unrepresentable rectangle projection".into());
-        }
-        if overlap <= 8.0 * f64::EPSILON * span.max(magnitude) {
+    };
+    let (mut first, mut second) = (*a, *b);
+    pair.separate(&mut first, &mut second)?;
+    pair.impulse(&mut first, &mut second)?;
+    (*a, *b) = (first, second);
+    Ok(Some(pair.contact))
+}
+
+// Keep one contact plane per pair during this step. Measure restitution
+// before the first impulse. A push from a neighbour must not add a bounce.
+pub(crate) struct Constraint {
+    pub(crate) contact: Contact,
+    delta: Vec2,
+    correction: f64,
+    ma: f64,
+    mb: f64,
+    effective: f64,
+    target: f64,
+}
+
+impl Constraint {
+    pub(crate) fn new(a: &Body, b: &Body) -> Result<Option<Self>, String> {
+        let ra = Rect::new(a)?;
+        let rb = Rect::new(b)?;
+        let inv_mass = a.inv_mass + b.inv_mass;
+        if inv_mass == 0.0 {
             return Ok(None);
         }
-        if overlap < depth {
-            depth = overlap;
-            n = if offset < 0.0 { negate(axis) } else { axis };
+        let delta = along(b.center, a.center, -1.0);
+        let magnitude = a
+            .center
+            .into_iter()
+            .chain(b.center)
+            .map(f64::abs)
+            .fold(0.0, f64::max);
+        let mut depth = f64::INFINITY;
+        let mut n = [0.0; 2];
+        for axis in ra.axes.into_iter().chain(rb.axes) {
+            let span = ra.radius(axis) + rb.radius(axis);
+            let offset = dot(delta, axis);
+            let overlap = span - offset.abs();
+            if !overlap.is_finite() {
+                return Err("unrepresentable rectangle projection".into());
+            }
+            if overlap <= 8.0 * f64::EPSILON * span.max(magnitude) {
+                return Ok(None);
+            }
+            if overlap < depth {
+                depth = overlap;
+                n = if offset < 0.0 { negate(axis) } else { axis };
+            }
         }
+        let pa = ra.contact_point(&rb, delta)?;
+        let pb = along(pa, delta, -1.0);
+        let point = along(a.center, pa, 1.0);
+        // Each signed arm is r × n. It contributes to both the speed at the
+        // contact point and the effective inverse mass along the normal.
+        let arm = |p: Vec2| p[0] * n[1] - p[1] * n[0];
+        let (ma, mb) = (arm(pa), arm(pb));
+        let relative =
+            dot(along(b.velocity, a.velocity, -1.0), n) + mb * b.yaw_rate - ma * a.yaw_rate;
+        let effective = inv_mass + ma * ma * a.inv_inertia + mb * mb * b.inv_inertia;
+        if !effective.is_finite() || !relative.is_finite() || !point.into_iter().all(f64::is_finite)
+        {
+            return Err("unrepresentable contact".into());
+        }
+        // Suppress bounce on slow contact. Retain 10% of closing speed otherwise.
+        let target = if relative < -0.5 {
+            -relative * 0.10
+        } else {
+            0.0
+        };
+        Ok(Some(Self {
+            contact: Contact {
+                point,
+                normal: n,
+                penetration: depth,
+                impulse: 0.,
+            },
+            delta,
+            correction: 0.,
+            ma,
+            mb,
+            effective,
+            target,
+        }))
     }
-    let pa = ra.contact_point(&rb, delta)?;
-    let pb = along(pa, delta, -1.0);
-    let point = along(a.center, pa, 1.0);
-    // Each signed arm is r × n. It contributes to both the speed at the
-    // contact point and the effective inverse mass along the normal.
-    let arm = |p: Vec2| p[0] * n[1] - p[1] * n[0];
-    let (ma, mb) = (arm(pa), arm(pb));
-    let relative = dot(along(b.velocity, a.velocity, -1.0), n) + mb * b.yaw_rate - ma * a.yaw_rate;
-    let effective = inv_mass + ma * ma * a.inv_inertia + mb * mb * b.inv_inertia;
-    if !effective.is_finite() || !relative.is_finite() || !point.into_iter().all(f64::is_finite) {
-        return Err("unrepresentable contact".into());
+
+    // Project the total correction onto the positive half-line. A later
+    // constraint can reduce an earlier correction but cannot pull cars together.
+    pub(crate) fn separate(&mut self, a: &mut Body, b: &mut Body) -> Result<f64, String> {
+        let n = self.contact.normal;
+        let travel = along(along(b.center, a.center, -1.), self.delta, -1.);
+        let error = self.contact.penetration - dot(travel, n);
+        let change = error.max(-self.correction);
+        let mass = a.inv_mass + b.inv_mass;
+        a.center = along(a.center, n, -change * (a.inv_mass / mass));
+        b.center = along(b.center, n, change * (b.inv_mass / mass));
+        self.correction += change;
+        if !error.is_finite() || !self.correction.is_finite() || !a.valid() || !b.valid() {
+            return Err("unrepresentable overlap correction".into());
+        }
+        Ok(change.abs())
     }
-    // Suppress bounce on slow contact. Retain 10% of closing speed otherwise.
-    let bounce = if relative < -0.5 { 0.10 } else { 0.0 };
-    let impulse = (1.0 + bounce) * (-relative).max(0.0) / effective;
-    let change = |mut body: Body, sign: f64, lever: f64| {
-        body.center = along(body.center, n, sign * depth * (body.inv_mass / inv_mass));
-        body.velocity = along(body.velocity, n, sign * impulse * body.inv_mass);
-        body.yaw_rate += sign * impulse * lever * body.inv_inertia;
-        body
-    };
-    let next = (change(*a, -1.0, ma), change(*b, 1.0, mb));
-    if !next.0.valid() || !next.1.valid() {
-        return Err("unrepresentable contact response".into());
+
+    // Apply only the change to the cumulative impulse at this contact.
+    pub(crate) fn impulse(&mut self, a: &mut Body, b: &mut Body) -> Result<f64, String> {
+        let n = self.contact.normal;
+        let speed = dot(along(b.velocity, a.velocity, -1.), n) + self.mb * b.yaw_rate
+            - self.ma * a.yaw_rate;
+        let error = self.target - speed;
+        let change = (error / self.effective).max(-self.contact.impulse);
+        a.velocity = along(a.velocity, n, -change * a.inv_mass);
+        b.velocity = along(b.velocity, n, change * b.inv_mass);
+        a.yaw_rate -= change * self.ma * a.inv_inertia;
+        b.yaw_rate += change * self.mb * b.inv_inertia;
+        self.contact.impulse += change;
+        if !error.is_finite() || !self.contact.impulse.is_finite() || !a.valid() || !b.valid() {
+            return Err("unrepresentable contact response".into());
+        }
+        Ok(change.abs() * self.effective)
     }
-    (*a, *b) = next;
-    Ok(Some(Contact {
-        point,
-        normal: n,
-        penetration: depth,
-        impulse,
-    }))
 }
 
 #[cfg(test)]

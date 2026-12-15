@@ -219,6 +219,17 @@ fn roster_changes_preserve_the_other_drivers() {
 }
 
 #[test]
+fn impact_test_checks_each_order_and_world_frame() {
+    let dir = Sandbox::new();
+    let output = dir.run(&["impact-test"], true);
+    assert!(output.contains("Synthetic impact | 32 cases, 1 report per pair"));
+    assert!(output.contains("Peak middle car speed"));
+    assert!(output.contains("peak residual overlap"));
+    dir.run(&["impact-test", "extra"], false);
+    assert_eq!(fs::read_dir(&dir.0).unwrap().count(), 0);
+}
+
+#[test]
 fn wall_test_runs_two_sessions_and_reports_each_load_window() {
     let dir = Sandbox::new();
     let output = dir.run(&["wall-test"], true);

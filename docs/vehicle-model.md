@@ -44,6 +44,12 @@ The caller can stop the engine with `Vehicle::stall`. The car keeps its position
 
 The [vehicle field](../simulator/src/field.rs) can contain one to 24 vehicles. Each vehicle has a 4.8 m by 2.0 m rectangular body. These dimensions are model assumptions.
 
-The [contact solver](../simulator/src/contact.rs) tests four axes for separation. It applies an impulse only if the contact points move towards each other. It also corrects overlap. An impact away from the center can change the yaw rate. The field keeps the events for one step.
+The [contact solver](../simulator/src/contact.rs) tests four axes for separation. It finds the normal to the contact plane and the point of contact. An impact away from the centre can change the yaw rate. An isolated pair must overlap to cause a contact. A gap or an exact touch is not sufficient.
 
-The solver has no tangential friction. It checks each pair once per step. A fast object can pass through a thin obstacle between checks. Multiple contacts can require more steps to remove the overlap.
+The [field solver](../simulator/src/field/impact.rs) uses the positions and motion of the cars to set the order of the calculations. It first corrects the positions. A correction can push another car against a wall or into a third car. The solver checks for these new contacts before it changes the velocities. It then adjusts the total impulse for each pair. It uses the initial closing speed to calculate the rebound. Above 0.5 m/s the target separation speed is 10% of that closing speed. At lower speeds and at 0.5 m/s the target is zero.
+
+Each step permits up to 128 passes for position and 128 for velocity. The field reports each contact pair once. Each report uses the original input indices and the total normal impulse. The field keeps the reports for one step.
+
+The model has no tangential friction. A fast object can pass through a thin obstacle between checks. A long chain of impacts can need more steps to remove the overlap. If the walls are too close for the cars to fit, the solver cannot remove all overlap.
+
+Run `server-bots-sim.exe impact-test` to check two simultaneous impacts in different input orders. The [group tests](../simulator/tests/group_contacts.rs) also check a four-car chain and collisions at an angle.
