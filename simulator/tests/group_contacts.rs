@@ -55,6 +55,69 @@ fn energy(b: Body) -> f64 {
 }
 
 #[test]
+fn temporary_overlap_with_a_second_wall_cannot_cancel_rotation() {
+    let mut rear = Vehicle::rolling(20., 1).unwrap();
+    rear.place(-4.82, 0., 0.);
+    let short = |x, y| Body {
+        center: [x, y],
+        half_width: 0.25,
+        ..wall(x)
+    };
+    let near = short(2.65, -0.75);
+    let far = short(2.66, 0.75);
+    let run = |walls, near_index| {
+        let mut field = Field::new(vec![rear.clone(), Vehicle::default()], walls).unwrap();
+        let hits = field.step(&[Controls::default(); 2]).unwrap();
+        assert_eq!(hits.len(), 2, "{hits:?}");
+        assert_eq!(hits[1].other, Target::Wall(near_index));
+        field.cars()[1].body()
+    };
+    let reference = run(vec![near], 0);
+    assert!(reference.yaw_rate.abs() > 0.1);
+    for result in [run(vec![near, far], 0), run(vec![far, near], 1)] {
+        assert!((result.yaw_rate - reference.yaw_rate).abs() < 1e-8);
+        for j in 0..2 {
+            assert!((result.velocity[j] - reference.velocity[j]).abs() < 1e-8);
+            assert!((result.center[j] - reference.center[j]).abs() < 1e-8);
+        }
+    }
+}
+
+#[test]
+fn a_wall_clear_before_and_after_the_step_cannot_change_the_rebound() {
+    use std::f64::consts::{FRAC_PI_3, FRAC_PI_6, PI};
+    let mut car = Vehicle::rolling(19.4, 1).unwrap();
+    car.place(0.042, 0.042 / 3_f64.sqrt(), PI + FRAC_PI_6);
+    let half = 2.4 * FRAC_PI_6.cos() + FRAC_PI_6.sin();
+    let d = half + 0.25 - 0.04;
+    let a = wall(-d);
+    let b = Body {
+        center: [-d * FRAC_PI_3.cos(), -d * FRAC_PI_3.sin()],
+        yaw: FRAC_PI_3,
+        ..a
+    };
+    let c = wall(half + 0.25 + 0.045);
+    for mut w in [a, b, c] {
+        assert!(resolve(&mut car.body(), &mut w).unwrap().is_none());
+    }
+    let run = |walls| {
+        let mut field = Field::new(vec![car.clone()], walls).unwrap();
+        let hits = field.step(&[Controls::default()]).unwrap();
+        assert_eq!(hits.len(), 2, "{hits:?}");
+        let after = field.cars()[0].body();
+        assert!((after.center[0] - 0.04).abs() < 1e-8);
+        after
+    };
+    let reference = run(vec![a, b]);
+    for response in [run(vec![a, b, c]), run(vec![b, a, c])] {
+        assert!((response.yaw_rate - reference.yaw_rate).abs() < 1e-8);
+        for j in 0..2 {
+            assert!((response.velocity[j] - reference.velocity[j]).abs() < 1e-8);
+        }
+    }
+}
+
+#[test]
 fn angled_contacts_preserve_motion_when_the_field_order_changes() {
     let mut cars = [
         (0., 0.83, -0.015, 80., 3),

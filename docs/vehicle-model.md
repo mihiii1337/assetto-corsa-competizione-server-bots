@@ -48,6 +48,8 @@ The [contact solver](../simulator/src/contact.rs) tests four axes for separation
 
 The [field solver](../simulator/src/field/impact.rs) uses the positions and motion of the cars to set the order of the calculations. It first corrects the positions. A correction can push another car against a wall or into a third car. The solver checks for these new contacts before it changes the velocities. It then adjusts the total impulse for each pair. It uses the initial closing speed to calculate the rebound. Above 0.5 m/s the target separation speed is 10% of that closing speed. At lower speeds and at 0.5 m/s the target is zero.
 
+The solver keeps all overlaps from the initial check. A new contact can occur during position correction and disappear before that correction ends. The solver checks all four axes again for each new contact. If the final gap exceeds 0.000000001 m on any axis, the solver excludes that contact from the impulse calculation and the report.
+
 Each step permits up to 128 passes for position and 128 for velocity. The field reports each contact pair once. Each report uses the original input indices and the total normal impulse. The field keeps the reports for one step.
 
 The model has no tangential friction. A fast object can pass through a thin obstacle between checks. A long chain of impacts can need more steps to remove the overlap. If the walls are too close for the cars to fit, the solver cannot remove all overlap.

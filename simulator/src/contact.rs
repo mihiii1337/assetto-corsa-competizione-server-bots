@@ -180,6 +180,24 @@ pub(crate) struct Constraint {
 }
 
 impl Constraint {
+    // A correction on one plane can leave a gap on another plane.
+    // Include exact touch and allow for the position solver tolerance.
+    pub(crate) fn still_touching(a: &Body, b: &Body) -> Result<bool, String> {
+        let ra = Rect::new(a)?;
+        let rb = Rect::new(b)?;
+        let delta = along(b.center, a.center, -1.);
+        for axis in ra.axes.into_iter().chain(rb.axes) {
+            let gap = dot(delta, axis).abs() - (ra.radius(axis) + rb.radius(axis));
+            if !gap.is_finite() {
+                return Err("unrepresentable contact gap".into());
+            }
+            if gap > 1e-9 {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
     pub(crate) fn new(a: &Body, b: &Body) -> Result<Option<Self>, String> {
         let ra = Rect::new(a)?;
         let rb = Rect::new(b)?;

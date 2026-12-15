@@ -55,7 +55,12 @@ fn check(order: &[usize], [x, y]: [f64; 2], yaw: f64, peaks: &mut Peaks) -> Resu
             Target::Wall(0) if wall => 2,
             _ => return Err("unexpected wall".into()),
         };
-        if !hit.contact.impulse.is_finite() || hit.contact.impulse <= 0. {
+        // Each moving car reverses at 10% of its approach speed.
+        // In the wall case the same impulse reaches the wall.
+        let expected = 1.10 * free.state().speed_mps / free.body().inv_mass;
+        if !hit.contact.impulse.is_finite()
+            || (hit.contact.impulse - expected).abs() > TOL * expected
+        {
             return Err("invalid impulse".into());
         }
         pairs.push((a.min(b), a.max(b)));

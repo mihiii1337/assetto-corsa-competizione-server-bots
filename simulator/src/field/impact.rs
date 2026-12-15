@@ -118,6 +118,7 @@ impl Solver {
         if self.pairs.is_empty() {
             return Ok(changed);
         }
+        let initial = self.pairs.len();
         // A correction can push a car into a neighbour or wall that it
         // only touched at the start. Find those contacts before applying
         // any impulses. Keep the original plane for each existing pair.
@@ -134,6 +135,22 @@ impl Solver {
                 break;
             }
         }
+        // Always keep the overlaps from the free step. A secondary
+        // contact can be temporary. Drop it if the final rectangles
+        // have a gap. Retain the order of the other constraints.
+        let mut keep = initial;
+        for j in initial..self.pairs.len() {
+            let pair = &self.pairs[j];
+            let other = match pair.other {
+                Target::Car(k) => &bodies[k],
+                Target::Wall(k) => &walls[k],
+            };
+            if Constraint::still_touching(&bodies[pair.car], other)? {
+                self.pairs.swap(j, keep);
+                keep += 1;
+            }
+        }
+        self.pairs.truncate(keep);
         for _ in 0..MAX_PASSES {
             let mut speed_change = 0.0_f64;
             for pair in &mut self.pairs {
