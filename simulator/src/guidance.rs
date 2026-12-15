@@ -85,23 +85,34 @@ pub(crate) fn steering(path: &[Point], state: State, progress: f64, blend: f64) 
     // Look farther ahead at speed. A short preview can keep the wheel
     // at full lock when the front tires saturate on corner exit.
     let target = progress + 3.0 + (0.65 - 0.10 * blend) * state.speed_mps;
-    steer_towards(path, state, target, blend)
+    steer_towards(path, state, target, blend, 0.)
 }
 
 /// In formation the next turn can start before the car leaves the
 /// previous turn. Use the shorter preview only below the formation cap.
-pub(crate) fn formation_steering(path: &[Point], state: State, progress: f64) -> f64 {
-    steer_towards(path, state, progress + 2.5 + 0.30 * state.speed_mps, 1.0)
+pub(crate) fn formation_steering(
+    path: &[Point],
+    state: State,
+    progress: f64,
+    offset_m: f64,
+) -> f64 {
+    steer_towards(
+        path,
+        state,
+        progress + 2.5 + 0.30 * state.speed_mps,
+        1.0,
+        offset_m,
+    )
 }
 
-fn steer_towards(path: &[Point], state: State, target: f64, blend: f64) -> f64 {
+fn steer_towards(path: &[Point], state: State, target: f64, blend: f64, offset_m: f64) -> f64 {
     let j = path.partition_point(|p| p.s < target).min(path.len() - 1);
     let (a, b) = (path[j - 1], path[j]);
     let t = (target - a.s) / (b.s - a.s);
     let x = a.x + t * (b.x - a.x) - state.x_m;
     let y = a.y + t * (b.y - a.y) - state.y_m;
     let (sin, cos) = state.yaw_rad.sin_cos();
-    let curvature = 2.0 * (y * cos - x * sin) / (x * x + y * y).max(0.01);
+    let curvature = 2.0 * (y * cos - x * sin + offset_m) / (x * x + y * y).max(0.01);
     // Generic 2.8 m wheelbase and 0.45 rad maximum steering angle.
     // A purely geometric steering demand understeers at speed. Compensate for
     // slip using a bounded gain. The model still limits the tire forces.

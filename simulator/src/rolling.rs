@@ -64,6 +64,66 @@ impl Lane {
         })
     }
 
+    // A car on the inside can open its turn while the outside car brakes.
+    // Move the steering target within the outside lane only if it is clear.
+    fn clearance(
+        &self,
+        s: f64,
+        side: f64,
+        speed: f64,
+        traffic: &[Body],
+        local: impl Iterator<Item = Body>,
+    ) -> f64 {
+        let progress = self.distance(s);
+        let heading = self.line.heading(progress);
+        if side * (self.line.heading(progress + 4.) - heading).sin() < 0.02 {
+            return 0.;
+        }
+        let [x, y] = self.line.point(progress);
+        let (sin, cos) = heading.sin_cos();
+        let mut offset = 0.;
+        for (other, observed) in traffic
+            .iter()
+            .map(|b| (*b, true))
+            .chain(local.map(|b| (b, false)))
+        {
+            let dx = other.center[0] - x;
+            let dy = other.center[1] - y;
+            let gap = dx * cos + dy * sin;
+            // Do not project distant vehicles onto this part of the lane.
+            let range = 6. + 0.5 * (speed + other.velocity[0].hypot(other.velocity[1]));
+            if dx.abs() > range || dy.abs() > range {
+                continue;
+            }
+            let [px, py] = self.line.point(progress + gap);
+            let (sn, cs) = self.line.heading(progress + gap).sin_cos();
+            let lateral = side * ((other.center[1] - py) * cs - (other.center[0] - px) * sn);
+            let closing = side * (other.velocity[0] * sn - other.velocity[1] * cs);
+            let forward = other.velocity[0] * cs + other.velocity[1] * sn;
+            // Allow for a third car alongside or approaching from behind.
+            let next = gap + 0.5 * (forward - speed);
+            if lateral <= 0.5
+                && lateral.max(lateral - 0.5 * closing) > -4.
+                && gap.min(next) < 6.
+                && gap.max(next) > -6.
+            {
+                return 0.;
+            }
+            if observed
+                && (-1.0..6.0).contains(&gap)
+                && (0.5..2. * OFFSET_M - 0.1).contains(&lateral)
+                && closing > 0.5
+                && forward > 5.
+            {
+                // Increase the offset over the next 0.15 m of movement.
+                // Use the largest demand, independent of the report order.
+                let movement = 2. * OFFSET_M - 0.1 - lateral;
+                offset = f64::max(offset, (5. * movement).min(0.75));
+            }
+        }
+        -side * offset
+    }
+
     fn formation_speed(&self, progress: f64) -> f64 {
         0.85 * self.line.speed_at(progress)
     }
@@ -391,12 +451,78 @@ impl RollingField {
             // still accelerate the car. Keep the original check at 70 km/h.
             let bias = 0.1 * grade;
             let margin = TARGET_KMH / 3.6 - state.speed_mps + bias;
+            // Let drag remove small differences between rows.
+            let brake = (-error - 0.30).max(-2. * margin).clamp(0., 1.);
+            let lane = &self.lanes[pos.lane];
+            let clearance = if brake >= 0.999 && self.schedule.is_some() && !traffic.is_empty() {
+                let local = self
+                    .field
+                    .cars()
+                    .iter()
+                    .enumerate()
+                    .filter(|(j, _)| *j != i)
+                    .map(|(_, v)| v.body());
+                lane.clearance(
+                    pos.s,
+                    if pos.lane == 0 { -1. } else { 1. },
+                    state.speed_mps,
+                    traffic,
+                    local,
+                )
+            } else {
+                0.
+            };
             self.commands[i] = Controls {
                 throttle: (5.0 * (error + bias)).clamp(0., 1.),
-                // Let drag remove small differences between rows.
-                brake: (-error - 0.30).max(-2. * margin).clamp(0., 1.),
-                steer: formation_steering(&self.lanes[pos.lane].path, state, pos.s),
+                brake,
+                steer: formation_steering(&lane.path, state, pos.s, clearance),
             };
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::dynamics::Vehicle;
+
+    #[test]
+    fn only_steer_outwards_if_there_is_room() {
+        for side in [1., -1.] {
+            let points: Vec<_> = (0..=100)
+                .map(|i| {
+                    let (sin, cos) = (0.02 * f64::from(i)).sin_cos();
+                    [45. * sin, side * 45. * (1. - cos)]
+                })
+                .collect();
+            let lane = Lane::new(&CircuitLine::new(&points).unwrap(), -side * OFFSET_M).unwrap();
+            let at = |distance: f64, lateral: f64, across: f64, speed: f64| {
+                let s = lane.distance(40.) + distance;
+                let [x, y] = lane.line.point(s);
+                let yaw = lane.line.heading(s);
+                let (sin, cos) = yaw.sin_cos();
+                Body {
+                    center: [x - sin * lateral * side, y + cos * lateral * side],
+                    yaw,
+                    velocity: [
+                        cos * speed - sin * side * across,
+                        sin * speed + cos * side * across,
+                    ],
+                    ..Vehicle::default().body()
+                }
+            };
+            let inside = at(0., 3., -1., 17.);
+            let offset = |cars: &[Body]| lane.clearance(40., side, 18., cars, std::iter::empty());
+            assert_eq!(offset(&[inside]), -side * 0.75);
+            assert_eq!(offset(&[at(0., 3., 0., 17.)]), 0.);
+            for third in [at(0., -2.4, 0., 18.), at(-8., -2.4, 0., 27.)] {
+                assert_eq!(offset(&[inside, third]), 0.);
+                assert_eq!(offset(&[third, inside]), 0.);
+                assert_eq!(
+                    lane.clearance(40., side, 18., &[inside], [third].into_iter()),
+                    0.
+                );
+            }
         }
     }
 }

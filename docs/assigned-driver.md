@@ -126,9 +126,13 @@ The driver waits if it detects an oncoming car or a car below 10 m/s ahead in th
 
 Give all controllers the same circuit, release time and green time. Assign each slot to only one driver. Send the other cars' positions from the start of the formation. During the first 9 m, the driver uses the position and heading of each numbered car to identify its grid slot. For best results, start each car at the position that the grid reply gives it.
 
-Send the turn rate in `yawRateRps` when it is available. If the rate is zero or absent, the driver can estimate it from two successive reports for the same car. This applies only when the cars are side by side in a bend. The car on the inside must turn away from the local car. The change in heading must agree with the positions and velocities.
+Send the measured turn rate in `yawRateRps` when it is available. If the rate is zero or absent, the driver can estimate it from two successive reports for the same car. This applies only when the cars are side by side in a bend. The car on the inside must turn away from the local car. The change in heading must agree with the positions and velocities.
 
-The driver checks each new measurement before it uses an estimate. It stops using the estimate at the next report or at the green signal, whichever comes first. An empty list clears the previous report.
+For a nonzero rate, the driver checks consecutive reports through at least 0.15 rad of the turn. Each pair of rates must have the same direction as the turn. Both rates must be less than half the rate calculated from the change in heading. The driver keeps the reported rate if the inside car points towards the local lane. It also keeps that rate if the inside car turns more slowly than the local car by more than 0.02 rad/s.
+
+The first step always uses the measurements. A command for one step cannot use the estimate. The driver stops using the estimate at the next report or at the green signal, whichever comes first. At green, it calculates the heading from the original report and the elapsed time. An empty list clears the previous report.
+
+For a partial grid with one-lap timing, the outside driver can steer away during hard braking in a bend. This requires an observed car that moves across from the inside. The driver checks the outside for local and observed traffic first. It can move the steering target up to 0.75 m towards the outside of the lane. A late lane change can still cause contact.
 
 The driver allows 9 m between rows. It uses the progress of the cars and the speed limits of both lanes to keep the rows together. An observed car that stops, leaves its row or disappears from the report cannot set the formation pace.
 
