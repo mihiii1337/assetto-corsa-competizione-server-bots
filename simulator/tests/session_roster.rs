@@ -261,10 +261,16 @@ fn a_new_box_must_be_clear_of_approaching_traffic() {
 
 #[test]
 fn a_waiting_car_can_leave_if_it_blocks_a_new_lower_slot() {
+    for gap in [4.9, 5.7, 6., 12., 25., 27.] {
+        release_in_front(gap);
+    }
+}
+
+fn release_in_front(gap: f64) {
     let road = road();
     let mut session = Session::new(vec![car(24, -10., 0.)], vec![], HZ, &road, gates()).unwrap();
     session.step(false).unwrap();
-    session.join(car(2, -22., 0.)).unwrap();
+    session.join(car(2, -10. - gap, 0.)).unwrap();
     session.step(true).unwrap();
     assert_eq!(session.first_motion(24), Some(2));
     assert_eq!(session.first_motion(2), None);
@@ -291,6 +297,34 @@ fn a_lower_slot_cannot_interrupt_the_current_starter() {
     }
     assert_eq!(session.restart_count(18), Some(1));
     assert!(session.first_motion(18).is_some());
+}
+
+#[test]
+fn a_blocked_starter_loses_priority_while_the_lane_is_closed() {
+    let road = road();
+    let starter = Assignment {
+        stalled: true,
+        ..car(18, 0., 0.)
+    };
+    let mut session = Session::new(vec![starter], vec![], 0, &road, gates()).unwrap();
+    session.step(true).unwrap();
+    session
+        .join(Assignment {
+            slot: 24,
+            route: Route::new(&[[10., 0.], [-300., 0.]], 18., 160.).unwrap(),
+            stalled: false,
+        })
+        .unwrap();
+    for _ in 0..HZ {
+        session.step(true).unwrap();
+    }
+    assert!(session.first_motion(18).is_none());
+    assert!(session.first_motion(24).is_none());
+    session.remove(24).unwrap();
+    session.join(car(1, -80., 0.)).unwrap();
+    session.step(true).unwrap();
+    assert_eq!(session.first_motion(1), Some(session.tick()));
+    assert_eq!(session.first_motion(18), None);
 }
 
 #[test]

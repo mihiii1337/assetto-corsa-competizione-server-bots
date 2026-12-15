@@ -166,6 +166,19 @@ impl PitField {
                 .all(|e| e.first_motion.is_none() || e.driver.progress_m() >= e.clear_m)
     }
 
+    fn can_clear_queue(&self, index: usize) -> bool {
+        // A car can leave its own box and still stop too early to
+        // release the car ahead. Check the entire clearance distance
+        // and stopping gap before choosing which waiting car goes first.
+        let cars = self.field.cars();
+        let driver = &self.entries[index].driver;
+        self.entries.iter().enumerate().all(|(j, other)| {
+            index == j
+                || other.first_motion.is_some()
+                || driver.clear_of_box(&cars[index], cars[j].body())
+        })
+    }
+
     /// Advance one tick and return the number of contacts. If permission
     /// is withdrawn, cars that already moved continue along their routes.
     /// A contact or error ends the test. Do not retry a partial step.
@@ -188,9 +201,11 @@ impl PitField {
         let ready = allow_release && self.can_release(tick);
         let mut grant = None;
         for &i in &self.order {
+            let offer = ready
+                && grant.is_none()
+                && self.entries[i].first_motion.is_none()
+                && (!skip_blocked || self.can_clear_queue(i));
             let entry = &mut self.entries[i];
-            let waiting = entry.first_motion.is_none();
-            let offer = ready && waiting && grant.is_none();
             self.commands[i] = entry
                 .driver
                 .controls(self.field.cars(), i, offer)
@@ -205,7 +220,9 @@ impl PitField {
         self.motion.record(tick, self.field.cars())?;
         self.tick = tick;
         if contacts == 0 {
-            let mut reserved = self.reserved;
+            // Withdrawing permission pauses the queue. When permission
+            // is active, a blocked car must give up its reservation.
+            let mut reserved = if ready { None } else { self.reserved };
             if let Some(i) = grant {
                 if self.field.cars()[i].state().speed_mps > 0. {
                     self.entries[i].first_motion = Some(tick);

@@ -120,8 +120,12 @@ fn step(runs: &mut [Session<'_>; 2], drives: &mut [Drive]) -> Result<(), String>
     }
     let a = ordered.step(true)?;
     let b = shuffled.step(true)?;
-    if a.len() != drives.len() || b.len() != drives.len() {
-        return Err(format!("incorrect roster size at tick {tick}"));
+    let ordered_slots = drives.iter().map(|d| d.previous.slot);
+    let shuffled_slots = [24, 3, MIDDLE].into_iter().take(drives.len());
+    if !a.iter().map(|r| r.motion.slot).eq(ordered_slots)
+        || !b.iter().map(|r| r.motion.slot).eq(shuffled_slots)
+    {
+        return Err(format!("incorrect slot order at tick {tick}"));
     }
     for drive in &mut *drives {
         let slot = drive.previous.slot;
@@ -191,7 +195,7 @@ pub fn run() -> Result<(), String> {
         step(&mut runs, &mut drives)?;
     }
     let join = runs[0].tick();
-    drives.insert(1, Drive::new(MIDDLE, join)?);
+    drives.push(Drive::new(MIDDLE, join)?);
     for run in &mut runs {
         run.join(assignment(MIDDLE, &circuit)?)?;
         if run.len() != 3 || run.restart_count(MIDDLE) != Some(0) {
@@ -201,12 +205,12 @@ pub fn run() -> Result<(), String> {
             drive.check(run)?;
         }
     }
-    while drives[1].clock.completed() == 0 {
+    while drives[2].clock.completed() == 0 {
         step(&mut runs, &mut drives)?;
     }
     if drives[0].clock.completed() < 2
-        || drives[2].clock.completed() < 2
-        || drives[1].first_motion.is_none_or(|tick| tick <= join)
+        || drives[1].clock.completed() < 2
+        || drives[2].first_motion.is_none_or(|tick| tick <= join)
     {
         return Err("missing continuous laps or new departure".into());
     }
