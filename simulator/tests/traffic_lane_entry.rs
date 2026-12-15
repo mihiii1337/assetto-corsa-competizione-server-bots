@@ -167,7 +167,32 @@ fn use_the_turn_rate_before_the_other_car_has_much_lateral_speed() {
     check_turn_entry(254., 0.2);
 }
 
+#[test]
+fn keep_clear_when_a_car_beside_us_slows_and_moves_into_our_lane() {
+    // Start level with the other car. It slows down and moves towards
+    // us, then holds that velocity.
+    for (station, speed, drift, ramp) in [
+        (90., 17.8, 0.4, 1.),
+        (200., 15., 1., 1.),
+        (246., 13., 0.5, 1.),
+        (246., 13., 0.2, 1.5),
+    ] {
+        check_partner(station, 0., ramp, speed, drift, false);
+    }
+}
+
+#[test]
+fn allow_for_a_car_that_starts_ahead_but_loses_its_lead() {
+    for (lead, drift, ramp) in [(0.2, 1.5, 0.25), (1.5, 0.4, 0.5), (1.5, 1., 0.25)] {
+        check_partner(246., lead, ramp, 13., drift, false);
+    }
+}
+
 fn check_turn_entry(station: f64, turn_seconds: f64) {
+    check_partner(station, 0.8, turn_seconds, 19., 0.5, true);
+}
+
+fn check_partner(station: f64, lead: f64, ramp: f64, speed: f64, drift: f64, steady: bool) {
     let course = ClosedCourse::mixed().unwrap();
     let mut field = AssignedField::new(&course, &[2]).unwrap();
     field.schedule_formation(0, 106_800 * u64::from(HZ) / 1000);
@@ -185,7 +210,7 @@ fn check_turn_entry(station: f64, turn_seconds: f64) {
         ..Vehicle::default().body()
     };
 
-    // Start in the adjacent slot. Gain 0.8 m before the first bend.
+    // Start in the adjacent slot. Apply the specified lead before the first bend.
     let car = loop {
         assert!(
             field.tick() < u64::from(30 * HZ),
@@ -195,32 +220,34 @@ fn check_turn_entry(station: f64, turn_seconds: f64) {
         if car.station_m >= station {
             break car;
         }
-        let gain = 1. + 0.8 / station;
+        let gain = 1. + lead / station;
         let other = partner(car.station_m * gain, 3.5, car.motion.speed_mps * gain, 0.);
         field
             .step_with_numbered_traffic(Phase::Formation, &[other], &[100])
             .unwrap();
     };
 
-    // The road turns towards the other car at 260 m. That car starts
-    // to move towards the outside lane at up to 0.5 m/s.
+    // The first bend starts at 260 m. Use the same external motion
+    // regardless of how our driver reacts to it.
+    let initial = if steady { speed } else { car.motion.speed_mps };
     let at = |tick: u32| {
         let time = f64::from(tick) / f64::from(HZ);
-        let x = car.station_m + 0.8 + 19. * time;
-        if time < turn_seconds {
-            let across = -0.5 * time / turn_seconds;
-            let mut body = partner(x, 3.5 + across * time * 0.5, 19., across);
-            body.yaw_rate = -0.5 * 19. / (turn_seconds * (19. * 19. + across * across));
-            body
-        } else {
-            partner(x, 3.5 - 0.5 * (time - 0.5 * turn_seconds), 19., -0.5)
+        let fraction = if time < ramp { time / ramp } else { 1. };
+        let elapsed = fraction * (time - 0.5 * ramp * fraction);
+        let x = car.station_m + lead + initial * time + (speed - initial) * elapsed;
+        let forward = initial + (speed - initial) * fraction;
+        let across = -drift * fraction;
+        let mut body = partner(x, 3.5 - drift * elapsed, forward, across);
+        if time < ramp {
+            body.yaw_rate = -drift * initial / (ramp * (forward * forward + across * across));
         }
+        body
     };
-    for tick in 0..2 * HZ {
+    for tick in 0..8 * HZ {
         let local = field
             .step_with_numbered_traffic(Phase::Formation, &[at(tick)], &[100])
             .unwrap()[0];
-        if tick == 0 {
+        if tick == 0 && steady {
             assert!(local.controls.brake > 0.);
         }
         let mut body = Body {
@@ -232,7 +259,7 @@ fn check_turn_entry(station: f64, turn_seconds: f64) {
         };
         assert!(
             resolve(&mut body, &mut at(tick + 1)).unwrap().is_none(),
-            "contact at tick {tick}"
+            "contact at tick {tick} after {station} m with a lead of {lead} m"
         );
     }
 }

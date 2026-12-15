@@ -133,13 +133,35 @@ impl Schedule {
                 continue;
             }
             let progress = lane.distance(s);
-            let (sin, cos) = lane.line.heading(progress).sin_cos();
-            if car.velocity[0] * cos + car.velocity[1] * sin < 0.5 {
+            let heading = lane.line.heading(progress);
+            let (sin, cos) = heading.sin_cos();
+            let forward = car.velocity[0] * cos + car.velocity[1] * sin;
+            if forward < 0.5 {
                 continue;
             }
             active[partner.slot] = true;
             self.observed[partner.slot] = Some(j);
-            reference = reference.min(s + row);
+            // Do not slow down to stay beside a car on a straight.
+            // In a bend, correct for different lane lengths. A report
+            // can be up to 0.1 s old. Its velocity must fit a tangent
+            // between the last reported position and this position.
+            let adjacent = self.local[partner.slot ^ 1];
+            let follows = if adjacent {
+                let previous = lane.line.heading(progress - 0.1 * forward);
+                let (ps, pc) = previous.sin_cos();
+                let turn = sin * pc - cos * ps;
+                let across = car.velocity[1] * cos - car.velocity[0] * sin;
+                let earlier = car.velocity[1] * pc - car.velocity[0] * ps;
+                turn.abs() > 0.001
+                    && error < 0.25
+                    && across.min(earlier) < 0.1
+                    && across.max(earlier) > -0.1
+            } else {
+                true
+            };
+            if follows && (car.yaw - heading).cos() > 0.98 {
+                reference = reference.min(s + row);
+            }
             pace = pace.min(lane.formation_speed(progress));
         }
         if active != self.active {

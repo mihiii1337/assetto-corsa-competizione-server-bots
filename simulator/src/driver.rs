@@ -228,13 +228,21 @@ impl Route {
                         target = target.min(BOX_SPEED);
                     }
                     // Before a bend the other car can turn across our path.
-                    // Use its angular rate to estimate the lateral movement
-                    // over one second. Allow 25% of the gap for uncertainty.
+                    // Predict the lateral movement for up to one second.
+                    // End the prediction when the centres draw level.
+                    // Allow 25% of the lateral gap for uncertainty.
                     let toward = -other.yaw_rate * side;
+                    let horizon = if along < state.speed_mps {
+                        (gap / (state.speed_mps - along)).min(1.)
+                    } else {
+                        1.
+                    };
                     let turning_in = close_in_formation
                         && along > 0.
-                        && (closing > 0.3
-                            || (toward > 0.05 && closing + 0.5 * along * toward > 0.75 * entry))
+                        && (closing * horizon > 0.3
+                            || (toward > 0.05
+                                && (closing + 0.5 * along * toward * horizon) * horizon
+                                    > 0.75 * entry))
                         && self.turns_toward(s, heading, side, along);
                     if outside && !turning_in {
                         if entry <= 0.

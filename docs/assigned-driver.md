@@ -126,7 +126,11 @@ The driver waits if it detects an oncoming car or a car below 10 m/s ahead in th
 
 Give all controllers the same circuit, release time and green time. Assign each slot to only one driver. Send the other cars' positions from the start of the formation. During the first 9 m, the driver uses the position and heading of each numbered car to identify its grid slot. For best results, start each car at the position that the grid reply gives it.
 
-The driver calculates how far each car moved, with a correction of 9 m per row. It uses the slowest progress and the speed limits of both lanes to keep the rows together. An observed car that stops, leaves its row or disappears from the report cannot set the formation pace. The driver still checks for obstacles and traffic. Missing or late reports can cause gaps.
+Send the turn rate in `yawRateRps` with each position report. If you omit it, the driver uses zero. In tight bends this can cause a delay at the green signal, especially when 100 ms elapse between reports.
+
+The driver allows 9 m between rows. It uses the progress of the cars and the speed limits of both lanes to keep the rows together. An observed car that stops, leaves its row or disappears from the report cannot set the formation pace.
+
+On a straight, the driver does not slow down to stay beside the other car in its row. In a bend, the two lanes have different lengths. The driver corrects the difference in progress if the other car follows its lane. It checks for obstacles and traffic in both cases. Missing or late reports can cause gaps.
 
 For each partial grid, the driver calculates the distance it could travel from release to green at 70 km/h. If this distance is at least one lap and less than two laps, the driver adjusts its pace. It allows extra time for the final bends and distributes long delays over the lap. The last timing correction ends 120 m before the signal. Road and traffic limits still apply. The controller gives the green signal even if a car is late.
 
