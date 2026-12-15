@@ -36,6 +36,19 @@ fn rolling_start_requires_a_valid_line_and_forward_motion() {
 }
 
 #[test]
+fn a_short_final_segment_does_not_hide_the_end_of_the_line() {
+    for end in [10.1, 10.125, 100.125] {
+        let line = CircuitLine::new(&[[0., 0.], [end, 0.]]).unwrap();
+        let mut car = Vehicle::rolling(19., 2).unwrap();
+        car.place(end, 0., 0.);
+        assert!(Driver::rolling(&line, end - 1., &car).is_err(), "end {end}");
+        car.place(end - 0.125, 0., 0.);
+        let driver = Driver::rolling(&line, end - 1., &car).unwrap();
+        assert!((driver.progress_m() - (end - 0.125)).abs() < 1e-9);
+    }
+}
+
+#[test]
 fn rolling_start_keeps_the_assigned_lap_on_a_repeated_straight() {
     // The first lap turns left at x = 100 m. The second continues straight.
     let line = CircuitLine::new(&[

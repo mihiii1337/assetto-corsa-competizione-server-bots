@@ -53,13 +53,17 @@ fn normalize(points: &[[f64; 3]]) -> Result<(Vec<Point>, f64), String> {
 
 /// Project locally to avoid jumping to another branch at a crossing.
 pub(crate) fn project(path: &[Point], state: State, previous: f64) -> (f64, f64) {
+    project_near(path, state, previous, 0.5)
+}
+
+pub(crate) fn project_near(path: &[Point], state: State, previous: f64, radius: f64) -> (f64, f64) {
     let start = path
-        .partition_point(|p| p.s < previous - 0.5)
+        .partition_point(|p| p.s < previous - radius)
         .saturating_sub(1);
     let mut nearest = (previous, f64::INFINITY);
     for pair in path[start..].windows(2) {
         let (a, b) = (pair[0], pair[1]);
-        if a.s > previous + 0.5 {
+        if a.s > previous + radius {
             break;
         }
         let (dx, dy) = (b.x - a.x, b.y - a.y);

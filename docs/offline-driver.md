@@ -18,7 +18,7 @@ Use `CircuitLine::new` for a lane with no pit section. Include the full distance
 
 Give `Driver::rolling` the line, the distance along that line and the current vehicle. Include the distance of any previous lap. The function checks the heading, position and forward motion. It keeps the vehicle state. The first call to `controls` can then use the current field. The pit release signal has no effect on a rolling driver.
 
-On the circuit the driver measures the gap along the path to the car ahead. It limits the closing speed. It adds the forward speed of the car ahead to the gap limit, up to a contribution of 70 km/h. A separate braking calculation can reduce the requested speed further. A stationary car still requires a stop.
+On the circuit the driver measures the gap along the path to the car ahead. It limits the closing speed. At a steady pace, it allows 0.12 seconds of travel in addition to the 6 m stop gap. The contribution from the speed of the car ahead has a limit of 70 km/h. Above this limit, the required gap increases faster. A separate braking calculation can reduce the requested speed further. A stationary car still requires a stop.
 
 The [rolling tests](../simulator/tests/rolling.rs) check the last row at green and a sudden stop in both columns. These tests use a level straight with equal cars. They do not verify a live race start.
 

@@ -4,7 +4,7 @@
 use crate::contact::Body;
 use crate::dynamics::{Controls, Vehicle, HZ};
 use crate::formation::TARGET_KMH;
-use crate::guidance::{project, steering, Point};
+use crate::guidance::{project, project_near, steering, Point};
 use crate::traffic::clear_to_merge;
 use std::sync::Arc;
 
@@ -17,6 +17,9 @@ const CRUISE: f64 = 65.0;
 const DECEL: f64 = 7.0;
 const CIRCUIT_DECEL: f64 = 9.0;
 const BRAKE_PREVIEW_M: f64 = 4.0;
+const STOP_GAP_M: f64 = 6.0;
+const GAP_RESPONSE_S: f64 = 0.8;
+const FOLLOW_TIME_S: f64 = 0.12;
 const HOLD: Controls = Controls {
     throttle: 0.0,
     brake: 1.0,
@@ -281,18 +284,19 @@ impl Driver {
         {
             return Err("expected forward motion on the assigned line".into());
         }
-        let mut driver = Self {
-            route: Arc::clone(&line.0),
-            progress: progress_m,
-            error: 0.0,
-            launch_requested: false,
-            departed: true,
-        };
-        driver.measure(car)?;
-        if driver.progress >= line.length_m() {
+        // Cover the full 1 m placement tolerance and a margin for bends.
+        // The smaller per-tick search can miss a short final segment.
+        let (progress, error) = project_near(&line.0.path, car.state(), progress_m, 1.5);
+        if progress >= line.length_m() || !error.is_finite() {
             return Err("no circuit remains after the rolling start".into());
         }
-        Ok(driver)
+        Ok(Self {
+            route: Arc::clone(&line.0),
+            progress,
+            error,
+            launch_requested: false,
+            departed: true,
+        })
     }
 
     fn measure(&mut self, car: &Vehicle) -> Result<(), String> {
@@ -368,7 +372,8 @@ impl Driver {
 
         // Apply the most restrictive limit from leaders on the next section.
         // Treat a stationary leader as a stop line with 6 m centre spacing.
-        let horizon = 15. + state.speed_mps * 0.8 + state.speed_mps.powi(2) / (2. * DECEL);
+        let horizon =
+            15. + state.speed_mps * GAP_RESPONSE_S + state.speed_mps.powi(2) / (2. * DECEL);
         let end = path.partition_point(|p| p.s <= self.progress + horizon);
         for other in traffic() {
             let [x, y] = other.center;
@@ -409,16 +414,19 @@ impl Driver {
                 }
                 let (sin, cos) = heading.sin_cos();
                 let lead = (other.velocity[0] * cos + other.velocity[1] * sin).max(0.);
-                let allowed = (lead * lead + 2. * DECEL * (gap - 6.)).max(0.).sqrt();
-                // On the circuit, limit the closing speed relative to a
-                // moving leader. Reserve extra space above formation speed.
-                // Keep the original limits in the pit and at a stopped car.
+                let space = gap - STOP_GAP_M;
+                let allowed = (lead * lead + 2. * DECEL * space).max(0.).sqrt();
+                // Keep 0.12 s of following distance above the 6 m stop
+                // gap. This reserves room for the leader to brake from a
+                // steady pace. Above the cap the gap increases more quickly.
                 let moving = if self.route.on_circuit(self.progress) {
-                    lead.min(TARGET_KMH / 3.6)
+                    (lead * (1. - FOLLOW_TIME_S / GAP_RESPONSE_S)).min(TARGET_KMH / 3.6)
                 } else {
                     0.
                 };
-                target = target.min(allowed).min((moving + (gap - 6.) / 0.8).max(0.));
+                target = target
+                    .min(allowed)
+                    .min((moving + space / GAP_RESPONSE_S).max(0.));
             }
         }
         // Do not creep towards a stopped leader with a tiny throttle demand.

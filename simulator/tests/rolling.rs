@@ -68,6 +68,33 @@ fn the_last_car_stops_behind_a_braking_leader() {
 }
 
 #[test]
+fn a_leader_can_hold_formation_speed_then_stop() {
+    for seconds in [3, 6, 10, 20] {
+        let (mut field, mut follower) = rolling_pair();
+        let mut formation = Formation::new(&[22, 24]).unwrap();
+        let mut closest = f64::INFINITY;
+        for tick in 0..(seconds + 5) * HZ {
+            let lead = if tick < seconds * HZ {
+                formation.controls(field.cars(), true).unwrap()[0]
+            } else {
+                Controls {
+                    brake: 1.,
+                    ..Controls::default()
+                }
+            };
+            let command = follower.controls(field.cars(), 1, false).unwrap();
+            let hits = field.step(&[lead, command]).unwrap();
+            assert!(hits.is_empty(), "contact at tick {tick}");
+            let gap = field.cars()[0].state().x_m - field.cars()[1].state().x_m;
+            closest = closest.min(gap);
+        }
+        eprintln!("After {seconds} s at formation speed, closest {closest:.3} m");
+        assert!(closest > 5.);
+        assert_eq!(field.cars()[1].state().speed_mps, 0.);
+    }
+}
+
+#[test]
 fn both_columns_stop_when_the_leaders_brake_one_second_after_green() {
     let slots: Vec<_> = (1..=24).collect();
     let grid = Formation::new(&slots).unwrap();
