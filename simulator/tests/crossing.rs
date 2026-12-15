@@ -179,6 +179,23 @@ fn check_diagonal(x: f64, vx: f64, vy: f64, gear: u8) {
 }
 
 #[test]
+fn passing_the_intersection_does_not_move_the_end_of_the_required_straight() {
+    let car = Vehicle::rolling(20., 1).unwrap();
+    let mut other = Vehicle::rolling(0.25_f64.hypot(1.25), 1).unwrap();
+    other.place(0.79, -3.95, 1.25_f64.atan2(-0.25));
+    let mut field = [car, other];
+    field[0].place(0.1, 0., 0.);
+    let command = |end| {
+        let line = CircuitLine::new(&[[0., 0.], [end, 0.]]).unwrap();
+        let mut driver = Driver::rolling(&line, 0.1, &field[0]).unwrap();
+        driver.controls(&field, 0, false).unwrap()
+    };
+    assert_eq!(command(12.), command(13.));
+    assert!(command(12.).throttle > 0.);
+    assert_eq!(command(11.99).brake, 1.);
+}
+
+#[test]
 fn diagonal_crossing_has_twelve_metres_of_straight_after_the_intersection() {
     for side in [-1., 1.] {
         let line = CircuitLine::new(&[[0., 0.], [112., 0.]]).unwrap();

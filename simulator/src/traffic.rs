@@ -115,7 +115,8 @@ pub(crate) fn crossing(car: &Vehicle, own: Body, other: Body) -> Option<(f64, f6
     let exit = arrival + (width - MARGIN) / across.abs();
     // Measure the straight from the intersection of the centre lines.
     // The end of the swept body can be beyond that intersection.
-    let distance = (x + along * arrival).max(0.);
+    // Keep the sign after passage so the required endpoint stays fixed.
+    let distance = x + along * arrival;
     let braking_time = exit.min(speed / 10.);
     // A crawling car can occupy the crossing for a long time. Use
     // the full clearance time for the speed limit. Bound each trial.
