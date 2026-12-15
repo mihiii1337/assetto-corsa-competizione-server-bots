@@ -106,7 +106,7 @@ Car 987 is stationary, 5.5 m ahead of car 720. At tick 40, car 720 must be at re
 
 1. Use the current `epoch` and the `tick` from the last reply. Supply all observed cars at this tick. Two controllers must exchange samples before either advances.
 2. Set a different `number` from 1 to 999 for each observed car. Do not use a local car number. Use the fields in the table below. Omit all other fields from the car object.
-3. Request 1 to 40 ticks with a nonempty list. Each tick takes 2.5 ms of simulated time. The driver uses the initial sample on the first step. It projects the position and heading at constant world velocity and yaw rate for the remaining steps.
+3. Request 1 to 40 ticks with a nonempty list. Each tick takes 2.5 ms of simulated time. The driver uses the initial sample on the first step. For the remaining steps, it projects the position at constant world velocity. It uses the reported turn rate for the heading, with one exception during formation.
 4. Send a new list with each subsequent `advance`. To clear traffic, send `cars: []` inside `traffic` at the current tick. An empty list permits up to 400 ticks. You can then omit `traffic`. A new session also clears the requirement.
 
 | Field | Unit and limits |
@@ -126,9 +126,9 @@ The driver waits if it detects an oncoming car or a car below 10 m/s ahead in th
 
 Give all controllers the same circuit, release time and green time. Assign each slot to only one driver. Send the other cars' positions from the start of the formation. During the first 9 m, the driver uses the position and heading of each numbered car to identify its grid slot. For best results, start each car at the position that the grid reply gives it.
 
-Send the turn rate in `yawRateRps` when it is available. If the rate is zero or absent, the projection keeps the last heading. On a bend, this projection can point across the other lane.
+Send the turn rate in `yawRateRps` when it is available. If the rate is zero or absent, the driver can estimate it from two successive reports for the same car. This applies only when the cars are side by side in a bend. The car on the inside must turn away from the local car. The change in heading must agree with the positions and velocities.
 
-The driver checks each new measurement for a lane change. Between reports, it uses the age of the projection to check the position and direction of the other car at the last measurement. If that car followed its own lane in the same row, the projection alone does not cause braking for an entry more than one second away. The driver still checks for an immediate conflict on each step.
+The driver checks each new measurement before it uses an estimate. It stops using the estimate at the next report or at the green signal, whichever comes first. An empty list clears the previous report.
 
 The driver allows 9 m between rows. It uses the progress of the cars and the speed limits of both lanes to keep the rows together. An observed car that stops, leaves its row or disappears from the report cannot set the formation pace.
 

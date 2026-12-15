@@ -1,8 +1,7 @@
 //! Share the formation pace with drivers in other controllers. Use only
 //! the grid geometry, the caller's clock and the current observations.
-use super::{Body, Circuit, Lane, Observations, Sample, ROW_M, TARGET_KMH};
+use super::{Body, Circuit, Lane, Sample, ROW_M, TARGET_KMH};
 use crate::{
-    driver::RowPartner,
     dynamics::{State, HZ},
     field::MAX_CARS,
     guidance::project_near,
@@ -23,7 +22,7 @@ pub(super) struct Schedule {
     signal_m: f64,
     local: [bool; MAX_CARS],
     partners: Vec<Partner>,
-    observed: [Option<RowPartner>; MAX_CARS],
+    observed: [Option<usize>; MAX_CARS],
     active: [bool; MAX_CARS],
     reserve: Vec<f64>,
     segments: [Vec<Segment>; 2],
@@ -106,14 +105,10 @@ impl Schedule {
     pub(super) fn limit(
         &mut self,
         lanes: &[Lane; 2],
-        reports: Observations<'_>,
+        traffic: &[Body],
+        numbers: &[u16],
         local: f64,
     ) -> (f64, f64) {
-        let Observations {
-            bodies: traffic,
-            numbers,
-            age_ticks,
-        } = reports;
         self.identify(lanes, traffic, numbers, local);
         self.observed.fill(None);
         let mut active = self.local;
@@ -145,6 +140,7 @@ impl Schedule {
                 continue;
             }
             active[partner.slot] = true;
+            self.observed[partner.slot] = Some(j);
             // Do not slow down to stay beside a car on a straight.
             // In a bend, correct for different lane lengths. A report
             // can be up to 0.1 s old. Its velocity must fit a tangent
@@ -163,16 +159,7 @@ impl Schedule {
             } else {
                 true
             };
-            let aligned = follows && (car.yaw - heading).cos() > 0.98;
-            self.observed[partner.slot] = Some(RowPartner {
-                index: j,
-                projected_tangent: adjacent
-                    && aligned
-                    && age_ticks > 0
-                    && car.yaw_rate == 0.
-                    && on_tangent(lane, progress, forward, car, age_ticks),
-            });
-            if aligned {
+            if follows && (car.yaw - heading).cos() > 0.98 {
                 reference = reference.min(s + row);
             }
             pace = pace.min(lane.formation_speed(progress));
@@ -183,7 +170,7 @@ impl Schedule {
         (reference, pace)
     }
 
-    pub(super) fn row_partner(&self, slot: u8) -> Option<RowPartner> {
+    pub(super) fn row_partner(&self, slot: u8) -> Option<usize> {
         // Adjacent zero-based slots share a row. The low bit is the lane.
         self.observed[usize::from(slot - 1) ^ 1]
     }
@@ -234,19 +221,4 @@ impl Schedule {
         }
         pace.max(8.)
     }
-}
-
-// Reconstruct the last measurement from the projection. Only a car
-// centred in the adjacent lane with a velocity along that lane qualifies.
-fn on_tangent(lane: &Lane, progress: f64, forward: f64, car: Body, age_ticks: u32) -> bool {
-    let dt = f64::from(age_ticks) / f64::from(HZ);
-    let start = progress - forward * dt;
-    let heading = lane.line.heading(start);
-    let (sin, cos) = heading.sin_cos();
-    let [vx, vy] = car.velocity;
-    let [x, y] = lane.line.point(start);
-    (car.center[0] - vx * dt - x).hypot(car.center[1] - vy * dt - y) < 0.25
-        && (vy * cos - vx * sin).abs() < 0.1
-        && (car.yaw - heading).cos() > 0.05_f64.cos()
-        && (lane.line.heading(progress) - heading).sin().abs() > 0.001
 }

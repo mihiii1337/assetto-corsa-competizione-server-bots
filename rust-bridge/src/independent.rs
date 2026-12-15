@@ -157,6 +157,7 @@ pub struct Worker<'a> {
     session: Session,
     schedule: Schedule,
     phase: Phase,
+    turns: traffic::FormationTurns,
 }
 
 impl<'a> Worker<'a> {
@@ -192,6 +193,7 @@ impl<'a> Worker<'a> {
             session: Session::new(entries, epoch, start_ms),
             schedule,
             phase: Phase::Hold,
+            turns: traffic::FormationTurns::default(),
         })
     }
 
@@ -279,13 +281,22 @@ impl<'a> Worker<'a> {
         }
         for age in 0..ticks {
             let phase = self.next_phase()?;
-            self.session.record(self.field.step_with_projected_traffic(
+            if age > 0 && phase == Phase::Green && self.phase == Phase::Formation {
+                // A batch can include the green signal. End each inferred
+                // turn before the first racing step.
+                self.turns.end(&mut observed);
+            }
+            self.session.record(self.field.step_with_numbered_traffic(
                 phase,
                 &observed,
                 &numbers[..observed.len()],
-                age,
             ))?;
             self.phase = phase;
+            if age == 0 && phase == Phase::Formation {
+                // The first step must use the measurements unchanged.
+                self.turns
+                    .update(&mut observed, snapshot, self.field.cars());
+            }
             traffic::project(&mut observed);
         }
         self.session.publish();

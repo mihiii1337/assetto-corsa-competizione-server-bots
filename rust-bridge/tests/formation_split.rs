@@ -161,6 +161,84 @@ fn three_controllers_keep_their_rows_through_the_chicane() {
 }
 
 #[test]
+fn three_controllers_keep_their_rows_without_turn_rates_in_the_chicane() {
+    formation(
+        &ClosedCourse::mixed().unwrap(),
+        3,
+        without_yaw_rate,
+        |slot| (slot - 1) % 3,
+    );
+}
+
+#[test]
+fn separate_lanes_reach_green_without_turn_rates_in_the_chicane() {
+    formation(
+        &ClosedCourse::mixed().unwrap(),
+        2,
+        without_yaw_rate,
+        |slot| slot % 2,
+    );
+}
+
+#[test]
+fn keep_the_brakes_on_when_a_car_turns_into_the_local_lane() {
+    // On the straight the other car moves 30 cm ahead. It then turns
+    // across our lane at 0.18 rad/s. Report only every 100 ms.
+    let course = ClosedCourse::mixed().unwrap();
+    let start = |slot| {
+        Worker::new(
+            &course,
+            vec![Entry {
+                slot,
+                number: 700 + u16::from(slot),
+            }],
+            1,
+            0,
+            0,
+            106_800,
+        )
+        .unwrap()
+    };
+    for (side, slot) in [(1., 1), (-1., 2)] {
+        let mut other = start(slot);
+        let mut driver = start(3 - slot);
+        let yaw = other.cars().next().unwrap().1.motion.yaw_rad;
+        let (sin, cos) = yaw.sin_cos();
+        while driver.tick() < 1200 {
+            let mut report = without_yaw_rate(&other);
+            let car = &mut report.cars[0];
+            let t = report.tick as f64 / 1200.;
+            let lead = 0.3 * t * t * (3. - 2. * t);
+            let speed = 0.6 * t * (1. - t);
+            car.x_m += cos * lead;
+            car.z_m += sin * lead;
+            car.vx_mps += cos * speed;
+            car.vz_mps += sin * speed;
+            driver.advance_with_traffic(1, 40, Some(&report)).unwrap();
+            other.advance(1, 40).unwrap();
+        }
+        let origin = other.cars().next().unwrap().1.motion;
+        let rate = -side * 0.18;
+        let radius = origin.speed_mps / rate;
+        for i in 0..4 {
+            let mut report = without_yaw_rate(&other);
+            report.tick = driver.tick();
+            let car = &mut report.cars[0];
+            car.yaw_rad = yaw + rate * 0.1 * f64::from(i);
+            let (s, c) = car.yaw_rad.sin_cos();
+            car.x_m += cos * 0.3 + radius * (s - sin);
+            car.z_m += sin * 0.3 + radius * (cos - c);
+            car.vx_mps = origin.speed_mps * c;
+            car.vz_mps = origin.speed_mps * s;
+            driver.advance_with_traffic(1, 40, Some(&report)).unwrap();
+            if i >= 2 {
+                assert_eq!(driver.cars().next().unwrap().1.controls.brake, 1.);
+            }
+        }
+    }
+}
+
+#[test]
 fn a_new_report_of_a_lane_change_must_still_cause_braking() {
     // At tick 5400 the inside car is on the first bend of the oval.
     // Give both observers the same positions. Only one receives new
