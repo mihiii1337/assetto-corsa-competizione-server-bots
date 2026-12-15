@@ -1,4 +1,4 @@
-//! Pit release check for a locally straight lane. All distances are in metres.
+//! Traffic checks for a locally straight lane. All distances are in metres.
 
 use crate::contact::Body;
 
@@ -9,6 +9,46 @@ const AHEAD: f64 = 3.0;
 const HALF_WIDTH: f64 = 1.75;
 const RESERVE_S: f64 = 1.0;
 const ACCEL_MPS2: f64 = 5.0;
+
+/// Return the distance to a crossing and the maximum approach speed.
+/// Predict a short passage across a straight at constant velocity.
+/// The driver must check the road ahead before using this prediction.
+pub(crate) fn crossing(own: Body, other: Body) -> Option<(f64, f64)> {
+    let (sin, cos) = own.yaw.sin_cos();
+    let [vx, vy] = other.velocity;
+    let across = cos * vy - sin * vx;
+    let along = cos * vx + sin * vy;
+    if across.abs() < 1. || along.abs() > 0.25 * across.abs() || other.yaw_rate.abs() > 0.05 {
+        return None;
+    }
+    let dx = other.center[0] - own.center[0];
+    let dy = other.center[1] - own.center[1];
+    let x = cos * dx + sin * dy;
+    let y = cos * dy - sin * dx;
+    let (a, b) = (other.yaw - own.yaw).sin_cos();
+    let width = own.half_width + other.half_length * a.abs() + other.half_width * b.abs() + 0.75;
+    let half = own.half_length + other.half_length * b.abs() + other.half_width * a.abs() + 0.75;
+    let arrival = -y / across;
+    let enter = (arrival - width / across.abs()).max(0.);
+    let leave = arrival + width / across.abs();
+    // Give traffic from the right an earlier response. Two identical
+    // drivers must not slow down at the same time and block each other.
+    let from_right = across > 0.;
+    let horizon = if from_right { 3.25 } else { 2.5 };
+    if leave <= 0. || enter > horizon {
+        return None;
+    }
+    let start = x + along * enter;
+    let end = x + along * leave;
+    let near = start.min(end) - half;
+    let far = start.max(end) + half;
+    let speed = own.velocity[0] * cos + own.velocity[1] * sin;
+    if near <= 0. || speed * enter > far {
+        return None;
+    }
+    let reserve = if from_right { 0.35 } else { 0.15 };
+    Some(((start + end) * 0.5, near / (leave + reserve)))
+}
 
 /// Check the lane before starting from rest. Exclude the departing car from
 /// `traffic`. Supply the lane heading in radians from +X and the time to

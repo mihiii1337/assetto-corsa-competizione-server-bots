@@ -5,7 +5,7 @@ use crate::contact::Body;
 use crate::dynamics::{Controls, Vehicle, HZ};
 use crate::formation::TARGET_KMH;
 use crate::guidance::{project, project_near, steering, Point};
-use crate::traffic::clear_to_merge;
+use crate::traffic::{clear_to_merge, crossing};
 use std::sync::Arc;
 
 const SPACING: f64 = 0.5;
@@ -384,12 +384,28 @@ impl Driver {
         let horizon =
             15. + state.speed_mps * GAP_RESPONSE_S + state.speed_mps.powi(2) / (2. * DECEL);
         let end = path.partition_point(|p| p.s <= self.progress + horizon);
+        let body = car.body();
         for other in traffic() {
+            if self.route.on_circuit(self.progress) {
+                if let Some((distance, limit)) = crossing(body, other) {
+                    let (sin, cos) = body.yaw.sin_cos();
+                    let straight = |d: f64| {
+                        let [x, y] = self.route.point(self.progress + d);
+                        (state.x_m + d * cos - x).hypot(state.y_m + d * sin - y) < 0.75
+                    };
+                    if straight(distance) && straight(distance / 2.) {
+                        // This car will clear the straight. Treating it as
+                        // a stopped leader would cause a second brake pulse.
+                        target = target.min(limit);
+                        continue;
+                    }
+                }
+            }
             let [x, y] = other.center;
             if (state.x_m - x).hypot(state.y_m - y) > horizon + 4. {
                 continue;
             }
-            let margin = car.body().half_width + 0.5;
+            let margin = body.half_width + 0.5;
             // Project onto segments. Rounding the leader's position to a
             // waypoint would change the requested speed in half-metre jumps.
             let reach = other.half_length.hypot(other.half_width) + margin;

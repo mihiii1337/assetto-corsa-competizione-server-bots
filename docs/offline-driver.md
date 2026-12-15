@@ -32,6 +32,14 @@ On the circuit the driver measures the gap along the path to the car ahead. It l
 
 The [rolling tests](../simulator/tests/rolling.rs) check the last row at green and a sudden stop in both columns. These tests use a level straight with equal cars. They do not verify a live race start.
 
+## Check crossing traffic
+
+On a straight, the driver checks traffic that moves across the road at nearly a right angle. It estimates when the other car will enter and leave its path. The calculation includes the size of both cars and a margin of 0.75 m. It assumes that the other car keeps its velocity.
+
+The driver checks up to 3.25 seconds ahead for traffic from the right and 2.5 seconds for traffic from the left. This difference helps two equal cars decide who goes first. If the driver can clear the crossing before the other car arrives, it keeps its normal speed plan. Otherwise it limits the approach speed until the crossing is clear.
+
+The [tests](../simulator/tests/crossing.rs) use level roads and straight paths. They include a car that continues at a fixed speed. The prediction does not cover a sudden turn, a stop in the crossing or a choice of overtaking line. The normal check for a stationary car still applies.
+
 ## Release a car
 
 Give one waiting car at a time permission to leave a shared lane of boxes. Keep the permission until departure. The caller must prevent conflicting departures from adjacent boxes.

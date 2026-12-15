@@ -129,6 +129,16 @@ fn formation_test_checks_both_turns_and_the_start_signal() {
 }
 
 #[test]
+fn crossing_test_compares_two_driver_orders() {
+    let dir = Sandbox::new();
+    let output = dir.run(&["crossing-test"], true);
+    assert!(output.contains("2 drivers, 2 speeds, 2 input orders, 0 contacts"));
+    assert_eq!(output.matches("minimum clearance").count(), 2);
+    dir.run(&["crossing-test", "unexpected"], false);
+    assert_eq!(fs::read_dir(&dir.0).unwrap().count(), 0);
+}
+
+#[test]
 fn wall_test_runs_two_sessions_and_reports_each_load_window() {
     let dir = Sandbox::new();
     let output = dir.run(&["wall-test"], true);

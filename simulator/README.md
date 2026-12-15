@@ -26,6 +26,7 @@ New-Item -ItemType Directory -Path $out | Out-Null
 & $sim lap-test
 & $sim session-test
 & $sim wall-test
+& $sim crossing-test
 ```
 
 `straight` and `slalom` each generate 16 seconds of inputs. The first accelerates, coasts and brakes. The second adds steering reversals. Repeating a generated input trace with the same build should produce zero error. This establishes repeatability only.
@@ -63,6 +64,12 @@ Run `server-bots-sim.exe formation-test`. The command needs no input files. It r
 All 24 cars must hold their grid positions for three seconds. The cars then drive in two columns. The limit is 70 km/h until the pole car crosses the line. On the last 100 m of the approach, all cars must stay between 69.8 and 70 km/h without braking. The test reports the speed of the last row and the distance between slots 22 and 24.
 
 At green, each [circuit driver](../docs/offline-driver.md#transfer-control-at-green) takes control of the same car. All cars must accelerate on the first step and cross the line within five seconds. The test rejects contact or a break in wheel motion. The signal comes from the test. This command does not check live start rules.
+
+## Check crossing traffic
+
+Run `server-bots-sim.exe crossing-test`. Two drivers approach a crossing on perpendicular straights. They start 300 m from the crossing at the same speed. The command runs the test at 20 and 50 m/s. It reverses the car order for each speed.
+
+The car from the right must cross first. Both cars must keep moving and clear the crossing without contact. The output gives the crossing times and the minimum gap between the bodies. The [driver guide](../docs/offline-driver.md#check-crossing-traffic) gives the limits of this check.
 
 ## Check wall contact during a restart
 
