@@ -139,6 +139,26 @@ impl PitField {
         &self.motion.current()[index]
     }
 
+    pub(crate) fn driver_mut(&mut self, index: usize) -> &mut Driver {
+        &mut self.entries[index].driver
+    }
+
+    pub(crate) fn station_after(&self, index: usize) -> f64 {
+        self.entries[index]
+            .driver
+            .station_after(&self.field.cars()[index])
+    }
+
+    pub(crate) fn command(&self, index: usize) -> Controls {
+        self.commands[index]
+    }
+
+    pub(crate) fn set_initial_tick(&mut self, tick: u64) -> Result<(), String> {
+        self.motion.set_grid_tick(tick)?;
+        self.tick = tick;
+        Ok(())
+    }
+
     pub fn tick(&self) -> u64 {
         self.tick
     }
@@ -182,16 +202,32 @@ impl PitField {
     /// is withdrawn, cars that already moved continue along their routes.
     /// A contact or error ends the test. Do not retry a partial step.
     pub fn step(&mut self, allow_release: bool) -> Result<usize, String> {
-        self.advance(allow_release, false)
+        self.advance(
+            allow_release,
+            false,
+            &[0.; MAX_CARS],
+            &[f64::INFINITY; MAX_CARS],
+        )
     }
 
     /// The fixed-field test requires strict slot order. A session can
     /// receive a lower slot behind a car that is still in its box.
     pub(crate) fn step_session(&mut self, allow_release: bool) -> Result<usize, String> {
-        self.advance(allow_release, true)
+        self.advance(
+            allow_release,
+            true,
+            &[0.; MAX_CARS],
+            &[f64::INFINITY; MAX_CARS],
+        )
     }
 
-    fn advance(&mut self, allow_release: bool, skip_blocked: bool) -> Result<usize, String> {
+    pub(crate) fn advance(
+        &mut self,
+        allow_release: bool,
+        skip_blocked: bool,
+        grades: &[f64; MAX_CARS],
+        limits: &[f64; MAX_CARS],
+    ) -> Result<usize, String> {
         if self.stopped {
             return Err("the pit test has stopped".into());
         }
@@ -207,7 +243,7 @@ impl PitField {
             let entry = &mut self.entries[i];
             self.commands[i] = entry
                 .driver
-                .controls(self.field.cars(), i, offer)
+                .controls_at_pace(self.field.cars(), i, offer, limits[i])
                 .map_err(|e| format!("slot {} at tick {tick}: {e}", entry.slot))?;
             // A blocked box must not hold a car that can clear its exit.
             // Reserve the first clear box while its engine starts.
@@ -215,7 +251,7 @@ impl PitField {
                 grant = Some(i);
             }
         }
-        let contacts = self.field.step(&self.commands)?.len();
+        let contacts = self.field.step_on_grades(&self.commands, grades)?.len();
         self.motion.record(tick, self.field.cars())?;
         self.tick = tick;
         if contacts == 0 {

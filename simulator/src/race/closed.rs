@@ -1,5 +1,8 @@
 //! Start a complete field on a closed line. A separate signal
 //! marks the end of formation. The timing gates measure all three sectors.
+mod practice;
+pub use practice::PracticeField;
+
 use super::{display, Frame, Layout, Race, Row};
 use crate::{
     driver::{CircuitLine, Route},
