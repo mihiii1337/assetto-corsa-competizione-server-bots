@@ -78,13 +78,23 @@ impl Lane {
 struct Position {
     lane: usize,
     row_m: f64,
+    // Local centre-line distance in the stored geometry.
     s: f64,
+    // Shift count includes formation and is independent of the lap clock.
+    shifts: u64,
+}
+
+#[derive(Clone, Copy)]
+struct Circuit {
+    shift_at_m: f64,
+    lap_m: f64,
 }
 
 pub struct RollingField {
     field: Field,
     motion: MotionSink,
     positions: Vec<Position>,
+    circuit: Option<Circuit>,
     lanes: [Lane; 2],
     drivers: Vec<Driver>,
     commands: Vec<Controls>,
@@ -127,13 +137,19 @@ impl RollingField {
             let line = &lanes[lane].line;
             let [x, y] = line.point(lane_m);
             car.place(x, y, line.heading(lane_m));
-            positions.push(Position { lane, row_m, s });
+            positions.push(Position {
+                lane,
+                row_m,
+                s,
+                shifts: 0,
+            });
         }
         let (field, motion) = start_grid(road, slots, cars)?;
         Ok(Self {
             field,
             motion,
             positions,
+            circuit: None,
             lanes,
             drivers: Vec::with_capacity(slots.len()),
             commands: vec![Controls::default(); slots.len()],
@@ -149,6 +165,32 @@ impl RollingField {
 
     pub fn commands(&self) -> &[Controls] {
         &self.commands
+    }
+
+    fn offset(&self, pos: &Position) -> f64 {
+        self.circuit.map_or(0., |c| c.lap_m * pos.shifts as f64)
+    }
+
+    fn station(&self, pos: &Position) -> f64 {
+        pos.s + self.offset(pos)
+    }
+
+    // Keep an entire lap behind the car and two ahead of it for
+    // projection, braking and passing. Only the route cursors move.
+    fn repeat_circuit(&mut self) {
+        let Some(circuit) = self.circuit else { return };
+        for (i, pos) in self.positions.iter_mut().enumerate() {
+            if pos.s >= circuit.shift_at_m {
+                pos.s -= circuit.lap_m;
+                pos.shifts += 1;
+                if let Some(driver) = self.drivers.get_mut(i) {
+                    // The two lanes have different arc lengths. Use the
+                    // current lane to convert the new centre-line station.
+                    let lane = &self.lanes[pos.lane];
+                    driver.repeat_lane(&lane.line, lane.distance(pos.s));
+                }
+            }
+        }
     }
 
     /// A phase error changes no state. Stop on a simulation error.
@@ -183,6 +225,7 @@ impl RollingField {
         phase: Phase,
         mut passing: Option<&mut passing::Plan<'_>>,
     ) -> Result<(), String> {
+        self.repeat_circuit();
         let mut grades = [0.; crate::field::MAX_CARS];
         let elevation = passing.as_ref().and_then(|p| p.elevation);
         if phase != Phase::Green {
@@ -278,26 +321,26 @@ impl RollingField {
         let mut reference = f64::INFINITY;
         for pos in &self.positions {
             let lane = &self.lanes[pos.lane];
-            reference = reference.min(pos.s + pos.row_m);
+            reference = reference.min(self.station(pos) + pos.row_m);
             pace = pace.min(0.85 * lane.line.speed_at(lane.distance(pos.s)));
         }
-        for (((cmd, pos), car), &grade) in self
-            .commands
-            .iter_mut()
-            .zip(&self.positions)
+        for (i, ((pos, car), &grade)) in self
+            .positions
+            .iter()
             .zip(self.field.cars())
             .zip(grades)
+            .enumerate()
         {
             let state = car.state();
             let allowance = if self.approach { 0.25 } else { 0. };
-            let ahead = (pos.s + pos.row_m - reference - allowance).max(0.);
+            let ahead = (self.station(pos) + pos.row_m - reference - allowance).max(0.);
             let error = (pace - 3.0 * ahead).max(0.) - state.speed_mps;
             // Compensate for the grade with the pedals. On a 20% descent,
             // start to brake 0.02 m/s below the cap. Coasting alone can
             // still accelerate the car. Keep the original check at 70 km/h.
             let bias = 0.1 * grade;
             let margin = TARGET_KMH / 3.6 - state.speed_mps + bias;
-            *cmd = Controls {
+            self.commands[i] = Controls {
                 throttle: (5.0 * (error + bias)).clamp(0., 1.),
                 // Let drag remove small differences between rows.
                 brake: (-error - 0.30).max(-2. * margin).clamp(0., 1.),

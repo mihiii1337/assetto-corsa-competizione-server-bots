@@ -47,7 +47,8 @@ pub struct Route {
 }
 
 /// One lane for a rolling start. Distances increase along the lane.
-/// Include all laps and a run-out beyond the last point of interest.
+/// Include a run-out beyond the last point of interest. Closed circuits
+/// can reuse the same interior section for successive laps.
 /// Drivers in the same lane share the geometry and the speed plan.
 #[derive(Clone)]
 pub struct CircuitLine(Arc<Route>);
@@ -383,6 +384,14 @@ impl Driver {
         self.progress = progress;
         self.error = error;
         Ok(())
+    }
+
+    /// Locate the next projection on the same lane one circuit earlier.
+    /// A temporary lane-change path has its own origin and stays finite.
+    pub(crate) fn repeat_lane(&mut self, lane: &CircuitLine, at_m: f64) {
+        if Arc::ptr_eq(&self.route, &lane.0) {
+            self.progress = at_m;
+        }
     }
 
     pub fn progress_m(&self) -> f64 {

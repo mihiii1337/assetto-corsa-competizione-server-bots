@@ -58,12 +58,26 @@ Only laps after green count. A car has a `completed` count and a `bestMs` value.
 
 An invalid command returns `ok: false` and an error message. It leaves the clock and cars unchanged. A simulation error stops the current grid. Send a new `grid` with a higher epoch to start again.
 
-## Test limits
+## Run more laps
 
-The road contains four copies of the circuit and a short extra section where necessary. Formation uses part of this distance. Use one formation lap and up to two timed laps for comparisons. Stop the test before the road ends. This command does not simulate a continuous server session.
+Continue to send `advance` commands with the same epoch. Do not send a new `grid` for each lap. The driver reuses the road on each lap. It keeps the vehicle state, wheel angles, total distance and timing for each car. A formation lap uses the same road. It does not count as a timed lap.
+
+After green, the driver stays in the race until a new grid, a stop or an error. A return of the clock to zero does not start another formation lap. The driver rejects changes to the grid after release.
+
+The caller decides when to stop. Read `completed` for each car. To test ten laps, continue until all cars have at least ten. A faster car can start another lap while the last car finishes. Read `laps` in every reply to keep all the results. The driver stores the best time for each car in memory.
+
+The offline viewer still ends after two timed laps. The field command does not connect to a server. Contact or a wheel outside the road can stop the simulation.
+
+## Check the results
 
 To compare 24 cars with the offline viewer on **Mixed**, run the following test.
 
 ```powershell
 cargo test --manifest-path .\rust-bridge\Cargo.toml --no-default-features --locked --profile release-test --lib independent::checks::mixed_field --target-dir .\target\field -- --ignored --nocapture
+```
+
+To test a full formation lap and ten timed laps with 24 cars, run the following test. It checks the approach speed, clock, sector times, lap sequence, distance and wheel angles. It prints a message each time the last car completes a lap.
+
+```powershell
+cargo test --manifest-path .\rust-bridge\Cargo.toml --no-default-features --locked --profile release-test --lib independent::checks::continuous::mixed --target-dir .\target\field -- --exact --ignored --nocapture
 ```

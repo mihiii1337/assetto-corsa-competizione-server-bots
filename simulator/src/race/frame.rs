@@ -73,8 +73,7 @@ impl Race<'_> {
             };
             let distance = match self.layout {
                 Layout::Oval => self.progress(&car),
-                // The assigned lane extends past the last lap. Its station
-                // already includes the distance of each previous lap.
+                // The station includes all previous laps.
                 Layout::Closed(course) => {
                     let s = self.field.station(i);
                     (car.elevation_m, car.grade) = course.profile_at(s - course.pole_m);
