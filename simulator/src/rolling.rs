@@ -183,13 +183,18 @@ impl RollingField {
         phase: Phase,
         mut passing: Option<&mut passing::Plan<'_>>,
     ) -> Result<(), String> {
+        let mut grades = [0.; crate::field::MAX_CARS];
+        let elevation = passing.as_ref().and_then(|p| p.elevation);
+        if phase != Phase::Green {
+            self.sample_grades(elevation, &mut grades);
+        }
         let cars = self.field.cars();
         match phase {
             Phase::Hold => self.commands.fill(Controls {
                 brake: 1.,
                 ..Controls::default()
             }),
-            Phase::Formation => self.form_commands(),
+            Phase::Formation => self.form_commands(&grades),
             Phase::Green => {
                 if self.phase != Phase::Green {
                     for (car, pos) in cars.iter().zip(&self.positions) {
@@ -200,6 +205,8 @@ impl RollingField {
                 }
                 if let Some(plan) = passing.as_deref_mut() {
                     plan.prepare(self)?;
+                    // prepare() projects each current pose onto the centre line.
+                    self.sample_grades(elevation, &mut grades);
                 }
                 for (i, driver) in self.drivers.iter_mut().enumerate() {
                     let cars = self.field.cars();
@@ -211,14 +218,6 @@ impl RollingField {
                         return Err("the race needs more line after green".into());
                     }
                 }
-            }
-        }
-        // Use the station before the step. During the race, prepare()
-        // projects the current pose onto the common road centre line.
-        let mut grades = [0.; crate::field::MAX_CARS];
-        if let Some((profile, pole_m)) = passing.as_ref().and_then(|p| p.elevation) {
-            for (grade, pos) in grades.iter_mut().zip(&self.positions) {
-                *grade = profile.sample(pos.s - pole_m).1;
             }
         }
         if !self
@@ -259,7 +258,19 @@ impl RollingField {
         Ok(())
     }
 
-    fn form_commands(&mut self) {
+    fn sample_grades(
+        &self,
+        elevation: Option<(&crate::elevation::Elevation, f64)>,
+        grades: &mut [f64],
+    ) {
+        if let Some((profile, pole_m)) = elevation {
+            for (grade, pos) in grades.iter_mut().zip(&self.positions) {
+                *grade = profile.sample(pos.s - pole_m).1;
+            }
+        }
+    }
+
+    fn form_commands(&mut self, grades: &[f64]) {
         // Convert each row to the station of its pole car. The least
         // advanced car sets the reference. A car that gets ahead slows
         // down. No car has to exceed the speed cap to recover its place.
@@ -270,20 +281,26 @@ impl RollingField {
             reference = reference.min(pos.s + pos.row_m);
             pace = pace.min(0.85 * lane.line.speed_at(lane.distance(pos.s)));
         }
-        for ((cmd, pos), car) in self
+        for (((cmd, pos), car), &grade) in self
             .commands
             .iter_mut()
             .zip(&self.positions)
             .zip(self.field.cars())
+            .zip(grades)
         {
             let state = car.state();
             let allowance = if self.approach { 0.25 } else { 0. };
             let ahead = (pos.s + pos.row_m - reference - allowance).max(0.);
             let error = (pace - 3.0 * ahead).max(0.) - state.speed_mps;
+            // Compensate for the grade with the pedals. On a 20% descent,
+            // start to brake 0.02 m/s below the cap. Coasting alone can
+            // still accelerate the car. Keep the original check at 70 km/h.
+            let bias = 0.1 * grade;
+            let margin = TARGET_KMH / 3.6 - state.speed_mps + bias;
             *cmd = Controls {
-                throttle: (5.0 * error).clamp(0., 1.),
+                throttle: (5.0 * (error + bias)).clamp(0., 1.),
                 // Let drag remove small differences between rows.
-                brake: (-error - 0.30).clamp(0., 1.),
+                brake: (-error - 0.30).max(-2. * margin).clamp(0., 1.),
                 steer: formation_steering(&self.lanes[pos.lane].path, state, pos.s),
             };
         }

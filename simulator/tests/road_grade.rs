@@ -87,3 +87,27 @@ fn the_formation_limit_and_both_laps_apply_on_a_gradient() {
         .iter()
         .all(|r| r.laps.iter().all(|lap| lap.invalid.is_none())));
 }
+
+#[test]
+fn steep_descent_needs_braking_before_the_formation_limit() {
+    for tilt in [0.20, -0.20] {
+        let course = tilted(tilt);
+        let mut used_brake = false;
+        let mut reached_green = false;
+        course
+            .run(&slots(), |frame| {
+                if frame.green_tick.is_some() {
+                    reached_green = true;
+                    return false;
+                }
+                for car in frame.cars {
+                    if car.grade < -0.195 && car.speed_mps * 3.6 > 69.8 && car.brake > 0. {
+                        used_brake = true;
+                    }
+                }
+                true
+            })
+            .unwrap();
+        assert!(reached_green && used_brake);
+    }
+}

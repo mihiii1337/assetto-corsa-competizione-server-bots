@@ -16,6 +16,8 @@ For a [recorded circuit](../simulator/README.md#run-a-race-on-a-closed-circuit),
 
 Let `s` be rise divided by horizontal distance. The component of weight normal to the road is `W = mg / sqrt(1 + s²)`. Use `W` in place of `mg` for the static axle loads and rolling resistance. Subtract `W × s` from the forward force. Gravity acts through the centre of mass. Exclude its forward component from the acceleration used for load transfer. Near rest, the brakes can hold the car if enough brake force remains.
 
+During formation the driver adjusts the throttle for the slope. On a 20% descent the driver starts to brake 0.02 m/s below the limit. The speed check still stops the run if a car exceeds 70 km/h.
+
 This is a longitudinal approximation. The car moves in the horizontal plane. The model does not calculate pitch, banking, vertical acceleration or suspension motion. Distances and timing gates still use horizontal coordinates. The [slope tests](../simulator/tests/road_grade.rs) use a tilted oval to check grid hold, launch, formation speed and timing.
 
 ## Automatic shifts
@@ -40,7 +42,7 @@ hypot(a_lateral, a_forward + 0.014g + q/m + g × grade) / (g + 3.5q/m)
 
 For the 150 s Misano #76 trace, sorted index `floor(0.99 × (n − 1))` gave 1.69529427 across 57,324 windows. This motivated the original 1.70 estimate. The calculation above keeps the original 1.0 m² drag area for comparison. The current model uses a lower front limit to reduce excess yaw in recorded turns. These are working estimates. Positions alone cannot isolate tire grip from downforce.
 
-The model omits suspension, individual wheel dynamics, banking and elevation. The [path controller](../simulator/src/guidance.rs) uses known geometry and observed pace. Following a line cannot establish equal responses to identical driver inputs. Use the [recording procedure](recorded-inputs.md) to test measured inputs.
+The model omits suspension, individual wheel dynamics, banking and vertical motion. The [path controller](../simulator/src/guidance.rs) uses known geometry and observed pace. Following a line cannot establish equal responses to identical driver inputs. Use the [recording procedure](recorded-inputs.md) to test measured inputs.
 
 ## Engine stop and restart
 
