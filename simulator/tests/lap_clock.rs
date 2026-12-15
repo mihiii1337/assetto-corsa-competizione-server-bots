@@ -288,6 +288,25 @@ fn crossing_times_use_sub_tick_positions_and_round_once() {
 }
 
 #[test]
+fn quarter_turns_preserve_ties_away_from_the_gate_centre() {
+    let [a, b, _] = gates();
+    for (angle, before, after) in [
+        (PI, [4.03125, 4.25], [3.875, 4.25]),
+        (-PI, [4.03125, 3.75], [3.875, 3.75]),
+        (PI / 2., [4.25, 3.96875], [4.25, 4.125]),
+        (-PI / 2., [4.25, 4.03125], [4.25, 3.875]),
+        (2. * PI, [3.96875, 3.75], [4.125, 3.75]),
+    ] {
+        let start = Gate::new([4., 4.], angle, 0.5).unwrap();
+        let mut clock = LapClock::new(4, [start, a, b]).unwrap();
+        clock.observe(&sample(130, before), Road).unwrap();
+        clock.observe(&sample(131, after), Road).unwrap();
+        // All five crossings occur at 325.5 ms.
+        assert_eq!(clock.start_ms(), Some(326), "heading {angle}");
+    }
+}
+
+#[test]
 fn motion_along_a_line_does_not_start_the_clock() {
     let [a, b, c] = gates();
     let mut clock = LapClock::new(4, [c, a, b]).unwrap();

@@ -28,9 +28,18 @@ impl Gate {
             return Err("invalid timing gate".into());
         }
         let (s, c) = heading_rad.sin_cos();
+        // Use exact axes for quarter turns. Even sin(PI) can shift a
+        // crossing off a half-millisecond tie away from the centre.
+        let normal = if heading_rad.abs() <= std::f64::consts::TAU
+            && heading_rad % std::f64::consts::FRAC_PI_2 == 0.
+        {
+            [c.round(), s.round()]
+        } else {
+            [c, s]
+        };
         Ok(Self {
             center,
-            normal: [c, s],
+            normal,
             half_width: half_width_m,
         })
     }
