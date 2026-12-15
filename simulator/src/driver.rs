@@ -1,6 +1,7 @@
 //! Offline driver. The geometry has no time axis. Only the vehicle model
 //! advances the car. The caller selects the box and grants the release.
 
+use crate::contact::Body;
 use crate::dynamics::{Controls, Vehicle, HZ};
 use crate::guidance::{project, steering, Point};
 use crate::traffic::clear_to_merge;
@@ -155,12 +156,45 @@ impl Route {
     pub fn pit_end_m(&self) -> f64 {
         self.pit_end_m
     }
+
+    // The lane reservation alone misses a neighbouring box on the inside
+    // of the turn. Project the other body on each local path frame.
+    // Allow half a sample between centres and 0.75 m of tracking error.
+    fn exit_clear(&self, car: Body, other: Body) -> bool {
+        let margin = SPACING / 2. + 0.75;
+        let reach = car.half_length.hypot(car.half_width)
+            + other.half_length.hypot(other.half_width)
+            + margin;
+        for p in self
+            .path
+            .iter()
+            .take_while(|p| p.s <= self.merge_m + SPACING)
+        {
+            let dx = p.x - other.center[0];
+            let dy = p.y - other.center[1];
+            if dx * dx + dy * dy > reach * reach {
+                continue;
+            }
+            let heading = self.heading(p.s);
+            let (sin, cos) = heading.sin_cos();
+            let (s, c) = (other.yaw - heading).sin_cos();
+            let length = other.half_length * c.abs() + other.half_width * s.abs();
+            let width = other.half_length * s.abs() + other.half_width * c.abs();
+            if (dx * cos + dy * sin).abs() <= car.half_length + length + margin
+                && (dy * cos - dx * sin).abs() <= car.half_width + width + margin
+            {
+                return false;
+            }
+        }
+        true
+    }
 }
 
 pub struct Driver {
     route: Route,
     progress: f64,
     error: f64,
+    launch_requested: bool,
     departed: bool,
 }
 
@@ -170,8 +204,19 @@ impl Driver {
             route,
             progress: 0.,
             error: 0.,
+            launch_requested: false,
             departed: false,
         }
+    }
+
+    fn measure(&mut self, car: &Vehicle) -> Result<(), String> {
+        let (progress, error) = project(&self.route.path, car.state(), self.progress);
+        if !error.is_finite() || error > 2. {
+            return Err("car is more than 2 m from the route".into());
+        }
+        self.progress = progress;
+        self.error = error;
+        Ok(())
     }
 
     pub fn progress_m(&self) -> f64 {
@@ -180,6 +225,7 @@ impl Driver {
     pub fn error_m(&self) -> f64 {
         self.error
     }
+    /// True after the controller observes movement on a subsequent tick.
     pub fn departed(&self) -> bool {
         self.departed
     }
@@ -201,6 +247,9 @@ impl Driver {
                 .filter(|(i, _)| *i != index)
                 .map(|(_, v)| v.body())
         };
+        if self.launch_requested && state.speed_mps > 0. {
+            self.departed = true;
+        }
         if !self.departed {
             let [x, y] = self.route.point(0.);
             if !car.body().valid()
@@ -212,17 +261,17 @@ impl Driver {
                 return Err("car does not match assigned pit box".into());
             }
             let s = self.route.merge_m;
+            let body = car.body();
             if !release
                 || !clear_to_merge(self.route.point(s), self.route.heading(s), 5., traffic())
+                || !traffic().all(|other| self.route.exit_clear(body, other))
             {
+                self.launch_requested = false;
                 return Ok(HOLD);
             }
         }
+        self.measure(car)?;
         let path = &self.route.path;
-        (self.progress, self.error) = project(path, state, self.progress);
-        if !self.error.is_finite() || self.error > 2. {
-            return Err("car is more than 2 m from the route".into());
-        }
         if self.progress >= self.route.length_m() {
             return Ok(HOLD);
         }
@@ -240,7 +289,8 @@ impl Driver {
             if (state.x_m - x).hypot(state.y_m - y) > horizon + 4. {
                 continue;
             }
-            let mut nearest = 2.5_f64;
+            let margin = car.body().half_width + 0.5;
+            let mut nearest = other.half_length.hypot(other.half_width) + margin;
             let mut ahead = None;
             for p in &path[i..end] {
                 let distance = (x - p.x).hypot(y - p.y);
@@ -254,7 +304,13 @@ impl Driver {
                 if gap <= 0. {
                     continue;
                 }
-                let (sin, cos) = self.route.heading(s).sin_cos();
+                let heading = self.route.heading(s);
+                let (a, b) = (other.yaw - heading).sin_cos();
+                let width = other.half_length * a.abs() + other.half_width * b.abs();
+                if nearest > width + margin {
+                    continue;
+                }
+                let (sin, cos) = heading.sin_cos();
                 let lead = (other.velocity[0] * cos + other.velocity[1] * sin).max(0.);
                 let allowed = (lead * lead + 2. * DECEL * (gap - 6.)).max(0.).sqrt();
                 target = target.min(allowed).min(((gap - 6.) / 0.8).max(0.));
@@ -265,7 +321,7 @@ impl Driver {
             return Ok(HOLD);
         }
         let delta = target - state.speed_mps;
-        self.departed |= car.engine_running() && delta > 0.;
+        self.launch_requested = delta > 0.;
         Ok(Controls {
             throttle: (delta * 1.4).clamp(0., 1.),
             brake: (-delta * 0.5).clamp(0., 1.),

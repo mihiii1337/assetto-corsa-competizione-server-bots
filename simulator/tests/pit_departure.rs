@@ -102,6 +102,81 @@ fn departure(traffic_x: Option<f64>, stalled: bool) -> u32 {
 }
 
 #[test]
+fn holds_in_the_box_until_the_neighbour_clears_the_turn() {
+    for spacing in [7.5, 8., 8.5] {
+        let path = route();
+        let mut neighbour = Vehicle::default();
+        neighbour.place(spacing, -6., 0.);
+        let mut field = Field::new(vec![path.vehicle(), neighbour], vec![]).unwrap();
+        let mut driver = Driver::new(path);
+        let initial = field.cars()[0].body();
+        for tick in 0..10 * HZ {
+            // Start the parked neighbour only after the original collision window.
+            let other = if tick < 3 * HZ {
+                Controls::default()
+            } else {
+                cruise(&field.cars()[1])
+            };
+            step(&mut field, &mut driver, true, other);
+            if tick < 3 * HZ {
+                assert_eq!(field.cars()[0].body(), initial);
+                assert!(!driver.departed());
+            }
+        }
+        assert!(driver.progress_m() > 30.);
+    }
+}
+
+#[test]
+fn leaves_when_the_next_box_is_clear_of_the_turn() {
+    let path = route();
+    let mut neighbour = Vehicle::default();
+    neighbour.place(11., -6., 0.);
+    let mut field = Field::new(vec![path.vehicle(), neighbour], vec![]).unwrap();
+    let mut driver = Driver::new(path);
+    for _ in 0..8 * HZ {
+        step(&mut field, &mut driver, true, Controls::default());
+    }
+    assert!(driver.progress_m() > 50.);
+}
+
+#[test]
+fn stops_for_a_sideways_car_with_its_nose_in_the_lane() {
+    let path = route();
+    let mut obstacle = Vehicle::default();
+    obstacle.place(100., 3., -std::f64::consts::FRAC_PI_2);
+    let mut field = field(vec![path.vehicle(), obstacle]);
+    let mut driver = Driver::new(path);
+    for _ in 0..20 * HZ {
+        step(&mut field, &mut driver, true, Controls::default());
+    }
+    let car = field.cars()[0].state();
+    assert_eq!(car.speed_mps, 0.);
+    assert!((91.0..96.0).contains(&car.x_m));
+}
+
+#[test]
+fn does_not_report_departure_during_a_downshift_at_rest() {
+    let path = route();
+    let initial = path.vehicle().state();
+    let mut car = Vehicle::rolling(0., 2).unwrap();
+    car.place(initial.x_m, initial.y_m, initial.yaw_rad);
+    let mut field = field(vec![car]);
+    let mut driver = Driver::new(path);
+    step(&mut field, &mut driver, true, Controls::default());
+    assert_eq!(field.cars()[0].state().speed_mps, 0.);
+    for _ in 0..HZ {
+        step(&mut field, &mut driver, false, Controls::default());
+        assert!(!driver.departed());
+        assert_eq!(field.cars()[0].state().speed_mps, 0.);
+    }
+    for _ in 0..HZ {
+        step(&mut field, &mut driver, true, Controls::default());
+    }
+    assert!(driver.departed());
+}
+
+#[test]
 fn waits_for_release_and_for_the_last_car_to_pass() {
     let clear = departure(None, false);
     let early = departure(Some(-12.0), false);

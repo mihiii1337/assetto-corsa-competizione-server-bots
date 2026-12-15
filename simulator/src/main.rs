@@ -130,12 +130,23 @@ fn drive_route(route: Route) -> Result<(), String> {
         let after = car.state();
         speed = speed.max(after.speed_mps);
         // Confirm a forward crossing of the end plane close to the last point.
+        let start = (before.x_m - x) * cos + (before.y_m - y) * sin;
+        let end = (after.x_m - x) * cos + (after.y_m - y) * sin;
         if driver.progress_m() >= length - 1.
-            && (before.x_m - x) * cos + (before.y_m - y) * sin < 0.
-            && (after.x_m - x) * cos + (after.y_m - y) * sin >= 0.
+            && start < 0.
+            && end >= 0.
             && (after.yaw_rad - heading).cos() > 0.98
-            && (after.x_m - x).hypot(after.y_m - y) <= 2.
         {
+            // Count lateral error at the crossing. Exclude forward travel
+            // after the end of the path in the rest of the last tick.
+            let fraction = -start / (end - start);
+            let dx = before.x_m - x + fraction * (after.x_m - before.x_m);
+            let dy = before.y_m - y + fraction * (after.y_m - before.y_m);
+            let offset = (dy * cos - dx * sin).abs();
+            if offset > 2. {
+                break;
+            }
+            peak = peak.max(offset);
             println!(
                 "Offline route {length:.3} m in {:.3} s at {HZ} Hz",
                 f64::from(tick) / f64::from(HZ)

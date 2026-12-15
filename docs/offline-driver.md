@@ -18,7 +18,9 @@ Give one waiting car at a time permission to leave a shared lane of boxes. Keep 
 
 The [release check](../simulator/src/traffic.rs) reserves a straight lane from 18 m before the merge to 3 m after it. The lane extends 1.75 m to each side. The check includes the dimensions of each other car. It projects traffic along its current direction of travel for five seconds plus one second of reserve. It allows for acceleration of 5 m/s². This estimate cannot predict sudden changes of direction or a new start from rest.
 
-The car waits with the brake on if the lane is occupied. A [stalled engine](vehicle-model.md#engine-stop-and-restart) takes 400 ms to start. The driver checks the lane again during this delay. After departure, the driver limits speed for cars ahead on the same path. It aims to stop 6 m behind a stationary car, measured between vehicle centres. The driver does not plan overtaking.
+Before release, the driver also checks the turn between the box and the lane. It projects the dimensions of nearby cars onto the local direction at each sample. It allows 0.75 m for path error and 0.25 m for sample spacing. A car in the next box can block this turn even when the lane is empty.
+
+The car waits with the brake on if the lane or the turn is occupied. A [stalled engine](vehicle-model.md#engine-stop-and-restart) takes 400 ms to start. The driver repeats both checks until it detects movement. After departure, the driver limits speed for cars ahead on the same path. It aims to stop 6 m behind a stationary car, measured between vehicle centres. The driver does not plan overtaking.
 
 ## Set speed from geometry
 
