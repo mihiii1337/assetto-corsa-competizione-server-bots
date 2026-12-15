@@ -95,7 +95,7 @@ struct Pass {
 
 enum Stage {
     Outward(Change),
-    Alongside,
+    Alongside { stalled_checks: u8 },
     Returning(Change),
 }
 
@@ -167,17 +167,26 @@ impl Plan<'_> {
                     if matches!(pass.stage, Stage::Returning(_)) {
                         self.active = None;
                     } else {
-                        pass.stage = Stage::Alongside;
+                        pass.stage = Stage::Alongside { stalled_checks: 0 };
                     }
                 }
             }
-            Stage::Alongside if decide => {
-                // Never cross back in front of the other car until its
-                // entire body is behind and the return lane is clear.
+            Stage::Alongside { stalled_checks } if decide => {
+                // A slow car can block the passing lane. If the driver
+                // gains no speed for a second, allow a safe return
+                // behind the rival. Check both distances in either case.
                 let frame = Frame::at(f, i);
                 let rival = &f.samples()[pass.rival];
-                if pos.s > f.positions[pass.rival].s + pass.rival_offset + 12.
-                    && frame.relative(rival.center).0 < -12.
+                let gap = f.positions[pass.rival].s + pass.rival_offset - pos.s;
+                let ahead = frame.relative(rival.center).0;
+                *stalled_checks = if f.samples()[i].speed_mps <= rival.speed_mps + 0.1 {
+                    stalled_checks.saturating_add(1)
+                } else {
+                    0
+                };
+                let passed = gap < -12. && ahead < -12.;
+                let blocked = *stalled_checks >= 10 && gap > 12. && ahead > 12.;
+                if (passed || blocked)
                     && clear_lane(f, i, &frame, 0.)
                     && straight(f, i, &frame, self.road, length(f, i) + 35.)
                 {
@@ -212,12 +221,16 @@ impl Plan<'_> {
             let following = gap <= following_gap(lead.speed_mps, car.speed_mps) + 6.
                 && closing >= -0.3
                 && self.observations[rival].steady >= 5;
+            // If the two leaders hold the same speed, the passer must
+            // have space to follow one and still clear the other.
+            let speed = lead.speed_mps;
+            let room_to_return = following_gap(speed, speed) + required_gap(speed, speed);
             if !(8.0..=70.).contains(&gap)
                 || lead.speed_mps < 10.
                 || (closing < 1. && !following)
                 || self.pace[i] < lead.speed_mps + 8.
                 || (lead.yaw_rad - frame.yaw).cos() < 0.998
-                || !clear_lane(f, i, &frame, gap + 30.)
+                || !clear_lane(f, i, &frame, gap + room_to_return.max(30.))
             {
                 continue;
             }

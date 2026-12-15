@@ -221,6 +221,19 @@ fn drive(
         return Err("the clock did not stop on the final lap report".into());
     }
     let rows = score.standings()?;
+    let return_tick = race
+        .check
+        .return_tick
+        .ok_or("slot 23 did not return to its lane")?;
+    let finish_ms = rows
+        .iter()
+        .find(|r| r.slot == 23)
+        .ok_or("missing slot 23")?
+        .laps[1]
+        .finish_ms;
+    if time_ms(return_tick) > finish_ms {
+        return Err("slot 23 returned after its own finish".into());
+    }
     if rows
         .iter()
         .find(|r| r.slot == 21 || r.slot == 23)
@@ -237,10 +250,7 @@ fn drive(
     Ok(Finish {
         green,
         pass_tick: race.check.pass_tick.ok_or("slot 23 did not pass slot 21")?,
-        return_tick: race
-            .check
-            .return_tick
-            .ok_or("slot 23 did not return to its lane")?,
+        return_tick,
         last: pacer.completed(),
         rows,
     })

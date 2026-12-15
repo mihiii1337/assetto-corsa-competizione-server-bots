@@ -28,9 +28,9 @@ Use [PassingField](../simulator/src/rolling/passing.rs) to let cars change lanes
 
 The planner checks traffic ten times per second. The driver continues to control the car at 400 Hz. The car must gain at least 1 m/s on the leader or follow it at a steady pace. Its speed target must exceed the measured speed of the leader by at least 8 m/s.
 
-1. Check the straight ahead and both lanes. Keep space for the approach, the move back and braking. Reserve more space if a car approaches from behind. If several cars can pass, use the shortest estimated time to reach the leader. Use the lower slot to resolve a tie.
+1. Check the straight ahead and both lanes. Keep space for the approach, the move back and braking. If there is a leader in each lane, allow space for both following distances at the speed of the leader in the original lane. Reserve more space if a car approaches from behind. If several cars can pass, use the shortest estimated time to reach the leader. Use the lower slot to resolve a tie.
 2. Connect the lanes with a smooth curve. The driver steers along that curve. Keep the original vehicle, wheel angles and lap clock. The controller checks all four wheels against the road and pit limits on each step.
-3. Use the other lane until there is space to return. Keep at least 12 m between the vehicle centres along the road. Increase the gap at speed so the following driver can maintain its pace. Check traffic and the road again before the return.
+3. Use the other lane until there is space to return. Keep at least 12 m between the vehicle centres along the road. Increase the gap at speed so the following driver can maintain its pace. If the speed advantage stays at or below 0.1 m/s for ten checks, the car can also return behind its rival. Check traffic and the road again before either return.
 
 Only one driver can change lanes at a time. The reservation stays active until that car returns. Both changes need a straight. The cars can travel side by side through a bend. Traffic can prevent a return or delay the next pass. The planner estimates future motion from current speeds. It cannot guarantee a gap if another car changes speed or direction. A contact or a wheel outside the circuit stops the test.
 
