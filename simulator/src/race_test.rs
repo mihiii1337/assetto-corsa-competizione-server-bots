@@ -1,0 +1,202 @@
+//! Full offline race with a common green signal. Keep the same cars
+//! through the formation lap, two timed laps and the last finish.
+mod classification;
+
+use crate::test_course::{course_with_laps, station, LAP_M};
+use classification::{Classification, Row};
+use server_bots_sim::{
+    dynamics::HZ,
+    pacer::Pacer,
+    road::{Road, Surface},
+    rolling::{Phase, RollingField},
+    timing::{FieldTiming, Gate},
+};
+use std::{
+    f64::consts::PI,
+    ops::ControlFlow::{self, Break, Continue},
+    time::Duration,
+};
+
+const HOLD: u64 = 3 * HZ as u64;
+const LIMIT: u64 = 240 * HZ as u64;
+
+fn time_ms(tick: u64) -> u64 {
+    (tick * 1000 + u64::from(HZ) / 2) / u64::from(HZ)
+}
+
+#[derive(Debug, PartialEq)]
+struct Finish {
+    green: u64,
+    last: u64,
+    rows: Vec<Row>,
+}
+
+struct Race<'a> {
+    field: RollingField,
+    timing: FieldTiming<'a>,
+    pole: usize,
+    distance: f64,
+    green: Option<(u64, Classification)>,
+    race_starts: [Option<u64>; 24],
+}
+
+impl<'a> Race<'a> {
+    fn new(slots: &[u8; 24], centre: &[[f64; 2]], road: &'a Road) -> Result<Self, String> {
+        // The timing line is 100 m after the green signal.
+        let gates = [
+            Gate::new([100., 0.], 0., 5.)?,
+            Gate::new([200., 120.], PI, 5.)?,
+            Gate::new([-300., 120.], PI, 5.)?,
+        ];
+        Ok(Self {
+            field: RollingField::new(slots, centre, 140., road)?,
+            timing: FieldTiming::new(slots, road, gates)?,
+            pole: slots
+                .iter()
+                .position(|&s| s == 1)
+                .ok_or("missing pole car")?,
+            green: None,
+            distance: 0.,
+            race_starts: [None; 24],
+        })
+    }
+
+    fn step(&mut self, tick: u64) -> Result<ControlFlow<()>, String> {
+        let phase = if self.green.is_some() {
+            Phase::Green
+        } else if tick <= HOLD {
+            Phase::Hold
+        } else {
+            Phase::Formation
+        };
+        let before = self.field.samples()[self.pole].center[0];
+        self.field.step(phase)?;
+        let cars = self.field.samples();
+        let reports = self.timing.observe(cars)?;
+        if reports.len() != 24
+            || reports
+                .iter()
+                .any(|s| s.motion.tick != tick || s.surface != Surface::Road)
+        {
+            return Err(format!(
+                "incomplete field or car off the road at tick {tick}"
+            ));
+        }
+        if phase == Phase::Formation {
+            let [x, y] = cars[self.pole].center;
+            // Unwrap the distance. The first movement can cross x = 0
+            // when the grid position is a fraction behind the line.
+            let s = station(x, y, 1.).0;
+            let advance = (s - self.distance + LAP_M * 0.5).rem_euclid(LAP_M) - LAP_M * 0.5;
+            if !(-1e-6..=21.0 / f64::from(HZ)).contains(&advance) {
+                return Err(format!("incorrect pole movement at tick {tick}"));
+            }
+            self.distance += advance;
+            let approach = self.distance >= LAP_M - 100.;
+            if approach
+                && cars
+                    .iter()
+                    .any(|s| !(69.8..=70.).contains(&(s.speed_mps * 3.6)))
+            {
+                return Err(format!(
+                    "formation speed outside the target range at tick {tick}"
+                ));
+            }
+            if approach && before < 0. && x >= 0. && y.abs() < 5. {
+                self.green = Some((tick, Classification::new(time_ms(tick))));
+            }
+        }
+        for lap in reports.iter().filter_map(|sample| sample.lap) {
+            let (green, score) = self.green.as_mut().ok_or("lap before green")?;
+            if lap.start_ms <= time_ms(*green) {
+                let start = &mut self.race_starts[usize::from(lap.slot - 1)];
+                if start.is_some() || lap.invalid.is_some() {
+                    return Err(format!("incorrect formation lap in slot {}", lap.slot));
+                }
+                *start = Some(lap.finish_ms);
+            }
+            score.record(lap)?;
+        }
+        if self
+            .green
+            .as_ref()
+            .is_some_and(|(_, score)| score.complete())
+        {
+            return Ok(Break(()));
+        }
+        Ok(Continue(()))
+    }
+}
+
+fn drive(
+    slots: &[u8; 24],
+    centre: &[[f64; 2]],
+    road: &Road,
+    pause_before: Option<u64>,
+) -> Result<Finish, String> {
+    let mut race = Race::new(slots, centre, road)?;
+    let mut pacer = Pacer::new(LIMIT);
+    // In the second run, stop calls 97 ticks before the last finish.
+    // Resume with 300 ticks due. The second batch must end at the finish.
+    let pause = pause_before.map(|tick| tick - 97);
+    let mut elapsed = Duration::ZERO;
+    while let Some(deadline) = pacer.next_deadline() {
+        elapsed = if pause == Some(pacer.completed()) {
+            elapsed + Duration::from_millis(750)
+        } else {
+            elapsed.max(deadline)
+        };
+        let batch = pacer.advance_until(elapsed, |tick, _| race.step(tick))?;
+        if pacer.next_deadline().is_none()
+            && pause.is_some()
+            && (batch.steps != 33 || batch.pending != 0)
+        {
+            return Err("clock did not stop at the last finish in the delayed batch".into());
+        }
+    }
+    let (green, score) = race.green.ok_or("no green signal")?;
+    let rows = score.standings()?;
+    for row in &rows {
+        if race.race_starts[usize::from(row.slot - 1)] != Some(row.laps[0].start_ms) {
+            return Err(format!("missing lap after formation in slot {}", row.slot));
+        }
+    }
+    Ok(Finish {
+        green,
+        last: pacer.completed(),
+        rows,
+    })
+}
+
+pub fn run() -> Result<(), String> {
+    // Allow one extra lap so the leaders can continue while other cars finish.
+    let centre = course_with_laps(1., 4);
+    let road = Road::new(&centre, 5.)?;
+    let mut slots = std::array::from_fn(|i| (i + 1) as u8);
+    let finish = drive(&slots, &centre, &road, None)?;
+    slots.reverse();
+    let delayed = drive(&slots, &centre, &road, Some(finish.last))?;
+    if delayed != finish {
+        return Err("race results changed after a delay and a change to the input order".into());
+    }
+    println!(
+        "Synthetic race | 24 finishers, 1 formation lap, 48 valid race laps, 0 contacts per run"
+    );
+    println!(
+        "Green at tick {} | last finish at tick {} | both runs agree",
+        finish.green, finish.last
+    );
+    println!("Pos Slot   Race ms    Gap ms  Lap 1 ms  Lap 2 ms");
+    for (i, row) in finish.rows.iter().enumerate() {
+        println!(
+            "{:>3} {:>4} {:>9} {:>9} {:>9} {:>9}",
+            i + 1,
+            row.slot,
+            row.elapsed_ms,
+            row.gap_ms,
+            row.laps[0].elapsed_ms(),
+            row.laps[1].elapsed_ms()
+        );
+    }
+    Ok(())
+}

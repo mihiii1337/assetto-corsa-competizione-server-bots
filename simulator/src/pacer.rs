@@ -2,6 +2,7 @@
 //! monotonic elapsed time and performs one complete field step per tick.
 
 use crate::dynamics::HZ;
+use std::ops::ControlFlow;
 use std::time::Duration;
 
 /// Limit the work in a single call. A delay never changes the length
@@ -61,6 +62,20 @@ impl Pacer {
         elapsed: Duration,
         mut step: impl FnMut(u64, Duration) -> Result<(), String>,
     ) -> Result<Batch, String> {
+        self.advance_until(elapsed, |tick, time| {
+            step(tick, time)?;
+            Ok(ControlFlow::Continue(()))
+        })
+    }
+
+    /// Follow the same rules as [`Self::advance_to`]. Return `Break(())`
+    /// after the last complete step to stop the clock permanently.
+    /// The batch includes that step and has no pending steps.
+    pub fn advance_until(
+        &mut self,
+        elapsed: Duration,
+        mut step: impl FnMut(u64, Duration) -> Result<ControlFlow<()>, String>,
+    ) -> Result<Batch, String> {
         if self.failed {
             return Err("worker stopped after a failed step".into());
         }
@@ -68,6 +83,7 @@ impl Pacer {
             return Err("worker time moved backwards".into());
         }
         self.elapsed = elapsed;
+        let start = self.tick;
         let due = (elapsed.as_nanos() / u128::from(NS_PER_STEP)).min(u128::from(self.end)) as u64;
         let steps = (due - self.tick).min(MAX_BATCH);
         let oldest_delay = if steps == 0 {
@@ -78,13 +94,17 @@ impl Pacer {
         for _ in 0..steps {
             let next = self.tick + 1;
             self.failed = true;
-            step(next, deadline(next))?;
+            let action = step(next, deadline(next))?;
             self.tick = next;
             self.failed = false;
+            if action.is_break() {
+                self.end = next;
+                break;
+            }
         }
         Ok(Batch {
-            steps,
-            pending: due - self.tick,
+            steps: self.tick - start,
+            pending: due.min(self.end) - self.tick,
             oldest_delay,
         })
     }

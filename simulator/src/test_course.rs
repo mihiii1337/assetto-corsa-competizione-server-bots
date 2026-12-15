@@ -6,10 +6,14 @@ pub const LAP_M: f64 = 2.0 * (600.0 + TURN_M);
 /// The car crosses the line at the origin in the +X direction.
 /// Use +1 for left turns and -1 for right turns.
 pub fn course(side: f64) -> Vec<[f64; 2]> {
+    course_with_laps(side, 2)
+}
+
+pub fn course_with_laps(side: f64, laps: u32) -> Vec<[f64; 2]> {
     assert!(side.abs() == 1.0);
     let mut points: Vec<_> = (-140..0).map(|x| [f64::from(x), 0.0]).collect();
     // Use one sample interval for the full run so the laps do not repeat vertices.
-    let distance = 2.0 * LAP_M + 200.0;
+    let distance = f64::from(laps) * LAP_M + 200.0;
     let steps = distance.ceil() as u32;
     for i in 0..=steps {
         let s = (distance * f64::from(i) / f64::from(steps)) % LAP_M;
