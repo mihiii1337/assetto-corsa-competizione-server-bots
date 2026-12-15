@@ -286,13 +286,21 @@ impl<'a> Worker<'a> {
                 // turn before the first racing step.
                 self.turns.end(&mut observed, age);
             }
-            self.session.record(self.field.step_with_numbered_traffic(
+            let estimates;
+            let rates = if ticks == 1 && phase == Phase::Formation {
+                estimates = self.turns.estimates(snapshot, self.field.cars());
+                &estimates[..observed.len()]
+            } else {
+                &[]
+            };
+            self.session.record(self.field.step_with_turn_estimates(
                 phase,
                 &observed,
                 &numbers[..observed.len()],
+                rates,
             ))?;
             self.phase = phase;
-            if age == 0 && phase == Phase::Formation {
+            if age == 0 && ticks > 1 && phase == Phase::Formation {
                 // The first step must use the measurements unchanged.
                 self.turns
                     .update(&mut observed, snapshot, self.field.cars());

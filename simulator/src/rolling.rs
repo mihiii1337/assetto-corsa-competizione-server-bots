@@ -265,7 +265,7 @@ impl RollingField {
     /// A phase error changes no state. Stop on a simulation error.
     /// Keep the last complete set of motion samples for diagnosis.
     pub fn step(&mut self, phase: Phase) -> Result<(), String> {
-        self.step_with(phase, None, &[], &[])
+        self.step_with(phase, None, &[], &[], &[])
     }
 
     fn step_with(
@@ -274,6 +274,7 @@ impl RollingField {
         passing: Option<&mut passing::Plan<'_>>,
         traffic: &[Body],
         numbers: &[u16],
+        rates: &[f64],
     ) -> Result<(), String> {
         if self.stopped {
             return Err("the field has stopped".into());
@@ -286,7 +287,7 @@ impl RollingField {
         {
             return Err("expected a hold, a formation and then green".into());
         }
-        let result = self.advance(phase, passing, traffic, numbers);
+        let result = self.advance(phase, passing, traffic, numbers, rates);
         self.stopped = result.is_err();
         result
     }
@@ -297,6 +298,7 @@ impl RollingField {
         mut passing: Option<&mut passing::Plan<'_>>,
         traffic: &[Body],
         numbers: &[u16],
+        rates: &[f64],
     ) -> Result<(), String> {
         self.repeat_circuit();
         let mut grades = [0.; crate::field::MAX_CARS];
@@ -310,7 +312,7 @@ impl RollingField {
                 brake: 1.,
                 ..Controls::default()
             }),
-            Phase::Formation => self.form_commands(&grades, traffic, numbers),
+            Phase::Formation => self.form_commands(&grades, traffic, numbers, rates),
             Phase::Green => {
                 if self.phase != Phase::Green {
                     for (car, pos) in cars.iter().zip(&self.positions) {
@@ -391,7 +393,7 @@ impl RollingField {
         }
     }
 
-    fn form_commands(&mut self, grades: &[f64], traffic: &[Body], numbers: &[u16]) {
+    fn form_commands(&mut self, grades: &[f64], traffic: &[Body], numbers: &[u16], rates: &[f64]) {
         // Convert each row to the station of its pole car. The least
         // advanced car sets the reference. A car that gets ahead slows
         // down. No car has to exceed the speed cap to recover its place.
@@ -406,6 +408,7 @@ impl RollingField {
         }
         let allowance = if self.approach { 0.25 } else { 0. };
         let mut reductions = [0.; crate::field::MAX_CARS];
+        let mut limits = [f64::INFINITY; crate::field::MAX_CARS];
         for (i, (pos, car)) in self.positions.iter().zip(self.field.cars()).enumerate() {
             let lane = &self.lanes[pos.lane];
             let ahead = (self.station(pos) + pos.row_m - reference - allowance).max(0.);
@@ -419,7 +422,18 @@ impl RollingField {
                 .schedule
                 .as_ref()
                 .and_then(|plan| plan.row_partner(self.samples()[i].slot));
-            let limit = lane.line.traffic_limit(car, progress, traffic, partner);
+            let measured = lane.line.traffic_limit(car, progress, traffic, partner, 0.);
+            let estimate = partner.and_then(|j| rates.get(j)).copied().unwrap_or(0.);
+            // The car beside the possible crossing still uses the full
+            // brake demand. Do not repeat that demand across all rows
+            // if the observed turn keeps the other car in its lane.
+            let limit = if estimate != 0. && measured >= 0.01 && measured < pace {
+                limits[i] = measured;
+                lane.line
+                    .traffic_limit(car, progress, traffic, partner, estimate)
+            } else {
+                measured
+            };
             if limit < 0.01 {
                 pace = 0.;
                 break;
@@ -445,7 +459,7 @@ impl RollingField {
             .enumerate()
         {
             let state = car.state();
-            let error = (pace - reductions[i]).max(0.) - state.speed_mps;
+            let error = (pace - reductions[i]).max(0.).min(limits[i]) - state.speed_mps;
             // Compensate for the grade with the pedals. On a 20% descent,
             // start to brake 0.02 m/s below the cap. Coasting alone can
             // still accelerate the car. Keep the original check at 70 km/h.

@@ -53,6 +53,22 @@ fn formation(
     report: impl Fn(&Worker<'_>) -> Traffic,
     owner: impl Fn(u8) -> u8,
 ) {
+    run_formation(course, groups, |w, _| report(w), owner, &[40])
+}
+
+fn run_formation(
+    course: &ClosedCourse,
+    groups: u8,
+    report: impl Fn(&Worker<'_>, u32) -> Traffic,
+    owner: impl Fn(u8) -> u8,
+    batches: &[u32],
+) {
+    let start = if batches.contains(&1) {
+        u32::MAX - 1500
+    } else {
+        0
+    };
+    let mut commands = batches.iter().copied().cycle();
     let slots = std::array::from_fn(|i| i as u8 + 1);
     // A single controller sets the signal when the pole car completes a lap.
     let mut green = None;
@@ -75,15 +91,15 @@ fn formation(
                     number: 700 + u16::from(slot),
                 })
                 .collect();
-            Worker::new(course, entries, 1, 0, 3000, green_ms).unwrap()
+            Worker::new(course, entries, 1, start, 3000, green_ms).unwrap()
         })
         .collect();
 
     let mut approach = false;
     while fields[0].tick() < green_tick {
         let tick = fields[0].tick();
-        let ticks = (green_tick - tick).min(40) as u32;
-        let before: Vec<_> = fields.iter().map(&report).collect();
+        let ticks = commands.next().unwrap().min((green_tick - tick) as u32);
+        let before: Vec<_> = fields.iter().map(|w| report(w, ticks)).collect();
         for (index, field) in fields.iter_mut().enumerate() {
             let mut cars: Vec<_> = before
                 .iter()
@@ -149,18 +165,50 @@ fn right_turns_without_yaw_rate_keep_all_rows_on_time() {
 
 #[test]
 fn each_lane_reaches_green_when_reports_understate_the_turn_rate() {
+    lanes_on_time(40);
+}
+
+#[test]
+fn one_tick_commands_keep_both_lanes_on_time() {
+    lanes_on_time(1);
+    run_formation(
+        &oval(-1.),
+        2,
+        |field, _| scaled_turn(field, 0.),
+        |slot| slot % 2,
+        &[1],
+    );
+}
+
+#[test]
+fn a_short_gap_between_low_readings_does_not_split_the_rows() {
+    for commands in [&[1, 40][..], &[1, 1, 40]] {
+        run_formation(
+            &oval(-1.),
+            3,
+            |field, steps| scaled_turn(field, if steps == 1 { 0. } else { 0.1 }),
+            |slot| (slot - 1) % 3,
+            commands,
+        );
+    }
+}
+
+fn scaled_turn(field: &Worker<'_>, scale: f64) -> Traffic {
+    let mut report = snapshot(field);
+    for car in &mut report.cars {
+        car.yaw_rate_rps *= scale;
+    }
+    report
+}
+
+fn lanes_on_time(batch: u32) {
     for (side, scale) in [(1., 0.1), (-1., 0.25)] {
-        formation(
+        run_formation(
             &oval(side),
             2,
-            |field| {
-                let mut report = snapshot(field);
-                for car in &mut report.cars {
-                    car.yaw_rate_rps *= scale;
-                }
-                report
-            },
+            |field, _| scaled_turn(field, scale),
             |slot| slot % 2,
+            &[batch],
         );
     }
 }

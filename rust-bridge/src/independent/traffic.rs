@@ -71,6 +71,33 @@ impl Traffic {
     }
 }
 
+// Hold the angle during a short gap in turn rate data. Each report
+// must still give a consistent position, velocity and heading. Require
+// low nonzero readings on both sides before we count this angle.
+#[derive(Clone, Copy)]
+struct RateGap {
+    first_tick: u64,
+    previous: f64,
+    min: f64,
+    max: f64,
+    angle: f64,
+}
+
+impl RateGap {
+    fn extend(mut self, tick: u64, rate: f64) -> Option<Self> {
+        self.min = self.min.min(rate.abs());
+        self.max = self.max.max(rate.abs());
+        if tick.saturating_sub(self.first_tick) > u64::from(HZ / 10)
+            || self.previous * rate <= 0.
+            || self.previous.abs() >= 0.5 * self.min
+            || self.max - self.min > 0.05_f64.min(0.25 * self.min)
+        {
+            return None;
+        }
+        Some(self)
+    }
+}
+
 // Keep the last report and the angle through which each car has turned
 // with a low reported rate. Match observations by number on each update.
 #[derive(Default)]
@@ -78,6 +105,7 @@ pub(super) struct FormationTurns {
     tick: u64,
     last: Vec<Observation>,
     low_angle: [f64; MAX_OBSERVED],
+    gaps: [Option<RateGap>; MAX_OBSERVED],
 }
 
 impl FormationTurns {
@@ -87,16 +115,33 @@ impl FormationTurns {
         report: Option<&Traffic>,
         local: &[AssignedCar],
     ) {
+        for (body, rate) in bodies.iter_mut().zip(self.estimates(report, local)) {
+            if rate != 0. {
+                body.yaw_rate = rate;
+            }
+        }
+    }
+
+    // Return zero for each car without a confirmed turn. The order is
+    // that of the new report. Leave all measured bodies unchanged.
+    pub(super) fn estimates(
+        &mut self,
+        report: Option<&Traffic>,
+        local: &[AssignedCar],
+    ) -> [f64; MAX_OBSERVED] {
+        let mut rates = [0.; MAX_OBSERVED];
         let Some(now) = report else {
             self.last.clear();
             self.low_angle.fill(0.);
-            return;
+            self.gaps.fill(None);
+            return rates;
         };
         let ticks = now.tick.saturating_sub(self.tick);
         let mut low_angle = [0.; MAX_OBSERVED];
+        let mut gaps = [None; MAX_OBSERVED];
         if (1..=u64::from(HZ / 10)).contains(&ticks) {
             let dt = ticks as f64 / f64::from(HZ);
-            for (i, (body, car)) in bodies.iter_mut().zip(&now.cars).enumerate() {
+            for (i, car) in now.cars.iter().enumerate() {
                 let Some(j) = self.last.iter().position(|o| o.number == car.number) else {
                     continue;
                 };
@@ -105,24 +150,50 @@ impl FormationTurns {
                 if rate == 0. {
                     continue;
                 }
-                if car.yaw_rate_rps != 0. {
-                    if !low_readings(old, car, rate) {
+                let angle = rate.abs() * dt;
+                if car.yaw_rate_rps == 0. {
+                    let pending = self.gaps[j].unwrap_or(RateGap {
+                        first_tick: now.tick,
+                        previous: old.yaw_rate_rps,
+                        min: rate.abs(),
+                        max: rate.abs(),
+                        angle: self.low_angle[j],
+                    });
+                    gaps[i] = pending.extend(now.tick, rate).map(|mut gap| {
+                        gap.angle += angle;
+                        gap
+                    });
+                } else {
+                    let previous = if let Some(pending) = self.gaps[j] {
+                        let Some(gap) = pending.extend(now.tick, rate) else {
+                            continue;
+                        };
+                        if car.yaw_rate_rps * rate <= 0. || car.yaw_rate_rps.abs() >= 0.5 * gap.min
+                        {
+                            continue;
+                        }
+                        gap.angle
+                    } else if low_readings(old, car, rate) {
+                        self.low_angle[j]
+                    } else {
                         continue;
-                    }
+                    };
                     // A brief decrease can indicate a lane change.
-                    low_angle[i] = (self.low_angle[j] + rate.abs() * dt).min(CONFIRM_RAD);
+                    low_angle[i] = (previous + angle).min(CONFIRM_RAD);
                     if low_angle[i] < CONFIRM_RAD {
                         continue;
                     }
                 }
                 if turns_away(car, rate, local) {
-                    body.yaw_rate = rate;
+                    rates[i] = rate;
                 }
             }
         }
         self.low_angle = low_angle;
+        self.gaps = gaps;
         self.last.clone_from(&now.cars);
         self.tick = now.tick;
+        rates
     }
 
     pub(super) fn end(&self, bodies: &mut [Body], age: u32) {
@@ -349,6 +420,68 @@ mod tests {
         local.state.yaw_rate_rps = 0.2;
         local.motion.yaw_rad += 0.02;
         assert!(!turns_away(&now, rate, &[local]));
+    }
+
+    #[test]
+    fn a_rate_gap_requires_consistent_motion_and_expires_after_100_ms() {
+        let gap = RateGap {
+            first_tick: 5,
+            previous: 0.04,
+            min: 0.2,
+            max: 0.2,
+            angle: 0.1,
+        };
+        assert!(gap.extend(45, 0.18).is_some());
+        assert!(gap.extend(46, 0.18).is_none());
+        assert!(gap.extend(6, -0.2).is_none());
+        assert!(gap.extend(6, 0.15).is_none());
+        assert!(gap.extend(6, 0.26).is_none());
+        assert!(RateGap {
+            previous: 0.1,
+            ..gap
+        }
+        .extend(6, 0.2)
+        .is_none());
+        assert!(RateGap {
+            previous: 0.,
+            ..gap
+        }
+        .extend(6, 0.2)
+        .is_none());
+    }
+
+    #[test]
+    fn match_missing_rates_by_number_and_reject_a_change_of_direction() {
+        let mut turns = FormationTurns::default();
+        // Report a low rate, two zeros and a low rate. Change the order
+        // and include a second driver with an opposite first rate.
+        for (tick, rate) in [(0, 0.04), (40, 0.), (41, 0.), (42, 0.04)] {
+            let sample = Observation {
+                yaw_rate_rps: rate,
+                ..car(tick as f64 / 400.)
+            };
+            let other = Observation {
+                number: 20,
+                yaw_rate_rps: if tick == 0 { -rate } else { rate },
+                ..sample
+            };
+            let cars = if tick % 2 == 0 {
+                vec![sample, other]
+            } else {
+                vec![other, sample]
+            };
+            turns.estimates(Some(&Traffic { tick, cars }), &[]);
+        }
+        assert!((turns.low_angle[0] - 0.021).abs() < 1e-10);
+        assert_eq!(turns.low_angle[1], 0.);
+        let sample = Traffic {
+            tick: 44,
+            cars: vec![car(0.11)],
+        };
+        turns.estimates(Some(&sample), &[]);
+        assert!(turns.gaps[0].is_some());
+        turns.estimates(None, &[]);
+        assert!(turns.gaps.iter().all(Option::is_none));
     }
 
     #[test]

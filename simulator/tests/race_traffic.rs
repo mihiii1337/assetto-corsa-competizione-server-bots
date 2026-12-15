@@ -18,6 +18,38 @@ fn stopped_ahead(field: &AssignedField<'_>, gap: f64) -> Body {
 }
 
 #[test]
+fn rejected_turn_estimates_leave_the_clock_and_traffic_unchanged() {
+    let course = ClosedCourse::mixed().unwrap();
+    let mut field = AssignedField::new(&course, &[2]).unwrap();
+    let mut reference = AssignedField::new(&course, &[2]).unwrap();
+    let traffic = [stopped_ahead(&field, 2000.)];
+    for phase in [Phase::Hold, Phase::Formation, Phase::Green] {
+        for rates in [&[f64::NAN][..], &[1.01], &[-1.01], &[0., 0.]] {
+            assert!(field
+                .step_with_turn_estimates(phase, &traffic, &[5], rates)
+                .is_err());
+        }
+        let rates: &[f64] = if phase == Phase::Formation {
+            &[0.2]
+        } else {
+            assert!(field
+                .step_with_turn_estimates(phase, &traffic, &[5], &[0.2])
+                .is_err());
+            &[]
+        };
+        assert_eq!(field.cars(), reference.cars());
+        assert_eq!(
+            field
+                .step_with_turn_estimates(phase, &traffic, &[5], rates)
+                .unwrap(),
+            reference
+                .step_with_numbered_traffic(phase, &traffic, &[5])
+                .unwrap()
+        );
+    }
+}
+
+#[test]
 fn invalid_observations_allow_a_retry_and_distant_cars_do_not_affect_a_step() {
     let course = ClosedCourse::mixed().unwrap();
     let mut field = AssignedField::new(&course, &[3, 2, 1]).unwrap();

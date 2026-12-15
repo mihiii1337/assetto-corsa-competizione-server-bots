@@ -130,7 +130,13 @@ Send the measured turn rate in `yawRateRps` when it is available. If the rate is
 
 For a nonzero rate, the driver checks consecutive reports through at least 0.15 rad of the turn. Each pair of rates must have the same direction as the turn. Both rates must be less than half the rate calculated from the change in heading. The driver keeps the reported rate if the inside car points towards the local lane. It also keeps that rate if the inside car turns more slowly than the local car by more than 0.02 rad/s.
 
-The first step always uses the measurements. A command for one step cannot use the estimate. The driver stops using the estimate at the next report or at the green signal, whichever comes first. At green, it calculates the heading from the original report and the elapsed time. An empty list clears the previous report.
+If the turn rate is missing between two low readings, continue to send the other measurements. The next low reading must arrive within 100 ms of the first missing rate. The driver checks the direction and speed of the turn during the gap. If the direction changes or the calculated rates differ by more than 0.05 rad/s or 25% of the lowest rate, the driver starts the check again.
+
+The first step uses the measured position, velocity, heading and turn rate. For a command of one step, the driver can use a confirmed turn to predict the path of the other car in its row. This prediction can change the speed limit for the group. The driver beside the other car still applies the brake limit from the measurements.
+
+For a longer command, the driver can use the estimated rate to calculate the heading after the first step. The estimate expires at the next report or at green, whichever comes first. At green, the driver calculates the heading from the original report and the elapsed time. An empty list clears the previous report.
+
+On a straight, the driver can check up to three seconds ahead if the other car in its row points and moves across the lane. The driver continues to check for a crossing while the other car's nose is beside it. The two centres can pass each other before the cars are clear.
 
 For a partial grid with one-lap timing, the outside driver can steer away during hard braking in a bend. This requires an observed car that moves across from the inside. The driver checks the outside for local and observed traffic first. It can move the steering target up to 0.75 m towards the outside of the lane. A late lane change can still cause contact.
 
