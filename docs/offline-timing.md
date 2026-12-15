@@ -1,0 +1,54 @@
+# Offline lap timing
+
+The [Rust simulator](../simulator/README.md) uses local timing lines and a flat road. The Windows preview still uses its own timing system. The simulator sends no times to a server.
+
+## Run the test
+
+Run these commands from the `simulator` directory.
+
+```powershell
+cargo run --release --locked --offline -- lap-test
+cargo test --release --locked --offline --test lap_clock
+```
+
+In the [circuit test](../simulator/src/lap_test.rs), one car drives three consecutive laps. The driver uses half throttle or less on lap 2. On lap 3, the driver turns 120 m early. The car crosses the infield and returns to the road before the first sector line. The timing lines and road remain in the same positions. The clock must keep lap 1 as the best valid lap.
+
+The [clock tests](../simulator/tests/lap_clock.rs) use known positions and times. They check short reversals, missed lines, cuts, pit entry, repeated samples and two cars with different results.
+
+## Set the road limits
+
+Give [Road](../simulator/src/road.rs) a centre line and a half-width in metres. Repeat the first point at the end to close the road. Each segment has round ends. An optional pit lane has its own centre line and half-width.
+
+The test uses the four wheel centres from the [motion model](offline-driver.md#check-motion-in-memory). It makes the following checks on each tick.
+
+1. If any wheel centre is in the pit lane, mark the sample as a pit visit.
+2. Otherwise, if at least two wheel centres are on the road, accept the sample.
+3. If fewer than two wheel centres are on the road, mark the sample as a cut.
+
+The road has no elevation or wheel loads. At an intersection, a wheel can use either branch. This test cannot distinguish a bridge from the road below it. The road width and timing lines are test inputs.
+
+## Measure a lap
+
+Use one [LapClock](../simulator/src/timing.rs) per slot. Supply the start and finish line first. Then supply the ends of sectors 1 and 2 in driving order. Each line has a centre, half-width and forward direction. Keep all lines separate by more than one step of travel at 120 m/s. The constructor checks separation along the local axes of each pair.
+
+Send the motion sample and road result together at 400 Hz. The first sample sets the initial position. Each subsequent tick must increase by one. A wrong slot, missing tick or position jump above 0.30 m causes an error. A rejected sample leaves the clock unchanged.
+
+The clock measures the forward crossing of the vehicle centre within the width of each line. It interpolates the crossing between consecutive positions. It rounds each crossing time to the nearest millisecond. For a half millisecond, it selects the even integer. It treats values within one picosecond of the midpoint as a tie. This tolerance limits the effect of rounding errors when the line is at an angle.
+
+The differences between the crossing times give the three sector times. Their sum equals the elapsed time.
+
+The first forward crossing of the start line starts the clock. If the car reverses across the last line and returns over it, the clock keeps the first time. A missing or out-of-order sector cannot produce a completed lap. The next forward start can begin a new lap.
+
+The first cut or pit visit invalidates the lap. Both samples around a finish crossing apply to the two adjacent laps. Each complete lap updates the last result. Only a faster valid lap updates the best result.
+
+## Check three local routes
+
+Use the [private recordings](offline-driver.md#repeat-the-tests) for cars 26, 76 and 93. Keep the files outside the repository. Run the following command from the `simulator` directory.
+
+```powershell
+cargo test --release --locked --offline --test laps_private -- --ignored --nocapture
+```
+
+The [test](../simulator/tests/laps_private.rs) sets the same road and lines for all three drives. The reference road follows the route of car 26 from 620 to 4820 m. The road half-width is 3 m. The lines at 640, 2100 and 3400 m have a half-width of 2 m.
+
+Each driver selects its own pace. A separate calculation checks all four crossing times from the simulated positions. The test also measures the interval between the same lines in the original recordings. This comparison measures pace. It does not certify the lap times or the limits of the actual circuit.

@@ -17,6 +17,8 @@ The Windows preview launches `engine/driver.exe` to run a shared simulation for 
 
 ## What can be tested today
 
+The [offline lap clock](offline-timing.md) checks finite lines and wheel positions on a flat test road. It accepts complete laps in sector order. Reversing across the last line and returning preserves the elapsed time and the first invalidation. The test uses local geometry. It cannot establish official track limits or sector positions.
+
 The [ordered pit test](offline-driver.md#release-a-field) runs a synthetic field of 24 cars. It measures the time for a complete offline step and checks each motion sample in memory. Wheel rotation assumes no slip. The test does not check the network format, actual server assignments or a live client.
 
 The [offline Rust driver](offline-driver.md) can leave an assigned box, wait for traffic, start a stalled engine and follow a route. The tests use a synthetic wall and local gates. Tests on private routes do not include the walls of the real circuit. The test results do not resolve the reported live pit incident.

@@ -53,6 +53,24 @@ impl Drop for Sandbox {
 }
 
 #[test]
+fn lap_test_keeps_a_faster_shortcut_out_of_the_best_time() {
+    let dir = Sandbox::new();
+    let output = dir.run(&["lap-test"], true);
+    for expected in [
+        "3 laps",
+        "2 valid, 1 cut",
+        "Lap 1 | valid",
+        "Lap 2 | valid",
+        "Lap 3 | invalid",
+        "Best valid lap 1",
+    ] {
+        assert!(output.contains(expected), "{output}");
+    }
+    assert_eq!(fs::read_dir(&dir.0).unwrap().count(), 0);
+    dir.run(&["lap-test", "unexpected"], false);
+}
+
+#[test]
 fn pit_test_checks_a_full_field_without_input_files() {
     let dir = Sandbox::new();
     let output = dir.run(&["pit-test"], true);
