@@ -18,14 +18,14 @@ impl Frame {
         };
         // Restrict the search to this branch of the road. A car in
         // another turn can be close in the horizontal plane.
-        if x.abs() > 300. || y.abs() > 12. + 0.15 * x.abs() {
+        if y.abs() > 12. + 0.15 * x.abs() {
             return tangent;
         }
         let pos = &f.positions[i];
         let lane = &f.lanes[pos.lane];
         let end = lane.path.last().unwrap().s;
         let mut s = pos.s + x;
-        for _ in 0..2 {
+        for _ in 0..3 {
             if !(0.0..=end).contains(&s) {
                 return tangent;
             }
@@ -88,8 +88,29 @@ pub(super) fn crosses_change(
         if along <= 0. || x + horizon * along + length < distance {
             return false;
         }
-    } else if along >= 0. || x + horizon * along - length > distance {
-        return false;
+    } else {
+        if along >= 0. {
+            return false;
+        }
+        // A straight approach can cross an S-bend between two
+        // parallel sections. Check the destination lane throughout
+        // the planned pass, even after the first change ends.
+        let reach = super::passing_distance(distance, 70.).min(x + length);
+        for k in (0..=reach.ceil() as u32).step_by(2) {
+            let (px, py) = frame.relative(blend(f, i, f64::from(k), 1.));
+            let middle = (px - x) / along;
+            let half = (length + 1.) / -along;
+            let enter = (middle - half).max(0.);
+            let leave = middle + half;
+            let a = y + enter * across;
+            let b = y + leave * across;
+            if enter <= leave && a.min(b) <= py + width && a.max(b) >= py - width {
+                return true;
+            }
+        }
+        if x + horizon * along - length > distance {
+            return false;
+        }
     }
     (0..=distance.ceil() as u32).any(|step| {
         let d = f64::from(step).min(distance);

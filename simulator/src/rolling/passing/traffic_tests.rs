@@ -89,6 +89,56 @@ fn a_rear_car_can_cross_the_curved_lane_change_without_steering() {
 }
 
 #[test]
+fn a_shift_in_the_road_must_not_hide_a_blocker_beyond_the_lane_change() {
+    for (start, shift, distance, lateral, speed, returns) in [
+        (15., 3.5, 345., 3.5, -65., false),
+        (15., 3.5, 345., 3.5, 0., false),
+        (105., -3.5, 245., 0., -45., false),
+        (15., 3.5, 345., 3.5, -65., true),
+    ] {
+        let line: Vec<_> = (-300..=600)
+            .map(|x| {
+                // In the last case the road shifts back before the
+                // approaching car. Only the middle of the bend conflicts.
+                let delta = x as f64 - start;
+                let d = if returns {
+                    delta.min(260. - delta)
+                } else {
+                    delta
+                };
+                let t = (d / 120.).clamp(0., 1.);
+                [x as f64, shift * t * t * (3. - 2. * t)]
+            })
+            .collect();
+        let road = Road::new(&line, 5.).unwrap();
+        let mut field = RollingField::new(&[1], &line, 200., &road).unwrap();
+        for _ in 0..6 * HZ {
+            field.step(Phase::Formation).unwrap();
+        }
+        let frame = Frame::at(&field, 0);
+        assert!(frame.yaw.abs() < 1e-6, "the test must start on the tangent");
+        let other = Body {
+            center: frame.world(distance, frame.shift + lateral),
+            velocity: [speed, 0.],
+            yaw: std::f64::consts::PI,
+            ..Vehicle::default().body()
+        };
+        assert!(corridor::room(
+            &field,
+            0,
+            &frame,
+            &road,
+            278.,
+            Rival::Observed(301)
+        ));
+        assert!(
+            !clear_lane(&field, 0, &frame, 42., 18., &[other]),
+            "missed car {distance} m ahead at {speed} m/s, road returns {returns}"
+        );
+    }
+}
+
+#[test]
 fn check_the_straight_approach_from_an_offset_section_behind_the_driver() {
     // The road moves one lane to the left. The approaching car
     // continues straight and enters the lane to the right of slot 1.

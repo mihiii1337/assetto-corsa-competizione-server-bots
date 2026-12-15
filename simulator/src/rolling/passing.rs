@@ -442,7 +442,7 @@ impl Plan<'_> {
             }
             // Include the time to close the gap, a margin after passing,
             // the return and a margin for the next braking zone.
-            let room = length(f, i) + 190. + gap * 2.;
+            let room = passing_distance(length(f, i), gap);
             if !corridor::room(f, i, &frame, self.road, room, lead.rival) {
                 continue;
             }
@@ -457,6 +457,10 @@ impl Plan<'_> {
 
 fn length(f: &RollingField, i: usize) -> f64 {
     (f.samples()[i].speed_mps * 2.4).max(64.)
+}
+
+fn passing_distance(change: f64, gap: f64) -> f64 {
+    change + 190. + gap * 2.
 }
 
 fn lane_limit(f: &RollingField, s: f64) -> f64 {
@@ -636,10 +640,11 @@ fn clear_lane(
         let p = frame.project(f, i, other.center);
         (x >= 0. || clear(x, y)) && clear(p.x, p.y)
     }) && traffic.iter().all(|other| {
-        // A car behind us can follow the road or continue on its
-        // present heading. Check both paths on an offset approach.
+        // Approaching traffic can follow the road or continue on
+        // its present heading. Check both paths on an offset road.
         let (x, y) = frame.relative(other.center);
-        if x < 0. && !clear_observation(other, x, y, frame.yaw) {
+        let closing = other.velocity[0] * frame.cos + other.velocity[1] * frame.sin < 0.;
+        if (x < 0. || closing) && !clear_observation(other, x, y, frame.yaw) {
             return false;
         }
         let p = frame.project(f, i, other.center);
