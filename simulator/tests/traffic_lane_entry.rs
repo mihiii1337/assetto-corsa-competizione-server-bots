@@ -98,3 +98,59 @@ fn no_brake_for_parallel_or_departing_traffic() {
         }
     }
 }
+
+#[test]
+fn keep_the_body_clear_of_a_parked_car_on_a_bend() {
+    let course = ClosedCourse::mixed().unwrap();
+    // At these two bends the car body crosses the 0.5 m margin of
+    // the planned lane. The second bend changes direction.
+    for (slot, center, yaw) in [
+        (2, [391.49601036432193, -130.8048734975679], 0.52),
+        (
+            24,
+            [401.6262431725236, 70.09199072101268],
+            1.294487321557622,
+        ),
+    ] {
+        let mut field = AssignedField::new(&course, &[slot]).unwrap();
+        field.schedule_formation(0, u64::from(HZ));
+        let parked = Body {
+            center,
+            yaw,
+            inv_mass: 0.,
+            inv_inertia: 0.,
+            ..Vehicle::default().body()
+        };
+        let mut peak = 0_f64;
+        for tick in 0..30 * HZ {
+            let phase = if tick < HZ {
+                Phase::Formation
+            } else {
+                Phase::Green
+            };
+            let car = field.step_with_traffic(phase, &[parked]).unwrap()[0];
+            peak = peak.max(car.state.speed_mps);
+            let mut local = Body {
+                center: car.motion.center,
+                velocity: car.velocity_mps,
+                yaw: car.motion.yaw_rad,
+                yaw_rate: car.state.yaw_rate_rps,
+                ..Vehicle::default().body()
+            };
+            let mut other = parked;
+            assert!(
+                resolve(&mut local, &mut other).unwrap().is_none(),
+                "slot {slot}, tick {tick}"
+            );
+        }
+        let stopped = field.cars()[0];
+        assert!(peak > 25.);
+        assert_eq!(stopped.state.speed_mps, 0.);
+        let [x, y] = stopped.motion.center;
+        assert!((x - center[0]).hypot(y - center[1]) < 9.);
+        for _ in 0..2 * HZ {
+            field.step(Phase::Green).unwrap();
+        }
+        assert!(field.cars()[0].station_m > stopped.station_m + 8.);
+    }
+}

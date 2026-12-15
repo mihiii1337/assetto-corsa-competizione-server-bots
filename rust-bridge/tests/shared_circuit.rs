@@ -115,6 +115,20 @@ fn two_fields_share_alternate_rows() {
 }
 
 #[test]
+fn two_fields_share_the_circuit_in_parallel_lanes() {
+    // Each controller owns one lane. An adjacent moving car on a
+    // bend must not delay the formation and cost a timed lap.
+    exchange(
+        &ClosedCourse::mixed().unwrap(),
+        109800,
+        240,
+        |s| s % 2 == 0,
+        4,
+        20,
+    );
+}
+
+#[test]
 fn a_solo_car_reaches_the_signal_before_the_first_timing_line() {
     let course = ClosedCourse::mixed().unwrap();
     // The inside lane can cross the timing line during formation if

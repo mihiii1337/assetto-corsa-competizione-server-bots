@@ -166,6 +166,20 @@ impl Route {
                 let width = other.half_length * a.abs() + other.half_width * b.abs();
                 let (sin, cos) = heading.sin_cos();
                 let along = other.velocity[0] * cos + other.velocity[1] * sin;
+                // Reserve space for the nose and tail to swing past a
+                // slow obstacle. Keep it as we brake to a stop. Reduce it
+                // as the other car accelerates so two formation lanes
+                // can travel side by side through the same bend.
+                let margin = if observed
+                    && self.on_circuit(s)
+                    && along < LANE_SPEED
+                    && nearest_sq > (width + margin).powi(2)
+                {
+                    let factor = ((LANE_SPEED - along) / (LANE_SPEED - BOX_SPEED)).min(1.);
+                    margin + factor * self.bend_allowance(s, sin, cos, body)
+                } else {
+                    margin
+                };
                 if nearest_sq > (width + margin).powi(2) {
                     if !observed || along <= 0. {
                         continue;
@@ -208,6 +222,21 @@ impl Route {
             }
         }
         target
+    }
+
+    // Measure how far the road leaves the tangent on both sides of
+    // the obstacle. Sample the near and far parts of the steering
+    // preview so a change of turn direction does not hide the bend.
+    fn bend_allowance(&self, s: f64, sin: f64, cos: f64, body: Body) -> f64 {
+        let [x, y] = self.point(s);
+        let mut sweep = 0_f64;
+        for delta in [-16., -8., 8., 16.] {
+            let [px, py] = self.point(s + delta);
+            sweep = sweep.max(((py - y) * cos - (px - x) * sin).abs());
+        }
+        // A 30 degree turn moves the nose laterally by one quarter of
+        // the car length. On a straight the allowance is zero.
+        sweep.min(0.5 * body.half_length)
     }
 
     /// Use only the horizontal coordinates. Do not infer speed from the
