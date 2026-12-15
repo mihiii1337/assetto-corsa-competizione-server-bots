@@ -329,15 +329,28 @@ impl RollingField {
         // advanced car sets the reference. A car that gets ahead slows
         // down. No car has to exceed the speed cap to recover its place.
         let mut pace = TARGET_KMH / 3.6;
-        let mut reference = f64::INFINITY;
-        for (pos, car) in self.positions.iter().zip(self.field.cars()) {
+        let reference = self
+            .positions
+            .iter()
+            .map(|pos| self.station(pos) + pos.row_m)
+            .fold(f64::INFINITY, f64::min);
+        let allowance = if self.approach { 0.25 } else { 0. };
+        let mut reductions = [0.; crate::field::MAX_CARS];
+        for (i, (pos, car)) in self.positions.iter().zip(self.field.cars()).enumerate() {
             let lane = &self.lanes[pos.lane];
-            reference = reference.min(self.station(pos) + pos.row_m);
+            let ahead = (self.station(pos) + pos.row_m - reference - allowance).max(0.);
+            reductions[i] = 3.0 * ahead;
             let progress = lane.distance(pos.s);
             pace = pace.min(0.85 * lane.line.speed_at(progress));
-            // All rows slow together. A following row must not close the
-            // gap when traffic blocks the row ahead.
-            pace = pace.min(lane.line.traffic_limit(car, progress, traffic));
+            // The traffic limit applies to this car after row correction.
+            // Convert it to a limit on the shared pace. Otherwise each
+            // column applies the inside car's reduction a second time.
+            let limit = lane.line.traffic_limit(car, progress, traffic);
+            if limit < 0.01 {
+                pace = 0.;
+                break;
+            }
+            pace = pace.min(limit + reductions[i]);
         }
         if let (Some(green), Some(circuit)) = (self.green_tick, self.circuit) {
             let distance = circuit.shift_at_m - circuit.lap_m - reference;
@@ -360,9 +373,7 @@ impl RollingField {
             .enumerate()
         {
             let state = car.state();
-            let allowance = if self.approach { 0.25 } else { 0. };
-            let ahead = (self.station(pos) + pos.row_m - reference - allowance).max(0.);
-            let error = (pace - 3.0 * ahead).max(0.) - state.speed_mps;
+            let error = (pace - reductions[i]).max(0.) - state.speed_mps;
             // Compensate for the grade with the pedals. On a 20% descent,
             // start to brake 0.02 m/s below the cap. Coasting alone can
             // still accelerate the car. Keep the original check at 70 km/h.
@@ -387,7 +398,10 @@ fn approach_pace(distance: f64, ticks: u64) -> f64 {
         return SPEED;
     }
     let remaining = ticks as f64 / f64::from(crate::dynamics::HZ);
-    let lead = SPEED * remaining - distance;
+    // Allow for slower travel through the last bends. Remove the
+    // reserve gradually before the final 250 m. Never raise the cap.
+    let reserve = 0.04 * (distance - 250.).clamp(0., 350.);
+    let lead = SPEED * remaining - distance - reserve;
     let response_s = ((distance - 150.) / 30.).max(2.);
     let correction = (lead / response_s).clamp(0., (600. - distance).max(0.) * 0.12);
     let mut pace = SPEED - correction;

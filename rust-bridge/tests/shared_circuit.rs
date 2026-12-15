@@ -58,6 +58,7 @@ fn exchange(
     let mut b = field(true);
     let mut laps = [0; 24];
     let mut min_gap = f64::INFINITY;
+    let mut at_signal = 0;
     for _ in 0..seconds * 400 / ticks {
         let (left, right) = (snapshot(&a), snapshot(&b));
         a.advance_with_traffic(1, ticks, Some(&right)).unwrap();
@@ -89,6 +90,17 @@ fn exchange(
         for (_, car) in a.cars().chain(b.cars()) {
             if a.phase() == Phase::Formation {
                 assert!(car.motion.speed_mps * 3.6 <= 70.);
+                if a.tick() * 1000 == u64::from(green_ms) * 400 {
+                    at_signal += 1;
+                    let row = f64::from((car.motion.slot - 1) / 2);
+                    let error = car.station_m + row * 9. - course.length_m();
+                    assert!(
+                        error.abs() < 2.,
+                        "slot {} at green, error {error:.2} m",
+                        car.motion.slot
+                    );
+                    assert!(car.motion.speed_mps * 3.6 > 69.8);
+                }
             }
             assert_eq!(car.completed, laps[usize::from(car.motion.slot - 1)]);
         }
@@ -99,6 +111,7 @@ fn exchange(
         a.tick(),
         &laps[..size as usize]
     );
+    assert_eq!(at_signal, size);
     assert!(laps[..size as usize].iter().all(|&n| n >= 2));
 }
 
@@ -118,14 +131,18 @@ fn two_fields_share_alternate_rows() {
 fn two_fields_share_the_circuit_in_parallel_lanes() {
     // Each controller owns one lane. An adjacent moving car on a
     // bend must not delay the formation and cost a timed lap.
-    exchange(
-        &ClosedCourse::mixed().unwrap(),
-        109800,
-        240,
-        |s| s % 2 == 0,
-        4,
-        20,
-    );
+    let course = ClosedCourse::mixed().unwrap();
+    for (green, ticks) in [
+        (109800, 20),
+        (125000, 40),
+        (145000, 20),
+        (190000, 40),
+        (193000, 20),
+        (207000, 40),
+    ] {
+        exchange(&course, green, green / 1000 + 130, |s| s % 2 == 0, 4, ticks);
+    }
+    exchange(&course, 190000, 320, |s| s == 1 || s == 4, 4, 40);
 }
 
 #[test]

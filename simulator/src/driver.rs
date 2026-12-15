@@ -21,6 +21,13 @@ const STOP_GAP_M: f64 = 6.0;
 const GAP_RESPONSE_S: f64 = 0.8;
 const FOLLOW_TIME_S: f64 = 0.12;
 
+#[derive(Clone, Copy, PartialEq)]
+enum TrafficSource {
+    Local,
+    ObservedFormation,
+    ObservedDrive,
+}
+
 fn moving_limit(lead: f64) -> f64 {
     (lead * (1. - FOLLOW_TIME_S / GAP_RESPONSE_S)).min(TARGET_KMH / 3.6)
 }
@@ -87,8 +94,13 @@ impl CircuitLine {
             .path()
             .partition_point(|p| p.s <= progress_m)
             .saturating_sub(1);
-        self.0
-            .traffic_limit(car, progress_m, i, traffic.iter().copied(), true)
+        self.0.traffic_limit(
+            car,
+            progress_m,
+            i,
+            traffic.iter().copied(),
+            TrafficSource::ObservedFormation,
+        )
     }
 }
 
@@ -106,8 +118,9 @@ impl Route {
         progress: f64,
         i: usize,
         traffic: impl Iterator<Item = Body>,
-        observed: bool,
+        source: TrafficSource,
     ) -> f64 {
+        let observed = source != TrafficSource::Local;
         let state = car.state();
         let path = &self.path;
         let mut target = f64::INFINITY;
@@ -176,7 +189,8 @@ impl Route {
                     && nearest_sq > (width + margin).powi(2)
                 {
                     let factor = ((LANE_SPEED - along) / (LANE_SPEED - BOX_SPEED)).min(1.);
-                    margin + factor * self.bend_allowance(s, sin, cos, body)
+                    let allowance = self.bend_allowance(s, sin, cos, body, source);
+                    margin + factor * allowance
                 } else {
                     margin
                 };
@@ -227,16 +241,22 @@ impl Route {
     // Measure how far the road leaves the tangent on both sides of
     // the obstacle. Sample the near and far parts of the steering
     // preview so a change of turn direction does not hide the bend.
-    fn bend_allowance(&self, s: f64, sin: f64, cos: f64, body: Body) -> f64 {
+    fn bend_allowance(&self, s: f64, sin: f64, cos: f64, body: Body, source: TrafficSource) -> f64 {
+        // Formation steering looks at most 8.4 m ahead. Reserve less
+        // than the free space between lanes, even at a slow pace.
+        // Otherwise each column can wait for the other one to move.
+        let (preview, limit) = if source == TrafficSource::ObservedFormation {
+            (8., 0.5 * body.half_width)
+        } else {
+            (16., 0.5 * body.half_length)
+        };
         let [x, y] = self.point(s);
         let mut sweep = 0_f64;
-        for delta in [-16., -8., 8., 16.] {
+        for delta in [-preview, -0.5 * preview, 0.5 * preview, preview] {
             let [px, py] = self.point(s + delta);
             sweep = sweep.max(((py - y) * cos - (px - x) * sin).abs());
         }
-        // A 30 degree turn moves the nose laterally by one quarter of
-        // the car length. On a straight the allowance is zero.
-        sweep.min(0.5 * body.half_length)
+        sweep.min(limit)
     }
 
     /// Use only the horizontal coordinates. Do not infer speed from the
@@ -663,7 +683,7 @@ impl Driver {
             .min(pace_mps)
             .min(
                 self.route
-                    .traffic_limit(car, self.progress, i, traffic(), false),
+                    .traffic_limit(car, self.progress, i, traffic(), TrafficSource::Local),
             );
         if !observed.is_empty() {
             target = target.min(self.route.traffic_limit(
@@ -671,7 +691,7 @@ impl Driver {
                 self.progress,
                 i,
                 observed.iter().copied(),
-                true,
+                TrafficSource::ObservedDrive,
             ));
         }
         // Do not creep towards a stopped leader with a tiny throttle demand.
