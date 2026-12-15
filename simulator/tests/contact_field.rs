@@ -18,8 +18,21 @@ fn rotate([x, y]: [f64; 2], yaw: f64) -> [f64; 2] {
 fn centered_head_on_impact_has_no_spin_in_any_orientation() {
     use std::f64::consts::PI;
     for [x, y] in [[0.0, 0.0], [1250.0, -3540.0]] {
-        for yaw in [0.0, 0.1, PI / 3.0, PI / 2.0, -2.4, PI] {
-            let [dx, dy] = rotate([4.85, 0.0], yaw);
+        // A vehicle can accumulate many turns before an impact. Test
+        // those headings directly, as well as minute lateral offsets.
+        for (yaw, offset) in [
+            (0.0, 0.0),
+            (0.1, 0.0),
+            (PI / 3.0, 0.0),
+            (PI / 2.0, 0.0),
+            (-2.4, 0.0),
+            (PI, 0.0),
+            (10.0 * PI, 0.0),
+            (-100.0 * PI, 0.0),
+            (0.0, 1.67e-14),
+            (PI, -1.67e-14),
+        ] {
+            let [dx, dy] = rotate([4.85, offset], yaw);
             let mut a = Vehicle::rolling(50.0, 5).unwrap();
             let mut b = a.clone();
             a.place(x, y, yaw);

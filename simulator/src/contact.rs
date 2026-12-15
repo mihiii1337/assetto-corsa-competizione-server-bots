@@ -85,46 +85,72 @@ impl Rect {
         self.half[0] * dot(self.axes[0], n).abs() + self.half[1] * dot(self.axes[1], n).abs()
     }
 
-    // Add each clipped side's midpoint, weighted by its length. Their
-    // average lies in the overlap and is centered on symmetric impacts.
-    fn boundary(&self, other: &Self, delta: Vec2, tolerance: f64) -> (Vec2, f64) {
-        let mut sum = [0.0; 2];
-        let mut weight = 0.0;
-        for side in 0..2 {
-            let edge = self.axes[1 - side];
+    // Clip one convex polygon against all four planes of the other
+    // rectangle. This counts every edge of the overlap exactly once,
+    // including edges shared by cars with opposite headings.
+    fn contact_point(&self, other: &Self, delta: Vec2) -> Result<Vec2, String> {
+        let corner = |x, y| {
+            let base = along([0.0; 2], self.axes[0], x * self.half[0]);
+            along(base, self.axes[1], y * self.half[1])
+        };
+        // Each plane adds at most one vertex to a convex polygon.
+        let mut vertices = [[0.0; 2]; 8];
+        let mut clipped = [[0.0; 2]; 8];
+        vertices[..4].copy_from_slice(&[
+            corner(-1.0, -1.0),
+            corner(1.0, -1.0),
+            corner(1.0, 1.0),
+            corner(-1.0, 1.0),
+        ]);
+        let mut count = 4;
+        for (axis, extent) in other.axes.into_iter().zip(other.half) {
             for sign in [-1.0, 1.0] {
-                let mid = along([0.0; 2], self.axes[side], sign * self.half[side]);
-                let offset = along(delta, mid, -1.0);
-                let half_edge = self.half[1 - side];
-                let mut hi = half_edge;
-                let mut lo = -hi;
-                let mut share = 1.0;
-                for (axis, extent) in other.axes.into_iter().zip(other.half) {
-                    let slope = dot(axis, edge);
-                    let center = dot(axis, offset);
-                    // Compare lengths. Opposite headings can differ from
-                    // exact parallelism by a few rounding errors. Each
-                    // body supplies half the weight of a shared edge.
-                    if slope.abs() * half_edge > tolerance {
-                        let limit = extent.copysign(slope);
-                        lo = lo.max((center - limit) / slope);
-                        hi = hi.min((center + limit) / slope);
-                    } else if center.abs() - extent > tolerance {
-                        hi = lo;
-                        break;
-                    } else if (center.abs() - extent).abs() <= tolerance {
-                        share = 0.5;
+                let distance = |p| extent - sign * dot(axis, along(p, delta, -1.0));
+                let input = &vertices[..count];
+                let mut previous = input[count - 1];
+                let mut start = distance(previous);
+                count = 0;
+                let mut append = |p| -> Result<(), String> {
+                    *clipped.get_mut(count).ok_or("invalid contact polygon")? = p;
+                    count += 1;
+                    Ok(())
+                };
+                for &current in input {
+                    let end = distance(current);
+                    // Keep a vertex on the plane just once.
+                    if (start < 0.0 && end > 0.0) || (start > 0.0 && end < 0.0) {
+                        let t = start / (start - end);
+                        append(along(previous, along(current, previous, -1.0), t))?;
                     }
+                    if end >= 0.0 {
+                        append(current)?;
+                    }
+                    previous = current;
+                    start = end;
                 }
-                if hi > lo {
-                    let p = along(mid, edge, 0.5 * (lo + hi));
-                    let length = share * (hi - lo);
-                    sum = along(sum, p, length);
-                    weight += length;
+                if count == 0 {
+                    return Err("unrepresentable contact polygon".into());
                 }
+                std::mem::swap(&mut clipped, &mut vertices);
             }
         }
-        (sum, weight)
+
+        // Weight each midpoint by its edge length. This also works for
+        // thin overlaps where the area is close to zero.
+        let mut sum = [0.0; 2];
+        let mut length = 0.0;
+        let mut previous = vertices[count - 1];
+        for &p in &vertices[..count] {
+            let edge = along(p, previous, -1.0);
+            let weight = edge[0].hypot(edge[1]);
+            sum = along(sum, along(previous, edge, 0.5), weight);
+            length += weight;
+            previous = p;
+        }
+        if length <= 0.0 || !length.is_finite() {
+            return Err("unrepresentable contact perimeter".into());
+        }
+        Ok(along([0.0; 2], sum, length.recip()))
     }
 }
 
@@ -161,14 +187,7 @@ pub fn resolve(a: &mut Body, b: &mut Body) -> Result<Option<Contact>, String> {
             n = if offset < 0.0 { negate(axis) } else { axis };
         }
     }
-    // Include world coordinates in the error bound for the subtraction
-    // that produced delta. Separation was already tested above.
-    let scale = ra.half.into_iter().chain(rb.half).fold(magnitude, f64::max);
-    let tolerance = 16.0 * f64::EPSILON * scale;
-    let (sa, wa) = ra.boundary(&rb, delta, tolerance);
-    let (sb, wb) = rb.boundary(&ra, negate(delta), tolerance);
-    let total = along(sa, along(sb, delta, wb), 1.0);
-    let pa = along([0.0; 2], total, (wa + wb).recip());
+    let pa = ra.contact_point(&rb, delta)?;
     let pb = along(pa, delta, -1.0);
     let point = along(a.center, pa, 1.0);
     // Each signed arm is r × n. It contributes to both the speed at the
