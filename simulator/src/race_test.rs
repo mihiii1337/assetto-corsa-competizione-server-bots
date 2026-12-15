@@ -21,7 +21,16 @@ const HOLD: u64 = 3 * HZ as u64;
 const LIMIT: u64 = 240 * HZ as u64;
 
 fn time_ms(tick: u64) -> u64 {
-    (tick * 1000 + u64::from(HZ) / 2) / u64::from(HZ)
+    // Within this four-minute run, each 2.5 ms tick is exact in f64.
+    // Use the same rule as the lap clock at a half millisecond.
+    (tick as f64 * 1000. / f64::from(HZ)).round_ties_even() as u64
+}
+
+#[test]
+fn green_time_rounds_half_milliseconds_to_even() {
+    assert_eq!(time_ms(401), 1002);
+    assert_eq!(time_ms(402), 1005);
+    assert_eq!(time_ms(403), 1008);
 }
 
 #[derive(Debug, PartialEq)]
@@ -38,6 +47,7 @@ struct Race<'a> {
     distance: f64,
     green: Option<(u64, Classification)>,
     race_starts: [Option<u64>; 24],
+    last_finish: Option<u64>,
 }
 
 impl<'a> Race<'a> {
@@ -58,6 +68,7 @@ impl<'a> Race<'a> {
             green: None,
             distance: 0.,
             race_starts: [None; 24],
+            last_finish: None,
         })
     }
 
@@ -106,7 +117,8 @@ impl<'a> Race<'a> {
                 self.green = Some((tick, Classification::new(time_ms(tick))));
             }
         }
-        for lap in reports.iter().filter_map(|sample| sample.lap) {
+        for report in reports {
+            let Some(lap) = report.lap else { continue };
             let (green, score) = self.green.as_mut().ok_or("lap before green")?;
             if lap.start_ms <= time_ms(*green) {
                 let start = &mut self.race_starts[usize::from(lap.slot - 1)];
@@ -116,12 +128,11 @@ impl<'a> Race<'a> {
                 *start = Some(lap.finish_ms);
             }
             score.record(lap)?;
+            if score.complete() {
+                self.last_finish.get_or_insert(report.motion.tick);
+            }
         }
-        if self
-            .green
-            .as_ref()
-            .is_some_and(|(_, score)| score.complete())
-        {
+        if self.last_finish.is_some() {
             return Ok(Break(()));
         }
         Ok(Continue(()))
@@ -155,6 +166,9 @@ fn drive(
         }
     }
     let (green, score) = race.green.ok_or("no green signal")?;
+    if race.last_finish != Some(pacer.completed()) {
+        return Err("the clock did not stop on the final lap report".into());
+    }
     let rows = score.standings()?;
     for row in &rows {
         if race.race_starts[usize::from(row.slot - 1)] != Some(row.laps[0].start_ms) {
