@@ -118,7 +118,7 @@ impl Lane {
                 // Increase the offset over the next 0.15 m of movement.
                 // Use the largest demand, independent of the report order.
                 let movement = 2. * OFFSET_M - 0.1 - lateral;
-                offset = f64::max(offset, (5. * movement).min(0.75));
+                offset = f64::max(offset, (6. * movement).min(0.9));
             }
         }
         -side * offset
@@ -527,7 +527,10 @@ mod tests {
             };
             let inside = at(0., 3., -1., 17.);
             let offset = |cars: &[Body]| lane.clearance(40., side, 18., cars, std::iter::empty());
-            assert_eq!(offset(&[inside]), -side * 0.75);
+            assert_eq!(offset(&[inside]), -side * 0.9);
+            assert_eq!(offset(&[at(0., 3.45, -1., 17.)]), 0.);
+            let halfway = offset(&[at(0., 3.325, -1., 17.)]);
+            assert!((halfway + side * 0.45).abs() < 1e-8);
             assert_eq!(offset(&[at(0., 3., 0., 17.)]), 0.);
             for third in [at(0., -2.4, 0., 18.), at(-8., -2.4, 0., 27.)] {
                 assert_eq!(offset(&[inside, third]), 0.);

@@ -185,8 +185,11 @@ impl Route {
                     TrafficSource::ObservedFormation(Some(j), rate) if j == index => Some(rate),
                     _ => None,
                 };
-                let crossing =
-                    partner.is_some() && crossing_beside(body, other, self.heading(progress));
+                let crossing = partner.is_some()
+                    && crossing_beside(body, other, self.heading(progress))
+                    && (self.heading(progress + 1.5 * state.speed_mps) - self.heading(progress))
+                        .cos()
+                        > 0.05_f64.cos();
                 if gap <= 0. && !crossing {
                     continue;
                 }
@@ -262,7 +265,6 @@ impl Route {
                         // known partner points and moves across the lane.
                         let preview = if crossing
                             && toward >= 0.
-                            && side * (other.yaw - body.yaw).sin() < -0.01
                             && (self.heading(s + STOP_GAP_M) - heading).cos() > 0.01_f64.cos()
                         {
                             3.
@@ -899,6 +901,7 @@ fn crossing_beside(car: Body, other: Body, heading: f64) -> bool {
     let side = (dy * cos - dx * sin).signum();
     let closing = side * (other.velocity[0] * sin - other.velocity[1] * cos);
     dx * cos + dy * sin > -other.half_length
+        && side * (other.yaw - car.yaw).sin() < -0.01
         && side * (other.yaw - heading).sin() < -0.01
         && closing > 0.3
 }

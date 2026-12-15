@@ -87,7 +87,7 @@ impl RateGap {
     fn extend(mut self, tick: u64, rate: f64) -> Option<Self> {
         self.min = self.min.min(rate.abs());
         self.max = self.max.max(rate.abs());
-        if tick.saturating_sub(self.first_tick) > u64::from(HZ / 10)
+        if tick.saturating_sub(self.first_tick) > u64::from(HZ / 100)
             || self.previous * rate <= 0.
             || self.previous.abs() >= 0.5 * self.min
             || self.max - self.min > 0.05_f64.min(0.25 * self.min)
@@ -423,7 +423,7 @@ mod tests {
     }
 
     #[test]
-    fn a_rate_gap_requires_consistent_motion_and_expires_after_100_ms() {
+    fn a_rate_gap_requires_consistent_motion_and_expires_after_10_ms() {
         let gap = RateGap {
             first_tick: 5,
             previous: 0.04,
@@ -431,8 +431,8 @@ mod tests {
             max: 0.2,
             angle: 0.1,
         };
-        assert!(gap.extend(45, 0.18).is_some());
-        assert!(gap.extend(46, 0.18).is_none());
+        assert!(gap.extend(9, 0.18).is_some());
+        assert!(gap.extend(10, 0.18).is_none());
         assert!(gap.extend(6, -0.2).is_none());
         assert!(gap.extend(6, 0.15).is_none());
         assert!(gap.extend(6, 0.26).is_none());

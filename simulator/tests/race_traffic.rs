@@ -18,6 +18,42 @@ fn stopped_ahead(field: &AssignedField<'_>, gap: f64) -> Body {
 }
 
 #[test]
+fn the_car_beside_the_partner_keeps_its_measured_brake_limit() {
+    let course = ClosedCourse::mixed().unwrap();
+    let run = |estimate| {
+        let mut field = AssignedField::new(&course, &[2, 4]).unwrap();
+        let green = (course.length_m() / 19. * f64::from(HZ)) as u64;
+        field.schedule_formation(0, green);
+        let grid = field.cars()[0].motion;
+        let (sin, cos) = grid.yaw_rad.sin_cos();
+        let mut other = Body {
+            center: [grid.center[0] - 3.5 * sin, grid.center[1] + 3.5 * cos],
+            yaw: grid.yaw_rad,
+            ..Vehicle::default().body()
+        };
+        // Identify the occupied slot at release. Both local cars reach
+        // full speed on the start straight.
+        field
+            .step_with_numbered_traffic(Phase::Formation, &[other], &[9])
+            .unwrap();
+        for _ in 0..4 * HZ {
+            field.step(Phase::Formation).unwrap();
+        }
+        let [x, y] = field.cars()[0].motion.center;
+        other.center = [x + 0.4 * cos - 3.5 * sin, y + 0.4 * sin + 3.5 * cos];
+        other.yaw += 0.002;
+        other.yaw_rate = 0.02;
+        other.velocity = [18. * cos + 0.6 * sin, 18. * sin - 0.6 * cos];
+        let cars = field
+            .step_with_turn_estimates(Phase::Formation, &[other], &[9], &[estimate])
+            .unwrap();
+        [cars[0].controls.brake, cars[1].controls.brake]
+    };
+    assert_eq!(run(0.), [1., 1.]);
+    assert_eq!(run(0.2), [1., 0.]);
+}
+
+#[test]
 fn rejected_turn_estimates_leave_the_clock_and_traffic_unchanged() {
     let course = ClosedCourse::mixed().unwrap();
     let mut field = AssignedField::new(&course, &[2]).unwrap();
