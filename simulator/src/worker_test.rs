@@ -149,10 +149,11 @@ fn finish_delay_uses_the_work_of_the_same_step() {
     let mut starts = [us(100); 100];
     let mut work = [us(200); 100];
     starts[0] = us(2600);
+    work[0] = us(400);
     starts[1] = us(2300); // Exactly on the next deadline.
     work[2] = us(2500);
     assert_eq!(
         delays_and_finishes(&mut starts, &work),
-        (us(2300), us(2600), 1, us(2800), 2)
+        (us(2300), us(2600), 1, us(3000), 2)
     );
 }
