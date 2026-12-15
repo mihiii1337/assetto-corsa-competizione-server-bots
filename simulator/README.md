@@ -119,4 +119,4 @@ The same-time error compares horizontal coordinates at the same tick. Distance t
 
 ## Model calibration
 
-The model uses dry-grip estimates of 1.55 for the front axle and 1.70 for the rear axle. Several combinations of grip and downforce can describe the observed accelerations. The steering controller looks ahead by 3 m plus 0.65 seconds of travel at the current speed. These settings need independent checks at other speeds and on other surfaces.
+The model uses dry-grip estimates of 1.55 for the front axle and 1.70 for the rear axle. Several combinations of grip and downforce can describe the observed accelerations. For `follow-path`, the controller looks ahead by 3 m plus 0.65 seconds of travel at the current speed. The [circuit driver](../docs/offline-driver.md#set-speed-from-geometry) reduces that time to 0.55 seconds at speed. These settings need independent checks at other speeds and on other surfaces.
