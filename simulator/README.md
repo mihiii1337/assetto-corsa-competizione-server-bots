@@ -21,6 +21,7 @@ New-Item -ItemType Directory -Path $out | Out-Null
 & $sim compare "$out\reference.csv" "$out\rerun.csv"
 & $sim bench 24
 & $sim pit-test
+& $sim lap-test
 ```
 
 `straight` and `slalom` each generate 16 seconds of inputs. The first accelerates, coasts and brakes. The second adds steering reversals. Repeating a generated input trace with the same build should produce zero error. This establishes repeatability only.
@@ -28,6 +29,12 @@ New-Item -ItemType Directory -Path $out | Out-Null
 `bench` times 60 simulated seconds of independent vehicle steps for 1–24 cars. It counts field updates that exceed the 2.5 ms budget. The timings exclude contacts, rendering, communication and driver decisions.
 
 For a standalone Windows x64 CLI, run `.\Build-Standalone.ps1 -OutputPath "$out\server-bots-sim.exe"` from this directory with PowerShell 7 and the MSVC Rust toolchain. The script runs the tests and links the C runtime statically. This file contains only the offline commands. It cannot join a server.
+
+## Check lap times
+
+Run `server-bots-sim.exe lap-test` to drive three laps on a synthetic circuit. The command needs no input files. It prints all sector times, the elapsed time and validity for each lap. The second lap must be slower than the first lap. A shortcut must invalidate the faster third lap. Only a valid lap can set the best time.
+
+See [offline timing](../docs/offline-timing.md) for the reversal tests, road limits and optional checks on local routes.
 
 ## Test the vehicle field
 

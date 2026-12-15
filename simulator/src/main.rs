@@ -1,3 +1,4 @@
+mod lap_test;
 mod pit_test;
 
 use server_bots_sim::{
@@ -24,6 +25,7 @@ const USAGE: &str = "server-bots-sim commands:
   follow-speed <positions.csv>
   follow-path <positions.csv>
   drive-route <positions.csv> <merge-m> <pit-end-m>
+  lap-test
   pit-test
   measure <run.ld> <first> <last> <signed-ratio> [gear-run.ld]
   bench <1..24>";
@@ -264,6 +266,7 @@ fn run(args: &[OsString]) -> Result<(), Box<dyn std::error::Error>> {
             };
             println!("{report}");
         }
+        [op] if op == "lap-test" => lap_test::run()?,
         [op] if op == "pit-test" => pit_test::run()?,
         [op, count] if op == "bench" => {
             let n = count

@@ -6,7 +6,7 @@ use crate::field::MAX_CARS;
 
 // The single-track model has no track width. Assume 1.6 m on both axles.
 const HALF_TRACK: f64 = 0.8;
-const WHEELS: [[f64; 2]; 4] = [
+pub(crate) const WHEELS: [[f64; 2]; 4] = [
     [FRONT_ARM, HALF_TRACK],
     [FRONT_ARM, -HALF_TRACK],
     [-REAR_ARM, HALF_TRACK],
