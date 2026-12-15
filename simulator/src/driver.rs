@@ -20,6 +20,17 @@ const BRAKE_PREVIEW_M: f64 = 4.0;
 const STOP_GAP_M: f64 = 6.0;
 const GAP_RESPONSE_S: f64 = 0.8;
 const FOLLOW_TIME_S: f64 = 0.12;
+
+fn moving_limit(lead: f64) -> f64 {
+    (lead * (1. - FOLLOW_TIME_S / GAP_RESPONSE_S)).min(TARGET_KMH / 3.6)
+}
+
+// Invert the speed limit for a following car. A merge at a shorter
+// distance would immediately ask the following driver to brake.
+pub(crate) fn following_gap(lead: f64, follower: f64) -> f64 {
+    STOP_GAP_M + GAP_RESPONSE_S * (follower - moving_limit(lead)).max(0.)
+}
+
 const HOLD: Controls = Controls {
     throttle: 0.0,
     brake: 1.0,
@@ -367,6 +378,9 @@ impl Driver {
     pub fn progress_m(&self) -> f64 {
         self.progress
     }
+    pub(crate) fn remaining_m(&self) -> f64 {
+        self.route.length_m() - self.progress
+    }
     pub fn error_m(&self) -> f64 {
         self.error
     }
@@ -395,6 +409,16 @@ impl Driver {
         cars: &[Vehicle],
         index: usize,
         release: bool,
+    ) -> Result<Controls, String> {
+        self.controls_at_pace(cars, index, release, CRUISE)
+    }
+
+    pub(crate) fn controls_at_pace(
+        &mut self,
+        cars: &[Vehicle],
+        index: usize,
+        release: bool,
+        pace_mps: f64,
     ) -> Result<Controls, String> {
         let car = cars.get(index).ok_or("invalid driver index")?;
         let state = car.state();
@@ -436,7 +460,7 @@ impl Driver {
         let i = path
             .partition_point(|p| p.s <= self.progress)
             .saturating_sub(1);
-        let mut target = self.route.speeds[i];
+        let mut target = self.route.speeds[i].min(pace_mps);
 
         // Apply the most restrictive limit from leaders on the next section.
         // Treat a stationary leader as a stop line with 6 m centre spacing.
@@ -502,7 +526,7 @@ impl Driver {
                 // gap. This reserves room for the leader to brake from a
                 // steady pace. Above the cap the gap increases more quickly.
                 let moving = if self.route.on_circuit(self.progress) {
-                    (lead * (1. - FOLLOW_TIME_S / GAP_RESPONSE_S)).min(TARGET_KMH / 3.6)
+                    moving_limit(lead)
                 } else {
                     0.
                 };

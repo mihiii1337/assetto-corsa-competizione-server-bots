@@ -1,5 +1,6 @@
 //! Two-column formation on a flat reference line. Only the caller can
 //! give the green signal. The field keeps the same vehicles throughout.
+mod passing;
 use crate::{
     driver::{CircuitLine, Driver},
     dynamics::Controls,
@@ -10,6 +11,7 @@ use crate::{
     road::Road,
     scene::start_grid,
 };
+pub use passing::PassingField;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Phase {
@@ -148,6 +150,14 @@ impl RollingField {
     /// A phase error changes no state. Stop on a simulation error.
     /// Keep the last complete set of motion samples for diagnosis.
     pub fn step(&mut self, phase: Phase) -> Result<(), String> {
+        self.step_with(phase, None)
+    }
+
+    fn step_with(
+        &mut self,
+        phase: Phase,
+        passing: Option<&mut passing::Plan<'_>>,
+    ) -> Result<(), String> {
         if self.stopped {
             return Err("the field has stopped".into());
         }
@@ -159,12 +169,16 @@ impl RollingField {
         {
             return Err("expected a hold, a formation and then green".into());
         }
-        let result = self.advance(phase);
+        let result = self.advance(phase, passing);
         self.stopped = result.is_err();
         result
     }
 
-    fn advance(&mut self, phase: Phase) -> Result<(), String> {
+    fn advance(
+        &mut self,
+        phase: Phase,
+        mut passing: Option<&mut passing::Plan<'_>>,
+    ) -> Result<(), String> {
         let cars = self.field.cars();
         match phase {
             Phase::Hold => self.commands.fill(Controls {
@@ -180,10 +194,16 @@ impl RollingField {
                             .push(Driver::rolling(&lane.line, lane.distance(pos.s), car)?);
                     }
                 }
+                if let Some(plan) = passing.as_deref_mut() {
+                    plan.prepare(self)?;
+                }
                 for (i, driver) in self.drivers.iter_mut().enumerate() {
-                    self.commands[i] = driver.controls(cars, i, false)?;
-                    let line = &self.lanes[self.positions[i].lane].line;
-                    if line.length_m() - driver.progress_m() < 0.5 {
+                    let cars = self.field.cars();
+                    self.commands[i] = match &passing {
+                        Some(plan) => driver.controls_at_pace(cars, i, false, plan.speed(i))?,
+                        None => driver.controls(cars, i, false)?,
+                    };
+                    if driver.remaining_m() < 0.5 {
                         return Err("the race needs more line after green".into());
                     }
                 }
@@ -216,6 +236,9 @@ impl RollingField {
             .checked_add(1)
             .ok_or("tick overflow")?;
         self.motion.record(tick, self.field.cars())?;
+        if let Some(plan) = passing {
+            plan.check_road(self.samples())?;
+        }
         self.phase = phase;
         Ok(())
     }
