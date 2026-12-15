@@ -8,6 +8,7 @@ mod session_test;
 mod step_times;
 mod test_course;
 mod wall_test;
+mod worker_test;
 
 use server_bots_sim::{
     comparison,
@@ -39,6 +40,7 @@ const USAGE: &str = "server-bots-sim commands:
   pit-test
   session-test
   roster-test
+  worker-test [--realtime]
   wall-test
   crossing-test
   measure <run.ld> <first> <last> <signed-ratio> [gear-run.ld]
@@ -286,6 +288,8 @@ fn run(args: &[OsString]) -> Result<(), Box<dyn std::error::Error>> {
         [op] if op == "pit-test" => pit_test::run()?,
         [op] if op == "session-test" => session_test::run()?,
         [op] if op == "roster-test" => roster_test::run()?,
+        [op] if op == "worker-test" => worker_test::run(false)?,
+        [op, mode] if op == "worker-test" && mode == "--realtime" => worker_test::run(true)?,
         [op] if op == "wall-test" => wall_test::run()?,
         [op] if op == "crossing-test" => crossing_test::run()?,
         [op, count] if op == "bench" => {

@@ -26,6 +26,7 @@ New-Item -ItemType Directory -Path $out | Out-Null
 & $sim lap-test
 & $sim session-test
 & $sim roster-test
+& $sim worker-test
 & $sim wall-test
 & $sim crossing-test
 ```
@@ -49,6 +50,22 @@ See [offline timing](../docs/offline-timing.md) for the reversal tests, road lim
 Run `server-bots-sim.exe roster-test` to remove car 10 on its second lap. Slots 3 and 24 stay on the circuit. After one second, a new car starts in box 10 with a stalled engine. It must restart and complete a valid lap. The test compares two slot orders, all four wheel angles and a separate lap clock for each drive.
 
 Use [Session](src/session.rs) to change the field between simulation steps. Read [the entry and departure rules](../docs/offline-timing.md#change-the-active-cars) before you reuse a slot. This command uses a synthetic road and no server.
+
+## Check the field clock
+
+Run `server-bots-sim.exe worker-test` for a one-minute simulation. The test uses 24 cars on a synthetic circuit. It holds the cars for three seconds. It then runs six seconds of formation and gives the green signal. Each car must accelerate, brake, turn and complete one valid lap.
+
+The test supplies time to the [clock](src/pacer.rs). It simulates pauses of 242.5 ms, 500 ms, 2 s and 30 s between calls. The last pause includes all 24 lap finishes. The first step in this pause starts 29.9975 s late. Each call runs up to 64 steps. The caller repeats the call until all steps are complete. The clock keeps the original 2.5 ms step.
+
+The test compares all 576,000 motion and timing samples with a second field that advances one step at a time. Both fields use the same vehicle model. This comparison checks the clock. A model error can affect both fields in the same way.
+
+Run `server-bots-sim.exe worker-test --realtime` to measure one field on this computer. Allow at least one minute. This test uses a monotonic clock. It does not insert delays. It reports three different times.
+
+- The start delay measures the interval from the planned start to the actual start of a step.
+- The step time includes the simulation, the lap clocks and the checks for all cars.
+- The finish delay includes both the start delay and the step time. A value above 2.5 ms means that the next step was due before this step finished.
+
+These measurements depend on the computer and its workload. A long pause can delay every car. The offline test checks that the simulation keeps all steps. It cannot confirm delivery to a live server.
 
 ## Check a race grid
 

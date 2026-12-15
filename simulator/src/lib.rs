@@ -9,6 +9,7 @@ pub mod gearing;
 pub mod guidance;
 pub mod measure;
 pub mod motion;
+pub mod pacer;
 pub mod pit;
 pub mod recording;
 pub mod road;
