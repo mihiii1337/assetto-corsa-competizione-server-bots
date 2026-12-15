@@ -2,7 +2,7 @@
 
 This standalone Rust crate uses the standard library. It opens no game process, loads no game modules and makes no network connections. It uses generated controls, local CSV files or supported MoTeC LD recordings. The [Windows preview](../README.md) still uses its existing driver for live sessions.
 
-The model advances a generic rear-wheel-drive GT car on flat, dry pavement at 400 Hz. It estimates front and rear tire forces, longitudinal load transfer, drag, downforce and yaw. The six-speed automatic transmission interrupts drive torque during shifts. The default vehicle starts at rest with its engine at idle. The model has no reverse gear, individual wheel suspension or racing strategy.
+The model advances a generic rear-wheel-drive GT car on dry pavement at 400 Hz. It estimates front and rear tire forces, longitudinal load transfer, drag, downforce and yaw. The six-speed automatic transmission interrupts drive torque during shifts. The default vehicle starts at rest with its engine at idle. The model has no reverse gear, individual wheel suspension or racing strategy.
 
 See the [model equations and calibration](../docs/vehicle-model.md) for the units and assumptions.
 
@@ -107,7 +107,11 @@ To use your own [position file](#positions-only), select a point on a straight. 
 
 The file must contain two forward crossings of the same line. Include 10 m before the first crossing and 10 m after the second. The two paths must stay within 2 m of each other in this section. The [reader](src/race/recorded.rs) checks the direction at 1 m intervals and joins the paths over these 20 m. Supply one lap of 500 m to 20 km between the crossings. Keep your file outside the repository.
 
-The simulator uses the horizontal path as the centre of a flat road 10 m wide. It selects a start on the straightest 330 m section. The timing line is 100 m after green. Sector lines are at one third and two thirds of the lap distance from green. These are local test lines. The simulator does not use the recorded speed, lap times, pit lane or official track limits.
+The simulator uses the horizontal path as the centre of a road 10 m wide. It selects a start on the straightest 330 m section. The timing line is 100 m after green. Sector lines are at one third and two thirds of the lap distance from green. These are local test lines. The simulator does not use the recorded speed, lap times, pit lane or official track limits.
+
+The [road profile](src/elevation.rs) uses `y_m` as height. Vertical movement of the recorded car can include suspension travel. A triangular filter covers about 24 m to reduce this effect. The two passes must agree within 0.5 m in height at the overlap checks. The reader rejects a vertical jump above 0.30 m per tick or a filtered slope above 20% in either direction. For a flat comparison, make a separate file with the same X and Z positions. Set every `y_m` to zero.
+
+The command reports the height range and the minimum and maximum grade at 1 m intervals. The viewer shows the grade and height for the selected car. Height is zero at the green signal. Positive grade means uphill. See the [vehicle model](../docs/vehicle-model.md#road-grade) for the force calculation and its limits.
 
 The command runs one race and prints the approach speeds and results. The cars must stay on the road and avoid contact. The run stops if a car cannot hold 69.8 to 70 km/h in the last 100 m before green. Use a course with a long, nearly straight approach. The [closed circuit tests](tests/closed_course.rs) calculate the sector times again from the display positions. Use **Local CSV** in the viewer to see the same race. The green marker shows the end of formation. The white marker shows the timing line.
 

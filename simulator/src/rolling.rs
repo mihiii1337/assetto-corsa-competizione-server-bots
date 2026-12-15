@@ -213,7 +213,19 @@ impl RollingField {
                 }
             }
         }
-        if !self.field.step(&self.commands)?.is_empty() {
+        // Use the station before the step. During the race, prepare()
+        // projects the current pose onto the common road centre line.
+        let mut grades = [0.; crate::field::MAX_CARS];
+        if let Some((profile, pole_m)) = passing.as_ref().and_then(|p| p.elevation) {
+            for (grade, pos) in grades.iter_mut().zip(&self.positions) {
+                *grade = profile.sample(pos.s - pole_m).1;
+            }
+        }
+        if !self
+            .field
+            .step_on_grades(&self.commands, &grades)?
+            .is_empty()
+        {
             return Err("contact during the rolling start".into());
         }
         if phase == Phase::Formation {

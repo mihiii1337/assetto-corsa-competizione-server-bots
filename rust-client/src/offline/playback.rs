@@ -223,6 +223,8 @@ mod tests {
             cars: std::array::from_fn(|i| Car {
                 slot: (i + 1) as u8,
                 center: [0.; 2],
+                elevation_m: 0.,
+                grade: 0.,
                 yaw_rad: 0.,
                 speed_mps: 0.,
                 gear: 1,
@@ -407,6 +409,64 @@ mod tests {
         });
         collect(&mut p, Instant::now());
         assert!(p.error().unwrap().contains("tick 32"));
+    }
+
+    #[test]
+    fn road_readings_follow_selection_and_seek_in_both_window_sizes() {
+        use super::super::{track::Map, Dashboard};
+        use eframe::egui::{self, vec2, Pos2, Rect};
+
+        let mut view = Dashboard {
+            route: Some(Map::new(server_bots_sim::race::outline(), true).unwrap()),
+            ..Default::default()
+        };
+        let mut next = frame(16, false);
+        next.cars[0].grade = 0.125;
+        next.cars[0].elevation_m = 1234.5;
+        next.cars[0].laps_ms[0] = Some(1_234_567);
+        next.cars[1].grade = -0.023;
+        next.cars[1].elevation_m = -13.4;
+        next.cars.swap(0, 1);
+        view.player.frames = vec![frame(0, false), next];
+
+        let ctx = egui::Context::default();
+        for size in [vec2(650., 550.), vec2(1120., 732.)] {
+            for (tick, slot, grade, height) in [
+                (16, 1, "+12.5 %", "+1234.5 m"),
+                (16, 2, "-2.3 %", "-13.4 m"),
+                (0, 2, "0.0 %", "0.0 m"),
+            ] {
+                view.focus = slot;
+                view.player.seek(tick);
+                let input = egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, size)),
+                    ..Default::default()
+                };
+                let output = ctx.run(input, |ctx| view.show(ctx));
+                let labels: Vec<_> = output
+                    .shapes
+                    .iter()
+                    .filter_map(|s| {
+                        let egui::Shape::Text(t) = &s.shape else {
+                            return None;
+                        };
+                        Some((t.galley.text(), Rect::from_min_size(t.pos, t.galley.size())))
+                    })
+                    .collect();
+                for expected in [grade, height] {
+                    let (_, bounds) = labels
+                        .iter()
+                        .find(|(label, _)| *label == expected)
+                        .unwrap_or_else(|| panic!("missing {expected} at {size:?}"));
+                    for (label, other) in &labels {
+                        assert!(
+                            *label == expected || !bounds.intersects(*other),
+                            "{expected} overlaps {label} at {size:?}"
+                        );
+                    }
+                }
+            }
+        }
     }
 
     #[test]

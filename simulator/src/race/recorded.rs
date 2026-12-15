@@ -1,13 +1,27 @@
-//! Extract a test circuit from an open path. Use only horizontal positions.
+//! Extract a test circuit and keep its location in the source recording.
 
 use super::closed::LAP_LENGTH_M;
 use crate::{driver::Route, timing::Gate};
 use std::f64::consts::FRAC_PI_6;
 
-const BLEND_M: i32 = 10;
+pub(crate) const BLEND_M: i32 = 10;
 const MAX_GAP_M: f64 = 2.;
 const APPROACH: usize = 220;
 const EXIT: usize = 110;
+
+pub(super) struct RecordedLap {
+    pub points: Vec<[f64; 2]>,
+    /// Horizontal distance between the two crossings before blending.
+    pub length_m: f64,
+    /// Index of the green signal before the cyclic shift.
+    pub rotation: usize,
+}
+
+pub(crate) fn blend_weight(offset: f64) -> f64 {
+    let blend = f64::from(BLEND_M);
+    let t = (offset + blend) / (2. * blend);
+    t * t * (3. - 2. * t)
+}
 
 fn next_crossing(route: &Route, start: f64) -> Result<f64, String> {
     let gate = Gate::on_route(route, start, MAX_GAP_M)?;
@@ -55,7 +69,7 @@ fn check_overlap(route: &Route, start: f64, end: f64) -> Result<(), String> {
 /// Include 10 m before the first crossing and 10 m after the next one.
 /// At 1 m intervals, both paths must stay within 2 m of each other and
 /// within 30 degrees of the initial heading. The first point sets green.
-pub fn lap_from_route(route: &Route, start_m: f64) -> Result<Vec<[f64; 2]>, String> {
+pub(super) fn lap_from_route(route: &Route, start_m: f64) -> Result<RecordedLap, String> {
     let blend = f64::from(BLEND_M);
     if !start_m.is_finite() || start_m < blend {
         return Err("expected a test line at least 10 m into the route".into());
@@ -87,8 +101,7 @@ pub fn lap_from_route(route: &Route, start_m: f64) -> Result<Vec<[f64; 2]>, Stri
             continue;
         }
         let offset = if d < blend { d } else { d - length };
-        let t = (offset + blend) / (2. * blend);
-        let weight = t * t * (3. - 2. * t);
+        let weight = blend_weight(offset);
         let [x, y] = route.point(end + offset);
         let [u, v] = route.point(start_m + offset);
         lap.push([x + weight * (u - x), y + weight * (v - y)]);
@@ -99,9 +112,14 @@ pub fn lap_from_route(route: &Route, start_m: f64) -> Result<Vec<[f64; 2]>, Stri
     let first = (0..n)
         .max_by(|&a, &b| chord(a).total_cmp(&chord(b)))
         .ok_or("empty lap")?;
-    lap.rotate_left((first + APPROACH) % n);
+    let rotation = (first + APPROACH) % n;
+    lap.rotate_left(rotation);
     lap.push(lap[0]);
-    Ok(lap)
+    Ok(RecordedLap {
+        points: lap,
+        length_m: length,
+        rotation,
+    })
 }
 
 #[cfg(test)]
@@ -112,7 +130,7 @@ mod tests {
     #[test]
     fn closes_one_lap_and_sets_green_on_a_straight() {
         let route = Route::new(&course_with_laps(1., 2), 18., 100.).unwrap();
-        let lap = lap_from_route(&route, 140.).unwrap();
+        let lap = lap_from_route(&route, 140.).unwrap().points;
         let n = lap.len() - 1;
         assert_eq!(n, LAP_M.round() as usize);
         assert_eq!(lap.first(), lap.last());
@@ -138,7 +156,7 @@ mod tests {
     #[test]
     fn blends_a_lateral_offset_on_both_sides_of_the_line() {
         let route = rectangle(300., &[[20., 1.]]);
-        let lap = lap_from_route(&route, 20.).unwrap();
+        let lap = lap_from_route(&route, 20.).unwrap().points;
         for p in [[-5., 0.84375], [0., 0.5], [5., 0.15625]] {
             assert!(lap.contains(&p));
         }

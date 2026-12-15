@@ -125,6 +125,14 @@ impl Field {
     /// The starter takes 400 ms. A failed step leaves vehicle states and
     /// restart counts unchanged. The buffer holds at most one entry per pair.
     pub fn step(&mut self, controls: &[Controls]) -> Result<&[FieldContact], String> {
+        self.step_on_grades(controls, &[0.; MAX_CARS])
+    }
+
+    pub(crate) fn step_on_grades(
+        &mut self,
+        controls: &[Controls],
+        grades: &[f64; MAX_CARS],
+    ) -> Result<&[FieldContact], String> {
         if controls.len() != self.cars.len() {
             return Err("expected one set of controls per car".into());
         }
@@ -139,7 +147,7 @@ impl Field {
             {
                 restarts[i] += 1;
             }
-            car.step(command);
+            car.step_on_grade(command, grades[i]);
             self.bodies[i] = car.body();
             if !self.bodies[i].valid() {
                 return Err(format!("invalid motion for car {i}"));

@@ -3,7 +3,7 @@
 mod classification;
 mod closed;
 mod frame;
-mod recorded;
+pub(crate) mod recorded;
 
 pub use classification::Row;
 pub use closed::{ClosedCourse, RaceResult};

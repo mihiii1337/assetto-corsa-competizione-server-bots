@@ -1,6 +1,6 @@
-//! Planar single-track model for a generic rear-wheel-drive GT car on dry,
-//! level pavement. The parameters are working estimates, not measured
-//! vehicle properties. SI units except where indicated.
+//! Planar single-track model for a generic rear-wheel-drive GT car on dry
+//! pavement. The vehicle parameters are estimates. SI units except where
+//! indicated.
 
 use crate::contact::Body;
 use std::f64::consts::TAU;
@@ -14,6 +14,8 @@ pub(crate) const FRONT_ARM: f64 = 1.45; // CG to front axle, m
 pub(crate) const REAR_ARM: f64 = 1.35;
 const WHEELBASE: f64 = FRONT_ARM + REAR_ARM;
 const CG_HEIGHT: f64 = 0.36;
+// Below this speed (m/s), brake force varies with wheel speed.
+const BRAKE_SPEED: f64 = 0.1;
 // Effective dry envelope for one reference run. With 3.5 m² assumed for
 // downforce, the 99th percentile of implied combined grip was about 1.70.
 // Positions alone cannot identify tire and aerodynamic parameters separately.
@@ -69,6 +71,7 @@ pub struct Vehicle {
     forward: f64,
     lateral: f64,
     longitudinal_accel: f64,
+    road_accel: f64,
     shift_ticks: u32,
 }
 
@@ -86,6 +89,7 @@ impl Default for Vehicle {
             forward: 0.0,
             lateral: 0.0,
             longitudinal_accel: 0.0,
+            road_accel: 0.0,
             shift_ticks: 0,
         }
     }
@@ -110,7 +114,7 @@ fn axle(
     stiffness: f64,
     grip: f64,
 ) -> (f64, f64) {
-    let fx = drive - brake * (vx / 0.1).clamp(-1.0, 1.0);
+    let fx = drive - brake * (vx / BRAKE_SPEED).clamp(-1.0, 1.0);
     let fy = -stiffness * vy.atan2(vx.abs().max(1.5));
     let limit = grip * load;
     // Cancel opposing pedal forces before choosing the tire response. A
@@ -293,6 +297,13 @@ impl Vehicle {
 
     /// Advance exactly one tick. No wall clock or external simulation is used.
     pub fn step(&mut self, controls: Controls) {
+        self.step_on_grade(controls, 0.0);
+    }
+
+    /// Grade is rise divided by horizontal run. Positive is uphill in the
+    /// forward direction. The caller supplies a finite grade within ±0.20.
+    /// Grade changes the forces only. Motion stays planar with no pitch or bank.
+    pub(crate) fn step_on_grade(&mut self, controls: Controls, grade: f64) {
         let brake = input(controls.brake, 0.0);
         // Decouple at rest against a held brake. At speed the pedals
         // request independent forces that oppose each other at the rear.
@@ -317,10 +328,14 @@ impl Vehicle {
         let speed = self.state.speed_mps;
         let pressure = 0.5 * 1.225 * speed * speed;
         let downforce = pressure * DOWNFORCE_AREA;
-        let normal = WEIGHT + downforce;
-        // Use the previous tick's acceleration for quasi-static load transfer.
-        let transfer = MASS * self.longitudinal_accel * CG_HEIGHT / WHEELBASE;
-        let front_load = (WEIGHT * REAR_ARM / WHEELBASE + 0.45 * downforce - transfer)
+        // Grade = tan(angle). Resolve weight normal and parallel to the road.
+        let normal_weight = WEIGHT / (1.0 + grade * grade).sqrt();
+        let slope_force = normal_weight * grade;
+        let normal = normal_weight + downforce;
+        // Use the previous tick's tire forces and resistance at road level.
+        // Gravity acts through the CG and adds no transfer moment.
+        let transfer = MASS * self.road_accel * CG_HEIGHT / WHEELBASE;
+        let front_load = (normal_weight * REAR_ARM / WHEELBASE + 0.45 * downforce - transfer)
             .clamp(0.05 * normal, 0.95 * normal);
 
         let u = self.forward;
@@ -350,8 +365,18 @@ impl Vehicle {
 
         // Integrate in the current body's fixed axes, then rotate velocity
         // into the new body frame. Resistance opposes the direction of travel.
-        let resistance = (pressure * DRAG_AREA + 0.014 * WEIGHT) / speed.max(0.1);
-        self.longitudinal_accel = (front_x + rear_x - resistance * u) / MASS;
+        let resistance = (pressure * DRAG_AREA + 0.014 * normal_weight) / speed.max(0.1);
+        let mut road_force = front_x + rear_x - resistance * u;
+        if grade != 0.0 && braking > 0.0 && speed < BRAKE_SPEED {
+            // Near rest, axle() uses only part of the brake force. Bound the
+            // speed at both axles and use the spare force to stop and hold.
+            let axle_speed = speed + FRONT_ARM * r.abs();
+            let spare = braking * (1.0 - axle_speed / BRAKE_SPEED).max(0.0);
+            let stop_force = slope_force - MASS * u / DT;
+            road_force = stop_force.clamp(road_force - spare, road_force + spare);
+        }
+        self.road_accel = road_force / MASS;
+        self.longitudinal_accel = (road_force - slope_force) / MASS;
         let du = self.longitudinal_accel * DT;
         let dv = (front_y + rear_y - resistance * v) / MASS * DT;
         let dr = (FRONT_ARM * front_y - REAR_ARM * rear_y) / YAW_INERTIA * DT;
@@ -365,7 +390,11 @@ impl Vehicle {
         self.forward = (u + du) * c + (v + dv) * s;
         self.lateral = (v + dv) * c - (u + du) * s;
         self.state.speed_mps = self.forward.hypot(self.lateral);
-        if throttle == 0.0 && self.state.speed_mps < 0.01 && self.state.yaw_rate_rps.abs() < 0.01 {
+        if throttle == 0.0
+            && braking >= slope_force.abs()
+            && self.state.speed_mps < 0.01
+            && self.state.yaw_rate_rps.abs() < 0.01
+        {
             self.forward = 0.0;
             self.lateral = 0.0;
             self.state.speed_mps = 0.0;
@@ -397,6 +426,117 @@ mod tests {
             vehicle.step(controls);
         }
         vehicle.state()
+    }
+
+    #[test]
+    fn zero_grade_preserves_the_level_straight_run() {
+        let mut flat = Vehicle::default();
+        let mut graded = flat.clone();
+        for tick in 0..10 * HZ {
+            let command = Controls {
+                throttle: if tick < 8 * HZ { 1.0 } else { 0.0 },
+                brake: if tick >= 9 * HZ { 1.0 } else { 0.0 },
+                steer: 0.0,
+            };
+            flat.step(command);
+            graded.step_on_grade(command, 0.0);
+            assert_eq!(graded.state(), flat.state());
+        }
+        // Reference after 8 s on throttle, 1 s coasting and 1 s braking.
+        assert!((graded.state().x_m - 344.80150705906055).abs() < 1e-8);
+        assert!((graded.state().speed_mps - 31.851129869204755).abs() < 1e-8);
+    }
+
+    #[test]
+    fn coasting_resolves_gravity_once_and_reduces_rolling_resistance() {
+        let mut car = Vehicle::rolling(20.0, 2).unwrap();
+        car.stall(); // Isolate the road and air forces from engine braking.
+        for grade in [0.20_f64, -0.20, 0.0] {
+            let speed = car.forward;
+            let angle = grade.atan();
+            let drag = 0.5 * 1.225 * speed * speed * DRAG_AREA;
+            let resistance = drag / MASS + 0.014 * 9.81 * angle.cos();
+            car.step_on_grade(Controls::default(), grade);
+            let accel = (car.forward - speed) / DT;
+            assert!((accel + resistance + 9.81 * angle.sin()).abs() < 1e-10);
+            assert!((car.road_accel + resistance).abs() < 1e-10);
+        }
+    }
+
+    #[test]
+    fn rear_grip_uses_normal_weight_and_the_previous_road_force() {
+        // First gear at this speed gives more drive than the rear tires can use.
+        let mut car = Vehicle::rolling(8.0, 1).unwrap();
+        let mut transfer = 0.0;
+        for grade in [0.20_f64, -0.20] {
+            let speed = car.forward;
+            let pressure = 0.5 * 1.225 * speed * speed;
+            let weight = WEIGHT * grade.atan().cos();
+            let rear = weight * FRONT_ARM / WHEELBASE + 0.55 * pressure * DOWNFORCE_AREA + transfer;
+            let force = GRIP * rear - pressure * DRAG_AREA - 0.014 * weight;
+            car.step_on_grade(GAS, grade);
+            let accel = (car.forward - speed) / DT;
+            assert!((accel - (force - weight * grade) / MASS).abs() < 1e-10);
+            transfer = force * CG_HEIGHT / WHEELBASE;
+        }
+    }
+
+    #[test]
+    fn braking_from_speed_stops_sooner_uphill_and_later_downhill() {
+        let brake = Controls {
+            brake: 1.0,
+            ..Controls::default()
+        };
+        let distance = |grade| {
+            let mut car = Vehicle::rolling(20.0, 2).unwrap();
+            for _ in 0..3 * HZ {
+                let before = car.forward;
+                car.step_on_grade(brake, grade);
+                assert!((0.0..=before).contains(&car.forward));
+                assert!(before - car.forward < 20.0 * DT);
+            }
+            let stop = car.state();
+            assert_eq!(stop.speed_mps, 0.0);
+            car.step_on_grade(brake, grade);
+            assert_eq!(car.state(), stop);
+            stop.x_m
+        };
+        let flat = distance(0.0);
+        assert!((0.7..1.2).contains(&(flat - distance(0.10))));
+        assert!((0.9..1.5).contains(&(distance(-0.10) - flat)));
+    }
+
+    #[test]
+    fn brakes_hold_on_both_slopes_and_release_allows_rollback() {
+        for grade in [-0.10_f64, 0.10] {
+            let mut car = Vehicle::default();
+            let rest = car.state();
+            let hold = Controls {
+                brake: 0.07,
+                steer: 0.6,
+                ..Controls::default()
+            };
+            for _ in 0..3 * HZ {
+                car.step_on_grade(hold, grade);
+                assert_eq!(car.state(), rest);
+            }
+            assert!((car.road_accel - 9.81 * grade.atan().sin()).abs() < 1e-10);
+            let mut weak = car.clone();
+            weak.step_on_grade(
+                Controls {
+                    brake: 0.04,
+                    ..hold
+                },
+                grade,
+            );
+            assert!(weak.forward * grade < 0.0);
+
+            for _ in 0..HZ {
+                car.step_on_grade(Controls::default(), grade);
+            }
+            assert!((0.75..0.90).contains(&(-grade.signum() * car.forward)));
+            assert!((0.38..0.45).contains(&(-grade.signum() * car.state().x_m)));
+        }
     }
 
     #[test]

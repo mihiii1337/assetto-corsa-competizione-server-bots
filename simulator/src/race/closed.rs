@@ -1,9 +1,10 @@
-//! Start a complete field on a flat closed line. A separate signal
+//! Start a complete field on a closed line. A separate signal
 //! marks the end of formation. The timing gates measure all three sectors.
 use super::{display, Frame, Layout, Race, Row};
 use crate::{
     driver::{CircuitLine, Route},
     dynamics::HZ,
+    elevation::Elevation,
     road::Road,
     rolling::PassingField,
     timing::{FieldTiming, Gate},
@@ -15,6 +16,7 @@ pub(super) const LAP_LENGTH_M: std::ops::RangeInclusive<f64> = 500.0..=20_000.;
 pub struct ClosedCourse {
     centre: Vec<[f64; 2]>,
     outline: std::ops::Range<usize>,
+    elevation: Option<Elevation>,
     road: Road,
     gates: [Gate; 3],
     lap_m: f64,
@@ -42,15 +44,25 @@ impl ClosedCourse {
     }
 
     /// Extract one complete lap from a 400 Hz recording. The first
-    /// crossing selects the shape only. Use separate local timing lines.
+    /// crossing selects the shape only. Estimate the gradient from the
+    /// vertical coordinate. Use separate local timing lines.
     pub fn from_recording(points: &[[f64; 3]], crossing_m: f64) -> Result<Self, String> {
         let route = Route::from_circuit_positions(points)?;
         let lap = super::recorded::lap_from_route(&route, crossing_m)?;
         let length: f64 = lap
+            .points
             .windows(2)
             .map(|p| (p[1][0] - p[0][0]).hypot(p[1][1] - p[0][1]))
             .sum();
-        Self::new(&lap, [100., length / 3., length * 2. / 3.])
+        let mut course = Self::new(&lap.points, [100., length / 3., length * 2. / 3.])?;
+        course.elevation = Some(Elevation::from_recording(
+            points,
+            crossing_m,
+            lap.length_m,
+            lap.rotation,
+            &lap.points,
+        )?);
+        Ok(course)
     }
 
     /// Give one complete lap in travel order. Repeat the first point
@@ -108,6 +120,7 @@ impl ClosedCourse {
         Ok(Self {
             centre,
             outline,
+            elevation: None,
             road,
             gates,
             lap_m,
@@ -119,6 +132,14 @@ impl ClosedCourse {
 
     pub fn length_m(&self) -> f64 {
         self.lap_m
+    }
+
+    /// Height above the green signal in metres and rise per horizontal
+    /// metre. Distances start at green and wrap around the circuit.
+    pub fn profile_at(&self, distance_m: f64) -> (f64, f64) {
+        self.elevation
+            .as_ref()
+            .map_or((0., 0.), |e| e.sample(distance_m))
     }
 
     /// A single lap from the green signal to the same point. Exclude
@@ -141,9 +162,13 @@ impl ClosedCourse {
         slots: &[u8; 24],
         publish: impl FnMut(Frame) -> bool,
     ) -> Result<Option<RaceResult>, String> {
+        let mut field = PassingField::new(slots, &self.centre, self.pole_m, &self.road, &[])?;
+        if let Some(profile) = &self.elevation {
+            field.use_elevation(profile, self.pole_m);
+        }
         let race = Race::start(
             slots,
-            PassingField::new(slots, &self.centre, self.pole_m, &self.road, &[])?,
+            field,
             FieldTiming::new(slots, &self.road, self.gates)?,
             Layout::Closed(self),
         )?;
