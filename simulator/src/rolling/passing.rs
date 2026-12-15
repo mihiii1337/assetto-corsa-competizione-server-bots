@@ -3,7 +3,7 @@
 use super::{Phase, RollingField, OFFSET_M};
 use crate::{
     driver::{following_gap, CircuitLine, Driver},
-    dynamics::{Controls, HZ},
+    dynamics::{Controls, State, HZ},
     guidance::project,
     motion::Sample,
     road::{Road, Surface},
@@ -54,6 +54,11 @@ impl<'a> PassingField<'a> {
     }
     pub fn commands(&self) -> &[Controls] {
         self.field.commands()
+    }
+
+    // Use the same index as the motion samples and commands.
+    pub(crate) fn state(&self, index: usize) -> State {
+        self.field.field.cars()[index].state()
     }
 }
 

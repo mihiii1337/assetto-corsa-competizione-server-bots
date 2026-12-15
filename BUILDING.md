@@ -1,6 +1,6 @@
 # Building the Windows preview
 
-The repository contains the desktop application, its Rust driving process and the adapters built into that process. You can build the application and run the ordinary unit tests without a local game profile. Driving requires the installed game and the private reference files described below.
+You can build the desktop application, run the offline race and run the ordinary unit tests without a game profile. Live sessions require the game and the private reference files described below.
 
 ## Source layout
 
@@ -11,11 +11,32 @@ The repository contains the desktop application, its Rust driving process and th
 | `rust-guest/` | Field and race adapters compiled by `rust-bridge/build.rs` |
 | `atomic_file.rs`, `checkpoint_json.rs` | Shared file replacement and save decoding |
 | `Build-Portable.ps1` | Builds both programs, verifies the native dependency, runs self-tests and creates the ZIP |
-| [`simulator/`](simulator/README.md) | Standalone vehicle experiments and offline comparisons. This crate is excluded from the Windows preview. |
+| [`simulator/`](simulator/README.md) | Rust model for the offline race in the launcher and the standalone viewer. The crate also provides command-line tests. |
 
 ## Toolchain and native library
 
-Use Windows x64, PowerShell 7, the Microsoft C++ build tools with the Windows SDK, and stable Rust for `x86_64-pc-windows-msvc`. The preview was built with Rust 1.99.1. Both crates have lockfiles. Run the commands below in the repository root.
+Use Windows x64, PowerShell 7, the Microsoft C++ build tools with the Windows SDK, and stable Rust for `x86_64-pc-windows-msvc`. The preview was built with Rust 1.99.1. Run the commands below in the repository root.
+
+### Build the offline race
+
+The viewer requires DirectX 12. It needs no game, profile, server, `engine` folder or Windows Hypervisor Platform. Cargo can download build dependencies on the first run.
+
+```powershell
+cargo build --release --locked --manifest-path .\rust-client\Cargo.toml --bin offline-race --target-dir .\target\offline
+if ($LASTEXITCODE) { throw "Build failed" }
+$exe = (Resolve-Path .\target\offline\release\offline-race.exe).Path
+$test = Start-Process -FilePath $exe -ArgumentList '--self-test' -WindowStyle Hidden -Wait -PassThru
+if ($test.ExitCode) { throw "Offline race test failed" }
+& $exe
+```
+
+The self-test checks the grid and the results of all 24 cars without opening a window. The last command starts the [viewer](README.md#offline-race).
+
+The launcher built from this source also includes **Offline race**. Stop any live session in **Session garage** before you select **Offline race**. You can also start `Server Bots.exe` with `--offline`.
+
+The portable build does not include the separate `offline-race.exe`. The published `v0.1.0-preview.5` ZIP has no offline race.
+
+### Native library for the live driver
 
 The packager needs the Windows x64 `unicorn.dll` from Unicorn Engine 2.1.4. You can use the copy in the extracted release under `engine`. To obtain it independently, extract `unicorn/lib/unicorn.dll` from the [Windows x64 wheel on PyPI](https://pypi.org/project/unicorn/2.1.4/#files) with a ZIP reader. The wheel is a download container. The app loads the DLL directly.
 

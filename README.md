@@ -9,10 +9,21 @@ A Windows desktop app by [mihiii1337](https://github.com/mihiii1337) for adding 
 
 **[Download the Windows x64 preview](https://github.com/mihiii1337/assetto-corsa-competizione-server-bots/releases/tag/v0.1.0-preview.5)** · [Build from source](BUILDING.md) · [Known issues](https://github.com/mihiii1337/assetto-corsa-competizione-server-bots/issues)
 
-The linked preview predates the in-app lobby warning and the inclusion of `LICENSE.txt` in the ZIP. The warning above applies to that build as well.
+The linked ZIP does not include the offline race, the in-app lobby warning or `LICENSE.txt`. The warning above applies to that build as well.
 
 > [!IMPORTANT]
-> **An existing Misano profile and a matching local scene cache are required to drive.** The preview cannot generate them on a fresh installation. Neither the ZIP nor the source includes game data. See [issue #5](https://github.com/mihiii1337/assetto-corsa-competizione-server-bots/issues/5) for first-run setup progress.
+> **Live sessions require an existing Misano profile and a matching local scene cache.** The preview cannot generate them on a fresh installation. Neither the ZIP nor the source includes game data. See [issue #5](https://github.com/mihiii1337/assetto-corsa-competizione-server-bots/issues/5) for first-run setup progress.
+
+## Offline race
+
+[Build the viewer from source](BUILDING.md#build-the-offline-race) and start `offline-race.exe`. You need no game, profile, cache or server. The [Rust simulator](simulator/README.md#view-the-race) runs 24 cars on a flat test circuit. They complete one formation lap and two timed laps.
+
+- Select a car on the map or in the standings to see its speed and controls.
+- Press **Space** to pause or resume. Select **1×**, **4×** or **16×** to change playback speed.
+- Drag the time bar or select **Grid**, **Green**, **Pass** or **Finish** to pause at that point. **Pass** shows car 23 as it overtakes car 21.
+- Select **Replay** at the finish to watch again. **Stop** clears the race from memory. Select **Start race** to run it again.
+
+The viewer cannot join a server or run a Misano session.
 
 ## Project independence and game dependency
 
@@ -20,9 +31,9 @@ Server Bots is developed independently of ACCD and Assetto Corsa Competizione. N
 
 The Windows preview runs code from `AC2-Win64-Shipping.exe` in your separately installed, licensed copy of the game. The driver uses Unicorn to run the game's AI driving, vehicle physics and network motion encoding routines. This project distributes no game files.
 
-The [offline Rust simulator](simulator/README.md) is a separate experiment. It runs a generic vehicle model and compares local measurements without loading the game. The Windows preview still uses its existing driver. See the [runtime dependency map](docs/runtime-dependencies.md) for the remaining work.
+The offline race uses a generic vehicle model. Live sessions still use the existing driver. See the [runtime dependency map](docs/runtime-dependencies.md) for the remaining work.
 
-## Requirements
+## Requirements for live sessions
 
 - Windows x64 with DirectX 12 and Windows Hypervisor Platform enabled.
 - A licensed copy of Assetto Corsa Competizione installed on the bot computer. The driver checks for the tested 1.10.4 executable.

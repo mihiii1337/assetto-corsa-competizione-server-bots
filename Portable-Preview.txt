@@ -9,10 +9,19 @@ As the operator, you are responsible for checking that registration is off.
 The app does not check lobby registration or block connections based on it.
 On ACCD, verify "registerToLobby": 0 in the active cfg/configuration.json.
 
-This preview needs an existing Misano profile and matching local scene cache.
+OFFLINE RACE
+
+Open Server Bots.exe and select Offline race. The 24 cars use a flat test
+circuit. This mode needs no game installation, profile, cache or server.
+Select Green to inspect the start or Pass to follow car 23. Select Finish
+to see the results. Stop clears the race from memory.
+
+LIVE SESSIONS
+
+Live sessions need an existing Misano profile and matching local scene cache.
 A fresh game installation alone cannot produce them yet. See issue #5.
 
-FIRST RUN
+FIRST LIVE SESSION
 
 1. Extract the complete ZIP to a writable folder. Open Server Bots.exe.
 2. Open Setup & files. Select AC2-Win64-Shipping.exe from your licensed
@@ -33,7 +42,7 @@ FIRST RUN
    Setup & files > Save settings saves local preferences. Starting a session
    or checking a profile also saves the settings.
 
-PREVIEW REQUIREMENTS AND COVERAGE
+LIVE SESSION REQUIREMENTS AND COVERAGE
 
 Server Bots is developed independently of ACCD and Assetto Corsa Competizione.
 Neither the ACCD project nor Kunos Simulazioni is affiliated with or endorses

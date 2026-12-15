@@ -1,0 +1,601 @@
+//! In-memory playback for the independent field. The same dashboard runs
+//! inside the garage and as a separate app without live settings.
+mod playback;
+mod track;
+
+use eframe::egui::{
+    self, pos2, vec2, Align2, Color32, FontId, Painter, Pos2, Rect, Sense, Stroke, Ui,
+};
+use playback::Playback;
+use server_bots_sim::{
+    dynamics::HZ,
+    race::{self, Frame},
+};
+use std::time::{Duration, Instant};
+
+const BG: Color32 = Color32::from_rgb(14, 24, 31);
+const PANEL: Color32 = Color32::from_rgb(25, 40, 49);
+const RAIL: Color32 = Color32::from_rgb(50, 67, 78);
+const TEXT: Color32 = Color32::from_rgb(243, 248, 246);
+const DIM: Color32 = Color32::from_rgb(167, 188, 193);
+const MINT: Color32 = Color32::from_rgb(108, 242, 187);
+const GOLD: Color32 = Color32::from_rgb(255, 190, 93);
+const RED: Color32 = Color32::from_rgb(255, 116, 96);
+const SECOND: u64 = HZ as u64;
+
+pub struct Dashboard {
+    player: Playback,
+    focus: u8,
+    route: Vec<[f64; 2]>,
+    scroll_to_car: bool,
+    list_height: f32,
+}
+
+impl Default for Dashboard {
+    fn default() -> Self {
+        Self {
+            player: Playback::default(),
+            focus: 23,
+            route: Vec::new(),
+            scroll_to_car: true,
+            list_height: 0.,
+        }
+    }
+}
+
+fn text(p: &Painter, at: Pos2, align: Align2, s: impl ToString, size: f32, color: Color32) {
+    p.text(at, align, s, FontId::proportional(size), color);
+}
+
+fn clock(ms: u64) -> String {
+    format!("{}:{:02}.{:03}", ms / 60000, ms / 1000 % 60, ms % 1000)
+}
+
+fn stamp(tick: u64) -> String {
+    let s = tick / SECOND;
+    format!("{:02}:{:02}", s / 60, s % 60)
+}
+
+fn button(ui: &mut Ui, area: Rect, label: &str, active: bool, enabled: bool) -> bool {
+    let res = ui.interact(
+        area,
+        ui.make_persistent_id(("race_control", label)),
+        if enabled {
+            Sense::click()
+        } else {
+            Sense::hover()
+        },
+    );
+    let p = ui.painter();
+    let hovered = enabled && (res.hovered() || res.has_focus());
+    p.rect_filled(
+        area,
+        6,
+        if active {
+            if hovered {
+                Color32::WHITE
+            } else {
+                MINT
+            }
+        } else if hovered {
+            RAIL
+        } else {
+            PANEL
+        },
+    );
+    let color = if !enabled {
+        Color32::from_rgb(114, 133, 144)
+    } else if active {
+        BG
+    } else {
+        TEXT
+    };
+    text(p, area.center(), Align2::CENTER_CENTER, label, 14., color);
+    if enabled {
+        res.on_hover_cursor(egui::CursorIcon::PointingHand)
+            .clicked()
+    } else {
+        false
+    }
+}
+
+impl Dashboard {
+    pub fn start(&mut self) {
+        if self.route.is_empty() {
+            self.route = race::outline();
+        }
+        self.player.start();
+        self.scroll_to_car = true;
+    }
+    pub fn stop(&mut self) {
+        self.player.stop();
+    }
+    pub fn show(&mut self, ctx: &egui::Context) {
+        self.player.poll(Instant::now());
+        egui::CentralPanel::default()
+            .frame(egui::Frame::new().fill(BG))
+            .show(ctx, |ui| {
+                let bounds = ui.max_rect();
+                // The OS can temporarily report a small area during a resize.
+                if bounds.width() < 570. || bounds.height() < 480. {
+                    text(
+                        ui.painter(),
+                        bounds.center(),
+                        Align2::CENTER_CENTER,
+                        "Enlarge the window to view the race.",
+                        14.,
+                        TEXT,
+                    );
+                    return;
+                }
+                let margin = if bounds.width() < 790. { 12. } else { 20. };
+                let body = bounds.shrink2(vec2(margin, 0.));
+                let head = Rect::from_min_size(body.min, vec2(body.width(), 66.));
+                self.header(ui, head);
+                if self.player.current().is_none() {
+                    self.empty(ui, body);
+                    return;
+                }
+                let bottom = Rect::from_min_max(pos2(body.left(), body.bottom() - 99.), body.max);
+                self.controls(ui, bottom);
+                let Some(frame) = self.player.current() else {
+                    return;
+                };
+                let top = head.bottom();
+                let height = bottom.top() - top;
+                let list_width = (body.width() * 0.268).clamp(186., 325.);
+                let list = Rect::from_min_size(
+                    pos2(body.right() - list_width, top),
+                    vec2(list_width, height),
+                );
+                let view = Rect::from_min_max(
+                    pos2(body.left(), top),
+                    pos2(list.left() - 12., bottom.top()),
+                );
+                let reveal = std::mem::take(&mut self.scroll_to_car) || height != self.list_height;
+                self.list_height = height;
+                if let Some(slot) = standings(ui, list, frame, self.focus, reveal) {
+                    self.focus = slot;
+                    ctx.request_repaint();
+                }
+                if let Some(slot) = track::view(ui, view, &self.route, frame, self.focus) {
+                    self.focus = slot;
+                    self.scroll_to_car = true;
+                    ctx.request_repaint();
+                }
+            });
+        if self.player.playing() {
+            ctx.request_repaint_after(Duration::from_millis(16));
+        } else if self.player.active() && !self.player.latest().is_some_and(|f| f.finished) {
+            ctx.request_repaint_after(Duration::from_millis(60));
+        }
+    }
+
+    fn header(&mut self, ui: &mut Ui, r: Rect) {
+        let p = ui.painter();
+        let x = r.left();
+        let y = r.center().y;
+        for i in 0..3 {
+            let x = x + 5. + i as f32 * 8.;
+            p.line_segment(
+                [pos2(x, y + 10.), pos2(x + 8., y - 10.)],
+                Stroke::new(5_f32, MINT),
+            );
+        }
+        text(
+            p,
+            pos2(x + 43., y - 8.),
+            Align2::LEFT_CENTER,
+            "Offline race",
+            23.,
+            TEXT,
+        );
+        text(
+            p,
+            pos2(x + 44., y + 13.),
+            Align2::LEFT_CENTER,
+            "Test circuit    /    24 cars    /    2 laps",
+            13.,
+            DIM,
+        );
+        if let Some(f) = self.player.current() {
+            let (label, c) = if f.finished {
+                ("FINISH", MINT)
+            } else if f.green_tick.is_some() {
+                ("RACING", MINT)
+            } else if f.tick <= 3 * SECOND {
+                ("GRID", GOLD)
+            } else {
+                ("FORMATION", GOLD)
+            };
+            let right = r.right() - 85.;
+            p.circle_filled(pos2(right - 153., y), 3.5, c);
+            text(p, pos2(right - 143., y), Align2::LEFT_CENTER, label, 12., c);
+            text(
+                p,
+                pos2(right - 4., y),
+                Align2::RIGHT_CENTER,
+                stamp(f.tick),
+                18.,
+                TEXT,
+            );
+        }
+        if self.player.active()
+            && button(
+                ui,
+                Rect::from_center_size(pos2(r.right() - 33., y), vec2(66., 32.)),
+                "Stop",
+                false,
+                true,
+            )
+        {
+            self.stop();
+        }
+    }
+
+    fn empty(&mut self, ui: &mut Ui, r: Rect) {
+        let ready = !self.player.active();
+        let title = if self.player.error().is_some() {
+            "The simulation stopped"
+        } else if ready {
+            "Run an offline race"
+        } else {
+            "Preparing the grid…"
+        };
+        let msg = self
+            .player
+            .error()
+            .unwrap_or("The Rust model runs on this PC. No server or game profile is required.");
+        let center = r.center();
+        text(
+            ui.painter(),
+            center - vec2(0., 48.),
+            Align2::CENTER_CENTER,
+            title,
+            23.,
+            TEXT,
+        );
+        let info = Rect::from_center_size(center, vec2((r.width() - 30.).min(530.), 64.));
+        let mut sub = ui.new_child(egui::UiBuilder::new().max_rect(info));
+        sub.vertical_centered(|ui| {
+            ui.colored_label(
+                if self.player.error().is_some() {
+                    RED
+                } else {
+                    DIM
+                },
+                msg,
+            );
+        });
+        if ready
+            && button(
+                ui,
+                Rect::from_center_size(center + vec2(0., 55.), vec2(140., 38.)),
+                "Start race",
+                true,
+                true,
+            )
+        {
+            self.start();
+        }
+    }
+
+    fn controls(&mut self, ui: &mut Ui, r: Rect) {
+        let Some(now) = self.player.current() else {
+            return;
+        };
+        let tick = now.tick;
+        let ended = now.finished;
+        let Some(last) = self.player.latest() else {
+            return;
+        };
+        let end = last.tick;
+        let done = last.finished;
+        let green = last.green_tick;
+        let passing = last.pass_tick;
+        let y = r.top() + 25.;
+        let bar = Rect::from_min_max(pos2(r.left(), y - 11.), pos2(r.right() - 67., y + 11.));
+        let seek = ui
+            .interact(bar, ui.id().with("timeline"), Sense::click_and_drag())
+            .on_hover_cursor(egui::CursorIcon::PointingHand);
+        let extent = if done { end } else { race::LIMIT };
+        let pos = |t: u64| bar.left() + bar.width() * t as f32 / extent as f32;
+        let p = ui.painter();
+        p.rect_filled(
+            Rect::from_min_max(pos2(bar.left(), y - 2.), pos2(bar.right(), y + 2.)),
+            2,
+            PANEL,
+        );
+        p.rect_filled(
+            Rect::from_min_max(pos2(bar.left(), y - 2.), pos2(pos(end), y + 2.)),
+            2,
+            RAIL,
+        );
+        p.rect_filled(
+            Rect::from_min_max(pos2(bar.left(), y - 2.), pos2(pos(tick), y + 2.)),
+            2,
+            MINT,
+        );
+        for (when, color) in [(green, MINT), (passing, GOLD)] {
+            if let Some(t) = when.filter(|n| *n <= end) {
+                p.line_segment(
+                    [pos2(pos(t), y - 6.), pos2(pos(t), y + 6.)],
+                    Stroke::new(1.5_f32, color),
+                );
+            }
+        }
+        p.circle_filled(pos2(pos(tick), y), 5.5, TEXT);
+        text(
+            p,
+            pos2(r.right(), y),
+            Align2::RIGHT_CENTER,
+            if done { stamp(end) } else { "Loading".into() },
+            13.,
+            DIM,
+        );
+        if seek.clicked() || seek.dragged() {
+            if let Some(mouse) = seek.interact_pointer_pos() {
+                self.player.seek(
+                    ((mouse.x - bar.left()) as f64 / bar.width() as f64 * extent as f64).round()
+                        as u64,
+                );
+                ui.ctx().request_repaint();
+            }
+        }
+        let small = r.width() < 695.;
+        let mut x = r.left();
+        let mut next = |width: f32| {
+            let rect = Rect::from_min_size(pos2(x, r.bottom() - 54.), vec2(width, 36.));
+            x += width + if small { 4. } else { 7. };
+            rect
+        };
+        let name = if ended {
+            "Replay"
+        } else if self.player.playing() {
+            "Pause"
+        } else {
+            "Play"
+        };
+        if button(ui, next(if small { 72. } else { 94. }), name, true, true)
+            || ui.input(|i| {
+                i.focused
+                    && i.events.iter().any(|e| {
+                        matches!(
+                            e,
+                            egui::Event::Key {
+                                key: egui::Key::Space,
+                                pressed: true,
+                                repeat: false,
+                                ..
+                            }
+                        )
+                    })
+            }) && !ui.memory(|m| m.focused().is_some())
+        {
+            self.player.toggle();
+            ui.ctx().request_repaint();
+        }
+        for speed in [1, 4, 16] {
+            if button(
+                ui,
+                next(if small { 38. } else { 46. }),
+                &format!("{speed}×"),
+                self.player.rate == f64::from(speed),
+                true,
+            ) {
+                self.player.rate = f64::from(speed);
+                ui.ctx().request_repaint();
+            }
+        }
+        let w = if small { 56. } else { 76. };
+        for (i, (label, target)) in [
+            ("Grid", Some(0)),
+            ("Green", green),
+            ("Pass", passing),
+            ("Finish", done.then_some(end)),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let area = Rect::from_min_size(
+                pos2(r.right() - (4 - i) as f32 * (w + 5.) + 5., r.bottom() - 54.),
+                vec2(w, 36.),
+            );
+            if button(ui, area, label, false, target.is_some()) {
+                if let Some(t) = target {
+                    self.player.seek(t);
+                    if i == 2 {
+                        self.focus = 23;
+                    }
+                    self.scroll_to_car = true;
+                    ui.ctx().request_repaint();
+                }
+            }
+        }
+    }
+}
+
+impl eframe::App for Dashboard {
+    fn update(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
+        self.show(ctx);
+    }
+}
+
+fn standings(ui: &mut Ui, area: Rect, frame: &Frame, focus: u8, reveal: bool) -> Option<u8> {
+    let p = ui.painter_at(area);
+    p.rect_filled(area, 12, PANEL);
+    let x = area.left() + 12.;
+    let y = area.top() + 20.;
+    let wide = area.width() >= 254.;
+    let end = area.right() - 16.;
+    let label = if frame.finished {
+        "RESULTS"
+    } else {
+        "RUNNING ORDER"
+    };
+    text(&p, pos2(x, y), Align2::LEFT_CENTER, label, 12., TEXT);
+    text(&p, pos2(end, y), Align2::RIGHT_CENTER, "24", 13., MINT);
+    let y = y + 24.;
+    for (dx, s) in [(0., "Pos"), (38., "Car")] {
+        text(&p, pos2(x + dx, y), Align2::LEFT_CENTER, s, 12., DIM);
+    }
+    if wide {
+        text(
+            &p,
+            pos2(end - 89., y),
+            Align2::RIGHT_CENTER,
+            "km/h",
+            12.,
+            DIM,
+        );
+    }
+    text(
+        &p,
+        pos2(end, y),
+        Align2::RIGHT_CENTER,
+        if frame.finished {
+            "Race time"
+        } else {
+            "Best lap"
+        },
+        12.,
+        DIM,
+    );
+    let list = Rect::from_min_max(area.min + vec2(6., 58.), area.max - vec2(5., 6.));
+    let mut child = ui.new_child(egui::UiBuilder::new().max_rect(list));
+    child.set_clip_rect(list);
+    child.spacing_mut().item_spacing.y = 0.;
+    let mut follow = None;
+    let height = (list.height() / 24.).clamp(19., 38.);
+    egui::ScrollArea::vertical()
+        .id_salt("race-order")
+        .auto_shrink([false, false])
+        .show(&mut child, |ui| {
+            for (index, car) in frame.cars.iter().enumerate() {
+                let (row, _) =
+                    ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::hover());
+                let res = ui
+                    .interact(row, ui.id().with(("driver", car.slot)), Sense::click())
+                    .on_hover_cursor(egui::CursorIcon::PointingHand);
+                let active = focus == car.slot;
+                if active && reveal {
+                    res.scroll_to_me(Some(egui::Align::Center));
+                }
+                if res.clicked() {
+                    follow = Some(car.slot);
+                }
+                let p = ui.painter();
+                if active || res.hovered() || res.has_focus() {
+                    p.rect_filled(
+                        row,
+                        4,
+                        if active {
+                            Color32::from_rgb(35, 78, 70)
+                        } else {
+                            RAIL
+                        },
+                    );
+                }
+                let y = row.center().y;
+                let color = if active {
+                    MINT
+                } else if car.slot == 21 {
+                    GOLD
+                } else {
+                    TEXT
+                };
+                text(
+                    p,
+                    pos2(x + 16., y),
+                    Align2::RIGHT_CENTER,
+                    index + 1,
+                    13.,
+                    if active { MINT } else { DIM },
+                );
+                text(
+                    p,
+                    pos2(x + 38., y),
+                    Align2::LEFT_CENTER,
+                    format!("#{}", car.slot),
+                    14.,
+                    color,
+                );
+                if wide {
+                    text(
+                        p,
+                        pos2(end - 89., y),
+                        Align2::RIGHT_CENTER,
+                        format!("{:.0}", car.speed_mps * 3.6),
+                        13.,
+                        DIM,
+                    );
+                }
+                let time = if frame.finished {
+                    car.finish_ms
+                } else {
+                    car.laps_ms.into_iter().flatten().min()
+                };
+                let value = time.map(clock).unwrap_or_else(|| "–".to_string());
+                text(
+                    p,
+                    pos2(end, y),
+                    Align2::RIGHT_CENTER,
+                    value,
+                    13.,
+                    if time.is_some() { color } else { DIM },
+                );
+            }
+        });
+    follow
+}
+
+pub fn run() -> eframe::Result<()> {
+    eframe::run_native(
+        "Server Bots | Offline race",
+        crate::native_options([1120., 732.]),
+        Box::new(|cc| {
+            cc.egui_ctx.set_visuals(egui::Visuals::light());
+            let mut dashboard = Dashboard::default();
+            dashboard.start();
+            Ok(Box::new(dashboard))
+        }),
+    )
+}
+
+pub fn self_test() -> Result<(), String> {
+    let mut player = Playback::default();
+    player.start();
+    let start = Instant::now();
+    loop {
+        player.poll(Instant::now());
+        if let Some(msg) = player.error() {
+            return Err(msg.to_owned());
+        }
+        if player.latest().is_some_and(|f| f.finished) {
+            break;
+        }
+        if start.elapsed() > Duration::from_secs(120) {
+            return Err("The local worker timed out.".into());
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    player.seek(0);
+    if !player
+        .current()
+        .is_some_and(|f| f.tick == 0 && f.cars.iter().all(|c| c.laps_ms == [None; 2]))
+    {
+        return Err("Invalid grid.".into());
+    }
+    player.seek(u64::MAX);
+    let finish = player.current().ok_or("No race result.")?;
+    if !finish.finished
+        || finish
+            .cars
+            .iter()
+            .any(|c| c.finish_ms.is_none() || c.laps_ms.contains(&None))
+    {
+        return Err("Incomplete race.".into());
+    }
+    player.stop();
+    Ok(())
+}

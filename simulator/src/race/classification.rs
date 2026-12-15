@@ -1,13 +1,13 @@
 //! Count two complete laps per car after the green signal.
 
-use server_bots_sim::timing::Lap;
+use crate::timing::Lap;
 
 #[derive(Debug, Clone, Eq, PartialEq)]
-pub(super) struct Row {
-    pub(super) slot: u8,
-    pub(super) laps: [Lap; 2],
-    pub(super) elapsed_ms: u64,
-    pub(super) gap_ms: u64,
+pub struct Row {
+    pub slot: u8,
+    pub laps: [Lap; 2],
+    pub elapsed_ms: u64,
+    pub gap_ms: u64,
 }
 
 pub(super) struct Classification {
@@ -55,6 +55,10 @@ impl Classification {
         self.laps.iter().all(|laps| laps[1].is_some())
     }
 
+    pub(super) fn laps(&self, slot: u8) -> [Option<Lap>; 2] {
+        self.laps[usize::from(slot - 1)]
+    }
+
     pub(super) fn standings(&self) -> Result<Vec<Row>, String> {
         let mut rows = Vec::with_capacity(self.laps.len());
         for (index, &laps) in self.laps.iter().enumerate() {
@@ -80,7 +84,7 @@ impl Classification {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use server_bots_sim::timing::Invalidation;
+    use crate::timing::Invalidation;
 
     fn lap(slot: u8, start_ms: u64) -> Lap {
         Lap {

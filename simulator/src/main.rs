@@ -9,7 +9,6 @@ mod race_test;
 mod roster_test;
 mod session_test;
 mod step_times;
-mod test_course;
 mod wall_test;
 mod worker_test;
 
@@ -17,7 +16,7 @@ use server_bots_sim::{
     comparison,
     driver::{Driver, Route},
     dynamics::{Controls, Vehicle, HZ},
-    gearing, guidance, measure, recording, tracking, trajectory,
+    gearing, guidance, measure, recording, test_course, tracking, trajectory,
 };
 use std::{
     env,

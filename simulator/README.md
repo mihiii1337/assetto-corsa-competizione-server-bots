@@ -76,6 +76,12 @@ Run `server-bots-sim.exe pass-test`. A faster car starts 45 m behind a car with 
 
 The test repeats the drive on both sides of the road. It also reverses the input order. Each slot must keep the same steering, throttle, brake and motion samples. See [passing on a straight](../docs/offline-driver.md#pass-on-a-straight) for the limits.
 
+## View the race
+
+[Build the Windows viewer](../BUILDING.md#build-the-offline-race) to watch one run of the [race test](#check-the-race-results). See the [playback controls](../README.md#offline-race). The viewer uses a fixed circuit and field. It needs no recording or game installation.
+
+The [race library](src/race.rs) sends the grid at tick zero and one frame every 16 steps. At 400 Hz, this gives 25 regular frames per simulated second. The viewer also gets the exact steps for green, the pass and the last finish. Each step appears only once. Playback speed does not change the physics or lap times. The simulation stops with an error if the field cannot finish in 240 simulated seconds.
+
 ## Check the race results
 
 Run `server-bots-sim.exe race-test`. The same 24 cars stay on the synthetic circuit from the grid to the last finish. They wait three seconds and complete one formation lap. During the last 100 m before the signal, each car must stay between 69.8 and 70 km/h. The signal changes to green when the pole car returns to the line.

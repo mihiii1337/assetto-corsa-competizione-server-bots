@@ -1,3 +1,4 @@
+//! Flat stadium geometry for the offline race and driving tests.
 const RADIUS_M: f64 = 60.0;
 const TURN_M: f64 = std::f64::consts::PI * RADIUS_M;
 pub const LAP_M: f64 = 2.0 * (600.0 + TURN_M);
@@ -9,6 +10,8 @@ pub fn course(side: f64) -> Vec<[f64; 2]> {
     course_with_laps(side, 2)
 }
 
+/// Use +1 for left turns and -1 for right turns. Include 140 m before
+/// the first lap and 200 m after the last lap.
 pub fn course_with_laps(side: f64, laps: u32) -> Vec<[f64; 2]> {
     assert!(side.abs() == 1.0);
     let mut points: Vec<_> = (-140..0).map(|x| [f64::from(x), 0.0]).collect();
@@ -17,28 +20,32 @@ pub fn course_with_laps(side: f64, laps: u32) -> Vec<[f64; 2]> {
     let steps = distance.ceil() as u32;
     for i in 0..=steps {
         let s = (distance * f64::from(i) / f64::from(steps)) % LAP_M;
-        let (x, y) = if s < 260.0 {
-            (s, 0.0)
-        } else if s < 260.0 + TURN_M {
-            let angle = (s - 260.0) / RADIUS_M;
-            (
-                260.0 + RADIUS_M * angle.sin(),
-                RADIUS_M * (1.0 - angle.cos()),
-            )
-        } else if s < 860.0 + TURN_M {
-            (260.0 - (s - 260.0 - TURN_M), 2.0 * RADIUS_M)
-        } else if s < 860.0 + 2.0 * TURN_M {
-            let angle = (s - 860.0 - TURN_M) / RADIUS_M;
-            (
-                -340.0 - RADIUS_M * angle.sin(),
-                RADIUS_M * (1.0 + angle.cos()),
-            )
-        } else {
-            (s - LAP_M, 0.0)
-        };
-        points.push([x, side * y]);
+        points.push(point(s, side));
     }
     points
+}
+
+pub(crate) fn point(s: f64, side: f64) -> [f64; 2] {
+    let (x, y) = if s < 260.0 {
+        (s, 0.0)
+    } else if s < 260.0 + TURN_M {
+        let angle = (s - 260.0) / RADIUS_M;
+        (
+            260.0 + RADIUS_M * angle.sin(),
+            RADIUS_M * (1.0 - angle.cos()),
+        )
+    } else if s < 860.0 + TURN_M {
+        (260.0 - (s - 260.0 - TURN_M), 2.0 * RADIUS_M)
+    } else if s < 860.0 + 2.0 * TURN_M {
+        let angle = (s - 860.0 - TURN_M) / RADIUS_M;
+        (
+            -340.0 - RADIUS_M * angle.sin(),
+            RADIUS_M * (1.0 + angle.cos()),
+        )
+    } else {
+        (s - LAP_M, 0.0)
+    };
+    [x, side * y]
 }
 
 /// Return the distance from the line in this lap and the lateral offset in metres.

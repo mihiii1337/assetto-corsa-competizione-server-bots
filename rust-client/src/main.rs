@@ -1,4 +1,5 @@
 #![windows_subsystem = "windows"]
+use assetto_corsa_competizione_server_bots::{icon, native_options, offline, ICON};
 mod profile;
 mod session;
 
@@ -21,7 +22,6 @@ const GREEN: Color32 = Color32::from_rgb(20, 97, 74);
 const ALERT: Color32 = Color32::from_rgb(148, 60, 28);
 const TITLE: &str = "Assetto Corsa Competizione Server Bots";
 const VERSION: &str = "0.1.0-preview.5";
-const ICON: &[u8] = include_bytes!("../assets/app.rgba");
 
 fn data_dir() -> io::Result<PathBuf> {
     env::var_os("LOCALAPPDATA")
@@ -72,13 +72,6 @@ fn save_config(p: &Preferences) -> io::Result<()> {
         return Err(e);
     }
     Ok(())
-}
-fn icon() -> egui::IconData {
-    egui::IconData {
-        rgba: ICON.to_vec(),
-        width: 64,
-        height: 64,
-    }
 }
 fn game_ready(p: &Preferences) -> bool {
     let path = Path::new(&p.game);
@@ -136,10 +129,12 @@ fn smallbtn(ui: &mut egui::Ui, s: &str) -> bool {
 #[derive(PartialEq, Clone, Copy)]
 enum Page {
     Session,
+    Offline,
     Setup,
 }
 struct Garage {
     page: Page,
+    race: offline::Dashboard,
     prefs: Preferences,
     password: String,
     worker: Option<Worker>,
@@ -186,6 +181,7 @@ impl Garage {
         };
         Self {
             page: Page::Session,
+            race: offline::Dashboard::default(),
             prefs,
             password: String::new(),
             worker: None,
@@ -209,7 +205,7 @@ impl Garage {
         }
     }
     fn launch(&mut self, check: bool) {
-        if self.worker.is_some() {
+        if self.worker.is_some() || self.page == Page::Offline {
             return;
         }
         if !game_ready(&self.prefs) || !runtime_ready(&self.prefs) {
@@ -349,6 +345,7 @@ impl Garage {
                 ui.add_space(38.);
                 for (page, name) in [
                     (Page::Session, "Session garage"),
+                    (Page::Offline, "Offline race"),
                     (Page::Setup, "Setup & files"),
                 ] {
                     let active = self.page == page;
@@ -369,8 +366,14 @@ impl Garage {
                             .corner_radius(6),
                         )
                         .clicked()
+                        && page != self.page
                     {
                         self.page = page;
+                        if page == Page::Offline && self.worker.is_none() {
+                            self.race.start();
+                        } else {
+                            self.race.stop();
+                        }
                     }
                 }
                 ui.with_layout(Layout::bottom_up(Align::LEFT), |ui| {
@@ -689,6 +692,21 @@ impl eframe::App for Garage {
             ctx.send_viewport_cmd(egui::ViewportCommand::Close)
         }
         self.nav(ctx);
+        if self.page == Page::Offline {
+            if self.worker.is_some() {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    title(ui, "Offline race");
+                    caption(
+                        ui,
+                        "Wait for the live worker to stop. You can stop it in Session garage.",
+                    );
+                });
+                ctx.request_repaint_after(Duration::from_millis(400));
+            } else {
+                self.race.show(ctx);
+            }
+            return;
+        }
         egui::CentralPanel::default()
             .frame(egui::Frame::new().fill(PAPER).inner_margin(24))
             .show(ctx, |ui| {
@@ -723,6 +741,7 @@ impl eframe::App for Garage {
                         match self.page {
                             Page::Session => self.session(ui),
                             Page::Setup => self.setup(ui),
+                            Page::Offline => unreachable!(),
                         }
                         let inline = self.page == Page::Session
                             && self.issue
@@ -746,7 +765,14 @@ impl eframe::App for Garage {
     }
 }
 fn main() -> eframe::Result<()> {
-    match env::args().nth(1).as_deref() {
+    let mode = env::args().nth(1);
+    match mode.as_deref() {
+        Some("--offline-self-test") => {
+            if offline::self_test().is_err() {
+                std::process::exit(1)
+            }
+            return Ok(());
+        }
         Some("--worker") => std::process::exit(session::run_worker().unwrap_or_else(|e| {
             eprintln!("Worker failed: {e}");
             1
@@ -763,16 +789,10 @@ fn main() -> eframe::Result<()> {
         }
         _ => {}
     }
-    let mut options = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default()
-            .with_inner_size([990., 666.])
-            .with_min_inner_size([840., 550.])
-            .with_icon(icon()),
-        ..Default::default()
-    };
-    if let eframe::egui_wgpu::WgpuSetup::CreateNew(setup) = &mut options.wgpu_options.wgpu_setup {
-        setup.instance_descriptor.backends = wgpu::Backends::DX12;
+    if mode.as_deref() == Some("--offline") {
+        return offline::run();
     }
+    let options = native_options([990., 666.]);
     eframe::run_native(TITLE, options, Box::new(|cc| Ok(Box::new(Garage::new(cc)))))
 }
 
