@@ -139,9 +139,22 @@ fn crossing_test_compares_two_driver_orders() {
 }
 
 #[test]
+fn the_faster_car_can_pass_on_either_side() {
+    let dir = Sandbox::new();
+    let output = dir.run(&["pass-test"], true);
+    assert!(output.contains("Slot 11 passed slot 1"));
+    assert!(output.contains("Slot 12 passed slot 2"));
+    assert_eq!(output.matches("back in lane").count(), 2);
+    assert!(output.contains("2 directions, 2 input orders, 0 contacts"));
+    dir.run(&["pass-test", "extra"], false);
+    assert_eq!(fs::read_dir(&dir.0).unwrap().count(), 0);
+}
+
+#[test]
 fn a_race_ends_when_the_last_of_24_cars_finishes() {
     let dir = Sandbox::new();
     let output = dir.run(&["race-test"], true);
+    assert!(output.contains("slot 23 passed slot 21 at tick"));
     let mut lines = output.lines();
     assert!(lines
         .next()

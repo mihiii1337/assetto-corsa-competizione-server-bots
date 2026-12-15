@@ -22,6 +22,20 @@ Use [RollingField](../simulator/src/rolling.rs) for a start on a flat course. Su
 
 The controller measures row spacing along the centre line. It subtracts the effect of each row's starting position. The car furthest behind its assigned position sets the reference. Cars ahead of that reference reduce speed. The controller never moves a car to correct the gap. A wrong phase request leaves the field unchanged. Stop the run after a simulation error. The last complete set of samples stays available.
 
+## Pass on a straight
+
+Use [PassingField](../simulator/src/rolling/passing.rs) to let cars change lanes after green. Give it the same slots, centre line, pole distance and road as a rolling field. Also give it a list of optional speed targets by slot. Each target must be between 20 and 65 m/s. A slot without a target uses 65 m/s. Braking for traffic and bends still has priority.
+
+The planner checks traffic ten times per second. The driver continues to control the car at 400 Hz. The car must gain at least 1 m/s on the leader or follow it at a steady pace. Its speed target must exceed the measured speed of the leader by at least 8 m/s.
+
+1. Check the straight ahead and both lanes. Keep space for the approach, the move back and braking. Reserve more space if a car approaches from behind. If several cars can pass, use the shortest estimated time to reach the leader. Use the lower slot to resolve a tie.
+2. Connect the lanes with a smooth curve. The driver steers along that curve. Keep the original vehicle, wheel angles and lap clock. The controller checks all four wheels against the road and pit limits on each step.
+3. Use the other lane until there is space to return. Keep at least 12 m between the vehicle centres along the road. Increase the gap at speed so the following driver can maintain its pace. Check traffic and the road again before the return.
+
+Only one driver can change lanes at a time. The reservation stays active until that car returns. Both changes need a straight. The cars can travel side by side through a bend. Traffic can prevent a return or delay the next pass. The planner estimates future motion from current speeds. It cannot guarantee a gap if another car changes speed or direction. A contact or a wheel outside the circuit stops the test.
+
+Run `server-bots-sim.exe pass-test` for two straight passes in both input orders. Run `server-bots-sim.exe race-test` for a pass in a 24-car race. These commands use synthetic roads.
+
 ## Transfer control at green
 
 Use `CircuitLine::new` for a lane with no pit section. Include the full distance for all planned laps and enough road after the finish. Use one line per lane. The drivers in that lane share the geometry and speed plan.
@@ -56,7 +70,7 @@ The [release check](../simulator/src/traffic.rs) reserves a straight lane from 1
 
 Before release, the driver also checks the turn between the box and the lane. It projects the dimensions of nearby cars onto the local direction at each sample. It allows 0.75 m for path error and 0.25 m for sample spacing. A car in the next box can block this turn even when the lane is empty.
 
-The car waits with the brake on if the lane or the turn is occupied. A [stalled engine](vehicle-model.md#engine-stop-and-restart) takes 400 ms to start. The driver repeats both checks until it detects movement. After departure, the driver limits speed for cars ahead on the same path. It aims to stop 6 m behind a stationary car, measured between vehicle centres. The driver does not plan overtaking.
+The car waits with the brake on if the lane or the turn is occupied. A [stalled engine](vehicle-model.md#engine-stop-and-restart) takes 400 ms to start. The driver repeats both checks until it detects movement. After departure, the driver limits speed for cars ahead on the same path. It aims to stop 6 m behind a stationary car, measured between vehicle centres. Cars on pit routes stay in their lane.
 
 ## Release a field
 

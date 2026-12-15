@@ -27,6 +27,7 @@ New-Item -ItemType Directory -Path $out | Out-Null
 & $sim session-test
 & $sim roster-test
 & $sim worker-test
+& $sim pass-test
 & $sim race-test
 & $sim wall-test
 & $sim crossing-test
@@ -68,6 +69,12 @@ Run `server-bots-sim.exe worker-test --realtime` to measure one field on this co
 
 These measurements depend on the computer and its workload. A long pause can delay every car. The offline test checks that the simulation keeps all steps. It cannot confirm delivery to a live server.
 
+## Check a pass
+
+Run `server-bots-sim.exe pass-test`. A faster car starts 45 m behind a car with a speed target of 22 m/s. The driver must change lanes, pass the other car and return. The test measures the smallest gap between the sides of the cars while their lengths overlap. It checks the motion of all four wheels at every step.
+
+The test repeats the drive on both sides of the road. It also reverses the input order. Each slot must keep the same steering, throttle, brake and motion samples. See [passing on a straight](../docs/offline-driver.md#pass-on-a-straight) for the limits.
+
 ## Check the race results
 
 Run `server-bots-sim.exe race-test`. The same 24 cars stay on the synthetic circuit from the grid to the last finish. They wait three seconds and complete one formation lap. During the last 100 m before the signal, each car must stay between 69.8 and 70 km/h. The signal changes to green when the pole car returns to the line.
@@ -76,7 +83,9 @@ The timing line is 100 m after the signal. The next crossing of this line starts
 
 The table gives the position, grid slot, time from green, gap to the winner and both lap times in milliseconds. The time from green includes the approach to the timing line. The order uses the finish time on the common clock. If two cars finish in the same millisecond, the lower slot comes first.
 
-The test repeats the race with the input order reversed. The starting positions stay the same. A pause of 750 ms between clock calls includes the last finish. Both runs must give the same lap times, sectors, order, gaps and last step. The cars follow two fixed lanes. This test does not check overtaking.
+Slot 21 has a speed target of 29 m/s after green. Slot 23 starts in the next row in the same lane. It must pass slot 21, return to its original lane and finish ahead. The test checks the change of order from the measured positions on the circuit.
+
+The test repeats the race with the input order reversed. The starting positions stay the same. A pause of 750 ms between clock calls includes the last finish. Both runs must give the same lap times, sectors, order, gaps, pass and return times, and last step.
 
 ## Check a race grid
 

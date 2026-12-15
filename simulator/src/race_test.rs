@@ -6,9 +6,10 @@ use crate::test_course::{course_with_laps, station, LAP_M};
 use classification::{Classification, Row};
 use server_bots_sim::{
     dynamics::HZ,
+    motion::Sample,
     pacer::Pacer,
     road::{Road, Surface},
-    rolling::{Phase, RollingField},
+    rolling::{PassingField, Phase},
     timing::{FieldTiming, Gate},
 };
 use std::{
@@ -36,12 +37,15 @@ fn green_time_rounds_half_milliseconds_to_even() {
 #[derive(Debug, PartialEq)]
 struct Finish {
     green: u64,
+    pass_tick: u64,
+    return_tick: u64,
     last: u64,
     rows: Vec<Row>,
 }
 
 struct Race<'a> {
-    field: RollingField,
+    field: PassingField<'a>,
+    check: PassCheck,
     timing: FieldTiming<'a>,
     pole: usize,
     distance: f64,
@@ -59,7 +63,8 @@ impl<'a> Race<'a> {
             Gate::new([-300., 120.], PI, 5.)?,
         ];
         Ok(Self {
-            field: RollingField::new(slots, centre, 140., road)?,
+            field: PassingField::new(slots, centre, 140., road, &[(21, 29.)])?,
+            check: PassCheck::default(),
             timing: FieldTiming::new(slots, road, gates)?,
             pole: slots
                 .iter()
@@ -83,6 +88,9 @@ impl<'a> Race<'a> {
         let before = self.field.samples()[self.pole].center[0];
         self.field.step(phase)?;
         let cars = self.field.samples();
+        if phase == Phase::Green {
+            self.check.observe(cars)?;
+        }
         let reports = self.timing.observe(cars)?;
         if reports.len() != 24
             || reports
@@ -139,6 +147,49 @@ impl<'a> Race<'a> {
     }
 }
 
+// Check the change of order directly from the motion samples.
+// Measure both cars along the centre of the road, even in a bend.
+#[derive(Default)]
+struct PassCheck {
+    previous: Option<f64>,
+    pass_tick: Option<u64>,
+    return_tick: Option<u64>,
+}
+
+impl PassCheck {
+    fn observe(&mut self, cars: &[Sample]) -> Result<(), String> {
+        if self.return_tick.is_some() {
+            return Ok(());
+        }
+        let locate = |slot| {
+            let car = cars
+                .iter()
+                .find(|c| c.slot == slot)
+                .ok_or("missing race car")?;
+            Ok::<_, String>(station(car.center[0], car.center[1], 1.))
+        };
+        let (lead, first) = locate(21)?;
+        let (chase, second) = locate(23)?;
+        let gap = (chase - lead + LAP_M * 0.5).rem_euclid(LAP_M) - LAP_M * 0.5;
+        if self.previous.is_some_and(|d| (d - gap).abs() > 0.4)
+            || (self.previous.is_none() && gap >= -4.8)
+        {
+            return Err("unexpected gap between slots 21 and 23".into());
+        }
+        if gap.abs() <= 4.8 && first - second < 2.5 {
+            return Err("insufficient side clearance during the race pass".into());
+        }
+        if self.previous.is_some_and(|d| d < 0.) && gap >= 0. {
+            self.pass_tick = Some(cars[0].tick);
+        }
+        if self.pass_tick.is_some() && gap >= 12. && (second - 1.75).abs() < 0.15 {
+            self.return_tick = Some(cars[0].tick);
+        }
+        self.previous = Some(gap);
+        Ok(())
+    }
+}
+
 fn drive(
     slots: &[u8; 24],
     centre: &[[f64; 2]],
@@ -170,6 +221,14 @@ fn drive(
         return Err("the clock did not stop on the final lap report".into());
     }
     let rows = score.standings()?;
+    if rows
+        .iter()
+        .find(|r| r.slot == 21 || r.slot == 23)
+        .map(|r| r.slot)
+        != Some(23)
+    {
+        return Err("slot 23 did not finish ahead of slot 21".into());
+    }
     for row in &rows {
         if race.race_starts[usize::from(row.slot - 1)] != Some(row.laps[0].start_ms) {
             return Err(format!("missing lap after formation in slot {}", row.slot));
@@ -177,6 +236,11 @@ fn drive(
     }
     Ok(Finish {
         green,
+        pass_tick: race.check.pass_tick.ok_or("slot 23 did not pass slot 21")?,
+        return_tick: race
+            .check
+            .return_tick
+            .ok_or("slot 23 did not return to its lane")?,
         last: pacer.completed(),
         rows,
     })
@@ -197,8 +261,8 @@ pub fn run() -> Result<(), String> {
         "Synthetic race | 24 finishers, 1 formation lap, 48 valid race laps, 0 contacts per run"
     );
     println!(
-        "Green at tick {} | last finish at tick {} | both runs agree",
-        finish.green, finish.last
+        "Green at tick {} | last finish at tick {} | slot 23 passed slot 21 at tick {}, returned at tick {} | both runs agree",
+        finish.green, finish.last,finish.pass_tick, finish.return_tick
     );
     println!("Pos Slot   Race ms    Gap ms  Lap 1 ms  Lap 2 ms");
     for (i, row) in finish.rows.iter().enumerate() {

@@ -66,6 +66,18 @@ impl Road {
         self.check_wheels(sample, 4)
     }
 
+    // The disk must fit inside a track segment. Reject the disk if
+    // any part intersects a pit segment, even a very narrow one.
+    pub(crate) fn clear_disk(&self, center: Point, radius: f64) -> bool {
+        let inner = self.track.radius_squared.sqrt() - radius;
+        inner >= 0.
+            && self.track.root.contains(center, inner * inner)
+            && self.pit.as_ref().is_none_or(|pit| {
+                let outer = pit.radius_squared.sqrt() + radius;
+                !pit.root.contains(center, outer * outer)
+            })
+    }
+
     fn check_wheels(&self, sample: &Sample, required: usize) -> Result<Surface, String> {
         if !valid_point(sample.center) || !sample.yaw_rad.is_finite() {
             return Err(format!("invalid road pose in slot {}", sample.slot));
