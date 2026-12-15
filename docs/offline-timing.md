@@ -8,6 +8,7 @@ Run these commands from the `simulator` directory.
 
 ```powershell
 cargo run --release --locked --offline -- lap-test
+cargo run --release --locked --offline -- session-test
 cargo test --release --locked --offline --test lap_clock
 ```
 
@@ -40,6 +41,16 @@ The differences between the crossing times give the three sector times. Their su
 The first forward crossing of the start line starts the clock. If the car reverses across the last line and returns over it, the clock keeps the first time. A missing or out-of-order sector cannot produce a completed lap. The next forward start can begin a new lap.
 
 The first cut or pit visit invalidates the lap. Both samples around a finish crossing apply to the two adjacent laps. Each complete lap updates the last result. Only a faster valid lap updates the best result.
+
+## Time a field
+
+Use [FieldTiming](../simulator/src/timing.rs) with one to 24 unique slots. Give it a shared road and three timing lines. Use the same slot order as the motion recorder for the entire run.
+
+Submit all samples for tick 1 together. Increase the tick by one for each complete field. A successful call returns the motion and road result for each car. It also returns a lap for each car that completed one on this tick. Use the assigned slot number to read a clock.
+
+If a sample fails, no clock advances. Correct the samples and submit the complete field again for the same tick. Do not advance the vehicles a second time.
+
+The [session test](../simulator/src/session_test.rs) starts the cars in slots 3, 10 and 24. It repeats the run with the same slots in a different input order. It checks the pit speed, engine restart, contact, lap times and best valid laps. These are fixed assignments for one simulated session. The test does not model a change of session or a network connection.
 
 ## Check three local routes
 

@@ -11,10 +11,10 @@ use server_bots_sim::{
 use std::f64::consts::{FRAC_PI_2, PI};
 
 const SLOT: u8 = 7;
-const HALF_WIDTH_M: f64 = 5.0;
+pub(crate) const HALF_WIDTH_M: f64 = 5.0;
 const RADIUS_M: f64 = 60.0;
 
-fn stadium(turn_x: f64) -> Vec<[f64; 2]> {
+pub(crate) fn stadium(turn_x: f64) -> Vec<[f64; 2]> {
     let mut points = vec![[0.0, 0.0]];
     let turn = |i| {
         let (s, c) = (PI * f64::from(i) / 128.0).sin_cos();
@@ -32,15 +32,18 @@ fn stadium(turn_x: f64) -> Vec<[f64; 2]> {
     points
 }
 
-pub fn run() -> Result<(), String> {
-    let circuit = stadium(500.0);
-    let road = Road::new(&circuit, HALF_WIDTH_M)?;
-    let gates = [
+pub(crate) fn gates() -> Result<[Gate; 3], String> {
+    Ok([
         Gate::new([250.0, 0.0], 0.0, HALF_WIDTH_M)?,
         Gate::new([350.0, 2.0 * RADIUS_M], PI, HALF_WIDTH_M)?,
         Gate::new([-RADIUS_M, RADIUS_M], -FRAC_PI_2, HALF_WIDTH_M)?,
-    ];
-    let mut clock = LapClock::new(SLOT, gates)?;
+    ])
+}
+
+pub fn run() -> Result<(), String> {
+    let circuit = stadium(500.0);
+    let road = Road::new(&circuit, HALF_WIDTH_M)?;
+    let mut clock = LapClock::new(SLOT, gates()?)?;
 
     // Turn 120 m early on lap 3. The car crosses the infield and returns
     // to the far straight before the first sector gate. Keep the road fixed.
