@@ -1,5 +1,5 @@
 Assetto Corsa Competizione Server Bots
-Windows x64 | 0.1.0-preview.7 | mihiii1337
+Windows x64 | 0.1.0-preview.8 | mihiii1337
 
 WARNING - PUBLIC LOBBY
 
@@ -11,8 +11,9 @@ On ACCD, verify "registerToLobby": 0 in the active cfg/configuration.json.
 
 OFFLINE RACE
 
-Open Server Bots.exe and select Offline race. This mode needs Windows x64
-and DirectX 12. You need no game installation, profile, cache or server.
+Open Server Bots.exe and select Offline race. The app needs Windows x64,
+DirectX 12 and the Microsoft Visual C++ v14 x64 runtime.
+You need no game installation, profile, cache or server for the offline race.
 All 24 cars drive one formation lap and two timed laps.
 
 Oval starts automatically. Select Pass to follow car 23 on the oval.
@@ -30,6 +31,17 @@ The simulator estimates the road grade from y_m. Use zero for level ground.
 Select a car to see its controls, road grade and height relative to green.
 Select Green to inspect the start. Select Finish to see the results.
 Stop clears the race from memory. No recordings are in the ZIP.
+
+LONGER OFFLINE TEST
+
+The viewer stops after two timed laps. For ten laps per car, download the
+separate Standalone-Driver Windows ZIP from the same release. Extract it
+into a different folder. Open Run test.cmd and wait for 240 valid laps.
+Keep the driver in this app's engine folder in place.
+
+The command engine\driver.exe --field also accepts a grid and clock from
+a local program. For the input and output formats, see the driver guide.
+https://github.com/mihiii1337/assetto-corsa-competizione-server-bots/blob/v0.1.0-preview.8/docs/assigned-driver.md
 
 LIVE SESSIONS
 
