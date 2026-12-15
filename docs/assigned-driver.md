@@ -90,6 +90,36 @@ Send one UTF-8 JSON object per line to standard input. Include the line ending i
 - Give times as whole milliseconds from session entry. Use 0 to 3,600,000 for `releaseMs`. For a race, set `greenMs` at least 1,000 ms later and at most 3,600,000 ms from entry.
 - Use the optional `startMs` on `grid` or `pits` to set the initial clock reading. Its range is 0 to 4,294,967,295. The default is zero. The clock returns to zero after 4,294,967,296 ms.
 
+## Observe other cars
+
+Use a fresh build of the standalone driver. A local controller can send the motion of up to 24 other cars with each `advance` command. These cars have no slot in this driver. Only the local cars get controls, contact forces and lap results.
+
+Run `driver --field` on Mixed. Send one line at a time.
+
+```jsonl
+{"op":"grid","epoch":1,"cars":[{"number":720,"slot":1}],"releaseMs":0,"greenMs":15000}
+{"op":"advance","epoch":1,"ticks":40,"traffic":{"tick":0,"cars":[{"number":987,"xM":144.494973,"zM":-226.379542,"yawRad":0.37,"vxMps":0,"vzMps":0}]}}
+{"op":"advance","epoch":1,"ticks":400,"traffic":{"tick":40,"cars":[]}}
+```
+
+Car 987 is stationary, 5.5 m ahead of car 720. At tick 40, car 720 must be at rest with the brake on. The third command clears the lane. At tick 440, car 720 must be moving. Each reply contains only car 720.
+
+1. Use the current `epoch` and the `tick` from the last reply. Supply all observed cars at this tick. Two controllers must exchange samples before either advances.
+2. Set a different `number` from 1 to 999 for each observed car. Do not use a local car number. Use the fields in the table below. Omit all other fields from the car object.
+3. Request 1 to 40 ticks with a nonempty list. Each tick takes 2.5 ms of simulated time. The driver uses the initial sample on the first step. It projects the position and heading at constant world velocity and yaw rate for the remaining steps.
+4. Send a new list with each subsequent `advance`. To clear traffic, send `cars: []` inside `traffic` at the current tick. An empty list permits up to 400 ticks. You can then omit `traffic`. A new session also clears the requirement.
+
+| Field | Unit and limits |
+| --- | --- |
+| `xM`, `zM` | Centre position on the same circuit in metres. Each coordinate is between −1,000,000 and 1,000,000. |
+| `vxMps`, `vzMps` | Velocity along the same world axes in m/s. Maximum combined speed is 150 m/s. |
+| `yawRad` | Heading in radians from positive X towards positive Z. The absolute value can be up to 1,000,000 radians to allow for completed laps. |
+| `yawRateRps` | Optional angular velocity in radians per second from −20 to 20. The default is zero. |
+
+The driver checks for traffic before pit release, at the exit, in formation and on the circuit. It can slow down or wait for room before a lane change. It models each observed car as a rectangle 4.8 m long and 2 m wide. It cannot apply a contact impulse to another controller. A sudden turn or late report can still cause an overlap.
+
+For a partial grid, the driver estimates if the schedule allows one formation lap. It uses the time from release to green at 70 km/h. If the possible distance is at least one lap and less than two laps, the driver can reduce speed from 600 m to 120 m before the signal. This helps a small group avoid crossing the timing line before green. Traffic and road limits still apply. The controller sets the green time.
+
 ## Replies
 
 A successful reply has `ok: true`, `session`, `epoch`, `tick`, `stampMs`, `phase`, `cars` and `laps`. The phase applies to the last completed step. The driver checks the clock at the start of each step. The initial phase is `hold`. In practice and qualifying it changes to `open` on the first step after release. In the two-car race example tick 1200 is still `hold`. Tick 1201 is `formation`. Tick 2801 is `green`.

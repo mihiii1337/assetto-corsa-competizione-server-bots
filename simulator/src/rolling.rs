@@ -2,6 +2,7 @@
 //! give the green signal. The field keeps the same vehicles throughout.
 mod passing;
 use crate::{
+    contact::Body,
     driver::{CircuitLine, Driver},
     dynamics::Controls,
     field::Field,
@@ -95,6 +96,8 @@ pub struct RollingField {
     motion: MotionSink,
     positions: Vec<Position>,
     circuit: Option<Circuit>,
+    // Optional timing for controllers that share a one-lap formation.
+    green_tick: Option<u64>,
     lanes: [Lane; 2],
     drivers: Vec<Driver>,
     commands: Vec<Controls>,
@@ -150,6 +153,7 @@ impl RollingField {
             motion,
             positions,
             circuit: None,
+            green_tick: None,
             lanes,
             drivers: Vec::with_capacity(slots.len()),
             commands: vec![Controls::default(); slots.len()],
@@ -196,13 +200,14 @@ impl RollingField {
     /// A phase error changes no state. Stop on a simulation error.
     /// Keep the last complete set of motion samples for diagnosis.
     pub fn step(&mut self, phase: Phase) -> Result<(), String> {
-        self.step_with(phase, None)
+        self.step_with(phase, None, &[])
     }
 
     fn step_with(
         &mut self,
         phase: Phase,
         passing: Option<&mut passing::Plan<'_>>,
+        traffic: &[Body],
     ) -> Result<(), String> {
         if self.stopped {
             return Err("the field has stopped".into());
@@ -215,7 +220,7 @@ impl RollingField {
         {
             return Err("expected a hold, a formation and then green".into());
         }
-        let result = self.advance(phase, passing);
+        let result = self.advance(phase, passing, traffic);
         self.stopped = result.is_err();
         result
     }
@@ -224,6 +229,7 @@ impl RollingField {
         &mut self,
         phase: Phase,
         mut passing: Option<&mut passing::Plan<'_>>,
+        traffic: &[Body],
     ) -> Result<(), String> {
         self.repeat_circuit();
         let mut grades = [0.; crate::field::MAX_CARS];
@@ -237,24 +243,29 @@ impl RollingField {
                 brake: 1.,
                 ..Controls::default()
             }),
-            Phase::Formation => self.form_commands(&grades),
+            Phase::Formation => self.form_commands(&grades, traffic),
             Phase::Green => {
                 if self.phase != Phase::Green {
                     for (car, pos) in cars.iter().zip(&self.positions) {
                         let lane = &self.lanes[pos.lane];
-                        self.drivers
-                            .push(Driver::rolling(&lane.line, lane.distance(pos.s), car)?);
+                        self.drivers.push(Driver::rolling_from_grid(
+                            &lane.line,
+                            lane.distance(pos.s),
+                            car,
+                        )?);
                     }
                 }
                 if let Some(plan) = passing.as_deref_mut() {
-                    plan.prepare(self)?;
+                    plan.prepare(self, traffic)?;
                     // prepare() projects each current pose onto the centre line.
                     self.sample_grades(elevation, &mut grades);
                 }
                 for (i, driver) in self.drivers.iter_mut().enumerate() {
                     let cars = self.field.cars();
                     self.commands[i] = match &passing {
-                        Some(plan) => driver.controls_at_pace(cars, i, false, plan.speed(i))?,
+                        Some(plan) => {
+                            driver.controls_with_traffic(cars, i, false, plan.speed(i), traffic)?
+                        }
                         None => driver.controls(cars, i, false)?,
                     };
                     if driver.remaining_m() < 0.5 {
@@ -313,16 +324,33 @@ impl RollingField {
         }
     }
 
-    fn form_commands(&mut self, grades: &[f64]) {
+    fn form_commands(&mut self, grades: &[f64], traffic: &[Body]) {
         // Convert each row to the station of its pole car. The least
         // advanced car sets the reference. A car that gets ahead slows
         // down. No car has to exceed the speed cap to recover its place.
         let mut pace = TARGET_KMH / 3.6;
         let mut reference = f64::INFINITY;
-        for pos in &self.positions {
+        for (pos, car) in self.positions.iter().zip(self.field.cars()) {
             let lane = &self.lanes[pos.lane];
             reference = reference.min(self.station(pos) + pos.row_m);
-            pace = pace.min(0.85 * lane.line.speed_at(lane.distance(pos.s)));
+            let progress = lane.distance(pos.s);
+            pace = pace.min(0.85 * lane.line.speed_at(progress));
+            // All rows slow together. A following row must not close the
+            // gap when traffic blocks the row ahead.
+            pace = pace.min(lane.line.traffic_limit(car, progress, traffic));
+        }
+        if let (Some(green), Some(circuit)) = (self.green_tick, self.circuit) {
+            let distance = circuit.shift_at_m - circuit.lap_m - reference;
+            let remaining = green.saturating_sub(self.samples()[0].tick);
+            pace = pace.min(approach_pace(distance, remaining));
+        }
+        // Keep the brake on at rest, including on a slope.
+        if pace < 0.01 {
+            self.commands.fill(Controls {
+                brake: 1.,
+                ..Controls::default()
+            });
+            return;
         }
         for (i, ((pos, car), &grade)) in self
             .positions
@@ -348,4 +376,18 @@ impl RollingField {
             };
         }
     }
+}
+
+// A short field can traverse a bend faster than a full grid. Remove
+// excess distance progressively before the final 120 m. Use the same
+// front-row reference for both lanes and preserve empty rows.
+fn approach_pace(distance: f64, ticks: u64) -> f64 {
+    const SPEED: f64 = TARGET_KMH / 3.6;
+    if !(120.0..600.).contains(&distance) {
+        return SPEED;
+    }
+    let lead = SPEED * ticks as f64 / f64::from(crate::dynamics::HZ) - distance;
+    let response_s = ((distance - 150.) / 30.).max(2.);
+    let correction = (lead / response_s).clamp(0., (600. - distance) * 0.12);
+    (SPEED - correction).max(8.)
 }

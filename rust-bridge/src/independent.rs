@@ -4,6 +4,7 @@
 use crate::schedule::Schedule;
 use serde::Serialize;
 use server_bots_sim::{
+    contact::Body,
     dynamics::HZ,
     race::{AssignedCar, AssignedField, ClosedCourse, PracticeField},
     rolling::Phase,
@@ -14,8 +15,10 @@ use std::io;
 #[cfg(test)]
 mod checks;
 mod stream;
+mod traffic;
 
 pub use stream::run;
+pub use traffic::{Observation, Traffic};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Entry {
@@ -78,6 +81,7 @@ struct Session {
     finishes: Vec<Finish>,
     pending: Vec<Finish>,
     failed: bool,
+    expect_traffic: bool,
 }
 
 impl Session {
@@ -89,6 +93,7 @@ impl Session {
             finishes: Vec::with_capacity(24),
             pending: Vec::with_capacity(24),
             failed: false,
+            expect_traffic: false,
         }
     }
 
@@ -106,13 +111,27 @@ impl Session {
         }
     }
 
-    fn begin(&mut self, epoch: u64, ticks: u32) -> Result<(), String> {
+    fn begin(
+        &mut self,
+        epoch: u64,
+        tick: u64,
+        ticks: u32,
+        snapshot: Option<&Traffic>,
+    ) -> Result<Vec<Body>, String> {
         self.check(epoch)?;
         if !(1..=HZ).contains(&ticks) {
             return Err(format!("Request 1 to {HZ} ticks."));
         }
+        let bodies = match snapshot {
+            Some(snapshot) => snapshot.prepare(tick, ticks, &self.entries)?,
+            None if self.expect_traffic => {
+                return Err("Refresh traffic or send an empty list to clear it.".into())
+            }
+            None => Vec::new(),
+        };
+        self.expect_traffic = !bodies.is_empty();
         self.pending.clear();
-        Ok(())
+        Ok(bodies)
     }
 
     fn record(&mut self, step: Result<&[AssignedCar], String>) -> Result<(), String> {
@@ -165,9 +184,11 @@ impl<'a> Worker<'a> {
             index: 0,
             kind: 10,
         };
+        let mut field = AssignedField::new_at(course, &slots(&entries)?, 0)?;
+        set_formation(&mut field, start_ms, &schedule);
         Ok(Self {
             course,
-            field: AssignedField::new_at(course, &slots(&entries)?, 0)?,
+            field,
             session: Session::new(entries, epoch, start_ms),
             schedule,
             phase: Phase::Hold,
@@ -227,6 +248,7 @@ impl<'a> Worker<'a> {
             return Err("The grid has already been released.".into());
         }
         self.field = AssignedField::new_at(self.course, &slots(&entries)?, self.tick())?;
+        set_formation(&mut self.field, self.session.start_ms, &self.schedule);
         self.session.entries = entries;
         self.session.finishes.clear();
         Ok(())
@@ -235,15 +257,36 @@ impl<'a> Worker<'a> {
     /// Process up to one second in order. A physics error stops this grid.
     /// Rejected commands do not change the field or clock.
     pub fn advance(&mut self, epoch: u64, ticks: u32) -> Result<(), String> {
-        self.session.begin(epoch, ticks)?;
+        self.advance_with_traffic(epoch, ticks, None)
+    }
+
+    /// Supply all observed vehicles at the start of this batch. After
+    /// the first observation, send a new sample or an explicit empty list.
+    pub fn advance_with_traffic(
+        &mut self,
+        epoch: u64,
+        ticks: u32,
+        snapshot: Option<&Traffic>,
+    ) -> Result<(), String> {
+        let mut observed = self.session.begin(epoch, self.tick(), ticks, snapshot)?;
         for _ in 0..ticks {
             let phase = self.next_phase()?;
-            self.session.record(self.field.step(phase))?;
+            self.session
+                .record(self.field.step_with_traffic(phase, &observed))?;
             self.phase = phase;
+            traffic::project(&mut observed);
         }
         self.session.publish();
         Ok(())
     }
+}
+
+fn set_formation(field: &mut AssignedField<'_>, start: u32, schedule: &Schedule) {
+    let tick = |reading: f64| {
+        let ms = (reading as u32).wrapping_sub(start);
+        (u64::from(ms) * u64::from(HZ)).div_ceil(1000)
+    };
+    field.schedule_formation(tick(schedule.bounds[1]), tick(schedule.bounds[3]));
 }
 
 /// Practice and qualifying use the same pit release and lap timing.
@@ -317,11 +360,20 @@ impl<'a> Pits<'a> {
         Ok(())
     }
 
-    fn advance(&mut self, epoch: u64, ticks: u32) -> Result<(), String> {
-        self.session.begin(epoch, ticks)?;
+    fn advance_with_traffic(
+        &mut self,
+        epoch: u64,
+        ticks: u32,
+        snapshot: Option<&Traffic>,
+    ) -> Result<(), String> {
+        let mut observed = self
+            .session
+            .begin(epoch, self.field.tick(), ticks, snapshot)?;
         for _ in 0..ticks {
             let release = self.field.tick() >= self.release_tick;
-            self.session.record(self.field.step(release))?;
+            self.session
+                .record(self.field.step_with_traffic(release, &observed))?;
+            traffic::project(&mut observed);
         }
         self.session.publish();
         Ok(())

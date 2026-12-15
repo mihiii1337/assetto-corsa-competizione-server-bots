@@ -78,6 +78,18 @@ impl CircuitLine {
         let i = self.path().partition_point(|p| p.s <= s).saturating_sub(1);
         self.0.speeds[i]
     }
+
+    pub(crate) fn traffic_limit(&self, car: &Vehicle, progress_m: f64, traffic: &[Body]) -> f64 {
+        if traffic.is_empty() {
+            return f64::INFINITY;
+        }
+        let i = self
+            .path()
+            .partition_point(|p| p.s <= progress_m)
+            .saturating_sub(1);
+        self.0
+            .traffic_limit(car, progress_m, i, traffic.iter().copied(), true)
+    }
 }
 
 fn sample(path: &[Point], s: f64) -> [f64; 2] {
@@ -88,6 +100,95 @@ fn sample(path: &[Point], s: f64) -> [f64; 2] {
 }
 
 impl Route {
+    fn traffic_limit(
+        &self,
+        car: &Vehicle,
+        progress: f64,
+        i: usize,
+        traffic: impl Iterator<Item = Body>,
+        observed: bool,
+    ) -> f64 {
+        let state = car.state();
+        let path = &self.path;
+        let mut target = f64::INFINITY;
+        // Apply the most restrictive limit from leaders on the next section.
+        // Treat a stationary leader as a stop line with 6 m centre spacing.
+        let horizon =
+            15. + state.speed_mps * GAP_RESPONSE_S + state.speed_mps.powi(2) / (2. * DECEL);
+        let end = path.partition_point(|p| p.s <= progress + horizon);
+        let body = car.body();
+        for other in traffic {
+            if self.on_circuit(progress) {
+                if let Some((distance, limit)) = crossing(car, body, other) {
+                    if self.aligned_for_crossing(body, progress, distance) {
+                        // This car will clear the straight. Treating it as
+                        // a stopped leader would cause a second brake pulse.
+                        target = target.min(limit);
+                        continue;
+                    }
+                }
+            }
+            let [x, y] = other.center;
+            if (state.x_m - x).hypot(state.y_m - y) > horizon + 4. {
+                continue;
+            }
+            let margin = body.half_width + 0.5;
+            // Project onto segments. Rounding the leader's position to a
+            // waypoint would change the requested speed in half-metre jumps.
+            let reach = other.half_length.hypot(other.half_width) + margin;
+            let mut nearest_sq = reach.powi(2);
+            let mut ahead = None;
+            for pair in path[i..end].windows(2) {
+                let (p, q) = (pair[0], pair[1]);
+                let (px, py) = (x - p.x, y - p.y);
+                // The segment is at most SPACING metres long.
+                if px.abs() > reach + SPACING || py.abs() > reach + SPACING {
+                    continue;
+                }
+                let (dx, dy) = (q.x - p.x, q.y - p.y);
+                let t = ((px * dx + py * dy) / (dx * dx + dy * dy)).clamp(0., 1.);
+                let distance_sq = (px - t * dx).powi(2) + (py - t * dy).powi(2);
+                if distance_sq < nearest_sq {
+                    nearest_sq = distance_sq;
+                    ahead = Some(p.s + t * (q.s - p.s));
+                }
+            }
+            if let Some(s) = ahead {
+                let gap = s - progress;
+                if gap <= 0. {
+                    continue;
+                }
+                let heading = self.heading(s);
+                let (a, b) = (other.yaw - heading).sin_cos();
+                let width = other.half_length * a.abs() + other.half_width * b.abs();
+                if nearest_sq > (width + margin).powi(2) {
+                    continue;
+                }
+                let (sin, cos) = heading.sin_cos();
+                let lead = (other.velocity[0] * cos + other.velocity[1] * sin).max(0.);
+                let space = gap - STOP_GAP_M;
+                // A small throttle demand can balance gravity just
+                // before the stopping point. Hold the brake there.
+                if observed && lead < 0.01 && space <= 0.15 {
+                    return 0.;
+                }
+                let allowed = (lead * lead + 2. * DECEL * space).max(0.).sqrt();
+                // Keep 0.12 s of following distance above the 6 m stop
+                // gap. This reserves room for the leader to brake from a
+                // steady pace. Above the cap the gap increases more quickly.
+                let moving = if self.on_circuit(progress) {
+                    moving_limit(lead)
+                } else {
+                    0.
+                };
+                target = target
+                    .min(allowed)
+                    .min((moving + space / GAP_RESPONSE_S).max(0.));
+            }
+        }
+        target
+    }
+
     /// Use only the horizontal coordinates. Do not infer speed from the
     /// number of samples, the tick interval or the vertical displacement.
     /// Reject jumps in the 400 Hz recording before interpolating the path.
@@ -348,6 +449,25 @@ impl Driver {
     /// distance along this lane, including any completed formation lap.
     /// Never search other laps or write to the vehicle on transfer.
     pub fn rolling(line: &CircuitLine, progress_m: f64, car: &Vehicle) -> Result<Self, String> {
+        Self::take_control(line, progress_m, car, false)
+    }
+
+    /// A driver can wait behind traffic at the green signal. Keep the
+    /// existing car at rest until it has room to move.
+    pub(crate) fn rolling_from_grid(
+        line: &CircuitLine,
+        progress_m: f64,
+        car: &Vehicle,
+    ) -> Result<Self, String> {
+        Self::take_control(line, progress_m, car, true)
+    }
+
+    fn take_control(
+        line: &CircuitLine,
+        progress_m: f64,
+        car: &Vehicle,
+        allow_stop: bool,
+    ) -> Result<Self, String> {
         let body = car.body();
         if !(0.0..line.length_m()).contains(&progress_m) || !body.valid() {
             return Err("invalid rolling position".into());
@@ -357,7 +477,8 @@ impl Driver {
         let (sin, cos) = heading.sin_cos();
         if (x - body.center[0]).hypot(y - body.center[1]) > 1.0
             || (body.yaw - heading).cos() < 0.98
-            || body.velocity[0] * cos + body.velocity[1] * sin <= 0.0
+            || (body.velocity[0] * cos + body.velocity[1] * sin <= 0.0
+                && !(allow_stop && car.state().speed_mps == 0.))
         {
             return Err("expected forward motion on the assigned line".into());
         }
@@ -433,15 +554,16 @@ impl Driver {
         index: usize,
         release: bool,
     ) -> Result<Controls, String> {
-        self.controls_at_pace(cars, index, release, CRUISE)
+        self.controls_with_traffic(cars, index, release, CRUISE, &[])
     }
 
-    pub(crate) fn controls_at_pace(
+    pub(crate) fn controls_with_traffic(
         &mut self,
         cars: &[Vehicle],
         index: usize,
         release: bool,
         pace_mps: f64,
+        observed: &[Body],
     ) -> Result<Controls, String> {
         let car = cars.get(index).ok_or("invalid driver index")?;
         let state = car.state();
@@ -466,7 +588,11 @@ impl Driver {
             }
             let s = self.route.merge_m;
             let body = car.body();
-            let ahead = || traffic().filter(|other| !self.route.parked_behind(body, *other, s));
+            let ahead = || {
+                traffic()
+                    .chain(observed.iter().copied())
+                    .filter(|other| !self.route.parked_behind(body, *other, s))
+            };
             if !release
                 || !clear_to_merge(self.route.point(s), self.route.heading(s), 5., ahead())
                 || !ahead().all(|other| self.route.exit_clear(body, other))
@@ -483,80 +609,20 @@ impl Driver {
         let i = path
             .partition_point(|p| p.s <= self.progress)
             .saturating_sub(1);
-        let mut target = self.route.speeds[i].min(pace_mps);
-
-        // Apply the most restrictive limit from leaders on the next section.
-        // Treat a stationary leader as a stop line with 6 m centre spacing.
-        let horizon =
-            15. + state.speed_mps * GAP_RESPONSE_S + state.speed_mps.powi(2) / (2. * DECEL);
-        let end = path.partition_point(|p| p.s <= self.progress + horizon);
-        let body = car.body();
-        for other in traffic() {
-            if self.route.on_circuit(self.progress) {
-                if let Some((distance, limit)) = crossing(car, body, other) {
-                    if self
-                        .route
-                        .aligned_for_crossing(body, self.progress, distance)
-                    {
-                        // This car will clear the straight. Treating it as
-                        // a stopped leader would cause a second brake pulse.
-                        target = target.min(limit);
-                        continue;
-                    }
-                }
-            }
-            let [x, y] = other.center;
-            if (state.x_m - x).hypot(state.y_m - y) > horizon + 4. {
-                continue;
-            }
-            let margin = body.half_width + 0.5;
-            // Project onto segments. Rounding the leader's position to a
-            // waypoint would change the requested speed in half-metre jumps.
-            let reach = other.half_length.hypot(other.half_width) + margin;
-            let mut nearest_sq = reach.powi(2);
-            let mut ahead = None;
-            for pair in path[i..end].windows(2) {
-                let (p, q) = (pair[0], pair[1]);
-                let (px, py) = (x - p.x, y - p.y);
-                // The segment is at most SPACING metres long.
-                if px.abs() > reach + SPACING || py.abs() > reach + SPACING {
-                    continue;
-                }
-                let (dx, dy) = (q.x - p.x, q.y - p.y);
-                let t = ((px * dx + py * dy) / (dx * dx + dy * dy)).clamp(0., 1.);
-                let distance_sq = (px - t * dx).powi(2) + (py - t * dy).powi(2);
-                if distance_sq < nearest_sq {
-                    nearest_sq = distance_sq;
-                    ahead = Some(p.s + t * (q.s - p.s));
-                }
-            }
-            if let Some(s) = ahead {
-                let gap = s - self.progress;
-                if gap <= 0. {
-                    continue;
-                }
-                let heading = self.route.heading(s);
-                let (a, b) = (other.yaw - heading).sin_cos();
-                let width = other.half_length * a.abs() + other.half_width * b.abs();
-                if nearest_sq > (width + margin).powi(2) {
-                    continue;
-                }
-                let (sin, cos) = heading.sin_cos();
-                let lead = (other.velocity[0] * cos + other.velocity[1] * sin).max(0.);
-                let space = gap - STOP_GAP_M;
-                let allowed = (lead * lead + 2. * DECEL * space).max(0.).sqrt();
-                // Keep 0.12 s of following distance above the 6 m stop
-                // gap. This reserves room for the leader to brake from a
-                // steady pace. Above the cap the gap increases more quickly.
-                let moving = if self.route.on_circuit(self.progress) {
-                    moving_limit(lead)
-                } else {
-                    0.
-                };
-                target = target
-                    .min(allowed)
-                    .min((moving + space / GAP_RESPONSE_S).max(0.));
-            }
+        let mut target = self.route.speeds[i]
+            .min(pace_mps)
+            .min(
+                self.route
+                    .traffic_limit(car, self.progress, i, traffic(), false),
+            );
+        if !observed.is_empty() {
+            target = target.min(self.route.traffic_limit(
+                car,
+                self.progress,
+                i,
+                observed.iter().copied(),
+                true,
+            ));
         }
         // Do not creep towards a stopped leader with a tiny throttle demand.
         if target < 0.01 {
