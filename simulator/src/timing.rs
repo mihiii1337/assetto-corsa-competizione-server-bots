@@ -50,7 +50,16 @@ impl Gate {
         let [c, s] = self.normal;
         let dx = p[0] - self.center[0];
         let dy = p[1] - self.center[1];
-        [dx * c + dy * s, dy * c - dx * s]
+        // A point on an oblique line can project a few ulps to either
+        // side of zero. Travel along the line must not start a lap.
+        let along = dx * c + dy * s;
+        let scale = self.center[0].abs() + self.center[1].abs() + dx.abs() + dy.abs() + 1.;
+        let along = if along.abs() <= 4. * f64::EPSILON * scale {
+            0.
+        } else {
+            along
+        };
+        [along, dy * c - dx * s]
     }
 
     // Require a separating axis with more than one tick of clearance.
@@ -127,12 +136,15 @@ pub struct LapClock {
     best: Option<Lap>,
 }
 
-// Round absolute crossing times once. Integer seconds keep the sub-tick
-// part precise even after many hours. Sector lengths then sum exactly.
+// Keep the largest even whole-millisecond base in integer arithmetic.
+// Scale the fractional tick separately to preserve half-millisecond ties.
 fn stamp(previous: u64, fraction: f64) -> u64 {
     let hz = u64::from(HZ);
-    let millis = ((previous % hz) as f64 + fraction) * 1000. / f64::from(HZ);
-    previous / hz * 1000 + millis.round_ties_even() as u64
+    let scaled = previous * 1000;
+    let even_ms = scaled / (2 * hz) * 2;
+    let remainder = (scaled - even_ms * hz) as f64 / f64::from(HZ);
+    let partial_ms = fraction * (1000. / f64::from(HZ));
+    even_ms + (remainder + partial_ms).round_ties_even() as u64
 }
 
 impl LapClock {
