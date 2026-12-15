@@ -30,11 +30,23 @@ if ($test.ExitCode) { throw "Offline race test failed" }
 & $exe
 ```
 
-The self-test checks the grid and the results of all 24 cars without opening a window. The last command starts the [viewer](README.md#offline-race).
+The self-test checks both built-in circuits without opening a window. It checks the grid, the speed of all 24 cars at green and both timed laps for each car. The last command starts the [viewer](README.md#offline-race).
 
 The launcher built from this source also includes **Offline race**. Stop any live session in **Session garage** before you select **Offline race**. You can also start `Server Bots.exe` with `--offline`.
 
 The portable ZIP includes the **Offline race** page in `Server Bots.exe` from `v0.1.0-preview.6` onwards. Use the steps above to build `offline-race.exe` separately.
+
+Run the viewer tests from the repository root. The tests use a temporary CSV file and simulated clicks. They also run both Windows entry points with empty profiles.
+
+```powershell
+cargo test --release --locked --manifest-path .\rust-client\Cargo.toml --lib --test offline_startup
+```
+
+For an optional test with three local position recordings, set `ACC_BOT_LONG_TRACE`, `ACC_BOT_TRACE_26` and `ACC_BOT_TRACE_93` to their file paths. Each file must have two crossings of the test line at 640 m. This test expects a race longer than 240 simulated seconds. It checks **Green**, **Finish**, **Replay** and **Stop** on each route. Keep recordings outside the repository.
+
+```powershell
+cargo test --release --locked --manifest-path .\rust-client\Cargo.toml --lib recorded_races_reach -- --ignored --nocapture
+```
 
 ### Native library for the live driver
 

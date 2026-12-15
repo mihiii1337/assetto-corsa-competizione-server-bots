@@ -79,9 +79,9 @@ The test repeats the drive on both sides of the road. It also reverses the input
 
 ## View the race
 
-[Build the Windows viewer](../BUILDING.md#build-the-offline-race) to watch one run of the [race test](#check-the-race-results). See the [playback controls](../README.md#offline-race). The viewer uses a fixed circuit and field. It needs no recording or game installation.
+[Build the Windows viewer](../BUILDING.md#build-the-offline-race) to watch the [oval race](#check-the-race-results) or a [closed circuit race](#run-a-race-on-a-closed-circuit). See the [playback controls](../README.md#offline-race). Both built-in circuits run without a recording or game installation.
 
-The [race library](src/race.rs) sends the grid at tick zero and one frame every 16 steps. At 400 Hz, this gives 25 regular frames per simulated second. The viewer also gets the exact steps for green, the pass and the last finish. Each step appears only once. Playback speed does not change the physics or lap times. The simulation stops with an error if the field cannot finish in 240 simulated seconds.
+The [race library](src/race.rs) sends the grid at tick zero and one frame every 16 steps. At 400 Hz, this gives 25 regular frames per simulated second. The viewer also gets the exact steps for green, the oval pass and the last finish. Each step appears only once. Playback speed does not change the physics or lap times. The oval has a limit of 240 simulated seconds. The limit for other circuits depends on the lap length and the position of the timing line.
 
 ## Check the race results
 
@@ -109,7 +109,7 @@ The file must contain two forward crossings of the same line. Include 10 m befor
 
 The simulator uses the horizontal path as the centre of a flat road 10 m wide. It selects a start on the straightest 330 m section. The timing line is 100 m after green. Sector lines are at one third and two thirds of the lap distance from green. These are local test lines. The simulator does not use the recorded speed, lap times, pit lane or official track limits.
 
-The command runs one race and prints the approach speeds and results. The cars must stay on the road and avoid contact. The run stops if a car cannot hold 69.8 to 70 km/h in the last 100 m before green. Use a course with a long, nearly straight approach. The [closed circuit tests](tests/closed_course.rs) calculate the sector times again from the display positions. The Windows viewer still uses the oval.
+The command runs one race and prints the approach speeds and results. The cars must stay on the road and avoid contact. The run stops if a car cannot hold 69.8 to 70 km/h in the last 100 m before green. Use a course with a long, nearly straight approach. The [closed circuit tests](tests/closed_course.rs) calculate the sector times again from the display positions. Use **Local CSV** in the viewer to see the same race. The green marker shows the end of formation. The white marker shows the timing line.
 
 ## Check a race grid
 

@@ -3,19 +3,117 @@ use super::{clock, text, BG, DIM, GOLD, MINT, PANEL, RAIL, RED, TEXT};
 use eframe::egui::{
     self, pos2, vec2, Align2, Color32, Painter, Pos2, Rect, Sense, Shape, Stroke, Ui, Vec2,
 };
-use server_bots_sim::race::{Car, Frame};
+use server_bots_sim::{
+    driver::CircuitLine,
+    race::{Car, Frame},
+};
 
 const GRASS: Color32 = Color32::from_rgb(22, 56, 52);
 const TARMAC: Color32 = Color32::from_rgb(54, 67, 75);
 const CAR: Color32 = Color32::from_rgb(148, 179, 202);
 
-fn paint(slot: u8, focus: u8) -> Color32 {
-    if slot == focus {
-        MINT
-    } else if slot == 21 {
-        GOLD
-    } else {
-        CAR
+struct Marker {
+    center: [f64; 2],
+    normal: Vec2,
+    color: Color32,
+}
+
+pub(super) struct Map {
+    outline: Vec<[f64; 2]>,
+    markers: [Marker; 2],
+    oval: bool,
+    yaw: f64,
+    bounds: Rect,
+}
+
+impl Map {
+    pub(super) fn new(points: Vec<[f64; 2]>, oval: bool) -> Result<Self, String> {
+        let line = CircuitLine::new(&points)?;
+        if points.first() != points.last() || line.length_m() <= 100. {
+            return Err("The map needs a closed lap longer than 100 m.".into());
+        }
+        let markers = [(0., MINT), (100., TEXT)].map(|(distance, color)| {
+            let (sin, cos) = line.heading(distance).sin_cos();
+            Marker {
+                center: line.point(distance),
+                normal: vec2(-sin as f32, cos as f32),
+                color,
+            }
+        });
+
+        // Use about one metre per segment regardless of the waypoint spacing.
+        // Each six segments give one complete red and white kerb pattern.
+        let steps = (line.length_m() / 6.).round() as usize * 6;
+        let mut outline: Vec<_> = (0..steps)
+            .map(|i| line.point(line.length_m() * i as f64 / steps as f64))
+            .collect();
+        outline.push(points[0]);
+
+        // Fit a wide panel. Test the start heading and rotations in 10° steps
+        // once per lap layout. Subtract the local origin before conversion to f32.
+        let (yaw, bounds) = (0..18)
+            .map(|i| {
+                let yaw = line.heading(0.) + f64::from(i * 10).to_radians();
+                let camera = Camera::new(points[0], Pos2::ZERO, 1., yaw);
+                let mut bounds = Rect::NOTHING;
+                for &point in &outline {
+                    bounds.extend_with(camera.project(point));
+                }
+                (yaw, bounds)
+            })
+            .min_by(|a, b| a.1.height().total_cmp(&b.1.height()))
+            .unwrap();
+        Ok(Self {
+            outline,
+            markers,
+            oval,
+            yaw,
+            bounds,
+        })
+    }
+
+    fn overview(&self, area: Rect) -> (Camera, Pos2) {
+        // The oval has room for the status in the infield. Other courses
+        // can cross the centre of the panel, so keep a separate key on the right.
+        let key = if self.oval {
+            0.
+        } else {
+            (area.width() * 0.28).clamp(128., 174.)
+        };
+        let size = self.bounds.size() + Vec2::splat(10.);
+        let scale = ((area.width() - key - 32.) / size.x).min((area.height() - 30.) / size.y);
+        let center = area.center() - vec2(key * 0.5, 0.);
+        let screen = center - self.bounds.center().to_vec2() * scale;
+        let camera = Camera::new(self.outline[0], screen, scale, self.yaw);
+        let label = if self.oval {
+            center
+        } else {
+            center + vec2(size.x * scale * 0.5 + key * 0.18, 0.)
+        };
+        (camera, label)
+    }
+
+    fn draw_markers(&self, p: &Painter, camera: &Camera, half_width: f32) {
+        for marker in &self.markers {
+            let at = camera.project(marker.center);
+            let normal = camera.forward * marker.normal.x + camera.left * marker.normal.y;
+            let shift = normal.normalized() * half_width;
+            p.line_segment([at - shift, at + shift], Stroke::new(2_f32, marker.color));
+        }
+    }
+
+    fn priority(&self, slot: u8, focus: u8) -> usize {
+        if slot == focus {
+            2
+        } else if self.oval && slot == 21 {
+            1
+        } else {
+            0
+        }
+    }
+
+    fn paint(&self, slot: u8, focus: u8) -> Color32 {
+        [CAR, GOLD, MINT][self.priority(slot, focus)]
     }
 }
 
@@ -43,13 +141,62 @@ impl Camera {
     }
 }
 
-pub(super) fn view(
-    ui: &mut Ui,
-    area: Rect,
-    points: &[[f64; 2]],
-    frame: &Frame,
-    focus: u8,
-) -> Option<u8> {
+#[test]
+fn overview_keeps_the_lap_inside_the_panel_and_clear_of_the_status() {
+    use server_bots_sim::{mixed_course::mixed_loop, race};
+
+    let transformed = |scale| {
+        mixed_loop()
+            .into_iter()
+            .map(|[x, y]| [8_000_000. - y * scale, -4_000_000. + x * scale])
+            .collect()
+    };
+    for (points, oval) in [
+        (race::outline(), true),
+        (mixed_loop(), false),
+        (transformed(0.3), false),
+        (transformed(9.), false),
+    ] {
+        let map = Map::new(points.clone(), oval).unwrap();
+        assert_eq!(map.outline.first(), map.outline.last());
+        assert_eq!(map.paint(21, 23), if oval { GOLD } else { CAR });
+        for size in [vec2(348., 99.), vec2(1200., 188.)] {
+            let area = Rect::from_min_size(pos2(12., 66.), size);
+            let (camera, label) = map.overview(area);
+            let status = if oval {
+                Rect::from_center_size(label, vec2(150., 22.))
+            } else {
+                Rect::from_min_size(label - vec2(0., 36.), vec2(120., 72.))
+            };
+            assert!(area.contains_rect(status));
+            for &point in &points {
+                let at = camera.project(point);
+                assert!(area.shrink(10.).contains(at));
+                assert!(!status.expand(10.).contains(at));
+            }
+        }
+    }
+}
+
+#[test]
+fn the_timing_marker_follows_the_distance_and_heading_after_a_turn() {
+    // Travel 60 m north, then 40 m east to reach the timing line.
+    let points = vec![
+        [200., -50.],
+        [200., 10.],
+        [340., 10.],
+        [340., -210.],
+        [200., -210.],
+        [200., -50.],
+    ];
+    let [signal, timing] = Map::new(points, false).unwrap().markers;
+    assert_eq!(signal.center, [200., -50.]);
+    assert!((signal.normal - vec2(-1., 0.)).length() < 1e-6);
+    assert_eq!(timing.center, [240., 10.]);
+    assert!((timing.normal - vec2(0., 1.)).length() < 1e-6);
+}
+
+pub(super) fn view(ui: &mut Ui, area: Rect, course: &Map, frame: &Frame, focus: u8) -> Option<u8> {
     let (pos, selected) = frame
         .cars
         .iter()
@@ -66,31 +213,25 @@ pub(super) fn view(
     );
     p.rect_filled(overview, 10, PANEL);
     p.rect_filled(info, 10, PANEL);
-    let small = map(ui, overview, points, frame, focus);
-    let local = follow(ui, detail, points, frame, selected);
+    let small = map(ui, overview, course, frame, focus);
+    let local = follow(ui, detail, course, frame, selected);
     telemetry(&p, info, selected, pos + 1, frame.green_tick.is_some());
     local.or(small)
 }
 
-fn map(ui: &mut Ui, area: Rect, points: &[[f64; 2]], frame: &Frame, focus: u8) -> Option<u8> {
+fn map(ui: &mut Ui, area: Rect, course: &Map, frame: &Frame, focus: u8) -> Option<u8> {
     let p = ui.painter_at(area);
-    let scale = ((area.width() - 42.) / 720.).min((area.height() - 38.) / 120.);
-    let camera = Camera::new([-40., 60.], area.center(), scale, 0.);
-    let line: Vec<_> = points
+    let (camera, label_at) = course.overview(area);
+    let line: Vec<_> = course
+        .outline
         .iter()
         .step_by(3)
         .map(|&v| camera.project(v))
-        .chain(std::iter::once(camera.project(points[0])))
         .collect();
-    p.line(line.clone(), Stroke::new(13_f32, BG));
-    p.line(line, Stroke::new(9_f32, Color32::from_rgb(68, 89, 102)));
-    for (x, color) in [(0., MINT), (100., TEXT)] {
-        let at = camera.project([x, 0.]);
-        p.line_segment(
-            [at - vec2(0., 8.), at + vec2(0., 8.)],
-            Stroke::new(2_f32, color),
-        );
-    }
+    let width = (camera.forward.length() * 10.).clamp(5., 9.);
+    p.line(line.clone(), Stroke::new(width + 4., BG));
+    p.line(line, Stroke::new(width, Color32::from_rgb(68, 89, 102)));
+    course.draw_markers(&p, &camera, 8.);
     let label = if frame.finished {
         "Race complete"
     } else if frame.tick <= 3 * super::SECOND {
@@ -99,12 +240,13 @@ fn map(ui: &mut Ui, area: Rect, points: &[[f64; 2]], frame: &Frame, focus: u8) -
         "Formation lap"
     } else if !frame.cars[0].timing_started {
         "Green signal"
-    } else if frame
-        .return_tick
-        .is_some_and(|tick| frame.tick - tick < 4 * super::SECOND)
+    } else if course.oval
+        && frame
+            .return_tick
+            .is_some_and(|tick| frame.tick - tick < 4 * super::SECOND)
     {
         "#23 back in lane"
-    } else if frame.pass_tick.is_some() && frame.return_tick.is_none() {
+    } else if course.oval && frame.pass_tick.is_some() && frame.return_tick.is_none() {
         "#23 passed #21"
     } else if frame.cars[0].finish_ms.is_some() {
         "Leader finished"
@@ -113,28 +255,31 @@ fn map(ui: &mut Ui, area: Rect, points: &[[f64; 2]], frame: &Frame, focus: u8) -
     } else {
         "Lap 1 of 2"
     };
-    text(
-        &p,
-        area.center(),
-        Align2::CENTER_CENTER,
-        label,
-        if scale > 0.7 { 16. } else { 12. },
-        TEXT,
-    );
+    let font = if area.width() > 520. { 16. } else { 13. };
+    if course.oval {
+        text(&p, label_at, Align2::CENTER_CENTER, label, font, TEXT);
+    } else {
+        text(
+            &p,
+            label_at - vec2(0., 23.),
+            Align2::LEFT_CENTER,
+            label,
+            font,
+            TEXT,
+        );
+        for (y, name, color) in [(3., "Green signal", MINT), (22., "Timing line", TEXT)] {
+            let at = label_at + vec2(0., y);
+            p.line_segment([at, at + vec2(14., 0.)], Stroke::new(2_f32, color));
+            text(&p, at + vec2(21., 0.), Align2::LEFT_CENTER, name, 12., DIM);
+        }
+    }
     let r = ui.interact(area, ui.id().with("overview"), Sense::click());
     let mouse = r.hover_pos();
     let mut nearest = None;
     let mut distance = 10.;
     for pass in 0..3 {
         for car in &frame.cars {
-            let priority = if car.slot == focus {
-                2
-            } else if car.slot == 21 {
-                1
-            } else {
-                0
-            };
-            if priority != pass {
+            if course.priority(car.slot, focus) != pass {
                 continue;
             }
             let at = camera.project(car.center);
@@ -144,7 +289,7 @@ fn map(ui: &mut Ui, area: Rect, points: &[[f64; 2]], frame: &Frame, focus: u8) -
             }
             let radius = [3.0, 4.3, 5.7][pass];
             p.circle_filled(at, radius + 1., BG);
-            p.circle_filled(at, radius, paint(car.slot, focus));
+            p.circle_filled(at, radius, course.paint(car.slot, focus));
         }
     }
     if let Some(slot) = nearest {
@@ -158,7 +303,7 @@ fn map(ui: &mut Ui, area: Rect, points: &[[f64; 2]], frame: &Frame, focus: u8) -
     None
 }
 
-fn follow(ui: &mut Ui, r: Rect, points: &[[f64; 2]], frame: &Frame, car: &Car) -> Option<u8> {
+fn follow(ui: &mut Ui, r: Rect, course: &Map, frame: &Frame, car: &Car) -> Option<u8> {
     let p = ui.painter_at(r);
     let scale = (r.height() / 21.).min(r.width() / 44.).clamp(6., 18.);
     let origin = r.center() - vec2(r.width() * 0.08, 0.);
@@ -167,7 +312,7 @@ fn follow(ui: &mut Ui, r: Rect, points: &[[f64; 2]], frame: &Frame, car: &Car) -
     // Clip the segments in the same world frame as the selected car.
     // The 10 m road has two edge strips and 3 m kerb sections.
     let clip = r.expand(8. * scale);
-    let screen: Vec<_> = points.iter().map(|&v| camera.project(v)).collect();
+    let screen: Vec<_> = course.outline.iter().map(|&v| camera.project(v)).collect();
     let mut visible = Vec::new();
     let mut kerbs = Vec::new();
     for (k, v) in screen.windows(2).enumerate() {
@@ -198,14 +343,7 @@ fn follow(ui: &mut Ui, r: Rect, points: &[[f64; 2]], frame: &Frame, car: &Car) -
             Stroke::new(0.46 * scale, Color32::from_rgb(218, 96, 75)),
         );
     }
-    // The timing line and green signal are 100 m apart.
-    for (x, col) in [(0., MINT), (100., TEXT)] {
-        let a = camera.project([x, 5.]);
-        let b = camera.project([x, -5.]);
-        if clip.contains(a) {
-            p.line_segment([a, b], Stroke::new(2_f32, col));
-        }
-    }
+    course.draw_markers(&p, &camera, 5. * scale);
     let mut visible_cars = Vec::new();
     for other in &frame.cars {
         let at = camera.project(other.center);
@@ -213,7 +351,7 @@ fn follow(ui: &mut Ui, r: Rect, points: &[[f64; 2]], frame: &Frame, car: &Car) -
             continue;
         }
         let relative = (car.yaw_rad - other.yaw_rad) as f32;
-        let color = paint(other.slot, car.slot);
+        let color = course.paint(other.slot, car.slot);
         vehicle(&p, at, scale, relative, color);
         let (s, c) = relative.sin_cos();
         let extent = vec2(4.8 * c.abs() + 2. * s.abs(), 4.8 * s.abs() + 2. * c.abs()) * scale;
@@ -238,8 +376,8 @@ fn follow(ui: &mut Ui, r: Rect, points: &[[f64; 2]], frame: &Frame, car: &Car) -
         }
         let Some(tag) = tag else { continue };
         used.push(tag);
-        let color = paint(slot, car.slot);
-        let strong = slot == car.slot || hit.hovered() || slot == 21;
+        let color = course.paint(slot, car.slot);
+        let strong = course.priority(slot, car.slot) > 0 || hit.hovered();
         p.rect_filled(tag, 4, if strong { color } else { BG });
         text(
             &p,

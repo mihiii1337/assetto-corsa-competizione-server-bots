@@ -16,14 +16,24 @@ Extract the complete ZIP into a new folder. Open **Server Bots.exe** and select 
 
 ## Offline race
 
-Use **Offline race** in the launcher or [build the separate viewer](BUILDING.md#build-the-offline-race). You need no game, profile, cache or server. The [Rust simulator](simulator/README.md#view-the-race) runs 24 cars on a flat test circuit. They complete one formation lap and two timed laps.
+Use **Offline race** in the launcher or [build the separate viewer](BUILDING.md#build-the-offline-race). You need no game, profile, cache or server. The [Rust simulator](simulator/README.md#view-the-race) runs 24 cars on a flat road. They complete one formation lap and two timed laps.
+
+Preview 6 has the oval. A build from this branch also has **Mixed** and **Local CSV**. A change of circuit clears the current race.
+
+| Circuit | How to use it |
+| --- | --- |
+| **Oval** | The first race starts here. Watch car 23 pass car 21. |
+| **Mixed** | Select this tab to start a race on a 2.03 km circuit with left and right turns. All cars have the same speed limits. |
+| **Local CSV** | Select **Choose CSV**. Open a [400 Hz position file](simulator/README.md#run-a-race-on-a-closed-circuit). Enter the distance in metres to a point on a straight that the recording crosses twice. Select **Start race**. |
+
+The local file supplies the road shape. The simulator sets its own green signal and timing lines. The cars use their own controls. The viewer accepts UTF-8 files of up to 24 MiB and 400,000 positions. It keeps the file selection in memory only.
 
 - Select a car on the map or in the standings to see its speed and controls.
 - Press **Space** to pause or resume. Select **1×**, **4×** or **16×** to change playback speed.
-- Drag the time bar or select **Grid**, **Green**, **Pass** or **Finish** to pause at that point. **Pass** shows car 23 as it overtakes car 21.
+- Drag the time bar or select **Grid**, **Green** or **Finish** to pause at that point. **Pass** is available on the oval only.
 - Select **Replay** at the finish to watch again. **Stop** clears the race from memory. Select **Start race** to run it again.
 
-The viewer cannot join a server or run a Misano session.
+Offline races do not connect to a server or send lap times to the lobby. A local circuit uses a flat road 10 m wide and local test limits.
 
 ## Project independence and game dependency
 

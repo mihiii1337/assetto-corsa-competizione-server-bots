@@ -254,7 +254,8 @@ fn checked_run(course: &ClosedCourse, points: &[[f64; 2]], slots: &[u8; 24]) -> 
 #[test]
 fn every_slot_completes_two_timed_laps_in_either_input_order() {
     let points = mixed_loop();
-    let course = ClosedCourse::new(&points, GATES_M).unwrap();
+    let course = ClosedCourse::mixed().unwrap();
+    assert_eq!(course.outline(), points);
     let length: f64 = points
         .windows(2)
         .map(|p| (p[1][0] - p[0][0]).hypot(p[1][1] - p[0][1]))
