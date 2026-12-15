@@ -1,0 +1,378 @@
+//! Keep the calculation clock separate from the display clock.
+use server_bots_sim::{
+    dynamics::HZ,
+    race::{run_preview, Frame, FRAME_TICKS, LIMIT},
+};
+use std::{
+    sync::mpsc::{self, Receiver, TryRecvError},
+    thread::{self, JoinHandle},
+    time::Instant,
+};
+
+const QUEUE: usize = 64;
+
+struct Worker {
+    frames: Receiver<Frame>,
+    // The last frame is available only after a successful run.
+    result: JoinHandle<Result<Frame, String>>,
+}
+
+impl Worker {
+    fn finish(self) -> Result<Frame, String> {
+        // A full channel can block the sender. Close it before the join.
+        drop(self.frames);
+        self.result
+            .join()
+            .map_err(|_| "The offline worker stopped unexpectedly.".to_string())?
+    }
+}
+
+pub(super) struct Playback {
+    worker: Option<Worker>,
+    frames: Vec<Frame>,
+    cursor: f64,
+    last: Option<Instant>,
+    playing: bool,
+    error: Option<String>,
+    pub(super) rate: f64,
+}
+
+impl Default for Playback {
+    fn default() -> Self {
+        Self {
+            worker: None,
+            frames: Vec::new(),
+            cursor: 0.,
+            last: None,
+            playing: false,
+            error: None,
+            rate: 1.,
+        }
+    }
+}
+
+impl Drop for Playback {
+    fn drop(&mut self) {
+        self.stop();
+    }
+}
+
+impl Playback {
+    pub(super) fn start(&mut self) {
+        self.launch(|publish| run_preview(publish));
+    }
+
+    fn launch(
+        &mut self,
+        run: impl FnOnce(&mut dyn FnMut(Frame) -> bool) -> Result<(), String> + Send + 'static,
+    ) {
+        self.stop();
+        let (send, frames) = mpsc::sync_channel(QUEUE);
+        let spawn = thread::Builder::new()
+            .name("offline-race".into())
+            .spawn(move || {
+                let mut finish = None;
+                run(&mut |frame| {
+                    if frame.finished {
+                        finish = Some(frame);
+                        true
+                    } else {
+                        send.send(frame).is_ok()
+                    }
+                })?;
+                finish.ok_or_else(|| "The offline worker stopped before the finish.".to_string())
+            });
+        match spawn {
+            Ok(result) => {
+                self.worker = Some(Worker { frames, result });
+                self.playing = true;
+            }
+            Err(e) => self.error = Some(format!("Cannot start the offline worker. {e}")),
+        }
+    }
+
+    pub(super) fn stop(&mut self) {
+        if let Some(worker) = self.worker.take() {
+            let _ = worker.finish();
+        }
+        self.frames = Vec::new();
+        self.cursor = 0.;
+        self.last = None;
+        self.playing = false;
+        self.error = None;
+    }
+
+    fn receive(&mut self) -> Result<(), String> {
+        while let Some(worker) = &self.worker {
+            let frame = match worker.frames.try_recv() {
+                Ok(frame) => frame,
+                Err(TryRecvError::Empty) => break,
+                Err(TryRecvError::Disconnected) => self.worker.take().unwrap().finish()?,
+            };
+            // The stride and race limit also bound the playback history.
+            let expected = self.latest().map_or(0, |last| last.tick + FRAME_TICKS);
+            let valid = if frame.finished {
+                self.latest()
+                    .is_some_and(|last| frame.tick > last.tick && frame.tick <= expected)
+            } else {
+                frame.tick == expected
+            };
+            if !valid || frame.tick > LIMIT {
+                return Err(format!("Invalid offline frame at tick {}.", frame.tick));
+            }
+            self.frames.push(frame);
+        }
+        Ok(())
+    }
+
+    pub(super) fn poll(&mut self, now: Instant) {
+        if let Err(e) = self.receive() {
+            self.stop();
+            self.error = Some(e);
+            return;
+        }
+        if !self.playing {
+            return;
+        }
+        let Some((end, finished)) = self.latest().map(|f| (f.tick as f64, f.finished)) else {
+            return;
+        };
+        if let Some(last) = self.last.replace(now) {
+            let seconds = now.saturating_duration_since(last).as_secs_f64();
+            self.cursor = (self.cursor + seconds * f64::from(HZ) * self.rate).min(end);
+        }
+        if finished && self.cursor >= end {
+            self.playing = false;
+            self.last = None;
+        }
+    }
+
+    pub(super) fn toggle(&mut self) {
+        if !self.active() {
+            return;
+        }
+        if self.current().is_some_and(|frame| frame.finished) {
+            self.cursor = 0.;
+        }
+        self.playing = !self.playing;
+        self.last = None;
+    }
+
+    pub(super) fn seek(&mut self, tick: u64) {
+        self.cursor = self.latest().map_or(0, |frame| tick.min(frame.tick)) as f64;
+        self.playing = false;
+        self.last = None;
+    }
+
+    pub(super) fn current(&self) -> Option<&Frame> {
+        let end = self
+            .frames
+            .partition_point(|f| f.tick as f64 <= self.cursor);
+        self.frames[..end].last()
+    }
+
+    pub(super) fn latest(&self) -> Option<&Frame> {
+        self.frames.last()
+    }
+
+    pub(super) fn active(&self) -> bool {
+        self.worker.is_some() || !self.frames.is_empty()
+    }
+
+    pub(super) fn playing(&self) -> bool {
+        self.playing
+    }
+
+    pub(super) fn error(&self) -> Option<&str> {
+        self.error.as_deref()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use server_bots_sim::race::Car;
+    use std::time::Duration;
+
+    fn frame(tick: u64, finished: bool) -> Frame {
+        Frame {
+            tick,
+            green_tick: None,
+            pass_tick: None,
+            return_tick: None,
+            finished,
+            cars: std::array::from_fn(|i| Car {
+                slot: (i + 1) as u8,
+                center: [0.; 2],
+                yaw_rad: 0.,
+                speed_mps: 0.,
+                gear: 1,
+                rpm: 0.,
+                throttle: 0.,
+                brake: 0.,
+                steer: 0.,
+                laps_ms: [None; 2],
+                finish_ms: None,
+            }),
+        }
+    }
+
+    fn collect(run: &mut Playback, now: Instant) {
+        let timeout = Instant::now() + Duration::from_secs(5);
+        while run.worker.is_some() {
+            run.poll(now);
+            assert!(Instant::now() < timeout, "worker did not stop");
+            thread::yield_now();
+        }
+    }
+
+    #[test]
+    fn pause_seek_and_replay_use_the_display_clock() {
+        let mut p = Playback::default();
+        let start = Instant::now();
+        p.launch(|send| {
+            for tick in [0, 16, 32, 48, 51] {
+                send(frame(tick, tick == 51));
+            }
+            Ok(())
+        });
+        collect(&mut p, start);
+        assert!(p.playing() && p.active());
+        assert_eq!(p.current().unwrap().tick, 0);
+        assert_eq!(p.latest().unwrap().tick, 51);
+        p.poll(start + Duration::from_millis(40));
+        assert_eq!(p.current().unwrap().tick, 16);
+        p.toggle();
+        let later = start + Duration::from_secs(60);
+        p.poll(later);
+        assert_eq!(p.current().unwrap().tick, 16);
+        p.rate = 2.;
+        p.toggle();
+        p.poll(later);
+        p.poll(later + Duration::from_millis(20));
+        assert_eq!(p.current().unwrap().tick, 32);
+        p.poll(later + Duration::from_secs(1));
+        assert!(p.current().unwrap().finished && !p.playing());
+        p.toggle();
+        assert!(p.playing());
+        assert_eq!(p.current().unwrap().tick, 0);
+        p.seek(31);
+        assert!(!p.playing());
+        assert_eq!(p.current().unwrap().tick, 16);
+        p.seek(u64::MAX);
+        assert_eq!(p.current().unwrap().tick, 51);
+        p.stop();
+        assert!(!p.active() && p.frames.capacity() == 0);
+    }
+
+    #[test]
+    fn wait_for_the_next_frame_without_borrowing_time_from_the_future() {
+        let mut p = Playback::default();
+        let now = Instant::now();
+        p.frames.push(frame(0, false));
+        p.toggle();
+        p.poll(now);
+        let later = now + Duration::from_secs(10);
+        p.poll(later);
+        assert!(p.playing());
+        p.frames.push(frame(16, false));
+        p.poll(later);
+        assert_eq!(p.current().unwrap().tick, 0);
+        p.poll(later + Duration::from_millis(40));
+        assert_eq!(p.current().unwrap().tick, 16);
+    }
+
+    #[test]
+    fn an_early_exit_or_failed_finish_cannot_leave_a_partial_result() {
+        let mut p = Playback::default();
+        p.launch(|send| {
+            send(frame(0, false));
+            Ok(())
+        });
+        collect(&mut p, Instant::now());
+        assert!(p.error().unwrap().contains("before the finish"));
+        assert!(!p.active() && !p.playing() && p.current().is_none());
+        p.launch(|send| {
+            send(frame(0, false));
+            send(frame(16, true));
+            Err("timing failed".into())
+        });
+        collect(&mut p, Instant::now());
+        assert_eq!(p.error(), Some("timing failed"));
+        assert!(p.latest().is_none());
+        p.launch(|send| {
+            send(frame(0, false));
+            send(frame(32, true));
+            Ok(())
+        });
+        collect(&mut p, Instant::now());
+        assert!(p.error().unwrap().contains("tick 32"));
+    }
+
+    #[test]
+    fn an_embedded_view_keeps_the_selected_row_visible_after_a_resize() {
+        use super::super::Dashboard;
+        use eframe::egui::{self, pos2, vec2, Rect};
+        let mut view = Dashboard {
+            route: server_bots_sim::race::outline(),
+            ..Default::default()
+        };
+        let mut grid = frame(0, false);
+        for car in &mut grid.cars {
+            car.center = [-9. * f64::from(car.slot), 0.];
+        }
+        view.player.frames.push(grid);
+        let ctx = egui::Context::default();
+        for (w, h) in [(1120., 732.), (840., 550.)] {
+            let mut found = false;
+            for i in 0..4 {
+                let input = egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(pos2(0., 0.), vec2(w, h))),
+                    predicted_dt: 0.25,
+                    ..Default::default()
+                };
+                let output = ctx.run(input, |ctx| {
+                    egui::SidePanel::left("nav")
+                        .exact_width(182.)
+                        .show(ctx, |_| {});
+                    view.show(ctx);
+                });
+                if i == 3 {
+                    found = output.shapes.iter().any(|s| match &s.shape {
+                        egui::Shape::Text(t) if t.galley.text() == "#23" && t.pos.x > w - 310. => {
+                            s.clip_rect.contains(t.pos)
+                                && s.clip_rect.contains(t.pos + t.galley.size())
+                        }
+                        _ => false,
+                    });
+                }
+            }
+            assert!(found, "selected row missing at {w} x {h}");
+        }
+    }
+
+    #[test]
+    fn stop_and_drop_release_a_worker_with_a_full_queue() {
+        for close in [false, true] {
+            let mut p = Playback::default();
+            let (tx, rx) = mpsc::channel();
+            p.launch(move |send| {
+                for i in 0..QUEUE {
+                    assert!(send(frame(i as u64 * FRAME_TICKS, false)));
+                }
+                tx.send("full").unwrap();
+                assert!(!send(frame(QUEUE as u64 * FRAME_TICKS, false)));
+                tx.send("closed").unwrap();
+                Ok(())
+            });
+            assert_eq!(rx.recv_timeout(Duration::from_secs(5)).unwrap(), "full");
+            if close {
+                drop(p);
+            } else {
+                p.stop();
+                assert!(p.error().is_none() && !p.active());
+            }
+            assert_eq!(rx.try_recv().unwrap(), "closed");
+        }
+    }
+}

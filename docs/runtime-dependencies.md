@@ -2,6 +2,12 @@
 
 The Windows preview launches `engine/driver.exe` to run a shared simulation for the connected cars. Here, **host** means the Rust application and its worker. **Game** means routines or data from the user's installed copy of Assetto Corsa Competizione. The checks below are criteria for replacing each dependency. They do not imply that a replacement has passed.
 
+## Offline race
+
+The [standalone viewer](../rust-client/src/offline_main.rs) and the **Offline race** page use the same [Rust race](../simulator/src/race.rs). The [display](../rust-client/src/offline.rs) uses DirectX 12. A local thread calculates the race. The viewer keeps frames in memory and makes no server connection.
+
+The [standalone build](../BUILDING.md#build-the-offline-race) does not start `driver.exe`. It needs no game, private data, Unicorn or Windows Hypervisor Platform. The race uses a fixed test circuit. It does not test live driving or network timing.
+
 ## Windows preview
 
 | Boundary and source | Host responsibility and remaining dependency | Offline acceptance check |
