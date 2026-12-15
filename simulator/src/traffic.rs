@@ -1,6 +1,7 @@
-//! Pit release check for a locally straight lane. All distances are in metres.
+//! Traffic checks for a locally straight lane. All distances are in metres.
 
-use crate::contact::Body;
+use crate::contact::{resolve, Body};
+use crate::dynamics::{Controls, Vehicle, HZ};
 
 // The car enters the lane before it reaches the merge point. Include the
 // nose at the merge and allow 0.75 m on each side of the 2 m wide car.
@@ -9,6 +10,151 @@ const AHEAD: f64 = 3.0;
 const HALF_WIDTH: f64 = 1.75;
 const RESERVE_S: f64 = 1.0;
 const ACCEL_MPS2: f64 = 5.0;
+
+// On a very short approach the stopping distance can exceed the space
+// available. Test the two possible passages with the actual gear and
+// shift state. No input or position is written to the real car.
+fn contact_on_approach(car: &Vehicle, other: Body, ticks: u32, brake: bool) -> bool {
+    let mut probe = car.clone();
+    let cmd = Controls {
+        throttle: if brake { 0. } else { 1. },
+        brake: if brake { 1. } else { 0. },
+        steer: 0.,
+    };
+    for tick in 1..=ticks {
+        probe.step(cmd);
+        // Both bodies must be at the same tick. A rectangle over the
+        // entire crossing would include space that the car has left.
+        let t = f64::from(tick) / f64::from(HZ);
+        let mut b = other;
+        b.center[0] += b.velocity[0] * t;
+        b.center[1] += b.velocity[1] * t;
+        let state = probe.state();
+        if (state.x_m - b.center[0]).abs() < 6.
+            && (state.y_m - b.center[1]).abs() < 6.
+            && !matches!(resolve(&mut probe.body(), &mut b), Ok(None))
+        {
+            return true;
+        }
+    }
+    false
+}
+
+/// Return the distance to a crossing and the maximum approach speed.
+/// Predict a short passage across a straight at constant velocity.
+/// The driver must check the road ahead before using this prediction.
+pub(crate) fn crossing(car: &Vehicle, own: Body, other: Body) -> Option<(f64, f64)> {
+    const MARGIN: f64 = 0.75;
+    const MAX_SLOPE: f64 = 0.25;
+    let (sin, cos) = own.yaw.sin_cos();
+    let [vx, vy] = other.velocity;
+    let across = cos * vy - sin * vx;
+    let along = cos * vx + sin * vy;
+    let moving = across.abs() >= 1e-8
+        && along.abs() <= MAX_SLOPE * across.abs()
+        && other.yaw_rate.abs() <= 0.05;
+    let slow =
+        car.state().speed_mps < 3. && other.yaw_rate.abs() <= 1e-6 && (0.0..3.0).contains(&across);
+    if !moving && !slow {
+        return None;
+    }
+    let dx = other.center[0] - own.center[0];
+    let dy = other.center[1] - own.center[1];
+    let x = cos * dx + sin * dy;
+    let y = cos * dy - sin * dx;
+    let (a, b) = (other.yaw - own.yaw).sin_cos();
+    let reach = own.half_width + other.half_length * a.abs() + other.half_width * b.abs();
+    // Two cars can stop just short of the crossing. Only the car with
+    // a stationary car on its left can pass at walking speed. Require
+    // physical clearance outside the other car's nose.
+    if slow && b.abs() <= MAX_SLOPE * a.abs() && y.abs() <= reach + MARGIN {
+        // Use the centre-line intersection and the same margin here
+        // and in motion. The centre of a diagonal car is offset.
+        let distance = x - y * b / a;
+        if (-6.0..=6.0).contains(&distance) {
+            if a < 0. && y > reach + 0.01 && vx == 0. && vy == 0. {
+                return Some((distance, 2.));
+            }
+            // Keep yielding as the two cars slow down. Do this only
+            // if the driver can stop outside the other car's path.
+            let stop = car.state().speed_mps.powi(2) / 20.;
+            if a > 0. && y < -reach && distance * a > reach + stop + 0.01 {
+                return Some((distance, 0.));
+            }
+        }
+    }
+    if !moving {
+        return None;
+    }
+    let width = reach + MARGIN;
+    let half = own.half_length + other.half_length * b.abs() + other.half_width * a.abs();
+    let arrival = -y / across;
+    let enter = (arrival - width / across.abs()).max(0.);
+    let leave = arrival + width / across.abs();
+    // Give traffic from the right an earlier response. Two identical
+    // drivers must not slow down at the same time and block each other.
+    let from_right = across > 0.;
+    let horizon = if from_right { 3.25 } else { 2.5 };
+    if leave <= 0. || enter > horizon {
+        return None;
+    }
+    let start = x + along * enter;
+    let end = x + along * leave;
+    let near = start.min(end) - half;
+    let far = start.max(end) + half + MARGIN;
+    let speed = own.velocity[0] * cos + own.velocity[1] * sin;
+    // A car can start behind us and reach the lane ahead of us.
+    if speed * enter > far {
+        return None;
+    }
+    // Use the body bounds without the extra margin for the last chance
+    // to clear the crossing. Skip the probes if braking at 10 m/s²
+    // can keep the car short of the crossing until the other car exits,
+    // or if even an acceleration of 15 m/s² cannot clear the crossing.
+    let entry = (arrival - (width - MARGIN) / across.abs()).max(0.);
+    let exit = arrival + (width - MARGIN) / across.abs();
+    // Measure the straight from the intersection of the centre lines.
+    // The end of the swept body can be beyond that intersection.
+    // Keep the sign after passage so the required endpoint stays fixed.
+    let distance = x + along * arrival;
+    let braking_time = exit.min(speed / 10.);
+    // A crawling car can occupy the crossing for a long time. Use
+    // the full clearance time for the speed limit. Bound each trial.
+    let after = (leave.min(12.) * f64::from(HZ)).ceil() as u32;
+    let no_lead = distance + 1e-6 >= speed * arrival;
+    if near < 0. {
+        // The rectangle for the entire interval can overlap the nose
+        // while there is still room to stop beside a diagonal car.
+        // Do not brake into a car that will pass behind us.
+        let hits_at_speed = contact_on_approach(car, other, after, false);
+        if hits_at_speed && (no_lead || !contact_on_approach(car, other, after, true)) {
+            return Some((distance, 0.));
+        }
+        return (!hits_at_speed).then_some((distance, f64::INFINITY));
+    }
+    if near < braking_time * (speed - 0.5 * 10. * braking_time)
+        && (speed + 0.5 * 15. * entry) * entry >= near
+        && contact_on_approach(car, other, after, true)
+    {
+        if contact_on_approach(car, other, after, false) {
+            // Both trials assume that the other car keeps its speed.
+            // Neither gives a way through. Brake on equal or later
+            // arrival. An earlier car can still clear the road if
+            // the other driver brakes. Keep its usual following rule.
+            if no_lead {
+                return Some((distance, 0.));
+            }
+            return None;
+        }
+        // Keep the normal speed plan. Other cars and corners can still
+        // reduce it. Do not request extra throttle to force a passage.
+        return Some((distance, f64::INFINITY));
+    }
+    // Inside the margin there is still room to stop. Keep the brake
+    // on until the other car leaves. Do not accelerate into its path.
+    let reserve = if from_right { 0.35 } else { 0.15 };
+    Some((distance, (near - MARGIN).max(0.) / (leave + reserve)))
+}
 
 /// Check the lane before starting from rest. Exclude the departing car from
 /// `traffic`. Supply the lane heading in radians from +X and the time to
@@ -92,7 +238,6 @@ pub fn clear_to_merge(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::dynamics::Vehicle;
     use std::f64::consts::FRAC_PI_2;
 
     fn car(x: f64, y: f64, vx: f64, vy: f64) -> Body {

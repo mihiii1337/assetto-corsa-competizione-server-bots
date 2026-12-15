@@ -32,6 +32,22 @@ On the circuit the driver measures the gap along the path to the car ahead. It l
 
 The [rolling tests](../simulator/tests/rolling.rs) check the last row at green and a sudden stop in both columns. These tests use a level straight with equal cars. They do not verify a live race start.
 
+## Check crossing traffic
+
+The crossing check applies to a car aligned with a straight that continues for at least 12 m beyond the crossing. The driver checks traffic that moves across the road at nearly a right angle. It estimates when the other car will enter and leave its path. The calculation includes the size of both cars and a margin of 0.75 m. It assumes that the other car keeps its velocity. Outside these conditions the driver uses the usual check for a car ahead.
+
+The driver checks up to 3.25 seconds ahead for traffic from the right and 2.5 seconds for traffic from the left. This difference helps two equal cars decide who goes first. The driver checks whether its current speed is sufficient to clear the crossing before the other car arrives. If there is room to stop, it can wait even when acceleration would let it cross first.
+
+On a short approach, braking can put the car in the path of the other vehicle. When the stopping distance is in doubt, the driver tests braking and acceleration on copies of the vehicle. The test compares both bodies at each step for up to 12 seconds. If braking would cause contact and acceleration could clear the crossing, the driver keeps its normal speed plan. Speed limits and other traffic still apply. They can prevent the predicted acceleration.
+
+If both trials predict contact, the driver compares arrival times at the intersection. The driver brakes if it will arrive at the same time or later. An earlier car uses the usual check for a car ahead. The other driver can also brake. The tests include a case where both drivers change speed at close range. This check cannot prevent all collisions.
+
+If both cars stop just short of the crossing, the car on the right can move first. The driver needs more than 1 cm of clearance to pass the nose of the stationary car on the left. The target speed for this movement is 2 m/s. Both cars use the same angle and margin limits when they stop and when they start. The driver measures the 12 m of straight road from the intersection of the centre lines.
+
+The other driver waits until the path is clear. It can wait indefinitely if the car on the right stays within the margin. If neither car has room to pass, both can remain at rest. The driver cannot reverse. A driver that must steer back to the line cannot use the restart rule.
+
+The [tests](../simulator/tests/crossing.rs) use level roads and straight paths. They include a car that continues at a fixed speed. The prediction does not cover a sudden turn or a stop in the crossing. A car can start too close to clear the crossing or stop in time. The driver cannot steer around an obstacle. The normal check for a stationary car still applies.
+
 ## Release a car
 
 Give one waiting car at a time permission to leave a shared lane of boxes. Keep the permission until departure. The caller must prevent conflicting departures from adjacent boxes.
