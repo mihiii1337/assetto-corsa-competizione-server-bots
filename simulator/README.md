@@ -21,6 +21,7 @@ New-Item -ItemType Directory -Path $out | Out-Null
 & $sim compare "$out\reference.csv" "$out\rerun.csv"
 & $sim bench 24
 & $sim grid-test
+& $sim formation-test
 & $sim pit-test
 & $sim lap-test
 & $sim session-test
@@ -53,6 +54,14 @@ The cars must stay in their assigned positions for three seconds. They must then
 The [test](src/grid_test.rs) compares each sample by slot. It checks the position, speed, heading and wheel travel. A difference between the runs or contact between cars causes an error. A [separate test](tests/grid_stall.rs) stalls one engine to check that only the correct slot shows a delay.
 
 The test uses local slot assignments. It does not check a connection to a server or a formation lap through corners.
+
+## Drive a formation lap
+
+Run `server-bots-sim.exe formation-test`. The command needs no input files. It runs one lap with left turns and one with right turns. The second run reverses the input order. Each run uses a flat test circuit with two 600 m straights and two turns of radius 60 m.
+
+All 24 cars must hold their grid positions for three seconds. The cars then drive in two columns. The limit is 70 km/h until the pole car crosses the line. On the last 100 m of the approach, all cars must stay between 69.8 and 70 km/h without braking. The test reports the speed of the last row and the distance between slots 22 and 24.
+
+At green, each [circuit driver](../docs/offline-driver.md#transfer-control-at-green) takes control of the same car. All cars must accelerate on the first step and cross the line within five seconds. The test rejects contact or a break in wheel motion. The signal comes from the test. This command does not check live start rules.
 
 ## Test the vehicle field
 
