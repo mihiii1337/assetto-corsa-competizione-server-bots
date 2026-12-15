@@ -5,7 +5,7 @@ use crate::driver::Route;
 use crate::dynamics::HZ;
 use crate::field::MAX_CARS;
 use crate::motion::Sample;
-use crate::road::Surface;
+use crate::road::{Road, Surface};
 
 // Include the rounding margin used to accept a recorded route near 120 m/s.
 const MAX_STEP: f64 = 120.0 / HZ as f64 + 1e-8;
@@ -127,6 +127,7 @@ impl Lap {
     }
 }
 
+#[derive(Clone)]
 struct Running {
     stamps: [u64; 3],
     last_gate: usize,
@@ -135,6 +136,7 @@ struct Running {
 }
 
 /// One clock per slot. A new clock starts with no lap in progress.
+#[derive(Clone)]
 pub struct LapClock {
     slot: u8,
     gates: [Gate; 3],
@@ -285,5 +287,78 @@ impl LapClock {
             self.best = Some(lap);
         }
         Ok(Some(lap))
+    }
+}
+
+/// A step for one slot. The lap is present only on the finish tick.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TimedSample {
+    pub motion: Sample,
+    pub surface: Surface,
+    pub lap: Option<Lap>,
+}
+
+/// Time all cars on one road with one set of lines. Each car keeps
+/// its own running clock, previous sample, last lap and best lap.
+pub struct FieldTiming<'a> {
+    road: &'a Road,
+    clocks: Vec<LapClock>,
+    next: Vec<LapClock>,
+    results: Vec<TimedSample>,
+    tick: u64,
+}
+
+impl<'a> FieldTiming<'a> {
+    /// Pass the slots in the order used by the motion recorder.
+    pub fn new(slots: &[u8], road: &'a Road, gates: [Gate; 3]) -> Result<Self, String> {
+        if !(1..=MAX_CARS).contains(&slots.len()) {
+            return Err(format!("expected 1 to {MAX_CARS} timing slots"));
+        }
+        let mut clocks = Vec::with_capacity(slots.len());
+        for (i, &slot) in slots.iter().enumerate() {
+            if slots[..i].contains(&slot) {
+                return Err(format!("duplicate timing slot {slot}"));
+            }
+            clocks.push(LapClock::new(slot, gates)?);
+        }
+        Ok(Self {
+            road,
+            next: clocks.clone(),
+            clocks,
+            results: Vec::with_capacity(slots.len()),
+            tick: 0,
+        })
+    }
+
+    /// Look up a clock by assigned slot, independent of the input order.
+    pub fn clock(&self, slot: u8) -> Option<&LapClock> {
+        self.clocks.iter().find(|c| c.slot == slot)
+    }
+
+    /// Submit one complete field per tick, starting at tick 1.
+    /// A rejected field leaves all clocks unchanged. Correct the samples
+    /// and submit the full field again for the same tick.
+    pub fn observe(&mut self, samples: &[Sample]) -> Result<&[TimedSample], String> {
+        if samples.len() != self.clocks.len() {
+            return Err("expected one sample per timing slot".into());
+        }
+        let tick = self.tick + 1; // LapClock rejects ticks above u64::MAX / 1000.
+        self.results.clear();
+        self.next.clone_from_slice(&self.clocks);
+        for (clock, &motion) in self.next.iter_mut().zip(samples) {
+            if motion.tick != tick || motion.slot != clock.slot {
+                return Err(format!("expected slot {} at tick {tick}", clock.slot));
+            }
+            let surface = self.road.surface(&motion)?;
+            let lap = clock.observe(&motion, surface)?;
+            self.results.push(TimedSample {
+                motion,
+                surface,
+                lap,
+            });
+        }
+        std::mem::swap(&mut self.clocks, &mut self.next);
+        self.tick = tick;
+        Ok(&self.results)
     }
 }

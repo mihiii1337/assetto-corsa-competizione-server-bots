@@ -82,6 +82,25 @@ fn lap_test_keeps_a_faster_shortcut_out_of_the_best_time() {
 }
 
 #[test]
+fn session_test_checks_each_slot_and_writes_no_files() {
+    let dir = Sandbox::new();
+    let output = dir.run(&["session-test"], true);
+    assert!(output.contains("3 cars, 2 slot orders, 1 restart, 0 contacts"));
+    for (slot, validity) in [(3, "invalid"), (10, "valid"), (24, "valid")] {
+        assert!(
+            output.lines().any(|line| {
+                line.starts_with(&format!("Slot {slot} | last "))
+                    && line.contains(&format!(" ms ({validity}), best "))
+            }),
+            "{output}"
+        );
+    }
+    assert!(output.contains("6 laps per run | 5 valid, 1 faster invalid lap in slot 3"));
+    dir.run(&["session-test", "unexpected"], false);
+    assert_eq!(fs::read_dir(&dir.0).unwrap().count(), 0);
+}
+
+#[test]
 fn grid_test_checks_two_orders_and_writes_no_files() {
     let dir = Sandbox::new();
     let output = dir.run(&["grid-test"], true);

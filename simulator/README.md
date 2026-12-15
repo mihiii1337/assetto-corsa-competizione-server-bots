@@ -23,6 +23,7 @@ New-Item -ItemType Directory -Path $out | Out-Null
 & $sim grid-test
 & $sim pit-test
 & $sim lap-test
+& $sim session-test
 ```
 
 `straight` and `slalom` each generate 16 seconds of inputs. The first accelerates, coasts and brakes. The second adds steering reversals. Repeating a generated input trace with the same build should produce zero error. This establishes repeatability only.
@@ -32,6 +33,8 @@ New-Item -ItemType Directory -Path $out | Out-Null
 For a standalone Windows x64 CLI, run `.\Build-Standalone.ps1 -OutputPath "$out\server-bots-sim.exe"` from this directory with PowerShell 7 and the MSVC Rust toolchain. The script runs the tests and links the C runtime statically. This file contains only the offline commands. It cannot join a server.
 
 ## Check lap times
+
+Run `server-bots-sim.exe session-test` to check a complete offline drive from the pit boxes through two timed laps. Three cars share one road. The engine in slot 10 starts after a stall. The car in slot 3 takes a shortcut on its second lap. The test compares two runs with different input orders. The results for each slot must stay the same.
 
 Run `server-bots-sim.exe lap-test` to drive three laps on a synthetic circuit. The command needs no input files. It prints all sector times, the elapsed time and validity for each lap. The second lap must be slower than the first lap. A shortcut must invalidate the faster third lap. Only a valid lap can set the best time.
 
