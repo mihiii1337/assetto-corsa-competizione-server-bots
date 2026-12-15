@@ -34,7 +34,7 @@ The self-test checks both built-in circuits without opening a window. It checks 
 
 The launcher built from this source also includes **Offline race**. Stop any live session in **Session garage** before you select **Offline race**. You can also start `Server Bots.exe` with `--offline`.
 
-The portable ZIP includes the **Offline race** page in `Server Bots.exe` from `v0.1.0-preview.6` onwards. Use the steps above to build `offline-race.exe` separately.
+The portable ZIP includes the **Offline race** page in `Server Bots.exe` from `v0.1.0-preview.6` onwards. Version `v0.1.0-preview.7` adds the mixed circuit and local CSV files with road grades. Use the steps above to build `offline-race.exe` separately.
 
 Run the viewer tests from the repository root. The tests use a temporary CSV file and simulated clicks. They also run both Windows entry points with empty profiles.
 
