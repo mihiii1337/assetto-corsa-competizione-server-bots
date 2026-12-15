@@ -14,6 +14,7 @@ const ACCEL_MPS2: f64 = 5.0;
 /// Predict a short passage across a straight at constant velocity.
 /// The driver must check the road ahead before using this prediction.
 pub(crate) fn crossing(own: Body, other: Body) -> Option<(f64, f64)> {
+    const MARGIN: f64 = 0.75;
     let (sin, cos) = own.yaw.sin_cos();
     let [vx, vy] = other.velocity;
     let across = cos * vy - sin * vx;
@@ -26,8 +27,8 @@ pub(crate) fn crossing(own: Body, other: Body) -> Option<(f64, f64)> {
     let x = cos * dx + sin * dy;
     let y = cos * dy - sin * dx;
     let (a, b) = (other.yaw - own.yaw).sin_cos();
-    let width = own.half_width + other.half_length * a.abs() + other.half_width * b.abs() + 0.75;
-    let half = own.half_length + other.half_length * b.abs() + other.half_width * a.abs() + 0.75;
+    let width = own.half_width + other.half_length * a.abs() + other.half_width * b.abs() + MARGIN;
+    let half = own.half_length + other.half_length * b.abs() + other.half_width * a.abs();
     let arrival = -y / across;
     let enter = (arrival - width / across.abs()).max(0.);
     let leave = arrival + width / across.abs();
@@ -41,13 +42,18 @@ pub(crate) fn crossing(own: Body, other: Body) -> Option<(f64, f64)> {
     let start = x + along * enter;
     let end = x + along * leave;
     let near = start.min(end) - half;
-    let far = start.max(end) + half;
+    let far = start.max(end) + half + MARGIN;
     let speed = own.velocity[0] * cos + own.velocity[1] * sin;
-    if near <= 0. || speed * enter > far {
+    if near < 0. || speed * enter > far {
         return None;
     }
+    // Inside the margin there is still room to stop. Keep the brake
+    // on until the other car leaves. Do not accelerate into its path.
     let reserve = if from_right { 0.35 } else { 0.15 };
-    Some(((start + end) * 0.5, near / (leave + reserve)))
+    Some((
+        (start + end) * 0.5,
+        (near - MARGIN).max(0.) / (leave + reserve),
+    ))
 }
 
 /// Check the lane before starting from rest. Exclude the departing car from

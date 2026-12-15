@@ -84,6 +84,35 @@ fn check_crossing(side: f64, speed: f64, offset_s: f64) {
 }
 
 #[test]
+fn a_slow_car_holds_the_brake_inside_the_margin_then_moves_again() {
+    for (speed, x, y) in [(1., 4., 9.), (3., 4.3, 10.), (10., 7.5, 15.)] {
+        for side in [1., -1.] {
+            let line = CircuitLine::new(&[[0., 0.], [300., 0.]]).unwrap();
+            let car = Vehicle::rolling(speed, 1).unwrap();
+            let mut driver = Driver::rolling(&line, 0., &car).unwrap();
+            let mut other = Vehicle::rolling(10., 1).unwrap();
+            let gas = cruise(&other);
+            other.place(x, -side * y, side * FRAC_PI_2);
+            let mut field = Field::new(vec![car, other], vec![]).unwrap();
+            let mut stopped = false;
+            for tick in 1..=4 * HZ {
+                let cmd = driver.controls(field.cars(), 0, false).unwrap();
+                assert!(
+                    field.step(&[cmd, gas]).unwrap().is_empty(),
+                    "contact at tick {tick}"
+                );
+                let state = field.cars()[0].state();
+                if tick <= HZ {
+                    stopped |= state.speed_mps == 0.;
+                }
+            }
+            assert!(stopped);
+            assert!(field.cars()[0].state().x_m > 10.);
+        }
+    }
+}
+
+#[test]
 fn yield_to_a_vehicle_from_either_side_then_continue() {
     for side in [1., -1.] {
         check_crossing(side, 50., 0.);
