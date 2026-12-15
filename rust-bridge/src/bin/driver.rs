@@ -1,13 +1,32 @@
-fn main() -> std::process::ExitCode {
-    if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--self-test")) {
-        println!("Native driver bridge {}", misano_bridge::bridge_version());
-        return std::process::ExitCode::SUCCESS;
+use std::{ffi::OsStr, io, process::ExitCode};
+
+fn run() -> io::Result<()> {
+    let mut args = std::env::args_os().skip(1);
+    match args.next().as_deref().and_then(OsStr::to_str) {
+        Some("--field") => misano_bridge::independent::run(),
+        #[cfg(feature = "game")]
+        Some("--self-test") => {
+            println!("Native driver bridge {}", misano_bridge::bridge_version());
+            Ok(())
+        }
+        #[cfg(feature = "game")]
+        _ => misano_bridge::drive(),
+        #[cfg(not(feature = "game"))]
+        Some("--self-test") if args.next().is_none() => misano_bridge::independent::self_test(),
+        #[cfg(not(feature = "game"))]
+        _ => Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "Use driver --field or driver --self-test.",
+        )),
     }
-    match misano_bridge::drive() {
-        Ok(()) => std::process::ExitCode::SUCCESS,
+}
+
+fn main() -> ExitCode {
+    match run() {
+        Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
             eprintln!("{error}");
-            std::process::ExitCode::FAILURE
+            ExitCode::FAILURE
         }
     }
 }

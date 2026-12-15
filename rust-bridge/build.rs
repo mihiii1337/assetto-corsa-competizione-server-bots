@@ -2,6 +2,9 @@
 use std::{env, fs, path::PathBuf, process::Command};
 
 fn main() {
+    if !cfg!(feature = "game") {
+        return;
+    }
     let rustc = env::var_os("RUSTC").expect("rustc");
     let target = env::var("TARGET").expect("Cargo target");
     assert_eq!(
