@@ -24,17 +24,35 @@ fn snapshot(worker: &Worker<'_>) -> Traffic {
     }
 }
 
-fn oval() -> ClosedCourse {
+fn without_yaw_rate(worker: &Worker<'_>) -> Traffic {
+    let mut report = snapshot(worker);
+    for car in &mut report.cars {
+        // Use the same decoder as the field command. Omit yawRateRps.
+        *car = serde_json::from_value(serde_json::json!({
+            "number":car.number, "xM":car.x_m, "zM":car.z_m,
+            "vxMps":car.vx_mps, "vzMps":car.vz_mps, "yawRad":car.yaw_rad
+        }))
+        .unwrap();
+    }
+    report
+}
+
+fn oval(side: f64) -> ClosedCourse {
     // Reduce the turn radius from 60 m to 40 m. The last turn limits
     // the time available to close a gap before green.
     let points: Vec<_> = outline()
         .into_iter()
-        .map(|[x, y]| [x * 2. / 3., y * 2. / 3.])
+        .map(|[x, y]| [x * 2. / 3., side * y * 2. / 3.])
         .collect();
     ClosedCourse::new(&points, [100., 350., 700.]).unwrap()
 }
 
-fn formation(course: &ClosedCourse, groups: u8, owner: impl Fn(u8) -> u8) {
+fn formation(
+    course: &ClosedCourse,
+    groups: u8,
+    report: fn(&Worker<'_>) -> Traffic,
+    owner: impl Fn(u8) -> u8,
+) {
     let slots = std::array::from_fn(|i| i as u8 + 1);
     // A single controller sets the signal when the pole car completes a lap.
     let mut green = None;
@@ -65,7 +83,7 @@ fn formation(course: &ClosedCourse, groups: u8, owner: impl Fn(u8) -> u8) {
     while fields[0].tick() < green_tick {
         let tick = fields[0].tick();
         let ticks = (green_tick - tick).min(40) as u32;
-        let before: Vec<_> = fields.iter().map(snapshot).collect();
+        let before: Vec<_> = fields.iter().map(report).collect();
         for (index, field) in fields.iter_mut().enumerate() {
             let mut cars: Vec<_> = before
                 .iter()
@@ -115,16 +133,160 @@ fn formation(course: &ClosedCourse, groups: u8, owner: impl Fn(u8) -> u8) {
 
 #[test]
 fn all_rows_reach_green_with_a_separate_pole_car() {
-    formation(&oval(), 2, |slot| u8::from(slot == 1));
+    formation(&oval(1.), 2, snapshot, |slot| u8::from(slot == 1));
+}
+
+#[test]
+fn left_turns_without_yaw_rate_keep_all_rows_on_time() {
+    formation(&oval(1.), 2, without_yaw_rate, |slot| u8::from(slot == 1));
+}
+
+#[test]
+fn right_turns_without_yaw_rate_keep_all_rows_on_time() {
+    // Mirror the assignment too. The inside front car is now in slot 2.
+    formation(&oval(-1.), 2, without_yaw_rate, |slot| u8::from(slot == 2));
 }
 
 #[test]
 fn allow_for_the_last_turn_when_the_pole_slot_is_empty() {
     // Only group zero runs. There are no observations for the missing car.
-    formation(&oval(), 1, |slot| u8::from(slot == 1));
+    formation(&oval(1.), 1, snapshot, |slot| u8::from(slot == 1));
 }
 
 #[test]
 fn three_controllers_keep_their_rows_through_the_chicane() {
-    formation(&ClosedCourse::mixed().unwrap(), 3, |slot| (slot - 1) % 3);
+    formation(&ClosedCourse::mixed().unwrap(), 3, snapshot, |slot| {
+        (slot - 1) % 3
+    });
+}
+
+#[test]
+fn three_controllers_keep_their_rows_without_turn_rates_in_the_chicane() {
+    formation(
+        &ClosedCourse::mixed().unwrap(),
+        3,
+        without_yaw_rate,
+        |slot| (slot - 1) % 3,
+    );
+}
+
+#[test]
+fn separate_lanes_reach_green_without_turn_rates_in_the_chicane() {
+    formation(
+        &ClosedCourse::mixed().unwrap(),
+        2,
+        without_yaw_rate,
+        |slot| slot % 2,
+    );
+}
+
+#[test]
+fn keep_the_brakes_on_when_a_car_turns_into_the_local_lane() {
+    // On the straight the other car moves 30 cm ahead. It then turns
+    // across our lane at 0.18 rad/s. Report only every 100 ms.
+    let course = ClosedCourse::mixed().unwrap();
+    let start = |slot| {
+        Worker::new(
+            &course,
+            vec![Entry {
+                slot,
+                number: 700 + u16::from(slot),
+            }],
+            1,
+            0,
+            0,
+            106_800,
+        )
+        .unwrap()
+    };
+    for (side, slot) in [(1., 1), (-1., 2)] {
+        let mut other = start(slot);
+        let mut driver = start(3 - slot);
+        let yaw = other.cars().next().unwrap().1.motion.yaw_rad;
+        let (sin, cos) = yaw.sin_cos();
+        while driver.tick() < 1200 {
+            let mut report = without_yaw_rate(&other);
+            let car = &mut report.cars[0];
+            let t = report.tick as f64 / 1200.;
+            let lead = 0.3 * t * t * (3. - 2. * t);
+            let speed = 0.6 * t * (1. - t);
+            car.x_m += cos * lead;
+            car.z_m += sin * lead;
+            car.vx_mps += cos * speed;
+            car.vz_mps += sin * speed;
+            driver.advance_with_traffic(1, 40, Some(&report)).unwrap();
+            other.advance(1, 40).unwrap();
+        }
+        let origin = other.cars().next().unwrap().1.motion;
+        let rate = -side * 0.18;
+        let radius = origin.speed_mps / rate;
+        for i in 0..4 {
+            let mut report = without_yaw_rate(&other);
+            report.tick = driver.tick();
+            let car = &mut report.cars[0];
+            car.yaw_rad = yaw + rate * 0.1 * f64::from(i);
+            let (s, c) = car.yaw_rad.sin_cos();
+            car.x_m += cos * 0.3 + radius * (s - sin);
+            car.z_m += sin * 0.3 + radius * (cos - c);
+            car.vx_mps = origin.speed_mps * c;
+            car.vz_mps = origin.speed_mps * s;
+            driver.advance_with_traffic(1, 40, Some(&report)).unwrap();
+            if i >= 2 {
+                assert_eq!(driver.cars().next().unwrap().1.controls.brake, 1.);
+            }
+        }
+    }
+}
+
+#[test]
+fn a_new_report_of_a_lane_change_must_still_cause_braking() {
+    // At tick 5400 the inside car is on the first bend of the oval.
+    // Give both observers the same positions. Only one receives new
+    // measurements that confirm the inside car continues straight.
+    for (side, inside, outside) in [(1., 1, 2), (-1., 2, 1)] {
+        let course = oval(side);
+        let entry = |slot| Entry {
+            slot,
+            number: 700 + u16::from(slot),
+        };
+        let worker = |cars| Worker::new(&course, cars, 1, 0, 3000, 60_692).unwrap();
+        let mut reference = worker((1..=24).map(entry).collect());
+        let mut projected = worker(vec![entry(outside)]);
+        let mut measured = worker(vec![entry(outside)]);
+        let report = |source: &Worker<'_>| {
+            let mut traffic = without_yaw_rate(source);
+            traffic.cars.retain(|c| c.number == entry(inside).number);
+            traffic
+        };
+        while reference.tick() < 5400 {
+            let traffic = report(&reference);
+            reference.advance(1, 40).unwrap();
+            projected
+                .advance_with_traffic(1, 40, Some(&traffic))
+                .unwrap();
+            measured
+                .advance_with_traffic(1, 40, Some(&traffic))
+                .unwrap();
+        }
+        let mut traffic = report(&reference);
+        projected
+            .advance_with_traffic(1, 40, Some(&traffic))
+            .unwrap();
+        assert!(projected.cars().next().unwrap().1.controls.brake < 1.);
+        let mut first = None;
+        for tick in 1..=40 {
+            measured.advance_with_traffic(1, 1, Some(&traffic)).unwrap();
+            if measured.cars().next().unwrap().1.controls.brake == 1. {
+                first.get_or_insert(tick);
+            }
+            let car = &mut traffic.cars[0];
+            car.x_m += car.vx_mps / f64::from(HZ);
+            car.z_m += car.vz_mps / f64::from(HZ);
+            traffic.tick += 1;
+        }
+        assert!(
+            matches!(first, Some(1..=25)),
+            "side {side}, first brake at {first:?}"
+        );
+    }
 }
