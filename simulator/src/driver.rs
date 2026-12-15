@@ -255,7 +255,7 @@ impl Route {
     // On a straight exit the gap to a parked car entirely behind the
     // rear bumper can only increase. Keep the usual margin on a bend.
     fn parked_behind(&self, car: Body, other: Body, end: f64) -> bool {
-        if other.velocity != [0.; 2] || other.yaw_rate != 0. {
+        if !other.valid() || other.velocity != [0.; 2] || other.yaw_rate != 0. {
             return false;
         }
         let (sin, cos) = car.yaw.sin_cos();

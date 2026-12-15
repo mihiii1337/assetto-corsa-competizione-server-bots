@@ -30,6 +30,38 @@ fn car(slot: u8, x: f64, y: f64) -> Assignment {
 }
 
 #[test]
+fn cars_that_stop_again_still_occupy_the_exit() {
+    let road = road();
+    let entries = vec![car(24, 0., 0.), car(2, -40., 0.), car(3, -52., 0.)];
+    let mut session = Session::new(entries, vec![], 1, &road, gates()).unwrap();
+    for _ in 0..15 * HZ {
+        session.step(true).unwrap();
+        if session.first_motion(3).is_some() {
+            break;
+        }
+    }
+    for _ in 0..15 * HZ {
+        session.step(false).unwrap();
+    }
+    for slot in [2, 3] {
+        assert!(session.first_motion(slot).is_some());
+        assert!(session.sample(slot).unwrap().speed_mps < 0.01);
+    }
+    assert_eq!(session.first_motion(24), None);
+    session.join(car(1, -37.5, 0.)).unwrap();
+    let release = session.tick() + 1;
+    session.step(true).unwrap();
+    assert_eq!(session.first_motion(24), Some(release));
+    assert_eq!(session.first_motion(1), None);
+    for _ in 0..12 * HZ {
+        session.step(true).unwrap();
+    }
+    for slot in [24, 2, 3, 1] {
+        assert!(session.sample(slot).unwrap().speed_mps > 1.);
+    }
+}
+
+#[test]
 fn an_empty_session_keeps_time_and_a_reused_slot_has_no_history() {
     let road = road();
     let mut session = Session::new(vec![], vec![], 1, &road, gates()).unwrap();

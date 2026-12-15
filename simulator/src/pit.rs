@@ -172,11 +172,10 @@ impl PitField {
         // and stopping gap before choosing which waiting car goes first.
         let cars = self.field.cars();
         let driver = &self.entries[index].driver;
-        self.entries.iter().enumerate().all(|(j, other)| {
-            index == j
-                || other.first_motion.is_some()
-                || driver.clear_of_box(&cars[index], cars[j].body())
-        })
+        // Cars that left their boxes can stop again in the queue.
+        cars.iter()
+            .enumerate()
+            .all(|(j, other)| index == j || driver.clear_of_box(&cars[index], other.body()))
     }
 
     /// Advance one tick and return the number of contacts. If permission
