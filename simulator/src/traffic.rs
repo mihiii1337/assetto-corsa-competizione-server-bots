@@ -1,6 +1,6 @@
 //! Traffic checks for a locally straight lane. All distances are in metres.
 
-use crate::contact::Body;
+use crate::contact::{resolve, Body};
 use crate::dynamics::{Controls, Vehicle, HZ};
 
 // The car enters the lane before it reaches the merge point. Include the
@@ -14,23 +14,27 @@ const ACCEL_MPS2: f64 = 5.0;
 // On a very short approach the stopping distance can exceed the space
 // available. Test the two possible passages with the actual gear and
 // shift state. No input or position is written to the real car.
-fn reaches(car: &Vehicle, distance: f64, ticks: u32, brake: bool) -> bool {
+fn contact_on_approach(car: &Vehicle, other: Body, ticks: u32, brake: bool) -> bool {
     let mut probe = car.clone();
-    let start = car.state();
-    let (sin, cos) = start.yaw_rad.sin_cos();
     let cmd = Controls {
         throttle: if brake { 0. } else { 1. },
         brake: if brake { 1. } else { 0. },
         steer: 0.,
     };
-    for _ in 0..ticks {
+    for tick in 1..=ticks {
         probe.step(cmd);
-        let s = probe.state();
-        if (s.x_m - start.x_m) * cos + (s.y_m - start.y_m) * sin >= distance {
+        // Both bodies must be at the same tick. A rectangle over the
+        // entire crossing would include space that the car has left.
+        let t = f64::from(tick) / f64::from(HZ);
+        let mut b = other;
+        b.center[0] += b.velocity[0] * t;
+        b.center[1] += b.velocity[1] * t;
+        let state = probe.state();
+        if (state.x_m - b.center[0]).abs() < 6.
+            && (state.y_m - b.center[1]).abs() < 6.
+            && !matches!(resolve(&mut probe.body(), &mut b), Ok(None))
+        {
             return true;
-        }
-        if brake && s.speed_mps == 0. {
-            break;
         }
     }
     false
@@ -45,6 +49,20 @@ pub(crate) fn crossing(car: &Vehicle, own: Body, other: Body) -> Option<(f64, f6
     let [vx, vy] = other.velocity;
     let across = cos * vy - sin * vx;
     let along = cos * vx + sin * vy;
+    // Two cars can stop just short of the crossing. Only the car with
+    // a stationary car on its left can pass at walking speed. Require
+    // physical clearance outside the other car's nose.
+    if vx == 0. && vy == 0. && other.yaw_rate == 0. && car.state().speed_mps < 3. {
+        let dx = other.center[0] - own.center[0];
+        let dy = other.center[1] - own.center[1];
+        let (a, b) = (other.yaw - own.yaw).sin_cos();
+        let side = cos * dy - sin * dx;
+        let ahead = cos * dx + sin * dy;
+        let reach = own.half_width + other.half_length * a.abs() + other.half_width * b.abs();
+        if a < -0.99 && (0.0..=6.0).contains(&ahead) && side > reach + 0.01 && side <= reach + 0.5 {
+            return Some((ahead, 2.));
+        }
+    }
     if across.abs() < 1. || along.abs() > 0.25 * across.abs() || other.yaw_rate.abs() > 0.05 {
         return None;
     }
@@ -81,15 +99,12 @@ pub(crate) fn crossing(car: &Vehicle, own: Body, other: Body) -> Option<(f64, f6
     let exit = arrival + (width - MARGIN) / across.abs();
     let distance = (start + end) * 0.5;
     let braking_time = exit.min(speed / 10.);
-    // Round a time within 1e-8 tick of a boundary to that boundary.
-    // Otherwise the same arrival can lose a tick as the cars approach.
-    let before = (entry * f64::from(HZ) + 1e-8).floor() as u32;
-    let after = (exit * f64::from(HZ) - 1e-8).ceil() as u32;
+    let after = (leave * f64::from(HZ)).ceil() as u32;
     if entry > 0.
         && near < braking_time * (speed - 0.5 * 10. * braking_time)
-        && (speed + 0.5 * 15. * entry) * entry >= far - MARGIN
-        && (near <= 0. || reaches(car, near, after, true))
-        && reaches(car, far - MARGIN, before, false)
+        && (speed + 0.5 * 15. * entry) * entry >= near
+        && contact_on_approach(car, other, after, true)
+        && !contact_on_approach(car, other, after, false)
     {
         // Keep the normal speed plan. Other cars and corners can still
         // reduce it. Do not request extra throttle to force a passage.

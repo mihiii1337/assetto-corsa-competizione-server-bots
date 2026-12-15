@@ -114,20 +114,22 @@ fn a_slow_car_holds_the_brake_inside_the_margin_then_moves_again() {
 
 #[test]
 fn clear_a_short_crossing_when_there_is_no_space_to_stop() {
-    for (speed, x, y) in [
-        (10., 6.5, 14.),
-        (20., 14., 13.),
-        (3., 3.5, 13.5),
-        (10., 7., 13.5),
-        (20., 17., 13.5),
-        (20., 4.5, 7.),
-        (20., 14.5, 11.),
+    for (speed, x, y, cross_speed) in [
+        (10., 6.5, 15.5, 17.),
+        (10., 6.5, 10.52, 10.),
+        (10., 6.5, 14., 10.),
+        (20., 14., 13., 10.),
+        (3., 3.5, 13.5, 10.),
+        (10., 7., 13.5, 10.),
+        (20., 17., 13.5, 10.),
+        (20., 4.5, 7., 10.),
+        (20., 14.5, 11., 10.),
     ] {
         for side in [1., -1.] {
             let line = CircuitLine::new(&[[0., 0.], [300., 0.]]).unwrap();
             let car = Vehicle::rolling(speed, 1).unwrap();
             let mut driver = Driver::rolling(&line, 0., &car).unwrap();
-            let mut other = Vehicle::rolling(10., 1).unwrap();
+            let mut other = Vehicle::rolling(cross_speed, 1).unwrap();
             let gas = cruise(&other);
             other.place(x, -side * y, side * FRAC_PI_2);
             let mut field = Field::new(vec![car, other], vec![]).unwrap();
@@ -140,6 +142,61 @@ fn clear_a_short_crossing_when_there_is_no_space_to_stop() {
             }
             assert!(field.cars()[0].state().x_m > x + 3.4);
         }
+    }
+}
+
+#[test]
+fn the_other_car_moves_along_both_axes_during_the_crossing() {
+    for side in [-1., 1.] {
+        let line = CircuitLine::new(&[[0., 0.], [300., 0.]]).unwrap();
+        let car = Vehicle::rolling(10., 1).unwrap();
+        let mut driver = Driver::rolling(&line, 0., &car).unwrap();
+        let mut other = Vehicle::rolling(10_f64.hypot(2.), 1).unwrap();
+        let gas = cruise(&other);
+        other.place(8.5, -side * 11., side * 10_f64.atan2(-2.));
+        let mut field = Field::new(vec![car, other], vec![]).unwrap();
+        for tick in 1..=2 * HZ {
+            let cmd = driver.controls(field.cars(), 0, false).unwrap();
+            assert!(
+                field.step(&[cmd, gas]).unwrap().is_empty(),
+                "contact at tick {tick}"
+            );
+        }
+        assert!(field.cars()[0].state().x_m > 15.);
+    }
+}
+
+#[test]
+fn two_drivers_can_start_again_after_stopping_at_the_crossing() {
+    for reverse in [false, true] {
+        let a_line = CircuitLine::new(&[[-7.2, 0.], [200., 0.]]).unwrap();
+        let b_line = CircuitLine::new(&[[0., -7.2], [0., 200.]]).unwrap();
+        let mut a = Vehicle::rolling(10., 1).unwrap();
+        let mut b = a.clone();
+        a.place(-7.2, 0., 0.);
+        b.place(0., -7.2, FRAC_PI_2);
+        let mut da = Driver::rolling(&a_line, 0., &a).unwrap();
+        let mut db = Driver::rolling(&b_line, 0., &b).unwrap();
+        let mut cars = vec![a, b];
+        if reverse {
+            cars.reverse();
+        }
+        let i = usize::from(reverse);
+        let j = 1 - i;
+        let mut field = Field::new(cars, vec![]).unwrap();
+        let mut commands = [Controls::default(); 2];
+        let mut stopped = false;
+        for tick in 1..=8 * HZ {
+            commands[i] = da.controls(field.cars(), i, false).unwrap();
+            commands[j] = db.controls(field.cars(), j, false).unwrap();
+            assert!(
+                field.step(&commands).unwrap().is_empty(),
+                "contact at tick {tick}"
+            );
+            stopped |= field.cars().iter().all(|c| c.state().speed_mps == 0.);
+        }
+        assert!(stopped);
+        assert!(field.cars()[i].state().x_m > 20. && field.cars()[j].state().y_m > 20.);
     }
 }
 

@@ -38,7 +38,9 @@ On a straight, the driver checks traffic that moves across the road at nearly a 
 
 The driver checks up to 3.25 seconds ahead for traffic from the right and 2.5 seconds for traffic from the left. This difference helps two equal cars decide who goes first. If the driver can clear the crossing before the other car arrives, it keeps its normal speed plan. Otherwise it limits the approach speed until the crossing is clear.
 
-On a short approach, braking can put the car in the path of the other vehicle. When the stopping distance is in doubt, the driver tests braking and acceleration on copies of the vehicle. If braking would cause contact and acceleration could clear the crossing, the driver keeps its normal speed plan. Speed limits and other traffic still apply. The driver can stop inside the margin if there is room before the crossing.
+On a short approach, braking can put the car in the path of the other vehicle. When the stopping distance is in doubt, the driver tests braking and acceleration on copies of the vehicle. The test compares both bodies at each step. If braking would cause contact and acceleration could clear the crossing, the driver keeps its normal speed plan. Speed limits and other traffic still apply. They can prevent the predicted acceleration.
+
+If both cars stop just short of the crossing, the car on the right can move first. The driver must have room to pass the nose of the stationary car on the left. The target speed for this movement is 2 m/s. The other driver waits until the path is clear.
 
 The [tests](../simulator/tests/crossing.rs) use level roads and straight paths. They include a car that continues at a fixed speed. The prediction does not cover a sudden turn or a stop in the crossing. A car can start too close to clear the crossing or stop in time. The driver cannot steer around an obstacle. The normal check for a stationary car still applies.
 
