@@ -421,7 +421,14 @@ impl Plan<'_> {
             // The driver settles slightly beyond the minimum following
             // distance. Leave another 2 m for that difference.
             let room_to_return = following_gap(speed, speed) + required_gap(speed, speed) + 2.;
-            if !(8.0..=70.).contains(&gap)
+            // At low speed the following distance can settle below
+            // 8 m. Keep the full braking check above in that case.
+            let minimum = if following && matches!(lead.rival, Rival::Observed(_)) {
+                following_gap(speed, speed).min(8.)
+            } else {
+                8.
+            };
+            if !(minimum..=70.).contains(&gap)
                 || speed < 10.
                 || (closing < 1. && !following)
                 || self.pace[i] < speed + 8.
@@ -561,8 +568,16 @@ fn clear_lane(
     traffic: &[Body],
 ) -> bool {
     let car = &f.samples()[i];
+    let change = length(f, i);
     let enough_room = |x: f64, speed: f64| {
         let (ahead, behind, gap) = if x >= 0. {
+            // A car at low speed can stop before the end of the
+            // connector. Reserve its full length and a stop gap on
+            // both moves. Credit only the distance the other car
+            // covers at constant speed in the shortest change time.
+            if x + speed * (change / 65.) <= change + following_gap(0., 0.) + 2. {
+                return false;
+            }
             (speed, car.speed_mps, x)
         } else {
             // The passing driver can still have to match the leader
@@ -572,16 +587,11 @@ fn clear_lane(
         // The outward move also needs room beyond the leader.
         gap > required_gap(ahead, behind) && (x < 0. || x > ahead_needed)
     };
-    f.samples().iter().enumerate().all(|(j, other)| {
-        let p = frame.project(f, i, other.center);
-        i == j || (p.y - frame.shift).abs() > 3.0 || enough_room(p.x, other.speed_mps)
-    }) && traffic.iter().all(|other| {
-        let p = frame.project(f, i, other.center);
-        let (x, y) = (p.x, p.y);
-        let (sin, cos) = (other.yaw - p.yaw).sin_cos();
+    let clear_observation = |other: &Body, x: f64, y: f64, yaw: f64| {
+        let (sin, cos) = (other.yaw - yaw).sin_cos();
         let width = other.half_length * sin.abs() + other.half_width * cos.abs();
         let [vx, vy] = other.velocity;
-        let (s, c) = p.yaw.sin_cos();
+        let (s, c) = yaw.sin_cos();
         let along = vx * c + vy * s;
         let across = vy * c - vx * s;
         // Include a car that can enter the target lane during the change.
@@ -595,6 +605,24 @@ fn clear_lane(
             return enough_room((x + 3. * along).max(0.), 0.);
         }
         enough_room(x, along.max(0.))
+    };
+    f.samples().iter().enumerate().all(|(j, other)| {
+        if i == j {
+            return true;
+        }
+        let clear = |x, y: f64| (y - frame.shift).abs() > 3.0 || enough_room(x, other.speed_mps);
+        let (x, y) = frame.relative(other.center);
+        let p = frame.project(f, i, other.center);
+        (x >= 0. || clear(x, y)) && clear(p.x, p.y)
+    }) && traffic.iter().all(|other| {
+        // A car behind us can follow the road or continue on its
+        // present heading. Check both paths on an offset approach.
+        let (x, y) = frame.relative(other.center);
+        if x < 0. && !clear_observation(other, x, y, frame.yaw) {
+            return false;
+        }
+        let p = frame.project(f, i, other.center);
+        clear_observation(other, p.x, p.y, p.yaw)
     })
 }
 

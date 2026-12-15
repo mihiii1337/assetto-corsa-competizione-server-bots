@@ -43,6 +43,48 @@ fn use_world_velocity_to_check_the_target_lane_on_a_rotated_straight() {
 }
 
 #[test]
+fn reserve_the_full_lane_change_before_returning_to_a_blocked_lane() {
+    let line = [[0., 0.], [0., 2500.]];
+    let road = Road::new(&line, 5.).unwrap();
+    let mut field = RollingField::new(&[1], &line, 140., &road).unwrap();
+    for _ in 0..6 * HZ / 5 {
+        field.step(Phase::Formation).unwrap();
+    }
+    let frame = Frame::at(&field, 0);
+    let car = &field.samples()[0];
+    let mut other = alongside(car, OFFSET_M);
+    other.velocity = [0.; 2];
+    other.center[1] += 60.;
+    let clear = |other| clear_lane(&field, 0, &frame, 0., car.speed_mps, &[other]);
+    assert!(required_gap(0., car.speed_mps) < 60.);
+    assert!(!clear(other));
+    other.center[1] += 20.;
+    assert!(clear(other));
+}
+
+#[test]
+fn check_the_straight_approach_from_an_offset_section_behind_the_driver() {
+    // The road moves one lane to the left. The approaching car
+    // continues straight and enters the lane to the right of slot 1.
+    let line: Vec<_> = (-200..=500)
+        .map(|x| {
+            let t = ((x as f64 + 70.) / 50.).clamp(0., 1.);
+            [x as f64, 2. * OFFSET_M * (t * t * (3. - 2. * t) - 1.)]
+        })
+        .collect();
+    let road = Road::new(&line, 5.).unwrap();
+    let field = RollingField::new(&[1], &line, 200., &road).unwrap();
+    let frame = Frame::at(&field, 0);
+    let rear = Body {
+        center: frame.world(-80., frame.shift),
+        velocity: [65., 0.],
+        ..Vehicle::default().body()
+    };
+    assert!(frame.project(&field, 0, rear.center).y.abs() < 0.1);
+    assert!(!clear_lane(&field, 0, &frame, 0., 18., &[rear]));
+}
+
+#[test]
 fn traffic_can_delay_both_the_pass_and_the_return_to_the_starting_lane() {
     let line = [[0., 0.], [0., 2500.]];
     let road = Road::new(&line, 5.).unwrap();

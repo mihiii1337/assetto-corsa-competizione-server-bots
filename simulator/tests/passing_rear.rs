@@ -78,6 +78,29 @@ fn returned_in_front(car: &AssignedCar, leader: &Body) -> bool {
 }
 
 #[test]
+fn stay_behind_the_leader_until_the_stopped_car_is_clear_of_the_lane_change() {
+    let course = course();
+    let mut field = AssignedField::new(&course, &[1]).unwrap();
+    // Release at about 11 m/s. The stopped car is inside the 64 m lane change.
+    for _ in 0..6 * HZ / 5 {
+        field.step(Phase::Formation).unwrap();
+    }
+    let x = field.cars()[0].motion.center[0];
+    let mut traffic = [observed(x + 12., LANE, 10.), observed(x + 60., -LANE, 0.)];
+    for _ in 0..22 * HZ {
+        let car = step(&mut field, &mut traffic, &[301, 707], 0.);
+        let [x, y] = car.motion.center;
+        if x < traffic[1].center[0] + 4.8 {
+            assert!(x < traffic[0].center[0]);
+            assert!((y - LANE).abs() < 0.3, "pulled out into a blocked lane");
+        } else if returned_in_front(&car, &traffic[0]) {
+            return;
+        }
+    }
+    panic!("the driver did not pass the stopped car and then the leader");
+}
+
+#[test]
 fn let_the_car_behind_pass_before_changing_lanes_under_braking() {
     let course = course();
     let mut field = start(&course, 6);
