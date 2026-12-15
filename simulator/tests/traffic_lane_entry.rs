@@ -182,6 +182,15 @@ fn keep_clear_when_a_car_beside_us_slows_and_moves_into_our_lane() {
 }
 
 #[test]
+fn stay_clear_until_a_slower_partner_finishes_crossing_our_lane() {
+    // The other car starts 0.8 m ahead. It slows for one second
+    // and then crosses our lane at a constant velocity.
+    for (station, speed, drift) in [(90., 13., 1.5), (200., 13., 1.5), (246., 15., 1.)] {
+        check_partner(station, 0.8, 1., speed, drift, false);
+    }
+}
+
+#[test]
 fn allow_for_a_car_that_starts_ahead_but_loses_its_lead() {
     for (lead, drift, ramp) in [(0.2, 1.5, 0.25), (1.5, 0.4, 0.5), (1.5, 1., 0.25)] {
         check_partner(246., lead, ramp, 13., drift, false);

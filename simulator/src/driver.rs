@@ -11,6 +11,7 @@ use std::sync::Arc;
 const SPACING: f64 = 0.5;
 const MAX_LENGTH: f64 = 100_000.0;
 const BOX_SPEED: f64 = 5.5;
+const YIELD_SPEED: f64 = 1.;
 const LANE_SPEED: f64 = 16.5;
 const CRUISE: f64 = 65.0;
 // Retain the larger stopping distance in the pit lane and behind traffic.
@@ -268,7 +269,10 @@ impl Route {
                         }
                     }
                     if turning_in || (close_in_formation && closing > 0.3 && entry < 2. * closing) {
-                        target = target.min(BOX_SPEED);
+                        // Move at walking speed while the other car
+                        // crosses our lane. Keep the usual limit if it
+                        // is already turning away.
+                        target = target.min(if toward >= 0. { YIELD_SPEED } else { BOX_SPEED });
                     }
                 }
                 let lead = along.max(0.);
