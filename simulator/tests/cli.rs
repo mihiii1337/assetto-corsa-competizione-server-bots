@@ -139,6 +139,48 @@ fn crossing_test_compares_two_driver_orders() {
 }
 
 #[test]
+fn a_race_ends_when_the_last_of_24_cars_finishes() {
+    let dir = Sandbox::new();
+    let output = dir.run(&["race-test"], true);
+    let mut lines = output.lines();
+    assert!(lines
+        .next()
+        .unwrap()
+        .contains("24 finishers, 1 formation lap, 48 valid race laps, 0 contacts"));
+    let times = lines.next().unwrap().split_whitespace().collect::<Vec<_>>();
+    let green: u64 = times[3].parse().unwrap();
+    let last: u64 = times[9].parse().unwrap();
+    assert!(green > 80 * u64::from(HZ) && last > green);
+    assert!(lines.next().unwrap().contains("Race ms"));
+    let mut slots = std::collections::BTreeSet::new();
+    let mut winner = 0;
+    let mut previous = 0;
+    for position in 1..=24 {
+        let row = lines
+            .next()
+            .unwrap()
+            .split_whitespace()
+            .map(|s| s.parse::<u64>().unwrap())
+            .collect::<Vec<_>>();
+        assert_eq!(row.len(), 6);
+        assert_eq!(row[0], position);
+        assert!((1..=24).contains(&row[1]) && slots.insert(row[1]));
+        if position == 1 {
+            winner = row[2];
+        }
+        assert!(row[2] >= previous);
+        assert_eq!(row[3], row[2] - winner);
+        assert!(row[4] > 0 && row[5] > 0 && row[4] + row[5] < row[2]);
+        previous = row[2];
+    }
+    // The finish time is interpolated between steps and rounded to ms.
+    assert!(previous.abs_diff((last - green) * 1000 / u64::from(HZ)) <= 3);
+    assert!(lines.next().is_none());
+    dir.run(&["race-test", "extra"], false);
+    assert_eq!(fs::read_dir(&dir.0).unwrap().count(), 0);
+}
+
+#[test]
 fn late_wakeups_keep_all_samples_and_laps() {
     let dir = Sandbox::new();
     let output = dir.run(&["worker-test"], true);

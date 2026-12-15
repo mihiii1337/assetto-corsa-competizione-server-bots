@@ -27,6 +27,7 @@ New-Item -ItemType Directory -Path $out | Out-Null
 & $sim session-test
 & $sim roster-test
 & $sim worker-test
+& $sim race-test
 & $sim wall-test
 & $sim crossing-test
 ```
@@ -66,6 +67,16 @@ Run `server-bots-sim.exe worker-test --realtime` to measure one field on this co
 - The finish delay includes both the start delay and the step time. A value above 2.5 ms means that the next step was due before this step finished.
 
 These measurements depend on the computer and its workload. A long pause can delay every car. The offline test checks that the simulation keeps all steps. It cannot confirm delivery to a live server.
+
+## Check the race results
+
+Run `server-bots-sim.exe race-test`. The same 24 cars stay on the synthetic circuit from the grid to the last finish. They wait three seconds and complete one formation lap. During the last 100 m before the signal, each car must stay between 69.8 and 70 km/h. The signal changes to green when the pole car returns to the line.
+
+The timing line is 100 m after the signal. The next crossing of this line starts the first race lap for each car. The test excludes the formation lap. Each car must complete two consecutive valid race laps. The leaders continue until the last car finishes.
+
+The table gives the position, grid slot, time from green, gap to the winner and both lap times in milliseconds. The time from green includes the approach to the timing line. The order uses the finish time on the common clock. If two cars finish in the same millisecond, the lower slot comes first.
+
+The test repeats the race with the input order reversed. The starting positions stay the same. A pause of 750 ms between clock calls includes the last finish. Both runs must give the same lap times, sectors, order, gaps and last step. The cars follow two fixed lanes. This test does not check overtaking.
 
 ## Check a race grid
 
