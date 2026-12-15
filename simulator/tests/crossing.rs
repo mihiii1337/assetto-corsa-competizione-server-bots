@@ -113,6 +113,37 @@ fn a_slow_car_holds_the_brake_inside_the_margin_then_moves_again() {
 }
 
 #[test]
+fn clear_a_short_crossing_when_there_is_no_space_to_stop() {
+    for (speed, x, y) in [
+        (10., 6.5, 14.),
+        (20., 14., 13.),
+        (3., 3.5, 13.5),
+        (10., 7., 13.5),
+        (20., 17., 13.5),
+        (20., 4.5, 7.),
+        (20., 14.5, 11.),
+    ] {
+        for side in [1., -1.] {
+            let line = CircuitLine::new(&[[0., 0.], [300., 0.]]).unwrap();
+            let car = Vehicle::rolling(speed, 1).unwrap();
+            let mut driver = Driver::rolling(&line, 0., &car).unwrap();
+            let mut other = Vehicle::rolling(10., 1).unwrap();
+            let gas = cruise(&other);
+            other.place(x, -side * y, side * FRAC_PI_2);
+            let mut field = Field::new(vec![car, other], vec![]).unwrap();
+            for tick in 1..=2 * HZ {
+                let cmd = driver.controls(field.cars(), 0, false).unwrap();
+                assert!(
+                    field.step(&[cmd, gas]).unwrap().is_empty(),
+                    "contact at tick {tick}"
+                );
+            }
+            assert!(field.cars()[0].state().x_m > x + 3.4);
+        }
+    }
+}
+
+#[test]
 fn yield_to_a_vehicle_from_either_side_then_continue() {
     for side in [1., -1.] {
         check_crossing(side, 50., 0.);

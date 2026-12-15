@@ -1,6 +1,7 @@
 //! Traffic checks for a locally straight lane. All distances are in metres.
 
 use crate::contact::Body;
+use crate::dynamics::{Controls, Vehicle, HZ};
 
 // The car enters the lane before it reaches the merge point. Include the
 // nose at the merge and allow 0.75 m on each side of the 2 m wide car.
@@ -10,10 +11,35 @@ const HALF_WIDTH: f64 = 1.75;
 const RESERVE_S: f64 = 1.0;
 const ACCEL_MPS2: f64 = 5.0;
 
+// On a very short approach the stopping distance can exceed the space
+// available. Test the two possible passages with the actual gear and
+// shift state. No input or position is written to the real car.
+fn reaches(car: &Vehicle, distance: f64, ticks: u32, brake: bool) -> bool {
+    let mut probe = car.clone();
+    let start = car.state();
+    let (sin, cos) = start.yaw_rad.sin_cos();
+    let cmd = Controls {
+        throttle: if brake { 0. } else { 1. },
+        brake: if brake { 1. } else { 0. },
+        steer: 0.,
+    };
+    for _ in 0..ticks {
+        probe.step(cmd);
+        let s = probe.state();
+        if (s.x_m - start.x_m) * cos + (s.y_m - start.y_m) * sin >= distance {
+            return true;
+        }
+        if brake && s.speed_mps == 0. {
+            break;
+        }
+    }
+    false
+}
+
 /// Return the distance to a crossing and the maximum approach speed.
 /// Predict a short passage across a straight at constant velocity.
 /// The driver must check the road ahead before using this prediction.
-pub(crate) fn crossing(own: Body, other: Body) -> Option<(f64, f64)> {
+pub(crate) fn crossing(car: &Vehicle, own: Body, other: Body) -> Option<(f64, f64)> {
     const MARGIN: f64 = 0.75;
     let (sin, cos) = own.yaw.sin_cos();
     let [vx, vy] = other.velocity;
@@ -44,16 +70,38 @@ pub(crate) fn crossing(own: Body, other: Body) -> Option<(f64, f64)> {
     let near = start.min(end) - half;
     let far = start.max(end) + half + MARGIN;
     let speed = own.velocity[0] * cos + own.velocity[1] * sin;
-    if near < 0. || speed * enter > far {
+    if x <= 0. || speed * enter > far {
+        return None;
+    }
+    // Use the body bounds without the extra margin for the last chance
+    // to clear the crossing. Skip the probes if braking at 10 m/s²
+    // can keep the car short of the crossing until the other car exits,
+    // or if even an acceleration of 15 m/s² cannot clear the crossing.
+    let entry = (arrival - (width - MARGIN) / across.abs()).max(0.);
+    let exit = arrival + (width - MARGIN) / across.abs();
+    let distance = (start + end) * 0.5;
+    let braking_time = exit.min(speed / 10.);
+    // Round a time within 1e-8 tick of a boundary to that boundary.
+    // Otherwise the same arrival can lose a tick as the cars approach.
+    let before = (entry * f64::from(HZ) + 1e-8).floor() as u32;
+    let after = (exit * f64::from(HZ) - 1e-8).ceil() as u32;
+    if entry > 0.
+        && near < braking_time * (speed - 0.5 * 10. * braking_time)
+        && (speed + 0.5 * 15. * entry) * entry >= far - MARGIN
+        && (near <= 0. || reaches(car, near, after, true))
+        && reaches(car, far - MARGIN, before, false)
+    {
+        // Keep the normal speed plan. Other cars and corners can still
+        // reduce it. Do not request extra throttle to force a passage.
+        return Some((distance, f64::INFINITY));
+    }
+    if near < 0. {
         return None;
     }
     // Inside the margin there is still room to stop. Keep the brake
     // on until the other car leaves. Do not accelerate into its path.
     let reserve = if from_right { 0.35 } else { 0.15 };
-    Some((
-        (start + end) * 0.5,
-        (near - MARGIN).max(0.) / (leave + reserve),
-    ))
+    Some((distance, (near - MARGIN).max(0.) / (leave + reserve)))
 }
 
 /// Check the lane before starting from rest. Exclude the departing car from
@@ -138,7 +186,6 @@ pub fn clear_to_merge(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::dynamics::Vehicle;
     use std::f64::consts::FRAC_PI_2;
 
     fn car(x: f64, y: f64, vx: f64, vy: f64) -> Body {

@@ -387,7 +387,7 @@ impl Driver {
         let body = car.body();
         for other in traffic() {
             if self.route.on_circuit(self.progress) {
-                if let Some((distance, limit)) = crossing(body, other) {
+                if let Some((distance, limit)) = crossing(car, body, other) {
                     let (sin, cos) = body.yaw.sin_cos();
                     let straight = |d: f64| {
                         let [x, y] = self.route.point(self.progress + d);
