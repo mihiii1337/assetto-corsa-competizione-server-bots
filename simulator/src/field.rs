@@ -312,12 +312,16 @@ mod tests {
         let barrier = wall();
         let mut field = Field::new(vec![Vehicle::default()], vec![barrier]).unwrap();
         let mut storage = None;
+        let mut capacity = None;
         for _ in 0..60 * HZ {
             let hits = field.step(&[GAS]).unwrap();
             assert_eq!(hits.len(), 1);
             assert_eq!(hits[0].other, Target::Wall(0));
             assert!(hits[0].contact.impulse.is_finite() && hits[0].contact.impulse > 0.0);
             assert_eq!(*storage.get_or_insert(hits.as_ptr()), hits.as_ptr());
+            // A buffer can grow in place without a change of address.
+            let size = field.events.capacity();
+            assert_eq!(*capacity.get_or_insert(size), size);
             let state = field.cars()[0].state();
             assert!(state.speed_mps < 1e-9 && state.x_m.abs() < 1e-9);
         }

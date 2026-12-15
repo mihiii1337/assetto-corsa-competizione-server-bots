@@ -6,7 +6,7 @@ use server_bots_sim::{
     dynamics::{Vehicle, HZ},
     pit::{Assignment, PitField},
 };
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 const CARS: usize = 24;
 const SECONDS: u32 = 130;
@@ -138,12 +138,6 @@ pub fn run() -> Result<(), String> {
         restarts += count;
     }
 
-    let budget = Duration::from_secs_f64(1.0 / f64::from(HZ));
-    let misses = times.iter().filter(|&&d| d > budget).count();
-    let elapsed: Duration = times.iter().sum();
-    times.sort_unstable();
-    let p99 = times[(times.len() * 99).div_ceil(100) - 1];
-    let worst = times.last().unwrap();
     println!("Synthetic pit lane | {CARS} cars, {SECONDS} s at {HZ} Hz");
     println!(
         "{} exits in slot order, last at {:.3} s | {restarts} restarts, {contacts} contacts",
@@ -154,12 +148,6 @@ pub fn run() -> Result<(), String> {
         "Peak pit speed {peak_kmh:.3} km/h | {} samples",
         TICKS as usize * CARS
     );
-    println!(
-        "Field steps {:.4} s, p99 {:.3} ms, worst {:.3} ms, {misses}/{TICKS} over {:.3} ms",
-        elapsed.as_secs_f64(),
-        p99.as_secs_f64() * 1000.0,
-        worst.as_secs_f64() * 1000.0,
-        budget.as_secs_f64() * 1000.0
-    );
+    crate::step_times::report("Field steps", &mut times);
     Ok(())
 }

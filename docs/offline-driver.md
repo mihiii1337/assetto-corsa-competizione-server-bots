@@ -20,7 +20,7 @@ Use [RollingField](../simulator/src/rolling.rs) for a start on a flat course. Su
 2. Use `Phase::Formation` to start the cars. They follow lanes 1.75 m to each side of the centre line. The driver looks ahead 2.5 m plus the distance it can travel in 0.30 seconds. The shorter distance helps the car change direction in a tight turn.
 3. Send `Phase::Green` when the start signal changes. Continue to use this phase on each step. The drivers use the distance on their own lane for the transfer.
 
-The controller measures row spacing along the centre line. It subtracts the effect of each row's starting position. Cars ahead of the slowest row reduce speed. The controller never moves a car to correct the gap. A wrong phase request leaves the field unchanged. Stop the run after a simulation error. The last complete set of samples stays available.
+The controller measures row spacing along the centre line. It subtracts the effect of each row's starting position. The car furthest behind its assigned position sets the reference. Cars ahead of that reference reduce speed. The controller never moves a car to correct the gap. A wrong phase request leaves the field unchanged. Stop the run after a simulation error. The last complete set of samples stays available.
 
 ## Transfer control at green
 

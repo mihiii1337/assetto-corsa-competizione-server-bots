@@ -25,6 +25,7 @@ New-Item -ItemType Directory -Path $out | Out-Null
 & $sim pit-test
 & $sim lap-test
 & $sim session-test
+& $sim wall-test
 ```
 
 `straight` and `slalom` each generate 16 seconds of inputs. The first accelerates, coasts and brakes. The second adds steering reversals. Repeating a generated input trace with the same build should produce zero error. This establishes repeatability only.
@@ -62,6 +63,14 @@ Run `server-bots-sim.exe formation-test`. The command needs no input files. It r
 All 24 cars must hold their grid positions for three seconds. The cars then drive in two columns. The limit is 70 km/h until the pole car crosses the line. On the last 100 m of the approach, all cars must stay between 69.8 and 70 km/h without braking. The test reports the speed of the last row and the distance between slots 22 and 24.
 
 At green, each [circuit driver](../docs/offline-driver.md#transfer-control-at-green) takes control of the same car. All cars must accelerate on the first step and cross the line within five seconds. The test rejects contact or a break in wheel motion. The signal comes from the test. This command does not check live start rules.
+
+## Check wall contact during a restart
+
+Run `server-bots-sim.exe wall-test`. The command runs two offline sessions in one process. Each session has 24 cars. The car in slot 1 presses against a wall for 60 seconds. Every step must report exactly one contact with that wall. The test compares the other 23 cars with cars that drive alone.
+
+The first session ends with the car against the wall. The test creates a new field and a new motion recorder. It reverses the input order and checks each slot at tick zero. In the second session the driver applies no throttle on the first and last steps. Neither step can report a contact.
+
+The output gives the setup time, the first step time and the time for 24,000 steps under pressure in each session. The step times include vehicle motion, contact and motion samples. They exclude the comparison with the reference cars. The test counts steps that take more than 2.5 ms. The count depends on the computer. A slow step alone does not cause a failure.
 
 ## Test the vehicle field
 

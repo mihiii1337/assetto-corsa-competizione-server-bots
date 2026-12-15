@@ -27,6 +27,8 @@ The [offline lap clock](offline-timing.md) checks finite lines and wheel positio
 
 The [ordered pit test](offline-driver.md#release-a-field) runs a synthetic field of 24 cars. It measures the time for a complete offline step and checks each motion sample in memory. Wheel rotation assumes no slip. The test does not check the network format, actual server assignments or a live client.
 
+The [wall test](../simulator/README.md#check-wall-contact-during-a-restart) ends one session under load. It starts a second session with a new field in the same process. The independent simulator keeps the contacts for the current step only. A [unit test](../simulator/src/field.rs) checks that the buffer address and capacity stay constant after the first contact. These checks do not reproduce the event queue in the Windows preview.
+
 The [offline Rust driver](offline-driver.md) can leave an assigned box, wait for traffic, start a stalled engine and follow a route. The tests use a synthetic wall and local gates. Tests on private routes do not include the walls of the real circuit. The test results do not resolve the reported live pit incident.
 
 The preview's [offline regression tests](../rust-bridge/src/installation/simulator/worker/offline.rs) still require the game and private Misano references. They cover pit departures, stalls and an optional position trace. See [local prerequisites](../BUILDING.md#optional-integration-tests).

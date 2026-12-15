@@ -129,6 +129,22 @@ fn formation_test_checks_both_turns_and_the_start_signal() {
 }
 
 #[test]
+fn wall_test_runs_two_sessions_and_reports_each_load_window() {
+    let dir = Sandbox::new();
+    let output = dir.run(&["wall-test"], true);
+    assert!(output.contains("24 cars, 2 sessions at 400 Hz, 1 restart"));
+    assert!(output.contains("0 contacts on the first tick after restart and on release"));
+    for number in [1, 2] {
+        assert!(output.contains(&format!(
+            "Session {number} | 24000 wall contacts, 1 per tick under pressure"
+        )));
+    }
+    assert_eq!(output.matches("/24000 over 2.500 ms").count(), 2);
+    dir.run(&["wall-test", "unexpected"], false);
+    assert_eq!(fs::read_dir(&dir.0).unwrap().count(), 0);
+}
+
+#[test]
 fn pit_test_checks_a_full_field_without_input_files() {
     let dir = Sandbox::new();
     let output = dir.run(&["pit-test"], true);
