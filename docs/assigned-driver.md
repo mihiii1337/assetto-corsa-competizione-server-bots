@@ -122,7 +122,15 @@ Keep the same number for each car in successive lists. You can change the order 
 
 The driver waits if it detects an oncoming car or a car below 10 m/s ahead in the passing lane. This can delay a pass even when the other car is far away. If the leader leaves during a lane change, the driver completes the change. It checks the road and all remaining cars before it returns. Only local cars get lap times. Practice and qualifying use the observations to control speed and pit release.
 
-For a partial grid, the driver estimates if the schedule allows one formation lap. It uses the time from release to green at 70 km/h. If the possible distance is at least one lap and less than two laps, the driver can reduce speed to avoid crossing the timing line before green. It spreads long delays over the lap. It makes the final correction between 600 m and 120 m before the signal. Traffic and road limits still apply. The controller sets the green time. A short formation, a full grid or a schedule for two or more laps uses the usual formation speed without this correction.
+### Formation with more than one controller
+
+Give all controllers the same circuit, release time and green time. Assign each slot to only one driver. Send the other cars' positions from the start of the formation. During the first 9 m, the driver uses the position and heading of each numbered car to identify its grid slot. For best results, start each car at the position that the grid reply gives it.
+
+The driver calculates how far each car moved, with a correction of 9 m per row. It uses the slowest progress and the speed limits of both lanes to keep the rows together. An observed car that stops, leaves its row or disappears from the report cannot set the formation pace. The driver still checks for obstacles and traffic. Missing or late reports can cause gaps.
+
+For each partial grid, the driver calculates the distance it could travel from release to green at 70 km/h. If this distance is at least one lap and less than two laps, the driver adjusts its pace. It allows extra time for the final bends and distributes long delays over the lap. The last timing correction ends 120 m before the signal. Road and traffic limits still apply. The controller gives the green signal even if a car is late.
+
+A single controller with all 24 slots sets the reference pace. It does not adjust the pace for a delayed signal. Short formations and schedules for two or more laps also use the usual formation pace.
 
 ## Replies
 

@@ -24,7 +24,8 @@ const FOLLOW_TIME_S: f64 = 0.12;
 #[derive(Clone, Copy, PartialEq)]
 enum TrafficSource {
     Local,
-    ObservedFormation,
+    // Index in this observation batch of the car in the same grid row.
+    ObservedFormation(Option<usize>),
     ObservedDrive,
     LaneChange,
 }
@@ -87,7 +88,13 @@ impl CircuitLine {
         self.0.speeds[i]
     }
 
-    pub(crate) fn traffic_limit(&self, car: &Vehicle, progress_m: f64, traffic: &[Body]) -> f64 {
+    pub(crate) fn traffic_limit(
+        &self,
+        car: &Vehicle,
+        progress_m: f64,
+        traffic: &[Body],
+        partner: Option<usize>,
+    ) -> f64 {
         if traffic.is_empty() {
             return f64::INFINITY;
         }
@@ -100,7 +107,7 @@ impl CircuitLine {
             progress_m,
             i,
             traffic.iter().copied(),
-            TrafficSource::ObservedFormation,
+            TrafficSource::ObservedFormation(partner),
         )
     }
 }
@@ -131,7 +138,7 @@ impl Route {
             15. + state.speed_mps * GAP_RESPONSE_S + state.speed_mps.powi(2) / (2. * DECEL);
         let end = path.partition_point(|p| p.s <= progress + horizon);
         let body = car.body();
-        for other in traffic {
+        for (index, other) in traffic.enumerate() {
             if self.on_circuit(progress) {
                 if let Some((distance, limit)) = crossing(car, body, other) {
                     if self.aligned_for_crossing(body, progress, distance) {
@@ -214,6 +221,18 @@ impl Route {
                     {
                         continue;
                     }
+                    // On the exit of a bend two cars in the same row can
+                    // have different headings. Do not predict a lane change
+                    // more than a second ahead if the road turns by more
+                    // than 0.15 radians before the estimated entry point.
+                    if source == TrafficSource::ObservedFormation(Some(index))
+                        && gap < body.half_length
+                        && entry > closing
+                        && (self.heading(s + along * entry / closing) - heading).cos()
+                            < 0.15_f64.cos()
+                    {
+                        continue;
+                    }
                 }
                 let lead = along.max(0.);
                 let space = gap - STOP_GAP_M;
@@ -279,7 +298,7 @@ impl Route {
         // Formation steering looks at most 8.4 m ahead. Reserve less
         // than the free space between lanes, even at a slow pace.
         // Otherwise each column can wait for the other one to move.
-        let (preview, limit) = if source == TrafficSource::ObservedFormation {
+        let (preview, limit) = if matches!(source, TrafficSource::ObservedFormation(_)) {
             (8., 0.5 * body.half_width)
         } else {
             (16., 0.5 * body.half_length)

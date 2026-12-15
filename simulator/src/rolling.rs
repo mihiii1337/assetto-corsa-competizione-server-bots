@@ -1,6 +1,7 @@
 //! Two-column formation on a flat reference line. Only the caller can
 //! give the green signal. The field keeps the same vehicles throughout.
 mod passing;
+mod schedule;
 use crate::{
     contact::Body,
     driver::{CircuitLine, Driver},
@@ -63,6 +64,10 @@ impl Lane {
         })
     }
 
+    fn formation_speed(&self, progress: f64) -> f64 {
+        0.85 * self.line.speed_at(progress)
+    }
+
     // The outer lane is longer. The race driver needs distance along
     // the actual lane, including the completed part of this lap.
     fn distance(&self, s: f64) -> f64 {
@@ -97,7 +102,7 @@ pub struct RollingField {
     positions: Vec<Position>,
     circuit: Option<Circuit>,
     // Optional timing for controllers that share a one-lap formation.
-    green_tick: Option<u64>,
+    schedule: Option<schedule::Schedule>,
     lanes: [Lane; 2],
     drivers: Vec<Driver>,
     commands: Vec<Controls>,
@@ -153,7 +158,7 @@ impl RollingField {
             motion,
             positions,
             circuit: None,
-            green_tick: None,
+            schedule: None,
             lanes,
             drivers: Vec::with_capacity(slots.len()),
             commands: vec![Controls::default(); slots.len()],
@@ -245,7 +250,7 @@ impl RollingField {
                 brake: 1.,
                 ..Controls::default()
             }),
-            Phase::Formation => self.form_commands(&grades, traffic),
+            Phase::Formation => self.form_commands(&grades, traffic, numbers),
             Phase::Green => {
                 if self.phase != Phase::Green {
                     for (car, pos) in cars.iter().zip(&self.positions) {
@@ -326,16 +331,19 @@ impl RollingField {
         }
     }
 
-    fn form_commands(&mut self, grades: &[f64], traffic: &[Body]) {
+    fn form_commands(&mut self, grades: &[f64], traffic: &[Body], numbers: &[u16]) {
         // Convert each row to the station of its pole car. The least
         // advanced car sets the reference. A car that gets ahead slows
         // down. No car has to exceed the speed cap to recover its place.
         let mut pace = TARGET_KMH / 3.6;
-        let reference = self
+        let mut reference = self
             .positions
             .iter()
             .map(|pos| self.station(pos) + pos.row_m)
             .fold(f64::INFINITY, f64::min);
+        if let Some(plan) = &mut self.schedule {
+            (reference, pace) = plan.limit(&self.lanes, traffic, numbers, reference);
+        }
         let allowance = if self.approach { 0.25 } else { 0. };
         let mut reductions = [0.; crate::field::MAX_CARS];
         for (i, (pos, car)) in self.positions.iter().zip(self.field.cars()).enumerate() {
@@ -343,21 +351,23 @@ impl RollingField {
             let ahead = (self.station(pos) + pos.row_m - reference - allowance).max(0.);
             reductions[i] = 3.0 * ahead;
             let progress = lane.distance(pos.s);
-            pace = pace.min(0.85 * lane.line.speed_at(progress));
+            pace = pace.min(lane.formation_speed(progress));
             // The traffic limit applies to this car after row correction.
             // Convert it to a limit on the shared pace. Otherwise each
             // column applies the inside car's reduction a second time.
-            let limit = lane.line.traffic_limit(car, progress, traffic);
+            let partner = self
+                .schedule
+                .as_ref()
+                .and_then(|plan| plan.row_partner(self.samples()[i].slot));
+            let limit = lane.line.traffic_limit(car, progress, traffic, partner);
             if limit < 0.01 {
                 pace = 0.;
                 break;
             }
             pace = pace.min(limit + reductions[i]);
         }
-        if let (Some(green), Some(circuit)) = (self.green_tick, self.circuit) {
-            let distance = circuit.shift_at_m - circuit.lap_m - reference;
-            let remaining = green.saturating_sub(self.samples()[0].tick);
-            pace = pace.min(approach_pace(distance, remaining));
+        if let Some(plan) = &self.schedule {
+            pace = pace.min(plan.approach(reference, self.samples()[0].tick));
         }
         // Keep the brake on at rest, including on a slope.
         if pace < 0.01 {
@@ -389,31 +399,4 @@ impl RollingField {
             };
         }
     }
-}
-
-// A short field can traverse a bend faster than a full grid. Remove
-// excess distance progressively before the final 120 m. Use the same
-// front-row reference for both lanes and preserve empty rows.
-fn approach_pace(distance: f64, ticks: u64) -> f64 {
-    const SPEED: f64 = TARGET_KMH / 3.6;
-    if distance < 120. {
-        return SPEED;
-    }
-    let remaining = ticks as f64 / f64::from(crate::dynamics::HZ);
-    // Allow for slower travel through the last bends. Remove the
-    // reserve gradually before the final 250 m. Never raise the cap.
-    let reserve = 0.04 * (distance - 250.).clamp(0., 350.);
-    let lead = SPEED * remaining - distance - reserve;
-    let response_s = ((distance - 150.) / 30.).max(2.);
-    let correction = (lead / response_s).clamp(0., (600. - distance).max(0.) * 0.12);
-    let mut pace = SPEED - correction;
-    // At 8 m/s the approach alone cannot absorb a long delay. Spread
-    // the extra time over the lap. Leave at most 15 s to lose in the
-    // last 500 m, where the normal approach can already request 8 m/s.
-    let early_distance = distance - 500.;
-    let extra_time = lead / SPEED - 15.;
-    if early_distance > 0. && extra_time > 0. {
-        pace = pace.min(early_distance / (early_distance / SPEED + extra_time));
-    }
-    pace.max(8.)
 }
