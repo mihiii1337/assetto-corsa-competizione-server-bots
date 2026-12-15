@@ -10,8 +10,8 @@ const DT: f64 = 1.0 / HZ as f64;
 const MASS: f64 = 1390.0;
 const WEIGHT: f64 = MASS * 9.81;
 const YAW_INERTIA: f64 = 2300.0;
-const FRONT_ARM: f64 = 1.45; // CG to front axle, m
-const REAR_ARM: f64 = 1.35;
+pub(crate) const FRONT_ARM: f64 = 1.45; // CG to front axle, m
+pub(crate) const REAR_ARM: f64 = 1.35;
 const WHEELBASE: f64 = FRONT_ARM + REAR_ARM;
 const CG_HEIGHT: f64 = 0.36;
 // Effective dry envelope for one reference run. With 3.5 m² assumed for

@@ -157,6 +157,10 @@ impl Route {
         self.pit_end_m
     }
 
+    pub fn merge_m(&self) -> f64 {
+        self.merge_m
+    }
+
     // The lane reservation alone misses a neighbouring box on the inside
     // of the turn. Project the other body on each local path frame.
     // Allow half a sample between centres and 0.75 m of tracking error.

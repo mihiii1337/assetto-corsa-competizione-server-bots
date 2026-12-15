@@ -17,6 +17,8 @@ The Windows preview launches `engine/driver.exe` to run a shared simulation for 
 
 ## What can be tested today
 
+The [ordered pit test](offline-driver.md#release-a-field) runs a synthetic field of 24 cars. It measures the time for a complete offline step and checks each motion sample in memory. Wheel rotation assumes no slip. The test does not check the network format, actual server assignments or a live client.
+
 The [offline Rust driver](offline-driver.md) can leave an assigned box, wait for traffic, start a stalled engine and follow a route. The tests use a synthetic wall and local gates. Tests on private routes do not include the walls of the real circuit. The test results do not resolve the reported live pit incident.
 
 The preview's [offline regression tests](../rust-bridge/src/installation/simulator/worker/offline.rs) still require the game and private Misano references. They cover pit departures, stalls and an optional position trace. See [local prerequisites](../BUILDING.md#optional-integration-tests).

@@ -5,7 +5,7 @@
 use crate::contact::{resolve, Body, Contact};
 use crate::dynamics::{Controls, Vehicle};
 
-const MAX_CARS: usize = 24;
+pub(crate) const MAX_CARS: usize = 24;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Target {

@@ -22,6 +22,29 @@ Before release, the driver also checks the turn between the box and the lane. It
 
 The car waits with the brake on if the lane or the turn is occupied. A [stalled engine](vehicle-model.md#engine-stop-and-restart) takes 400 ms to start. The driver repeats both checks until it detects movement. After departure, the driver limits speed for cars ahead on the same path. It aims to stop 6 m behind a stationary car, measured between vehicle centres. The driver does not plan overtaking.
 
+## Release a field
+
+Run `cargo run --release --locked --offline -- pit-test` from the `simulator` directory. The [test](../simulator/src/pit_test.rs) uses 24 synthetic boxes at intervals of 12.5 m. All routes use the same pit exit. The field stays in the boxes for one second. Slots 3 and 10 start with stalled engines.
+
+The [field controller](../simulator/src/pit.rs) accepts one to 24 assignments. Each assignment specifies a slot, a route and the initial engine condition. Slot numbers must be unique and between 1 and 24. Gaps are permitted. Put the lowest slot nearest the exit. Check that no waiting car blocks the path from an earlier slot. The controller cannot change the order to clear a blocked path.
+
+The controller gives permission to one waiting car at a time, in ascending slot order. It measures separation from the first motion of the previous car. The test sets a minimum interval of 560 ticks (1.4 seconds). The previous car must also pass its own merge point by 3 m. Removing permission keeps waiting cars in their boxes. Moving cars continue to drive.
+
+Each route must cover the full test. Set a time limit for the run. The example runs for 130 seconds of simulation time. A contact ends the run after the current step. An error also ends the run. Start a new field to repeat the test.
+
+### Check motion in memory
+
+The [motion recorder](../simulator/src/motion.rs) uses two buffers. The caller can read the most recent complete set of samples. The first sample has tick 1. Each tick takes 1/400 second of simulated time. The slot identifies the car during the run. Samples stay in the original input order.
+
+Each sample gives the vehicle centre in metres, heading in radians and speed in m/s. The four wheel angles are cumulative radians in this order.
+
+1. Front left
+2. Front right
+3. Rear left
+4. Rear right
+
+The recorder estimates rotation from the distance between consecutive wheel positions. It assumes a track width of 1.6 m, a wheel radius of 0.33 m and no slip. It cannot measure wheel lock or spin. It does not send data to a server.
+
 ## Set speed from geometry
 
 The driver samples the horizontal route at intervals of at most 0.5 m. It estimates curvature from three points. The target lateral acceleration is 4 m/s² in the pit lane and 8.5 m/s² on the circuit. A backward pass limits speed before each bend using a deceleration of 7 m/s².
@@ -48,5 +71,7 @@ cargo test --release --offline --locked --test driver_private -- --ignored --noc
 ```
 
 The tests use a merge at 18 m and a pit exit at 300 m. Cars 6 and 76 each wait for car 26 in a separate test. Each pair must cross the merge and the 100 m gate without contact. These tests use no circuit walls.
+
+One more test uses all four routes at the same time. The test assigns slots 2, 3, 7 and 9 in order of departure. Two cars start with stalled engines. All four must cross a shared gate within 25 seconds. The gate is 32 m along the route of car 6. These slot numbers are test inputs.
 
 The lap checks start at a local gate 640 m from each box. The centre of the car must pass four more gates in order and return to the first gate in the forward direction. The permitted lateral offset at each gate is 2 m. The tests also check local path progress. The recordings do not establish the official timing line or lap validity.

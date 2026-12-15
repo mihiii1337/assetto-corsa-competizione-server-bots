@@ -20,6 +20,7 @@ New-Item -ItemType Directory -Path $out | Out-Null
 & $sim replay "$out\reference.csv" "$out\rerun.csv"
 & $sim compare "$out\reference.csv" "$out\rerun.csv"
 & $sim bench 24
+& $sim pit-test
 ```
 
 `straight` and `slalom` each generate 16 seconds of inputs. The first accelerates, coasts and brakes. The second adds steering reversals. Repeating a generated input trace with the same build should produce zero error. This establishes repeatability only.
@@ -29,6 +30,10 @@ New-Item -ItemType Directory -Path $out | Out-Null
 For a standalone Windows x64 CLI, run `.\Build-Standalone.ps1 -OutputPath "$out\server-bots-sim.exe"` from this directory with PowerShell 7 and the MSVC Rust toolchain. The script runs the tests and links the C runtime statically. This file contains only the offline commands. It cannot join a server.
 
 ## Test the vehicle field
+
+Run `server-bots-sim.exe pit-test` for the [24-car departure test](../docs/offline-driver.md#release-a-field). It needs no input files. It checks the order of departures, two engine starts, motion samples, the 60 km/h pit limit and the exit order. It returns an error if the cars touch.
+
+This test reports the time for driver decisions, vehicle motion, contact checks and sample collection. It excludes the checks on the output. A slow step increases the count of steps over 2.5 ms. It does not stop the test.
 
 Run the three field tests from this directory.
 
