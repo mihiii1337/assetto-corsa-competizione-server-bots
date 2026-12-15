@@ -1,10 +1,12 @@
 //! Offline driver. The geometry has no time axis. Only the vehicle model
-//! advances the car. The caller selects the box and grants the release.
+//! advances the car. The caller assigns a pit box or a rolling position.
 
 use crate::contact::Body;
 use crate::dynamics::{Controls, Vehicle, HZ};
+use crate::formation::TARGET_KMH;
 use crate::guidance::{project, steering, Point};
 use crate::traffic::clear_to_merge;
+use std::sync::Arc;
 
 const SPACING: f64 = 0.5;
 const MAX_LENGTH: f64 = 100_000.0;
@@ -28,6 +30,30 @@ pub struct Route {
     speeds: Vec<f64>,
     merge_m: f64,
     pit_end_m: f64,
+}
+
+/// One lane for a rolling start. Distances increase along the lane.
+/// Include all laps and a run-out beyond the last point of interest.
+/// Drivers in the same lane share the geometry and the speed plan.
+#[derive(Clone)]
+pub struct CircuitLine(Arc<Route>);
+
+impl CircuitLine {
+    pub fn new(points: &[[f64; 2]]) -> Result<Self, String> {
+        Ok(Self(Arc::new(Route::build(points, None)?)))
+    }
+
+    pub fn length_m(&self) -> f64 {
+        self.0.length_m()
+    }
+
+    pub fn point(&self, s: f64) -> [f64; 2] {
+        self.0.point(s)
+    }
+
+    pub fn heading(&self, s: f64) -> f64 {
+        self.0.heading(s)
+    }
 }
 
 fn sample(path: &[Point], s: f64) -> [f64; 2] {
@@ -57,6 +83,10 @@ impl Route {
     }
 
     pub fn new(points: &[[f64; 2]], merge_m: f64, pit_end_m: f64) -> Result<Self, String> {
+        Self::build(points, Some((merge_m, pit_end_m)))
+    }
+
+    fn build(points: &[[f64; 2]], pit: Option<(f64, f64)>) -> Result<Self, String> {
         let mut raw: Vec<Point> = Vec::new();
         let mut length = 0.0;
         for &[x, y] in points {
@@ -72,15 +102,14 @@ impl Route {
             }
             raw.push(Point { x, y, s: length });
         }
-        if !(length <= MAX_LENGTH
-            && (10.0..=20.0).contains(&merge_m)
-            && merge_m < pit_end_m
-            && pit_end_m <= length)
+        if !(10.0..=MAX_LENGTH).contains(&length) {
+            return Err("expected a route of 10 m to 100 km".into());
+        }
+        let (merge_m, pit_end_m) = pit.unwrap_or_default();
+        if pit.is_some()
+            && !((10.0..=20.0).contains(&merge_m) && merge_m < pit_end_m && pit_end_m <= length)
         {
-            return Err(
-                "expected a merge at 10 to 20 m, then a pit exit within a route of at most 100 km"
-                    .into(),
-            );
+            return Err("expected a merge at 10 to 20 m, then a pit exit within the route".into());
         }
         // Equal distances remove all dwell samples. Include both endpoints.
         let n = (length / SPACING).ceil() as usize;
@@ -107,7 +136,7 @@ impl Route {
         // Set a corner speed from lateral acceleration.
         for i in 0..=n {
             let s = route.path[i].s;
-            let in_lane = s <= pit_end_m;
+            let in_lane = pit.is_some() && s <= pit_end_m;
             let radius = if in_lane { 3.0 } else { 10.0 };
             let [ax, ay] = route.point(s - radius);
             let [bx, by] = route.point(s);
@@ -118,7 +147,7 @@ impl Route {
             let curve = 2.0 * twice_area / side_product.max(1e-9);
             let lateral = if in_lane { 4.0 } else { 12.0 };
             let corner = (lateral / curve.max(1e-6)).sqrt();
-            let limit = if s <= merge_m.max(18.0) {
+            let limit = if pit.is_some() && s <= merge_m.max(18.0) {
                 BOX_SPEED
             } else if in_lane {
                 LANE_SPEED
@@ -130,7 +159,9 @@ impl Route {
         // Allow for the brake response. Work forwards so each window
         // contains only original limits. Never raise a limit on exit.
         let preview = (BRAKE_PREVIEW_M / ds).floor() as usize;
-        let first = route.path.partition_point(|p| p.s <= pit_end_m);
+        let first = route
+            .path
+            .partition_point(|p| pit.is_some() && p.s <= pit_end_m);
         for i in first..=n {
             route.speeds[i] = route.speeds[i..=(i + preview).min(n)]
                 .iter()
@@ -177,6 +208,10 @@ impl Route {
         self.merge_m
     }
 
+    fn on_circuit(&self, s: f64) -> bool {
+        self.pit_end_m == 0. || s > self.pit_end_m
+    }
+
     // The lane reservation alone misses a neighbouring box on the inside
     // of the turn. Project the other body on each local path frame.
     // Allow half a sample between centres and 0.75 m of tracking error.
@@ -211,7 +246,7 @@ impl Route {
 }
 
 pub struct Driver {
-    route: Route,
+    route: Arc<Route>,
     progress: f64,
     error: f64,
     launch_requested: bool,
@@ -221,12 +256,43 @@ pub struct Driver {
 impl Driver {
     pub fn new(route: Route) -> Self {
         Self {
-            route,
+            route: Arc::new(route),
             progress: 0.,
             error: 0.,
             launch_requested: false,
             departed: false,
         }
+    }
+
+    /// Take control of a moving vehicle at green. The caller gives the
+    /// distance along this lane, including any completed formation lap.
+    /// Never search other laps or write to the vehicle on transfer.
+    pub fn rolling(line: &CircuitLine, progress_m: f64, car: &Vehicle) -> Result<Self, String> {
+        let body = car.body();
+        if !(0.0..line.length_m()).contains(&progress_m) || !body.valid() {
+            return Err("invalid rolling position".into());
+        }
+        let [x, y] = line.point(progress_m);
+        let heading = line.heading(progress_m);
+        let (sin, cos) = heading.sin_cos();
+        if (x - body.center[0]).hypot(y - body.center[1]) > 1.0
+            || (body.yaw - heading).cos() < 0.98
+            || body.velocity[0] * cos + body.velocity[1] * sin <= 0.0
+        {
+            return Err("expected forward motion on the assigned line".into());
+        }
+        let mut driver = Self {
+            route: Arc::clone(&line.0),
+            progress: progress_m,
+            error: 0.0,
+            launch_requested: false,
+            departed: true,
+        };
+        driver.measure(car)?;
+        if driver.progress >= line.length_m() {
+            return Err("no circuit remains after the rolling start".into());
+        }
+        Ok(driver)
     }
 
     fn measure(&mut self, car: &Vehicle) -> Result<(), String> {
@@ -310,13 +376,24 @@ impl Driver {
                 continue;
             }
             let margin = car.body().half_width + 0.5;
-            let mut nearest = other.half_length.hypot(other.half_width) + margin;
+            // Project onto segments. Rounding the leader's position to a
+            // waypoint would change the requested speed in half-metre jumps.
+            let reach = other.half_length.hypot(other.half_width) + margin;
+            let mut nearest_sq = reach.powi(2);
             let mut ahead = None;
-            for p in &path[i..end] {
-                let distance = (x - p.x).hypot(y - p.y);
-                if distance < nearest {
-                    nearest = distance;
-                    ahead = Some(p.s);
+            for pair in path[i..end].windows(2) {
+                let (p, q) = (pair[0], pair[1]);
+                let (px, py) = (x - p.x, y - p.y);
+                // The segment is at most SPACING metres long.
+                if px.abs() > reach + SPACING || py.abs() > reach + SPACING {
+                    continue;
+                }
+                let (dx, dy) = (q.x - p.x, q.y - p.y);
+                let t = ((px * dx + py * dy) / (dx * dx + dy * dy)).clamp(0., 1.);
+                let distance_sq = (px - t * dx).powi(2) + (py - t * dy).powi(2);
+                if distance_sq < nearest_sq {
+                    nearest_sq = distance_sq;
+                    ahead = Some(p.s + t * (q.s - p.s));
                 }
             }
             if let Some(s) = ahead {
@@ -327,13 +404,21 @@ impl Driver {
                 let heading = self.route.heading(s);
                 let (a, b) = (other.yaw - heading).sin_cos();
                 let width = other.half_length * a.abs() + other.half_width * b.abs();
-                if nearest > width + margin {
+                if nearest_sq > (width + margin).powi(2) {
                     continue;
                 }
                 let (sin, cos) = heading.sin_cos();
                 let lead = (other.velocity[0] * cos + other.velocity[1] * sin).max(0.);
                 let allowed = (lead * lead + 2. * DECEL * (gap - 6.)).max(0.).sqrt();
-                target = target.min(allowed).min(((gap - 6.) / 0.8).max(0.));
+                // On the circuit, limit the closing speed relative to a
+                // moving leader. Reserve extra space above formation speed.
+                // Keep the original limits in the pit and at a stopped car.
+                let moving = if self.route.on_circuit(self.progress) {
+                    lead.min(TARGET_KMH / 3.6)
+                } else {
+                    0.
+                };
+                target = target.min(allowed).min((moving + (gap - 6.) / 0.8).max(0.));
             }
         }
         // Do not creep towards a stopped leader with a tiny throttle demand.
@@ -344,7 +429,7 @@ impl Driver {
         self.launch_requested = delta > 0.;
         // Increase the steering response as the car accelerates away
         // from pit speed. This also helps in short, alternating turns.
-        let blend = if self.progress > self.route.pit_end_m {
+        let blend = if self.route.on_circuit(self.progress) {
             ((state.speed_mps - LANE_SPEED) / 5.).clamp(0., 1.)
         } else {
             0.
