@@ -1,8 +1,8 @@
 # Offline vehicle experiments
 
-This standalone Rust crate uses the standard library. It opens no game process, loads no game modules and makes no network connections. Its only inputs are generated controls or local CSV files. The [Windows preview](../README.md) still uses its existing driver for live sessions.
+This standalone Rust crate uses the standard library. It opens no game process, loads no game modules and makes no network connections. It uses generated controls, local CSV files or supported MoTeC LD recordings. The [Windows preview](../README.md) still uses its existing driver for live sessions.
 
-The model advances a generic rear-wheel-drive GT car on flat, dry pavement at 400 Hz. It estimates front and rear tire forces, longitudinal load transfer, drag, downforce and yaw. The six-speed automatic transmission interrupts drive torque during shifts. The vehicle starts at rest with its engine idling. It has no reverse, wheel-by-wheel suspension, collision solver, traffic awareness or racing strategy.
+The model advances a generic rear-wheel-drive GT car on flat, dry pavement at 400 Hz. It estimates front and rear tire forces, longitudinal load transfer, drag, downforce and yaw. The six-speed automatic transmission interrupts drive torque during shifts. The default vehicle starts at rest with its engine at idle. The model has no reverse gear, individual wheel suspension or racing strategy.
 
 See the [model equations and calibration](../docs/vehicle-model.md) for the units and assumptions.
 
@@ -28,7 +28,23 @@ New-Item -ItemType Directory -Path $out | Out-Null
 
 For a standalone Windows x64 CLI, run `.\Build-Standalone.ps1 -OutputPath "$out\server-bots-sim.exe"` from this directory with PowerShell 7 and the MSVC Rust toolchain. The script runs the tests and links the C runtime statically. This file contains only the offline commands. It cannot join a server.
 
-## Two types of evidence
+## Test the vehicle field
+
+Run the three field tests from this directory.
+
+```powershell
+cargo run --release --locked --offline --example field_test
+```
+
+Each test uses 24 vehicles for 60 simulated seconds. The first test uses two columns at a target speed of 70 km/h. The second test holds each vehicle against a separate wall. The third test uses an external list of grid slots. The vehicles must stay in their assigned positions for three seconds before release.
+
+Each vehicle uses the slot that the caller assigns to it. For example, `[3, 15, 24]` puts three vehicles in those slots and leaves the other slots open. The grid is on a straight test surface. This test does not check a server, a circuit or an actual race start.
+
+## Compare the model with measurements
+
+### Recorded driver inputs
+
+Use [the recording procedure](../docs/recorded-inputs.md) for a supported MoTeC LD recording. The `measure` command applies the recorded throttle, brake and steering inputs. It checks the results at the original sample times. Use a separate run for optional gear calibration. Keep all recordings private.
 
 ### Same inputs
 

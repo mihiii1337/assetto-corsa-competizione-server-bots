@@ -11,6 +11,8 @@
 .env
 .env.*
 *.private.*
+*.ld
+*.ldx
 **/settings.json
 **/runs/
 **/scene-cache/
