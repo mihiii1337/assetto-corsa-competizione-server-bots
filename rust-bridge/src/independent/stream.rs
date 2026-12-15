@@ -72,6 +72,11 @@ fn handle<'a>(
     field: &mut Option<Worker<'a>>,
     line: &[u8],
 ) -> Result<Value, String> {
+    // An internally tagged enum also accepts positional arrays. Check
+    // the outer JSON type before the decoder can interpret the command.
+    if line.trim_ascii_start().first() != Some(&b'{') {
+        return Err("Send a JSON object for each command.".into());
+    }
     let command: Command = serde_json::from_slice(line).map_err(|_| "Invalid field command.")?;
     match command {
         Command::Grid {

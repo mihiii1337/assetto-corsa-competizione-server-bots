@@ -139,6 +139,9 @@ fn invalid_requests_do_not_change_the_field_or_clock() {
         grid(1, Some(100)),
         advance(0),
         advance(401),
+        r#" ["advance",1,400]"#.to_owned(),
+        r#"["assign",1,[{"number":7,"slot":3}]]"#.to_owned(),
+        r#"["grid",2,[{"number":8,"slot":4}],0,3000,7000]"#.to_owned(),
         r#"{"op":"advance","epoch":2,"ticks":2}"#.to_owned(),
         r#"{"op":"assign","epoch":1,"cars":[[23,5]]}"#.to_owned(),
         r#"{"op":"grid","epoch":2,"cars":[[23,5]],"releaseMs":0,"greenMs":2000}"#.to_owned(),
@@ -153,7 +156,7 @@ fn invalid_requests_do_not_change_the_field_or_clock() {
             .to_owned(),
     ]);
     let hold = commands.len();
-    commands.extend([advance(400), advance(400), advance(1)]);
+    commands.extend([format!(" \t{}", advance(400)), advance(400), advance(1)]);
     commands.push(r#"{"op":"assign","epoch":1,"cars":[{"number":6,"slot":1}]}"#.to_owned());
     commands.push(advance(400));
     let replies = run(&commands);
