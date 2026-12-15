@@ -4,12 +4,12 @@ Run these offline commands from `simulator` with stable Rust. Keep recordings ou
 
 ## Choose a window
 
-The reader supports one 55-channel MoTeC LD layout.
+The reader requires ten channels from one 55-channel MoTeC LD layout.
 
 | Rate | Channels |
 | --- | --- |
 | 60 Hz | Throttle, brake, clutch, steering wheel angle in degrees, speed in m/s and engine rpm |
-| 20 Hz | Gear, lateral acceleration and longitudinal acceleration |
+| 20 Hz | Gear, lateral acceleration, longitudinal acceleration and yaw rate (`ROTY` in rad/s) |
 
 ```powershell
 $run = "<run.ld>"
@@ -40,10 +40,39 @@ Divide steering wheel angle by road-wheel angle to estimate the ratio. Use a mag
 
 Only initial speed and gear set the starting state. The model steps at 400 Hz, holding throttle, brake and steering between samples. It shifts independently. Later measurements never reset the vehicle.
 
-By default the model uses generic gear ratios. To estimate them, append a separate recording from the same car and setup with steady acceleration in all six gears. The tool rejects a calibration file that contains the exact test speed sequence.
+By default the model uses generic gear ratios and a fixed upshift speed. For calibration, append a separate recording from the same car and setup. Select a run with steady acceleration in all six gears. The `measure` command rejects a calibration file that contains the exact test speed sequence.
+
+The tool estimates the upshift speed from shifts at 90% throttle or more in the calibration run. It needs at least five usable shifts and agreement across at least two gear pairs. If the estimate fails, the tool keeps the calibrated ratios and reports that it uses the default upshift speed.
+
+## Compare several runs
+
+Use one calibration run and one or more independent test runs. Replace the file names and signed steering ratio with your values.
+
+```powershell
+$gearRun = "<gear-run.ld>"
+$testRuns = @("<test-1.ld>", "<test-2.ld>")
+cargo build --release --locked --offline --example compare_runs
+& .\target\release\examples\compare_runs.exe 17 $gearRun @testRuns
+```
+
+`compare_runs` tests default and calibrated gearing on the same three-second windows. It checks possible starts every three frames at 60 Hz. Each window must pass the `measure` checks. Speed must stay at or above 12 m/s and change by at most 0.6 m/s per frame. For the first 0.1 s, steering must stay within ±3° and `G_LAT` within ±0.15 g.
+
+After each valid window, the search advances 183 frames from its start. This keeps the windows separate, even if the tool excludes a duplicate. The tool excludes exact matches of all 181 speed samples in the calibration run or a previously selected window. This check can miss partial overlaps.
+
+The tool groups windows by the 180 applied control samples. A window can occur in several groups.
+
+| Group | Condition |
+| --- | --- |
+| Turn | Steering wheel angle reaches at least 12° in either direction for 12 or more samples. |
+| Braking | Brake input reaches 5% or more. |
+| Both pedals | Both inputs reach at least 5% in the same sample. |
+| Both ≥1 s | Both inputs reach at least 5% in 60 or more samples. The samples can be separate. |
+| Steady acceleration | Throttle stays at or above 90%, brake at or below 2% and steering within ±5°. |
 
 ## Read the errors
 
-The tool interpolates simulated speed and rpm to 60 Hz and counts gear differences at 20 Hz. Distance error integrates model speed minus recorded speed.
+The tool interpolates simulated speed and rpm to 60 Hz. Distance error integrates model speed minus recorded speed.
+
+The tool compares yaw rate and gear at the end of each 50 ms interval. It skips the initial sample and includes the final sample. It assumes `ROTY` and steering use the same sign convention. A negative steering ratio reverses the recorded yaw rate sign.
 
 Lateral error uses interior 20 Hz samples. It assumes `G_LAT` shares the steering sign and uses 9.81 m/s² per g. The longitudinal check cannot verify this. RMS summarizes typical error. Peak gives the largest absolute error.

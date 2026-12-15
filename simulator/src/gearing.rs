@@ -45,10 +45,7 @@ fn window_ratio(run: &Recording, start: usize) -> Option<f64> {
     (ratios[WIDTH - 1] <= 1.03 * ratios[0]).then_some(center)
 }
 
-/// Estimate engine angular speed divided by implied wheel angular speed.
-/// Each gear needs one second of non-overlapping, eligible 200 ms windows.
-/// Return only complete, strictly descending sets. No model is modified.
-pub fn estimate(run: &Recording) -> Result<[f64; 6], String> {
+fn aligned(run: &Recording) -> bool {
     let n = run.speed_mps.len();
     let fast = [
         &run.throttle,
@@ -57,9 +54,28 @@ pub fn estimate(run: &Recording) -> Result<[f64; 6], String> {
         &run.rpm,
         &run.steer_deg,
     ];
-    if fast.iter().any(|x| x.len() != n) || n.abs_diff(run.gear.len() * 3) > 3 {
+    fast.iter().all(|x| x.len() == n) && n.abs_diff(run.gear.len() * 3) <= 3
+}
+
+// Require a median relative deviation of at most 2% and at least 80% of
+// samples within 5% of the median. This consumes the sample values.
+fn stable_median(values: &mut [f64]) -> Option<f64> {
+    let center = median(values);
+    for x in values.iter_mut() {
+        *x = (*x / center - 1.0).abs();
+    }
+    let close = values.iter().filter(|&&d| d <= 0.05).count();
+    (median(values) <= 0.02 && close * 5 >= values.len() * 4).then_some(center)
+}
+
+/// Estimate engine angular speed divided by implied wheel angular speed.
+/// Each gear needs one second of non-overlapping, eligible 200 ms windows.
+/// Return only complete, strictly descending sets. No model is modified.
+pub fn estimate(run: &Recording) -> Result<[f64; 6], String> {
+    if !aligned(run) {
         return Err("inconsistent channel lengths for gearing".into());
     }
+    let n = run.speed_mps.len();
     let mut windows: [Vec<f64>; 6] = std::array::from_fn(|_| Vec::new());
     // Speed, rpm and pedal samples are at 60 Hz. Gear samples are at 20 Hz.
     for start in (3 * GUARD..=n.saturating_sub(WIDTH)).step_by(WIDTH) {
@@ -86,20 +102,72 @@ pub fn estimate(run: &Recording) -> Result<[f64; 6], String> {
                 values.len()
             ));
         }
-        let center = median(values);
-        for x in values.iter_mut() {
-            *x = (*x / center - 1.0).abs();
-        }
-        let close = values.iter().filter(|&&d| d <= 0.05).count();
-        if median(values) > 0.02 || close * 5 < values.len() * 4 {
-            return Err(format!("unstable speed-to-rpm relationship in gear {gear}"));
-        }
+        let center = stable_median(values)
+            .ok_or_else(|| format!("unstable speed-to-rpm relationship in gear {gear}"))?;
         if i > 0 && center >= result[i - 1] {
             return Err(format!("estimated ratios do not decrease at gear {gear}"));
         }
         result[i] = center;
     }
     Ok(result)
+}
+
+/// Estimate the model shaft speed at full-load upshifts. Use the same
+/// independent calibration run and ratios as for the speed-to-rpm fit.
+/// Return None if the observations cannot support one shift threshold.
+pub fn estimate_upshift_rpm(run: &Recording, ratios: [f64; 6]) -> Option<f64> {
+    if !aligned(run)
+        || ratios.iter().any(|r| !(1.0..=30.0).contains(r))
+        || ratios.windows(2).any(|r| r[0] <= r[1])
+    {
+        return None;
+    }
+    let mut by_gear: [Vec<f64>; 5] = std::array::from_fn(|_| Vec::new());
+    // Keep a 200 ms stable window before the last old-gear sample.
+    // Require the next gear to stay engaged for at least 100 ms.
+    const BEFORE: usize = WIDTH / 3 + 1;
+    for (k, gears) in run.gear.windows(BEFORE + 1 + GUARD).enumerate() {
+        let old = gears[0];
+        if !(1..=5).contains(&old)
+            || gears[..BEFORE].iter().any(|&g| g != old)
+            || gears[BEFORE..].iter().any(|&g| g != old + 1)
+        {
+            continue;
+        }
+        let start = 3 * k;
+        let end = start + WIDTH;
+        let index = old as usize - 1;
+        let Some(ratio) = window_ratio(run, start) else {
+            continue;
+        };
+        if (ratio / ratios[index] - 1.0).abs() > 0.05
+            || run.throttle[start..end].iter().any(|&x| x < 0.9)
+            || (end..=end + 3).any(|i| {
+                !(0.0..=0.02).contains(&run.brake[i])
+                    || !(0.0..=0.01).contains(&run.clutch[i])
+                    || !(-0.4..=0.4).contains(&(run.speed_mps[i] - run.speed_mps[i - 1]))
+            })
+        {
+            continue;
+        }
+        // The 20 Hz gear signal brackets the shift. Use the speed halfway
+        // between samples. Engine rpm can already fall during the torque cut.
+        let speed = (run.speed_mps[end + 1] + run.speed_mps[end + 2]) * 0.5;
+        by_gear[index].push(speed / WHEEL_RADIUS * ratios[index] * 60.0 / TAU);
+    }
+    let mut shifts: Vec<_> = by_gear.iter().flatten().copied().collect();
+    if shifts.len() < 5 {
+        return None;
+    }
+    let rpm = stable_median(&mut shifts)?;
+    // At least two different gear changes must support this threshold.
+    let support = by_gear
+        .iter()
+        .filter(|events| events.iter().any(|x| (x / rpm - 1.0).abs() <= 0.05))
+        .count();
+    // The generic engine reaches peak torque at 6000 rpm and cuts power
+    // progressively above 8000 rpm.
+    (support >= 2 && (6000.0..=8000.0).contains(&rpm)).then_some(rpm)
 }
 
 #[cfg(test)]
@@ -126,6 +194,68 @@ mod tests {
             gear: (0..n / 3).map(|i| 1 + (i / 40) as i8).collect(),
             lateral_raw: vec![0.0; n / 3],
             longitudinal_raw: vec![0.0; n / 3],
+            yaw_rate_rps: vec![0.0; n / 3],
+        }
+    }
+
+    fn upshifts(targets: [f64; 5]) -> Recording {
+        let mut run = drive();
+        run.throttle.fill(1.0);
+        for (gear, target) in targets.into_iter().enumerate() {
+            let shift = (gear + 1) * 120;
+            let rpm_per_mps = RATIOS[gear] / WHEEL_RADIUS * 60.0 / TAU;
+            for i in shift - WIDTH - 3..=shift {
+                let dt = 1.5 - (shift - i) as f64;
+                run.speed_mps[i] = target / rpm_per_mps + 0.04 * dt;
+                run.rpm[i] = run.speed_mps[i] * rpm_per_mps;
+            }
+            run.rpm[shift - 3..=shift].fill(target - 1200.0);
+        }
+        run
+    }
+
+    #[test]
+    fn estimates_upshift_from_speed_despite_torque_cut_and_one_early_shift() {
+        let run = upshifts([6100.0, 6620.0, 6650.0, 6650.0, 6680.0]);
+        let rpm = estimate_upshift_rpm(&run, RATIOS).unwrap();
+        assert!((rpm - 6650.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn one_gear_pair_and_an_unrelated_outlier_cannot_set_the_threshold() {
+        let mut run = upshifts([7600.0, 7600.0, 7600.0, 7600.0, 6100.0]);
+        for shift in [240, 360, 480] {
+            let k = shift / 3;
+            run.gear[k - 5..k].fill(1);
+            run.gear[k..k + 3].fill(2);
+            run.speed_mps.copy_within(105..=120, shift - 15);
+            run.rpm.copy_within(105..=120, shift - 15);
+        }
+        assert_eq!(estimate_upshift_rpm(&run, RATIOS), None);
+    }
+
+    #[test]
+    fn leaves_generic_upshift_when_evidence_is_missing_or_inconsistent() {
+        assert_eq!(estimate_upshift_rpm(&drive(), RATIOS), None);
+        for targets in [
+            [5900.0; 5],
+            [8400.0; 5],
+            [6200.0, 6500.0, 7100.0, 7500.0, 7850.0],
+        ] {
+            assert_eq!(estimate_upshift_rpm(&upshifts(targets), RATIOS), None);
+        }
+        for variant in 0..7 {
+            let mut run = upshifts([7600.0; 5]);
+            match variant {
+                0 => run.gear[41] = 1, // The new gear did not stay engaged.
+                1 => run.throttle[110] = 0.5,
+                2 => run.brake[119] = 0.3,
+                3 => run.clutch[120] = 0.8,
+                4 => run.speed_mps[118] += 3.0,
+                5 => run.gear.clear(),
+                _ => run.rpm.clear(),
+            }
+            assert_eq!(estimate_upshift_rpm(&run, RATIOS), None);
         }
     }
 

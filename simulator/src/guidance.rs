@@ -76,7 +76,9 @@ fn project(path: &[Point], state: State, previous: f64) -> (f64, f64) {
 /// Pure pursuit. Extend the final segment as a tangent so steering remains
 /// defined when less than one lookahead distance remains.
 fn steering(path: &[Point], state: State, progress: f64) -> f64 {
-    let target = progress + 3.0 + 0.23 * state.speed_mps;
+    // Look farther ahead at speed. A short preview can keep the wheel
+    // at full lock when the front tires saturate on corner exit.
+    let target = progress + 3.0 + 0.65 * state.speed_mps;
     let j = path.partition_point(|p| p.s < target).min(path.len() - 1);
     let (a, b) = (path[j - 1], path[j]);
     let t = (target - a.s) / (b.s - a.s);
@@ -87,7 +89,7 @@ fn steering(path: &[Point], state: State, progress: f64) -> f64 {
     // Generic 2.8 m wheelbase and 0.45 rad maximum steering angle.
     // A purely geometric steering demand understeers at speed. Compensate for
     // slip using a bounded gain. The model still limits the tire forces.
-    let gain = (1.0 + 0.002 * state.speed_mps.powi(2)).min(5.0);
+    let gain = (1.0 + 0.0009 * state.speed_mps.powi(2)).min(5.0);
     (gain * (2.8 * curvature).atan() / MAX_STEER_RAD).clamp(-1.0, 1.0)
 }
 

@@ -160,7 +160,7 @@ fn run(args: &[OsString]) -> Result<(), Box<dyn std::error::Error>> {
                 .and_then(|s| s.parse::<f64>().ok())
                 .ok_or("expected a signed steering ratio")?;
             let run = recording::read(&fs::read(file)?)?;
-            let ratios = if let [source] = calibration {
+            let report = if let [source] = calibration {
                 let other = recording::read(&fs::read(source)?)?;
                 let sample = run
                     .speed_mps
@@ -172,15 +172,20 @@ fn run(args: &[OsString]) -> Result<(), Box<dyn std::error::Error>> {
                         "the calibration includes the test interval. Select a separate run".into(),
                     );
                 }
-                Some(gearing::estimate(&other)?)
+                let gears = gearing::estimate(&other)?;
+                let shift = gearing::estimate_upshift_rpm(&other, gears);
+                let result = measure::run_calibrated(&run, first, last, ratio, gears, shift)?;
+                println!("Separate gear calibration {gears:.4?}");
+                match shift {
+                    Some(rpm) => println!("Estimated upshift speed {rpm:.1} rpm"),
+                    None => println!("Insufficient shift data. Using the default upshift speed."),
+                }
+                result
             } else {
-                None
+                let result = measure::run(&run, first, last, ratio, None)?;
+                println!("Default gear ratios and upshift speed");
+                result
             };
-            let report = measure::run(&run, first, last, ratio, ratios)?;
-            match ratios {
-                Some(r) => println!("Separate gear calibration {r:.4?}"),
-                None => println!("Default gear ratios"),
-            }
             println!("{report}");
         }
         [op, count] if op == "bench" => {

@@ -200,6 +200,7 @@ mod tests {
             gear: vec![2; 61],
             lateral_raw: vec![0.; 61],
             longitudinal_raw: (0..=60).map(|i| i as f64 / 20.0 / 9.81).collect(),
+            yaw_rate_rps: vec![0.; 61],
             clutch: vec![0.; 181],
         }
     }
