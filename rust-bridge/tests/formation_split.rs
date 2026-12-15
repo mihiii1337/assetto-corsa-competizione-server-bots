@@ -50,7 +50,7 @@ fn oval(side: f64) -> ClosedCourse {
 fn formation(
     course: &ClosedCourse,
     groups: u8,
-    report: fn(&Worker<'_>) -> Traffic,
+    report: impl Fn(&Worker<'_>) -> Traffic,
     owner: impl Fn(u8) -> u8,
 ) {
     let slots = std::array::from_fn(|i| i as u8 + 1);
@@ -83,7 +83,7 @@ fn formation(
     while fields[0].tick() < green_tick {
         let tick = fields[0].tick();
         let ticks = (green_tick - tick).min(40) as u32;
-        let before: Vec<_> = fields.iter().map(report).collect();
+        let before: Vec<_> = fields.iter().map(&report).collect();
         for (index, field) in fields.iter_mut().enumerate() {
             let mut cars: Vec<_> = before
                 .iter()
@@ -145,6 +145,85 @@ fn left_turns_without_yaw_rate_keep_all_rows_on_time() {
 fn right_turns_without_yaw_rate_keep_all_rows_on_time() {
     // Mirror the assignment too. The inside front car is now in slot 2.
     formation(&oval(-1.), 2, without_yaw_rate, |slot| u8::from(slot == 2));
+}
+
+#[test]
+fn each_lane_reaches_green_when_reports_understate_the_turn_rate() {
+    for (side, scale) in [(1., 0.1), (-1., 0.25)] {
+        formation(
+            &oval(side),
+            2,
+            |field| {
+                let mut report = snapshot(field);
+                for car in &mut report.cars {
+                    car.yaw_rate_rps *= scale;
+                }
+                report
+            },
+            |slot| slot % 2,
+        );
+    }
+}
+
+#[test]
+fn leave_room_when_the_inside_car_widens_its_turn() {
+    use server_bots_sim::{contact::resolve, dynamics::Vehicle};
+    for (side, inside, outside) in [(1., 1, 2), (-1., 2, 1)] {
+        let course = oval(side);
+        let entry = |slot| Entry {
+            slot,
+            number: u16::from(slot),
+        };
+        let worker = |cars| Worker::new(&course, cars, 1, 0, 3000, 60_692).unwrap();
+        let mut pair = worker(vec![entry(inside), entry(outside)]);
+        let mut driver = worker(vec![entry(outside)]);
+        let report = |pair: &Worker<'_>| {
+            let mut traffic = snapshot(pair);
+            traffic.cars.retain(|c| c.number == u16::from(inside));
+            traffic
+        };
+        while pair.tick() < 6400 {
+            driver
+                .advance_with_traffic(1, 40, Some(&report(&pair)))
+                .unwrap();
+            pair.advance(1, 40).unwrap();
+        }
+        // Reduce the turn rate over 300 ms. Keep the speed constant.
+        // Check both rectangles after each 2.5 ms step.
+        let mut traffic = report(&pair);
+        let initial = traffic.cars[0].yaw_rate_rps;
+        let mut braked = false;
+        for i in 1..=800 {
+            driver.advance_with_traffic(1, 1, Some(&traffic)).unwrap();
+            traffic.tick += 1;
+            let other = &mut traffic.cars[0];
+            let rate = initial + (0.28 * side - initial) * (f64::from(i) / 120.).min(1.);
+            let angle = (rate + other.yaw_rate_rps) * 0.5 / f64::from(HZ);
+            let (sin, cos) = angle.sin_cos();
+            let vx = other.vx_mps * cos - other.vz_mps * sin;
+            let vz = other.vx_mps * sin + other.vz_mps * cos;
+            other.x_m += (other.vx_mps + vx) * 0.5 / f64::from(HZ);
+            other.z_m += (other.vz_mps + vz) * 0.5 / f64::from(HZ);
+            other.vx_mps = vx;
+            other.vz_mps = vz;
+            other.yaw_rate_rps = rate;
+            other.yaw_rad += angle;
+
+            let car = driver.cars().next().unwrap().1;
+            braked |= car.controls.brake == 1.;
+            let mut a = Vehicle::default().body();
+            let mut b = a;
+            a.center = car.motion.center;
+            a.yaw = car.motion.yaw_rad;
+            b.center = [other.x_m, other.z_m];
+            b.yaw = other.yaw_rad;
+            assert!(
+                resolve(&mut a, &mut b).unwrap().is_none(),
+                "side {side}, step {i}"
+            );
+        }
+        assert!(braked);
+    }
 }
 
 #[test]

@@ -284,7 +284,7 @@ impl<'a> Worker<'a> {
             if age > 0 && phase == Phase::Green && self.phase == Phase::Formation {
                 // A batch can include the green signal. End each inferred
                 // turn before the first racing step.
-                self.turns.end(&mut observed);
+                self.turns.end(&mut observed, age);
             }
             self.session.record(self.field.step_with_numbered_traffic(
                 phase,
