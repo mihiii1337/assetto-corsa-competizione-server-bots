@@ -12,6 +12,16 @@ The [Rust simulator](../simulator/README.md#drive-a-route-without-recorded-speed
 
 Only the [vehicle model](vehicle-model.md) moves the car after placement. The driver sets the throttle, brake and steering. It provides no reverse gear or recovery after a collision.
 
+## Transfer control at green
+
+Use `CircuitLine::new` for a lane with no pit section. Include the full distance for all planned laps and enough road after the finish. Use one line per lane. The drivers in that lane share the geometry and speed plan.
+
+Give `Driver::rolling` the line, the distance along that line and the current vehicle. Include the distance of any previous lap. The function checks the heading, position and forward motion. It keeps the vehicle state. The first call to `controls` can then use the current field. The pit release signal has no effect on a rolling driver.
+
+On the circuit the driver measures the gap along the path to the car ahead. It limits the closing speed. At a steady pace, it allows 0.12 seconds of travel in addition to the 6 m stop gap. The contribution from the speed of the car ahead has a limit of 70 km/h. Above this limit, the required gap increases faster. A separate braking calculation can reduce the requested speed further. A stationary car still requires a stop.
+
+The [rolling tests](../simulator/tests/rolling.rs) check the last row at green and a sudden stop in both columns. These tests use a level straight with equal cars. They do not verify a live race start.
+
 ## Release a car
 
 Give one waiting car at a time permission to leave a shared lane of boxes. Keep the permission until departure. The caller must prevent conflicting departures from adjacent boxes.
