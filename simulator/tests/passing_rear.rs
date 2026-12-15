@@ -61,6 +61,7 @@ fn step(
             other.velocity[0] = (speed - leader_decel * DT).max(0.);
         }
         other.center[0] += 0.5 * (speed + other.velocity[0]) * DT;
+        other.center[1] += other.velocity[1] * DT;
         let mut probe = *other;
         assert!(
             resolve(&mut own, &mut probe).unwrap().is_none(),
@@ -77,14 +78,19 @@ fn returned_in_front(car: &AssignedCar, leader: &Body) -> bool {
     x > leader.center[0] + 12. && (y - LANE).abs() < 0.15
 }
 
-#[test]
-fn stay_behind_the_leader_until_the_stopped_car_is_clear_of_the_lane_change() {
-    let course = course();
-    let mut field = AssignedField::new(&course, &[1]).unwrap();
-    // Release at about 11 m/s. The stopped car is inside the 64 m lane change.
+fn slow_start(course: &ClosedCourse) -> AssignedField<'_> {
+    let mut field = AssignedField::new(course, &[1]).unwrap();
+    // Release at about 11 m/s. A 64 m lane change takes several seconds.
     for _ in 0..6 * HZ / 5 {
         field.step(Phase::Formation).unwrap();
     }
+    field
+}
+
+#[test]
+fn stay_behind_the_leader_until_the_stopped_car_is_clear_of_the_lane_change() {
+    let course = course();
+    let mut field = slow_start(&course);
     let x = field.cars()[0].motion.center[0];
     let mut traffic = [observed(x + 12., LANE, 10.), observed(x + 60., -LANE, 0.)];
     for _ in 0..22 * HZ {
@@ -98,6 +104,60 @@ fn stay_behind_the_leader_until_the_stopped_car_is_clear_of_the_lane_change() {
         }
     }
     panic!("the driver did not pass the stopped car and then the leader");
+}
+
+#[test]
+fn wait_for_oncoming_and_diagonal_traffic_before_pulling_out() {
+    let course = course();
+    for (gap, y, vx, vy) in [
+        (120., -LANE, -15., 0.),
+        (170., -LANE, -30., 0.),
+        (-130., 3.95, 36., -0.87),
+    ] {
+        let mut field = slow_start(&course);
+        let x = field.cars()[0].motion.center[0];
+        let mut other = observed(x + gap, y, vx);
+        other.velocity[1] = vy;
+        other.yaw = vy.atan2(vx);
+        let mut traffic = [observed(x + 12., LANE, 10.), other];
+        // Limit the check to the straight while both observed cars are on the road.
+        let mut started = false;
+        for _ in 0..9 * HZ {
+            let car = step(&mut field, &mut traffic, &[301, 707], 0.);
+            let [x, y] = car.motion.center;
+            let dx = traffic[1].center[0] - x;
+            let clear = if vx < 0. { dx < -4.8 } else { dx > 4.8 };
+            if !clear {
+                assert!(x < traffic[0].center[0]);
+                assert!((y - LANE).abs() < 0.3, "early lane change for gap {gap} m");
+            } else if LANE - y > 0.3 {
+                started = true;
+                break;
+            }
+        }
+        assert!(started, "driver did not use the clear lane for gap {gap} m");
+    }
+}
+
+#[test]
+fn leave_room_for_a_faster_car_in_the_original_lane_if_the_leader_departs() {
+    let course = course();
+    let mut field = start(&course, 0);
+    let x = field.cars()[0].motion.center[0];
+    let mut traffic = [observed(x + 42., LANE, 22.), observed(x - 66., LANE, 50.)];
+    let mut departed = false;
+    for _ in 0..18 * HZ {
+        departed |= LANE - field.cars()[0].motion.center[1] > 0.65;
+        let car = if departed {
+            step(&mut field, &mut traffic[1..], &[707], 0.)
+        } else {
+            step(&mut field, &mut traffic, &[301, 707], 0.)
+        };
+        if departed && returned_in_front(&car, &traffic[1]) {
+            return;
+        }
+    }
+    panic!("the driver did not clear the original lane and return ahead of car 707");
 }
 
 #[test]

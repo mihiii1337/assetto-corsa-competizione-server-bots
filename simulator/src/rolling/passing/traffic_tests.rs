@@ -58,8 +58,34 @@ fn reserve_the_full_lane_change_before_returning_to_a_blocked_lane() {
     let clear = |other| clear_lane(&field, 0, &frame, 0., car.speed_mps, &[other]);
     assert!(required_gap(0., car.speed_mps) < 60.);
     assert!(!clear(other));
-    other.center[1] += 20.;
+    // At 100 m the gap also covers the full closing time and braking.
+    other.center[1] += 40.;
     assert!(clear(other));
+}
+
+#[test]
+fn a_rear_car_can_cross_the_curved_lane_change_without_steering() {
+    // The driver leaves the left lane as the road bends to the left.
+    // The other car stays on its initial heading through the bend.
+    let mut line = vec![[-200., 0.], [3., 0.]];
+    for k in 1..=400 {
+        let [x, y] = *line.last().unwrap();
+        let heading = 0.09_f64 * k.min(50) as f64 / 50.;
+        line.push([x + heading.cos(), y + heading.sin()]);
+    }
+    let road = Road::new(&line, 5.).unwrap();
+    let mut field = RollingField::new(&[1], &line, 192., &road).unwrap();
+    for _ in 0..13 * HZ / 10 {
+        field.step(Phase::Formation).unwrap();
+    }
+    assert!((11.5..12.5).contains(&field.samples()[0].speed_mps));
+    let frame = Frame::at(&field, 0);
+    let rear = Body {
+        center: frame.world(-58., 0.),
+        velocity: [24., 0.],
+        ..Vehicle::default().body()
+    };
+    assert!(!clear_lane(&field, 0, &frame, 0., 12., &[rear]));
 }
 
 #[test]

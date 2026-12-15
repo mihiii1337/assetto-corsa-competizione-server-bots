@@ -15,6 +15,9 @@ use crate::{
     road::{Road, Surface},
 };
 
+// Below this speed, treat a car as a possible stationary obstacle.
+const MIN_PASS_SPEED_MPS: f64 = 10.;
+
 /// A rolling start with individual speed targets and two available lanes.
 /// Keep the same road for every step. A contact or a cut ends the run.
 pub struct PassingField<'a> {
@@ -338,7 +341,7 @@ impl Plan<'_> {
     ) -> Option<(usize, Rival)> {
         let mut best = None;
         for (i, car) in f.samples().iter().enumerate() {
-            if car.speed_mps < 10. {
+            if car.speed_mps < MIN_PASS_SPEED_MPS {
                 continue;
             }
             let frame = Frame::at(f, i);
@@ -429,7 +432,7 @@ impl Plan<'_> {
                 8.
             };
             if !(minimum..=70.).contains(&gap)
-                || speed < 10.
+                || speed < MIN_PASS_SPEED_MPS
                 || (closing < 1. && !following)
                 || self.pace[i] < speed + 8.
                 || !lead.aligned
@@ -463,16 +466,20 @@ fn lane_limit(f: &RollingField, s: f64) -> f64 {
         .fold(65., f64::min)
 }
 
+// Zero slope and curvature of the lateral shift at each end.
+fn progress(t: f64) -> f64 {
+    let t = t.min(1.);
+    t * t * t * (10. + t * (-15. + 6. * t))
+}
+
 fn begin(f: &mut RollingField, i: usize, rival: Rival) -> Result<Change, String> {
     let pos = &f.positions[i];
     let frame = Frame::at(f, i);
     let distance = length(f, i);
-    // Zero slope and curvature of the lateral shift at each end.
     // Continue along the destination lane for the steering preview.
     let path: Vec<_> = (0..=(distance + 60.).ceil() as u32)
         .map(|k| {
-            let t = (f64::from(k) / distance).min(1.);
-            let blend = t * t * t * (10. + t * (-15. + 6. * t));
+            let blend = progress(f64::from(k) / distance);
             if matches!(rival, Rival::Local { .. }) {
                 frame.world(f64::from(k), frame.shift * blend)
             } else {
@@ -569,13 +576,16 @@ fn clear_lane(
 ) -> bool {
     let car = &f.samples()[i];
     let change = length(f, i);
+    // Use the lower speed in case the driver must first follow
+    // the leader. A change at 10 m/s can take more than six seconds.
+    let pace = car.speed_mps.min(leader_speed).max(1.);
+    let horizon = (change / pace).max(3.);
     let enough_room = |x: f64, speed: f64| {
         let (ahead, behind, gap) = if x >= 0. {
-            // A car at low speed can stop before the end of the
-            // connector. Reserve its full length and a stop gap on
-            // both moves. Credit only the distance the other car
-            // covers at constant speed in the shortest change time.
-            if x + speed * (change / 65.) <= change + following_gap(0., 0.) + 2. {
+            // Reserve the full lane change and a stop gap before a
+            // stationary or slow car. At race speed use the relative
+            // braking distance and the available gap between cars.
+            if speed < MIN_PASS_SPEED_MPS && x <= change + following_gap(0., 0.) + 2. {
                 return false;
             }
             (speed, car.speed_mps, x)
@@ -585,7 +595,8 @@ fn clear_lane(
             (car.speed_mps.min(leader_speed), speed, -x)
         };
         // The outward move also needs room beyond the leader.
-        gap > required_gap(ahead, behind) && (x < 0. || x > ahead_needed)
+        let extra = (horizon - 3.) * (behind - ahead).max(0.);
+        gap > required_gap(ahead, behind) + extra && (x < 0. || x > ahead_needed)
     };
     let clear_observation = |other: &Body, x: f64, y: f64, yaw: f64| {
         let (sin, cos) = (other.yaw - yaw).sin_cos();
@@ -596,13 +607,12 @@ fn clear_lane(
         let across = vy * c - vx * s;
         // Include a car that can enter the target lane during the change.
         let offset = y - frame.shift;
-        let end = offset + 3. * across;
+        let end = offset + horizon * across;
         if offset.min(end) > width + 2. || offset.max(end) < -width - 2. {
             return true;
         }
         if x >= 0. && along < 0. {
-            // A car moving towards us also covers ground in three seconds.
-            return enough_room((x + 3. * along).max(0.), 0.);
+            return enough_room((x + horizon * along).max(0.), 0.);
         }
         enough_room(x, along.max(0.))
     };
@@ -623,6 +633,7 @@ fn clear_lane(
         }
         let p = frame.project(f, i, other.center);
         clear_observation(other, p.x, p.y, p.yaw)
+            && !corridor::crosses_change(f, i, frame, other, change, horizon)
     })
 }
 

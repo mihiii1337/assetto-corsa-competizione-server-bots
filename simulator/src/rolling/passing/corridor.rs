@@ -1,6 +1,6 @@
 //! A gentle bend can have several metres of drift from the initial
 //! tangent. Measure both lanes at the same distance along the road.
-use super::{Frame, Rival, Road, RollingField};
+use super::{progress, Body, Frame, Rival, Road, RollingField};
 
 pub(super) struct Projection {
     pub x: f64,
@@ -61,6 +61,65 @@ pub(super) fn blend(f: &RollingField, i: usize, delta: f64, fraction: f64) -> [f
         a[0] + (b[0] - a[0]) * fraction,
         a[1] + (b[1] - a[1]) * fraction,
     ]
+}
+
+// A car can go straight through a bend and cross the planned path.
+// At each metre of the change, find the time interval in which the
+// approaching car can overlap the driver along the initial heading.
+// Check lateral clearance over that entire interval.
+pub(super) fn crosses_change(
+    f: &RollingField,
+    i: usize,
+    frame: &Frame,
+    other: &Body,
+    distance: f64,
+    horizon: f64,
+) -> bool {
+    let (x, y) = frame.relative(other.center);
+    let [vx, vy] = other.velocity;
+    let along = vx * frame.cos + vy * frame.sin;
+    let across = vy * frame.cos - vx * frame.sin;
+    let (sin, cos) = (other.yaw - frame.yaw).sin_cos();
+    // Include half a metre between samples and the heading change
+    // of the driver as it moves across both lanes.
+    let length = 3.1 + other.half_length * cos.abs() + other.half_width * sin.abs();
+    let width = 1.9 + other.half_width * cos.abs() + other.half_length * sin.abs();
+    if x < 0. {
+        if along <= 0. || x + horizon * along + length < distance {
+            return false;
+        }
+    } else if along >= 0. || x + horizon * along - length > distance {
+        return false;
+    }
+    (0..=distance.ceil() as u32).any(|step| {
+        let d = f64::from(step).min(distance);
+        let (px, py) = frame.relative(blend(f, i, d, progress(d / distance)));
+        let middle = (px - x) / along;
+        let half = length / along.abs();
+        let enter = (middle - half).max(d / 65.);
+        let leave = (middle + half).min(horizon * d / distance);
+        if enter > leave {
+            return false;
+        }
+        let a = y + enter * across;
+        let b = y + leave * across;
+        if a.min(b) > py + width || a.max(b) < py - width {
+            return false;
+        }
+        if x < 0. {
+            // Do not trap the driver in front of a faster car in
+            // its own lane. Allow the move away only if that car
+            // stays in the original lane throughout this interval.
+            let (_, original) = frame.relative(blend(f, i, d, 0.));
+            let moving_away = |side: f64| {
+                (side - original).abs() < 1. && (side - py).abs() >= (side - original).abs()
+            };
+            if moving_away(a) && moving_away(b) {
+                return false;
+            }
+        }
+        true
+    })
 }
 
 pub(super) fn room(
