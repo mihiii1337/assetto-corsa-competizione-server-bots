@@ -34,7 +34,7 @@ The self-test checks the grid and the results of all 24 cars without opening a w
 
 The launcher built from this source also includes **Offline race**. Stop any live session in **Session garage** before you select **Offline race**. You can also start `Server Bots.exe` with `--offline`.
 
-The portable build does not include the separate `offline-race.exe`. The published `v0.1.0-preview.5` ZIP has no offline race.
+The portable ZIP includes the **Offline race** page in `Server Bots.exe` from `v0.1.0-preview.6` onwards. Use the steps above to build `offline-race.exe` separately.
 
 ### Native library for the live driver
 

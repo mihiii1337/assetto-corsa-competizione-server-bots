@@ -1,5 +1,5 @@
 Assetto Corsa Competizione Server Bots
-Windows x64 | 0.1.0-preview.5 | mihiii1337
+Windows x64 | 0.1.0-preview.6 | mihiii1337
 
 WARNING - PUBLIC LOBBY
 

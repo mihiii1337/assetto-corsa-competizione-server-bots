@@ -7,16 +7,16 @@ A Windows desktop app by [mihiii1337](https://github.com/mihiii1337) for adding 
 >
 > As the operator, you are responsible for checking that registration is off before starting bots. The app does not check lobby registration or block connections based on it. On ACCD, verify that the active `cfg/configuration.json` has `"registerToLobby": 0`.
 
-**[Download the Windows x64 preview](https://github.com/mihiii1337/assetto-corsa-competizione-server-bots/releases/tag/v0.1.0-preview.5)** · [Build from source](BUILDING.md) · [Known issues](https://github.com/mihiii1337/assetto-corsa-competizione-server-bots/issues)
+**[Download the Windows x64 preview](https://github.com/mihiii1337/assetto-corsa-competizione-server-bots/releases/tag/v0.1.0-preview.6)** · [Build from source](BUILDING.md) · [Known issues](https://github.com/mihiii1337/assetto-corsa-competizione-server-bots/issues)
 
-The linked ZIP does not include the offline race, the in-app lobby warning or `LICENSE.txt`. The warning above applies to that build as well.
+Extract the complete ZIP into a new folder. Open **Server Bots.exe** and select **Offline race** to try the 24-car field. This mode needs only Windows x64 and DirectX 12.
 
 > [!IMPORTANT]
 > **Live sessions require an existing Misano profile and a matching local scene cache.** The preview cannot generate them on a fresh installation. Neither the ZIP nor the source includes game data. See [issue #5](https://github.com/mihiii1337/assetto-corsa-competizione-server-bots/issues/5) for first-run setup progress.
 
 ## Offline race
 
-[Build the viewer from source](BUILDING.md#build-the-offline-race) and start `offline-race.exe`. You need no game, profile, cache or server. The [Rust simulator](simulator/README.md#view-the-race) runs 24 cars on a flat test circuit. They complete one formation lap and two timed laps.
+Use **Offline race** in the launcher or [build the separate viewer](BUILDING.md#build-the-offline-race). You need no game, profile, cache or server. The [Rust simulator](simulator/README.md#view-the-race) runs 24 cars on a flat test circuit. They complete one formation lap and two timed laps.
 
 - Select a car on the map or in the standings to see its speed and controls.
 - Press **Space** to pause or resume. Select **1×**, **4×** or **16×** to change playback speed.
