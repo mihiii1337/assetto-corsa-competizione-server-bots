@@ -7,9 +7,15 @@ A Windows desktop app by [mihiii1337](https://github.com/mihiii1337) for adding 
 >
 > As the operator, you are responsible for checking that registration is off before starting bots. The app does not check lobby registration or block connections based on it. On ACCD, verify that the active `cfg/configuration.json` has `"registerToLobby": 0`.
 
-**[Download the Windows x64 preview](https://github.com/mihiii1337/assetto-corsa-competizione-server-bots/releases/tag/v0.1.0-preview.7)** · [Build from source](BUILDING.md) · [Known issues](https://github.com/mihiii1337/assetto-corsa-competizione-server-bots/issues)
+**[Download Preview 8](https://github.com/mihiii1337/assetto-corsa-competizione-server-bots/releases/tag/v0.1.0-preview.8)** · [Build from source](BUILDING.md) · [Known issues](https://github.com/mihiii1337/assetto-corsa-competizione-server-bots/issues)
 
-Extract the complete ZIP into a new folder. Open **Server Bots.exe** and select **Offline race** to try the 24-car field. This mode needs only Windows x64 and DirectX 12.
+| Test | Download | First step after extraction |
+| --- | --- | --- |
+| Watch 24 cars in the Windows app | `Server-Bots-0.1.0-preview.8-windows-x64.zip` | Open **Server Bots.exe** and select **Offline race**. |
+| Run ten timed laps on Windows | `Standalone-Driver-0.1.0-preview.8-windows-x64.zip` | Open **Run test.cmd**. The test uses Windows PowerShell. |
+| Run ten timed laps on Linux | `Standalone-Driver-0.1.0-preview.8-linux-x64.tar.gz` | Open a terminal in the extracted folder. Run `./driver --field < mixed.jsonl`. |
+
+Extract each package into a separate folder. Keep the desktop app and its `engine` folder together. The app needs Windows x64, DirectX 12 and the Microsoft Visual C++ v14 x64 runtime. The Linux driver needs x86-64, glibc 2.35 or later and `libgcc_s.so.1`. All three offline tests work without a game installation or a server.
 
 > [!IMPORTANT]
 > **Live sessions require an existing Misano profile and a matching local scene cache.** The preview cannot generate them on a fresh installation. Neither the ZIP nor the source includes game data. See [issue #5](https://github.com/mihiii1337/assetto-corsa-competizione-server-bots/issues/5) for first-run setup progress.
@@ -18,7 +24,7 @@ Extract the complete ZIP into a new folder. Open **Server Bots.exe** and select 
 
 Use **Offline race** in the launcher or [build the separate viewer](BUILDING.md#build-the-offline-race). You need no game, profile, cache or server. The [Rust simulator](simulator/README.md#view-the-race) runs 24 cars. They complete one formation lap and two timed laps.
 
-Preview 7 adds **Mixed** and **Local CSV**. A change of circuit clears the current race.
+A change of circuit clears the current race.
 
 | Circuit | How to use it |
 | --- | --- |
@@ -37,7 +43,9 @@ Offline races do not connect to a server or send lap times to the lobby. A local
 
 ### Control a race from another program
 
-The [standalone driver](docs/assigned-driver.md) accepts grid positions and start times from a local program. It returns each car's position, controls and lap times. This mode works offline only. You can [build it from source](BUILDING.md#build-the-standalone-driver) without the game. Preview 7 does not include this command.
+The [standalone driver](docs/assigned-driver.md) accepts grid positions and start times from a local program. It returns each car's position, controls and lap times. The `--field` command can continue past two timed laps. Send more `advance` commands to keep the same cars on the circuit. This mode works offline only.
+
+The supplied test uses **Mixed**. Expect 24 cars, ten timed laps per car and 240 valid laps in total. On Linux, the driver writes 657 lines of JSON. The final reply gives the lap count and best time for each car. Read all replies for the individual lap times. You can also [build the driver from source](BUILDING.md#build-the-standalone-driver).
 
 ## Project independence and game dependency
 
