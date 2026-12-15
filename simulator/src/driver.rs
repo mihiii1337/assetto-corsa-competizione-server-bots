@@ -224,6 +224,33 @@ impl Route {
         self.pit_end_m == 0. || s > self.pit_end_m
     }
 
+    // Verify the approach and the path beyond the other car's nose.
+    // At a shared stop the clearance can be only a few centimetres.
+    // Steering from an offset pose would invalidate the clearance.
+    fn aligned_for_crossing(&self, body: Body, s: f64, distance: f64) -> bool {
+        let (sin, cos) = body.yaw.sin_cos();
+        let lateral = cos * body.velocity[1] - sin * body.velocity[0];
+        let end = s + distance + 12.;
+        if distance < 0.
+            || end > self.length_m()
+            || lateral.abs() > 1e-6
+            || body.yaw_rate.abs() > 1e-6
+        {
+            return false;
+        }
+        let matches = |d: f64, [x, y]: [f64; 2]| {
+            (body.center[0] + (d - s) * cos - x).abs() < 1e-6
+                && (body.center[1] + (d - s) * sin - y).abs() < 1e-6
+        };
+        let first = self.path.partition_point(|p| p.s <= s);
+        matches(s, self.point(s))
+            && matches(end, self.point(end))
+            && self.path[first..]
+                .iter()
+                .take_while(|p| p.s < end)
+                .all(|p| matches(p.s, [p.x, p.y]))
+    }
+
     // The lane reservation alone misses a neighbouring box on the inside
     // of the turn. Project the other body on each local path frame.
     // Allow half a sample between centres and 0.75 m of tracking error.
@@ -388,12 +415,10 @@ impl Driver {
         for other in traffic() {
             if self.route.on_circuit(self.progress) {
                 if let Some((distance, limit)) = crossing(car, body, other) {
-                    let (sin, cos) = body.yaw.sin_cos();
-                    let straight = |d: f64| {
-                        let [x, y] = self.route.point(self.progress + d);
-                        (state.x_m + d * cos - x).hypot(state.y_m + d * sin - y) < 0.75
-                    };
-                    if straight(distance) && straight(distance / 2.) {
+                    if self
+                        .route
+                        .aligned_for_crossing(body, self.progress, distance)
+                    {
                         // This car will clear the straight. Treating it as
                         // a stopped leader would cause a second brake pulse.
                         target = target.min(limit);

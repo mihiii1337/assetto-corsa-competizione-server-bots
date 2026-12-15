@@ -194,10 +194,51 @@ fn two_drivers_can_start_again_after_stopping_at_the_crossing() {
                 "contact at tick {tick}"
             );
             stopped |= field.cars().iter().all(|c| c.state().speed_mps == 0.);
+            if stopped && field.cars()[i].state().speed_mps > 0. {
+                assert!(field.cars()[j].state().y_m > 0.);
+            }
         }
         assert!(stopped);
         assert!(field.cars()[i].state().x_m > 20. && field.cars()[j].state().y_m > 20.);
     }
+}
+
+#[test]
+fn a_lateral_offset_does_not_create_clearance_on_the_planned_line() {
+    let line = CircuitLine::new(&[[0., 0.], [300., 0.]]).unwrap();
+    let mut car = Vehicle::rolling(0.1, 1).unwrap();
+    car.place(0., -0.6, 0.);
+    let mut driver = Driver::rolling(&line, 0., &car).unwrap();
+    let mut stopped = Vehicle::default();
+    stopped.place(0.5, 2.9, -FRAC_PI_2);
+    let mut field = Field::new(vec![car, stopped], vec![]).unwrap();
+    for tick in 1..=2 * HZ {
+        let cmd = driver.controls(field.cars(), 0, false).unwrap();
+        assert!(
+            field.step(&[cmd, Controls::default()]).unwrap().is_empty(),
+            "contact at tick {tick}"
+        );
+    }
+    assert_eq!(field.cars()[0].state().speed_mps, 0.);
+}
+
+#[test]
+fn slow_traffic_can_block_the_straight_for_several_seconds() {
+    let (car, mut driver, _) = approach();
+    let mut other = Vehicle::rolling(0.9, 1).unwrap();
+    let gas = cruise(&other);
+    other.place(110., -5., FRAC_PI_2);
+    let mut field = Field::new(vec![car, other], vec![]).unwrap();
+    for tick in 1..=20 * HZ {
+        let cmd = driver.controls(field.cars(), 0, false).unwrap();
+        assert!(
+            field.step(&[cmd, gas]).unwrap().is_empty(),
+            "contact at tick {tick}"
+        );
+        let expected = -5. + 0.9 * f64::from(tick) / f64::from(HZ);
+        assert!((field.cars()[1].state().y_m - expected).abs() < 1e-7);
+    }
+    assert!(field.cars()[0].state().x_m > 160.);
 }
 
 #[test]

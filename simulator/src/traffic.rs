@@ -63,7 +63,7 @@ pub(crate) fn crossing(car: &Vehicle, own: Body, other: Body) -> Option<(f64, f6
             return Some((ahead, 2.));
         }
     }
-    if across.abs() < 1. || along.abs() > 0.25 * across.abs() || other.yaw_rate.abs() > 0.05 {
+    if across.abs() < 1e-8 || along.abs() > 0.25 * across.abs() || other.yaw_rate.abs() > 0.05 {
         return None;
     }
     let dx = other.center[0] - own.center[0];
@@ -99,7 +99,9 @@ pub(crate) fn crossing(car: &Vehicle, own: Body, other: Body) -> Option<(f64, f6
     let exit = arrival + (width - MARGIN) / across.abs();
     let distance = (start + end) * 0.5;
     let braking_time = exit.min(speed / 10.);
-    let after = (leave * f64::from(HZ)).ceil() as u32;
+    // A crawling car can occupy the crossing for a long time. Use
+    // the full clearance time for the speed limit. Bound each trial.
+    let after = (leave.min(12.) * f64::from(HZ)).ceil() as u32;
     if entry > 0.
         && near < braking_time * (speed - 0.5 * 10. * braking_time)
         && (speed + 0.5 * 15. * entry) * entry >= near
