@@ -224,7 +224,9 @@ impl Plan<'_> {
             // If the two leaders hold the same speed, the passer must
             // have space to follow one and still clear the other.
             let speed = lead.speed_mps;
-            let room_to_return = following_gap(speed, speed) + required_gap(speed, speed);
+            // The driver settles slightly beyond the minimum following
+            // distance. Leave another 2 m for that difference.
+            let room_to_return = following_gap(speed, speed) + required_gap(speed, speed) + 2.;
             if !(8.0..=70.).contains(&gap)
                 || lead.speed_mps < 10.
                 || (closing < 1. && !following)

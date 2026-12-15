@@ -156,7 +156,7 @@ fn a_safe_gap_between_two_cars_releases_the_lane_for_the_next_pass() {
 #[test]
 fn a_gap_between_leaders_must_fit_both_following_distances() {
     let road = Road::new(&LINE, 5.).unwrap();
-    for (rival, pace) in [(9, 42.), (11, 42.), (13, 48.)] {
+    for (rival, pace) in [(9, 32.67), (9, 42.), (11, 42.), (13, 48.)] {
         let mut field = green(&road, &[2, rival, 23], &[(2, pace), (rival, pace)]);
         for _ in 0..30 * HZ {
             field.step(Phase::Green).unwrap();
