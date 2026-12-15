@@ -582,10 +582,12 @@ fn clear_lane(
     let horizon = (change / pace).max(3.);
     let enough_room = |x: f64, speed: f64| {
         let (ahead, behind, gap) = if x >= 0. {
-            // Reserve the full lane change and a stop gap before a
-            // stationary or slow car. At race speed use the relative
-            // braking distance and the available gap between cars.
-            if speed < MIN_PASS_SPEED_MPS && x <= change + following_gap(0., 0.) + 2. {
+            // Do not pull out toward a slow or stopped car. The driver
+            // can reach it before there is space to return. On the
+            // return, reserve the full change and a stop gap.
+            if speed < MIN_PASS_SPEED_MPS
+                && (ahead_needed > 0. || x <= change + following_gap(0., 0.) + 2.)
+            {
                 return false;
             }
             (speed, car.speed_mps, x)
@@ -605,16 +607,25 @@ fn clear_lane(
         let (s, c) = yaw.sin_cos();
         let along = vx * c + vy * s;
         let across = vy * c - vx * s;
-        // Include a car that can enter the target lane during the change.
+        // There is no guaranteed time for a return. An oncoming
+        // car can reach this lane after the outward move but before
+        // the driver clears the leader. Wait until it passes.
+        let oncoming = x >= 0. && along < 0.;
+        let lookahead = if oncoming {
+            (x / -along).max(horizon)
+        } else {
+            horizon
+        };
         let offset = y - frame.shift;
-        let end = offset + horizon * across;
+        let end = if across == 0. {
+            offset
+        } else {
+            offset + lookahead * across
+        };
         if offset.min(end) > width + 2. || offset.max(end) < -width - 2. {
             return true;
         }
-        if x >= 0. && along < 0. {
-            return enough_room((x + horizon * along).max(0.), 0.);
-        }
-        enough_room(x, along.max(0.))
+        !oncoming && enough_room(x, along.max(0.))
     };
     f.samples().iter().enumerate().all(|(j, other)| {
         if i == j {

@@ -140,6 +140,37 @@ fn wait_for_oncoming_and_diagonal_traffic_before_pulling_out() {
 }
 
 #[test]
+fn a_blocker_can_prevent_a_return_after_the_outward_move() {
+    let course = course();
+    for (gap, speed, blocker_speed) in [
+        (345., 18., -65.),
+        (595., 22., -65.),
+        (110., 18., 0.),
+        (295., 30., 0.),
+    ] {
+        let mut field = start(&course, 0);
+        let x = field.cars()[0].motion.center[0];
+        let mut blocker = observed(x + gap, -LANE, blocker_speed);
+        if blocker_speed < 0. {
+            blocker.yaw = std::f64::consts::PI;
+        }
+        let mut traffic = [observed(x + 12., LANE, speed), blocker];
+        let mut complete = false;
+        for _ in 0..32 * HZ {
+            let car = step(&mut field, &mut traffic, &[301, 707], 0.);
+            let [x, y] = car.motion.center;
+            if traffic[1].center[0] > x - 4.8 {
+                assert!((y - LANE).abs() < 0.3);
+            } else if returned_in_front(&car, &traffic[0]) {
+                complete = true;
+                break;
+            }
+        }
+        assert!(complete, "pass incomplete with an initial gap of {gap} m");
+    }
+}
+
+#[test]
 fn leave_room_for_a_faster_car_in_the_original_lane_if_the_leader_departs() {
     let course = course();
     let mut field = start(&course, 0);
