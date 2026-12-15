@@ -397,6 +397,10 @@ impl Driver {
     pub fn progress_m(&self) -> f64 {
         self.progress
     }
+    /// Use the post-step pose without advancing the steering cursor.
+    pub(crate) fn station_after(&self, car: &Vehicle) -> f64 {
+        project(&self.route.path, car.state(), self.progress).0
+    }
     pub(crate) fn remaining_m(&self) -> f64 {
         self.route.length_m() - self.progress
     }

@@ -18,6 +18,8 @@ The [comparison tests](../rust-bridge/src/independent/checks.rs) use the green t
 
 The [long test](assigned-driver.md#check-the-results) keeps the same 24 cars for a full formation lap and ten timed laps. The [endurance tests](../simulator/tests/endurance.rs) check the motion of each wheel against two separate vehicles. A [passing test](../simulator/src/race/wrap_pass.rs) checks the return to the original lane when the driver starts to reuse the stored road.
 
+The [pit session](assigned-driver.md#start-in-the-pits) uses the same car and wheel samples from the box to the circuit. The [departure tests](../simulator/tests/practice.rs) check the pit speed, a late arrival, traffic at the pit exit and the first timed lap. The caller assigns each box and each race slot. The simulator builds a local pit lane from the centre line. It has no measured pit geometry, server connection or external traffic in this mode.
+
 ## Windows preview
 
 | Boundary and source | Host responsibility and remaining dependency | Offline acceptance check |

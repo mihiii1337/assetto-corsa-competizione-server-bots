@@ -82,6 +82,41 @@ fn compare(course: &ClosedCourse) {
 }
 
 #[test]
+fn a_roster_change_after_a_finish_keeps_the_result_once() {
+    let course = ClosedCourse::mixed().unwrap();
+    let car = Entry { number: 6, slot: 3 };
+    let mut w = Pits::new(&course, vec![car], 1, 0, 0).unwrap();
+    for _ in 0..155 {
+        w.advance(1, HZ).unwrap();
+        if !w.session.finishes.is_empty() {
+            break;
+        }
+    }
+    let result = w.session.finishes.clone();
+    assert_eq!(result.len(), 1);
+    assert_eq!(result[0].number, 6);
+    assert!(w.join(1, car).is_err());
+    assert_eq!(w.session.finishes, result);
+    let before = w.field.cars()[0];
+    w.join(
+        1,
+        Entry {
+            number: 76,
+            slot: 2,
+        },
+    )
+    .unwrap();
+    assert!(w.session.finishes.is_empty());
+    assert_eq!(w.field.cars()[0], before);
+    w.leave(1, 6).unwrap();
+    w.join(1, car).unwrap();
+    w.advance(1, HZ).unwrap();
+    assert!(w.session.finishes.is_empty());
+    assert_eq!(w.field.cars()[1].completed, 0);
+    assert!(w.field.cars()[1].best.is_none());
+}
+
+#[test]
 fn failed_batch_keeps_the_last_published_laps() {
     let course = ClosedCourse::mixed().unwrap();
     let entries = vec![Entry { number: 6, slot: 3 }];

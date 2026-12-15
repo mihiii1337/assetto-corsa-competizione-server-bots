@@ -1,11 +1,11 @@
-//! Drive the independent vehicle model from an assigned grid and a session
+//! Drive the independent vehicle model from assigned slots and a session
 //! clock. All cars share one physics field. This module opens no sockets.
 
 use crate::schedule::Schedule;
 use serde::Serialize;
 use server_bots_sim::{
     dynamics::HZ,
-    race::{AssignedCar, AssignedField, ClosedCourse},
+    race::{AssignedCar, AssignedField, ClosedCourse, PracticeField},
     rolling::Phase,
     timing::Lap,
 };
@@ -28,7 +28,7 @@ pub struct Entry {
 pub struct Finish {
     pub number: u16,
     pub slot: u8,
-    /// Milliseconds from the start of this grid, including the hold.
+    /// Milliseconds from the start of this session, including the hold.
     pub finish_ms: u64,
     pub elapsed_ms: u64,
     pub sectors_ms: [u64; 3],
@@ -48,26 +48,86 @@ impl Finish {
     }
 }
 
-fn field<'a>(
-    course: &'a ClosedCourse,
-    entries: &[Entry],
-    tick: u64,
-) -> Result<AssignedField<'a>, String> {
+fn check_entry(entries: &[Entry], entry: Entry) -> Result<(), String> {
+    if !(1..=999).contains(&entry.number) || entries.iter().any(|e| e.number == entry.number) {
+        return Err("Use a different number from 1 to 999 for each car.".into());
+    }
+    if !(1..=24).contains(&entry.slot) || entries.iter().any(|e| e.slot == entry.slot) {
+        return Err("Use a different slot from 1 to 24 for each car.".into());
+    }
+    Ok(())
+}
+
+fn slots(entries: &[Entry]) -> Result<Vec<u8>, String> {
     if !(1..=24).contains(&entries.len()) {
         return Err("Supply 1 to 24 cars.".into());
     }
-    let mut slots = [0; 24];
-    for (i, entry) in entries.iter().enumerate() {
-        if !(1..=999).contains(&entry.number)
-            || entries[..i]
-                .iter()
-                .any(|other| other.number == entry.number)
-        {
-            return Err("Use a different number from 1 to 999 for each car.".into());
-        }
-        slots[i] = entry.slot;
+    let mut slots = Vec::with_capacity(entries.len());
+    for (i, &entry) in entries.iter().enumerate() {
+        check_entry(&entries[..i], entry)?;
+        slots.push(entry.slot);
     }
-    AssignedField::new_at(course, &slots[..entries.len()], tick)
+    Ok(slots)
+}
+
+/// Keep the last complete batch available if a later step fails.
+struct Session {
+    entries: Vec<Entry>,
+    start_ms: u32,
+    epoch: u64,
+    finishes: Vec<Finish>,
+    pending: Vec<Finish>,
+    failed: bool,
+}
+
+impl Session {
+    fn new(entries: Vec<Entry>, epoch: u64, start_ms: u32) -> Self {
+        Self {
+            entries,
+            start_ms,
+            epoch,
+            finishes: Vec::with_capacity(24),
+            pending: Vec::with_capacity(24),
+            failed: false,
+        }
+    }
+
+    fn stamp_ms(&self, tick: u64) -> f64 {
+        (f64::from(self.start_ms) + tick as f64 * (1000. / f64::from(HZ))).rem_euclid(4294967296.)
+    }
+
+    fn check(&self, epoch: u64) -> Result<(), String> {
+        if epoch != self.epoch {
+            Err("The command does not match the active session.".into())
+        } else if self.failed {
+            Err("The field stopped. Start a new session.".into())
+        } else {
+            Ok(())
+        }
+    }
+
+    fn begin(&mut self, epoch: u64, ticks: u32) -> Result<(), String> {
+        self.check(epoch)?;
+        if !(1..=HZ).contains(&ticks) {
+            return Err(format!("Request 1 to {HZ} ticks."));
+        }
+        self.pending.clear();
+        Ok(())
+    }
+
+    fn record(&mut self, step: Result<&[AssignedCar], String>) -> Result<(), String> {
+        let cars = step.inspect_err(|_| self.failed = true)?;
+        for (entry, car) in self.entries.iter().zip(cars) {
+            if let Some(lap) = car.lap {
+                self.pending.push(Finish::new(entry.number, lap));
+            }
+        }
+        Ok(())
+    }
+
+    fn publish(&mut self) {
+        std::mem::swap(&mut self.finishes, &mut self.pending);
+    }
 }
 
 /// The driver consumes assignments in caller order. Grid slots can be
@@ -75,14 +135,9 @@ fn field<'a>(
 pub struct Worker<'a> {
     course: &'a ClosedCourse,
     field: AssignedField<'a>,
-    entries: Vec<Entry>,
+    session: Session,
     schedule: Schedule,
-    start_ms: u32,
-    epoch: u64,
     phase: Phase,
-    finishes: Vec<Finish>,
-    pending: Vec<Finish>,
-    failed: bool,
 }
 
 impl<'a> Worker<'a> {
@@ -112,20 +167,15 @@ impl<'a> Worker<'a> {
         };
         Ok(Self {
             course,
-            field: field(course, &entries, 0)?,
-            entries,
+            field: AssignedField::new_at(course, &slots(&entries)?, 0)?,
+            session: Session::new(entries, epoch, start_ms),
             schedule,
-            start_ms,
-            epoch,
             phase: Phase::Hold,
-            finishes: Vec::with_capacity(24),
-            pending: Vec::with_capacity(24),
-            failed: false,
         })
     }
 
     pub fn epoch(&self) -> u64 {
-        self.epoch
+        self.session.epoch
     }
 
     pub fn tick(&self) -> u64 {
@@ -133,8 +183,7 @@ impl<'a> Worker<'a> {
     }
 
     pub fn stamp_ms(&self) -> f64 {
-        (f64::from(self.start_ms) + self.tick() as f64 * (1000. / f64::from(HZ)))
-            .rem_euclid(4294967296.)
+        self.session.stamp_ms(self.tick())
     }
 
     /// The phase applied to the last completed physics step.
@@ -158,7 +207,8 @@ impl<'a> Worker<'a> {
     }
 
     pub fn cars(&self) -> impl ExactSizeIterator<Item = (u16, &AssignedCar)> {
-        self.entries
+        self.session
+            .entries
             .iter()
             .zip(self.field.cars())
             .map(|(e, car)| (e.number, car))
@@ -167,51 +217,113 @@ impl<'a> Worker<'a> {
     /// All lap events in the last successful batch, including laps that
     /// finished before the last tick of the batch.
     pub fn finishes(&self) -> &[Finish] {
-        &self.finishes
-    }
-
-    fn check(&self, epoch: u64) -> Result<(), String> {
-        if epoch != self.epoch {
-            Err("The command does not match the active grid.".into())
-        } else if self.failed {
-            Err("The field stopped. Start a new grid.".into())
-        } else {
-            Ok(())
-        }
+        &self.session.finishes
     }
 
     /// Replace the full grid before release. Never reset the session clock.
     pub fn assign(&mut self, epoch: u64, entries: Vec<Entry>) -> Result<(), String> {
-        self.check(epoch)?;
+        self.session.check(epoch)?;
         if self.next_phase()? != Phase::Hold {
             return Err("The grid has already been released.".into());
         }
-        let next = field(self.course, &entries, self.tick())?;
-        self.field = next;
-        self.entries = entries;
-        self.finishes.clear();
+        self.field = AssignedField::new_at(self.course, &slots(&entries)?, self.tick())?;
+        self.session.entries = entries;
+        self.session.finishes.clear();
         Ok(())
     }
 
     /// Process up to one second in order. A physics error stops this grid.
     /// Rejected commands do not change the field or clock.
     pub fn advance(&mut self, epoch: u64, ticks: u32) -> Result<(), String> {
-        self.check(epoch)?;
-        if !(1..=HZ).contains(&ticks) {
-            return Err(format!("Request 1 to {HZ} ticks."));
-        }
-        self.pending.clear();
+        self.session.begin(epoch, ticks)?;
         for _ in 0..ticks {
             let phase = self.next_phase()?;
-            let cars = self.field.step(phase).inspect_err(|_| self.failed = true)?;
-            for (entry, car) in self.entries.iter().zip(cars) {
-                if let Some(lap) = car.lap {
-                    self.pending.push(Finish::new(entry.number, lap));
-                }
-            }
+            self.session.record(self.field.step(phase))?;
             self.phase = phase;
         }
-        std::mem::swap(&mut self.finishes, &mut self.pending);
+        self.session.publish();
+        Ok(())
+    }
+}
+
+/// Practice and qualifying use the same pit release and lap timing.
+struct Pits<'a> {
+    course: &'a ClosedCourse,
+    field: PracticeField<'a>,
+    session: Session,
+    release_tick: u64,
+}
+
+impl<'a> Pits<'a> {
+    fn new(
+        course: &'a ClosedCourse,
+        entries: Vec<Entry>,
+        epoch: u64,
+        start_ms: u32,
+        release_ms: u32,
+    ) -> Result<Self, String> {
+        if epoch == 0 || release_ms > 3_600_000 {
+            return Err("Use a positive epoch and release the cars within one hour.".into());
+        }
+        Ok(Self {
+            course,
+            field: PracticeField::new_at(course, &slots(&entries)?, 0)?,
+            session: Session::new(entries, epoch, start_ms),
+            release_tick: (u64::from(release_ms) * u64::from(HZ)).div_ceil(1000),
+        })
+    }
+
+    // Sample release before each step. At the boundary the last step
+    // was still on hold, but the next step already has permission.
+    fn phase(&self) -> &'static str {
+        if self.field.tick() > self.release_tick {
+            "open"
+        } else {
+            "hold"
+        }
+    }
+
+    fn assign(&mut self, epoch: u64, entries: Vec<Entry>) -> Result<(), String> {
+        self.session.check(epoch)?;
+        let tick = self.field.tick();
+        if tick >= self.release_tick {
+            return Err("The pit lane is already open.".into());
+        }
+        self.field = PracticeField::new_at(self.course, &slots(&entries)?, tick)?;
+        self.session.entries = entries;
+        self.session.finishes.clear();
+        Ok(())
+    }
+
+    fn join(&mut self, epoch: u64, entry: Entry) -> Result<(), String> {
+        self.session.check(epoch)?;
+        check_entry(&self.session.entries, entry)?;
+        self.field.join(entry.slot)?;
+        self.session.entries.push(entry);
+        self.session.finishes.clear();
+        Ok(())
+    }
+
+    fn leave(&mut self, epoch: u64, number: u16) -> Result<(), String> {
+        self.session.check(epoch)?;
+        let entries = &mut self.session.entries;
+        let i = entries
+            .iter()
+            .position(|e| e.number == number)
+            .ok_or("Unknown car number.")?;
+        self.field.remove(entries[i].slot)?;
+        entries.remove(i);
+        self.session.finishes.clear();
+        Ok(())
+    }
+
+    fn advance(&mut self, epoch: u64, ticks: u32) -> Result<(), String> {
+        self.session.begin(epoch, ticks)?;
+        for _ in 0..ticks {
+            let release = self.field.tick() >= self.release_tick;
+            self.session.record(self.field.step(release))?;
+        }
+        self.session.publish();
         Ok(())
     }
 }

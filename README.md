@@ -47,6 +47,8 @@ The [standalone driver](docs/assigned-driver.md) accepts grid positions and star
 
 The supplied test uses **Mixed**. Expect 24 cars, ten timed laps per car and 240 valid laps in total. On Linux, the driver writes 657 lines of JSON. The final reply gives the lap count and best time for each car. Read all replies for the individual lap times. You can also [build the driver from source](BUILDING.md#build-the-standalone-driver).
 
+The current source also supports [practice, qualifying and a race in one process](docs/assigned-driver.md#start-in-the-pits). Assign pit boxes first. Supply the race grid separately. Drivers can join or leave during practice and qualifying. Build the driver from source for these commands. Preview 8 supports the race grid only.
+
 ## Project independence and game dependency
 
 Server Bots is developed independently of ACCD and Assetto Corsa Competizione. Neither the ACCD project nor Kunos Simulazioni is affiliated with or endorses Server Bots.

@@ -1,6 +1,6 @@
 //! Line-oriented transport for local controllers. A caller can advance
 //! several ticks per message without losing lap events inside the batch.
-use super::{Entry, Worker};
+use super::{Entry, Pits, Session, Worker};
 use serde::{
     de::{value::MapAccessDeserializer, MapAccess, Visitor},
     Deserialize, Deserializer,
@@ -13,6 +13,7 @@ use std::{
 };
 
 const LINE_BYTES: u64 = 8192;
+const NEED_SESSION: &str = "Start a pit session or set the grid first.";
 
 // A derived struct also accepts [number, slot]. Require names so that a
 // pair of small integers cannot silently exchange the car and grid slot.
@@ -57,9 +58,25 @@ enum Command {
         release_ms: u32,
         green_ms: u32,
     },
+    Pits {
+        session: String,
+        epoch: u64,
+        cars: Vec<Entry>,
+        #[serde(default)]
+        start_ms: u32,
+        release_ms: u32,
+    },
     Assign {
         epoch: u64,
         cars: Vec<Entry>,
+    },
+    Join {
+        epoch: u64,
+        car: Entry,
+    },
+    Leave {
+        epoch: u64,
+        number: u16,
     },
     Advance {
         epoch: u64,
@@ -67,9 +84,73 @@ enum Command {
     },
 }
 
+enum Active<'a> {
+    Race(Box<Worker<'a>>),
+    Pits(String, Box<Pits<'a>>),
+}
+
+impl<'a> Active<'a> {
+    fn session(&self) -> &Session {
+        match self {
+            Self::Race(w) => &w.session,
+            Self::Pits(_, w) => &w.session,
+        }
+    }
+
+    fn pits(&mut self) -> Result<&mut Pits<'a>, String> {
+        match self {
+            Self::Pits(_, w) => Ok(w),
+            Self::Race(_) => Err("Cars can join or leave only in practice or qualifying.".into()),
+        }
+    }
+
+    fn reply(&self) -> Value {
+        let session = self.session();
+        let (name, phase, tick, samples) = match self {
+            Self::Race(w) => {
+                let phase = match w.phase() {
+                    Phase::Hold => "hold",
+                    Phase::Formation => "formation",
+                    Phase::Green => "green",
+                };
+                ("race", phase, w.tick(), w.field.cars())
+            }
+            Self::Pits(name, w) => (name.as_str(), w.phase(), w.field.tick(), w.field.cars()),
+        };
+        let cars: Vec<_> = session
+            .entries
+            .iter()
+            .zip(samples)
+            .enumerate()
+            .map(|(i, (entry, car))| {
+                let s = car.state;
+                let motion = car.motion;
+                let mut report = json!({
+                    "number":entry.number, "slot":motion.slot, "stationM":car.station_m,
+                    "xM":motion.center[0], "zM":motion.center[1], "yawRad":motion.yaw_rad,
+                    "speedKmh":motion.speed_mps*3.6, "wheelRad":motion.wheel_rad,
+                    "heightM":car.elevation_m, "grade":car.grade,
+                    "gear":s.gear, "rpm":s.rpm, "yawRateRps":s.yaw_rate_rps,
+                    "throttle":car.controls.throttle, "brake":car.controls.brake,
+                    "steer":car.controls.steer, "completed":car.completed,
+                    "bestMs":car.best.map(|lap| lap.elapsed_ms())
+                });
+                if let Self::Pits(_, w) = self {
+                    report["stage"] = w.field.stage(i).into();
+                }
+                report
+            })
+            .collect();
+        json!({
+            "ok":true, "session":name, "epoch":session.epoch, "tick":tick, "phase":phase,
+            "stampMs":session.stamp_ms(tick), "cars":cars, "laps":session.finishes
+        })
+    }
+}
+
 fn handle<'a>(
     course: &'a ClosedCourse,
-    field: &mut Option<Worker<'a>>,
+    field: &mut Option<Active<'a>>,
     line: &[u8],
 ) -> Result<Value, String> {
     // An internally tagged enum also accepts positional arrays. Check
@@ -79,6 +160,11 @@ fn handle<'a>(
     }
     let command: Command = serde_json::from_slice(line).map_err(|_| "Invalid field command.")?;
     match command {
+        Command::Grid { epoch, .. } | Command::Pits { epoch, .. }
+            if field.as_ref().is_some_and(|w| w.session().epoch >= epoch) =>
+        {
+            return Err("Use a higher epoch for a new session.".into());
+        }
         Command::Grid {
             epoch,
             cars,
@@ -86,53 +172,46 @@ fn handle<'a>(
             release_ms,
             green_ms,
         } => {
-            if field.as_ref().is_some_and(|w| w.epoch() >= epoch) {
-                return Err("Use a higher epoch for a new grid.".into());
+            let worker = Worker::new(course, cars, epoch, start_ms, release_ms, green_ms)?;
+            *field = Some(Active::Race(Box::new(worker)));
+        }
+        Command::Pits {
+            session,
+            epoch,
+            cars,
+            start_ms,
+            release_ms,
+        } => {
+            if !matches!(session.as_str(), "practice" | "qualifying") {
+                return Err("Use practice or qualifying for a pit session.".into());
             }
-            *field = Some(Worker::new(
-                course, cars, epoch, start_ms, release_ms, green_ms,
-            )?);
+            let worker = Pits::new(course, cars, epoch, start_ms, release_ms)?;
+            *field = Some(Active::Pits(session, Box::new(worker)));
         }
-        Command::Assign { epoch, cars } => {
+        Command::Assign { epoch, cars } => match field.as_mut().ok_or(NEED_SESSION)? {
+            Active::Race(w) => w.assign(epoch, cars)?,
+            Active::Pits(_, w) => w.assign(epoch, cars)?,
+        },
+        Command::Join { epoch, car } => {
             field
                 .as_mut()
-                .ok_or("Set the grid first.")?
-                .assign(epoch, cars)?;
+                .ok_or(NEED_SESSION)?
+                .pits()?
+                .join(epoch, car)?;
         }
-        Command::Advance { epoch, ticks } => {
+        Command::Leave { epoch, number } => {
             field
                 .as_mut()
-                .ok_or("Set the grid first.")?
-                .advance(epoch, ticks)?;
+                .ok_or(NEED_SESSION)?
+                .pits()?
+                .leave(epoch, number)?;
         }
+        Command::Advance { epoch, ticks } => match field.as_mut().ok_or(NEED_SESSION)? {
+            Active::Race(w) => w.advance(epoch, ticks)?,
+            Active::Pits(_, w) => w.advance(epoch, ticks)?,
+        },
     }
-    let current = field.as_ref().ok_or("Set the grid first.")?;
-    let cars: Vec<_> = current
-        .cars()
-        .map(|(number, car)| {
-            let s = car.state;
-            let motion = car.motion;
-            json!({
-                "number":number, "slot":motion.slot, "stationM":car.station_m,
-                "xM":motion.center[0], "zM":motion.center[1], "yawRad":motion.yaw_rad,
-                "speedKmh":motion.speed_mps*3.6, "wheelRad":motion.wheel_rad,
-                "heightM":car.elevation_m, "grade":car.grade,
-                "gear":s.gear, "rpm":s.rpm, "yawRateRps":s.yaw_rate_rps,
-                "throttle":car.controls.throttle, "brake":car.controls.brake,
-                "steer":car.controls.steer, "completed":car.completed,
-                "bestMs":car.best.map(|lap| lap.elapsed_ms())
-            })
-        })
-        .collect();
-    let phase = match current.phase() {
-        Phase::Hold => "hold",
-        Phase::Formation => "formation",
-        Phase::Green => "green",
-    };
-    Ok(json!({
-        "ok":true, "epoch":current.epoch(), "tick":current.tick(), "phase":phase,
-        "stampMs":current.stamp_ms(), "cars":cars, "laps":current.finishes()
-    }))
+    Ok(field.as_ref().ok_or(NEED_SESSION)?.reply())
 }
 
 fn serve(course: &ClosedCourse, mut input: impl BufRead, mut output: impl Write) -> io::Result<()> {
