@@ -65,7 +65,8 @@ pub fn lap_from_route(route: &Route, start_m: f64) -> Result<Vec<[f64; 2]>, Stri
     if !LAP_LENGTH_M.contains(&length) {
         return Err("expected a lap of 500 m to 20 km".into());
     }
-    if end + blend > route.length_m() {
+    // The sum of short segments can lose a fraction of a micrometre.
+    if end + blend > route.length_m() + 1e-6 {
         return Err("expected 10 m after the second crossing".into());
     }
     check_overlap(route, start_m, end)?;
@@ -146,6 +147,14 @@ mod tests {
         for exit in [-1., 9.] {
             assert!(lap_from_route(&rectangle(300., &[[exit, 0.]]), 20.).is_err());
         }
+    }
+
+    #[test]
+    fn accept_exactly_ten_metres_after_the_second_crossing() {
+        let positions: Vec<_> = (0..=100).map(|i| [f64::from(i) * 0.1, 0.]).collect();
+        let route = rectangle(300., &positions);
+        lap_from_route(&route, 20.).unwrap();
+        assert!(lap_from_route(&rectangle(300., &[[9.9999, 0.]]), 20.).is_err());
     }
 
     #[test]

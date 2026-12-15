@@ -53,6 +53,24 @@ impl Drop for Sandbox {
 }
 
 #[test]
+fn circuit_test_checks_both_orders_and_prints_all_results() {
+    let dir = Sandbox::new();
+    let report = dir.run(&["circuit-test"], true);
+    assert!(report.contains("Both input orders agree"));
+    assert!(report.contains("Mixed circuit"));
+    assert!(report.contains("24 finishers, 48 valid race laps, 0 contacts"));
+    assert_eq!(
+        report
+            .lines()
+            .skip_while(|s| !s.starts_with("Pos Slot"))
+            .count(),
+        25
+    );
+    dir.run(&["circuit-test", "extra"], false);
+    assert_eq!(fs::read_dir(&dir.0).unwrap().count(), 0);
+}
+
+#[test]
 fn race_route_uses_a_local_position_file_without_changing_it() {
     let dir = Sandbox::new();
     let mut csv = format!("{}\n", trajectory::HEADER);
