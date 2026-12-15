@@ -95,6 +95,16 @@ impl Route {
         merge_m: f64,
         pit_end_m: f64,
     ) -> Result<Self, String> {
+        Self::from_recording(points, Some((merge_m, pit_end_m)))
+    }
+
+    /// Read a 400 Hz recording for circuit geometry only. Ignore height
+    /// and do not assign a pit lane or a merge point.
+    pub fn from_circuit_positions(points: &[[f64; 3]]) -> Result<Self, String> {
+        Self::from_recording(points, None)
+    }
+
+    fn from_recording(points: &[[f64; 3]], pit: Option<(f64, f64)>) -> Result<Self, String> {
         if points
             .windows(2)
             .any(|p| (p[1][0] - p[0][0]).hypot(p[1][2] - p[0][2]) > 120. / f64::from(HZ) + 1e-8)
@@ -102,7 +112,7 @@ impl Route {
             return Err("horizontal position jump in recording".into());
         }
         let xy: Vec<_> = points.iter().map(|&[x, _, z]| [x, z]).collect();
-        Self::new(&xy, merge_m, pit_end_m)
+        Self::build(&xy, pit)
     }
 
     pub fn new(points: &[[f64; 2]], merge_m: f64, pit_end_m: f64) -> Result<Self, String> {

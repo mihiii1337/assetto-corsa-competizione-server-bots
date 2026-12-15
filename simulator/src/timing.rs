@@ -92,7 +92,7 @@ impl Gate {
         Ok(())
     }
 
-    fn crossing(self, from: [f64; 2], to: [f64; 2]) -> Option<(bool, f64)> {
+    pub(crate) fn crossing(self, from: [f64; 2], to: [f64; 2]) -> Option<(bool, f64)> {
         let [a, left] = self.local(from);
         let [b, right] = self.local(to);
         // Assign a point exactly on the line to the forward side. A car

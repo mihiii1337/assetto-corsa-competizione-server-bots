@@ -8,6 +8,7 @@ pub mod formation;
 pub mod gearing;
 pub mod guidance;
 pub mod measure;
+pub mod mixed_course;
 pub mod motion;
 pub mod pacer;
 pub mod pit;

@@ -1,0 +1,160 @@
+//! Start a complete field on a flat closed line. A separate signal
+//! marks the end of formation. The timing gates measure all three sectors.
+use super::{display, Frame, Layout, Race, Row};
+use crate::{
+    driver::{CircuitLine, Route},
+    dynamics::HZ,
+    road::Road,
+    rolling::PassingField,
+    timing::{FieldTiming, Gate},
+};
+
+const WIDTH: f64 = 5.; // metres to either side of the centre line
+pub(super) const LAP_LENGTH_M: std::ops::RangeInclusive<f64> = 500.0..=20_000.;
+
+pub struct ClosedCourse {
+    centre: Vec<[f64; 2]>,
+    road: Road,
+    gates: [Gate; 3],
+    lap_m: f64,
+    start_m: f64,
+    pub(super) signal: Gate,
+    pub(super) pole_m: f64,
+}
+
+#[derive(Debug, PartialEq)]
+pub struct RaceResult {
+    /// Physics steps since the start of the grid hold.
+    pub green: u64,
+    pub last: u64,
+    /// Minimum and maximum speed of all cars over the last 100 m to green.
+    pub approach_kmh: [f64; 2],
+    /// In finish order. Each row has two timed laps.
+    pub rows: Vec<Row>,
+}
+
+impl ClosedCourse {
+    /// Extract one complete lap from a 400 Hz recording. The first
+    /// crossing selects the shape only. Use separate local timing lines.
+    pub fn from_recording(points: &[[f64; 3]], crossing_m: f64) -> Result<Self, String> {
+        let route = Route::from_circuit_positions(points)?;
+        let lap = super::recorded::lap_from_route(&route, crossing_m)?;
+        let length: f64 = lap
+            .windows(2)
+            .map(|p| (p[1][0] - p[0][0]).hypot(p[1][1] - p[0][1]))
+            .sum();
+        Self::new(&lap, [100., length / 3., length * 2. / 3.])
+    }
+
+    /// Give one complete lap in travel order. Repeat the first point
+    /// at the end. This point sets pole and the green signal. Supply the
+    /// timing line and two sector lines in metres from the signal.
+    /// Allow a near-straight approach for the full grid to attain 69.8
+    /// to 70 km/h. The run stops if a car cannot meet this limit.
+    pub fn new(points: &[[f64; 2]], gates_m: [f64; 3]) -> Result<Self, String> {
+        if !(4..=100_000).contains(&points.len()) || points.first() != points.last() {
+            return Err("expected one closed centre line with 4 to 100000 points".into());
+        }
+        let line = CircuitLine::new(points)?;
+        let lap_m = line.length_m();
+        if !LAP_LENGTH_M.contains(&lap_m) {
+            return Err("expected a lap of 500 m to 20 km".into());
+        }
+        let [start, first, second] = gates_m;
+        if !(start >= 10. && start < first && first < second && second < lap_m - 100.) {
+            return Err("expected three ordered gates clear of the starting grid".into());
+        }
+        let road = Road::new(points, WIDTH)?;
+        let [a, b, c] = gates_m.map(|s| Gate::new(line.point(s), line.heading(s), WIDTH));
+        let gates = [a?, b?, c?];
+        FieldTiming::empty(&road, gates)?;
+        let heading = line.heading(0.);
+        if (heading - line.heading(lap_m)).cos() < 0.999 {
+            return Err("centre line changes direction at the start".into());
+        }
+        let signal = Gate::new(points[0], heading, WIDTH)?;
+        for gate in gates.into_iter().chain([signal]) {
+            let mut events = points.windows(2).filter_map(|p| gate.crossing(p[0], p[1]));
+            if !matches!(events.next(), Some((true, _))) || events.next().is_some() {
+                return Err("each line must have exactly one forward crossing per lap".into());
+            }
+        }
+        // Start far enough behind pole for slot 24. Follow the last
+        // section of this lap so the grid can have any world heading.
+        let mut centre: Vec<_> = (1..=140)
+            .rev()
+            .map(|d| line.point(lap_m - f64::from(d)))
+            .collect();
+        centre.push(points[0]);
+        let pole_m = centre
+            .windows(2)
+            .map(|p| (p[1][0] - p[0][0]).hypot(p[1][1] - p[0][1]))
+            .sum();
+        for _ in 0..4 {
+            centre.extend_from_slice(&points[1..]);
+        }
+        // Let the leaders continue to drive while the last cars finish.
+        // A late timing line can use most of the fourth copy.
+        let extra = (1000. + start - lap_m).ceil().max(0.) as usize;
+        centre.extend((1..=extra).map(|d| line.point((d as f64) % lap_m)));
+        Ok(Self {
+            centre,
+            road,
+            gates,
+            lap_m,
+            start_m: start,
+            signal,
+            pole_m,
+        })
+    }
+
+    pub fn length_m(&self) -> f64 {
+        self.lap_m
+    }
+
+    /// Include the grid hold, formation and two race laps. Allow an
+    /// average speed of 10 m/s and a further 30 s to start and finish.
+    pub fn limit_ticks(&self) -> u64 {
+        (30 + ((3. * self.lap_m + self.start_m + self.pole_m) / 10.).ceil() as u64) * u64::from(HZ)
+    }
+
+    /// Give a permutation of slots 1 to 24. Each driver chooses its own
+    /// speed from the road and traffic. No slot has a reduced speed target.
+    /// A false callback before the final finish cancels the run.
+    pub fn run(
+        &self,
+        slots: &[u8; 24],
+        publish: impl FnMut(Frame) -> bool,
+    ) -> Result<Option<RaceResult>, String> {
+        let race = Race::start(
+            slots,
+            PassingField::new(slots, &self.centre, self.pole_m, &self.road, &[])?,
+            FieldTiming::new(slots, &self.road, self.gates)?,
+            Layout::Closed(self),
+        )?;
+        display(race, self.limit_ticks(), publish, |race, last| {
+            race.classify(last)
+        })
+    }
+}
+
+impl Race<'_> {
+    pub(super) fn classify(&self, last: u64) -> Result<RaceResult, String> {
+        let (green, score) = self.green.as_ref().ok_or("no green signal")?;
+        if self.last_finish != Some(last) {
+            return Err("the clock did not stop on the final lap report".into());
+        }
+        let rows = score.standings()?;
+        for row in &rows {
+            if self.race_starts[usize::from(row.slot - 1)] != Some(row.laps[0].start_ms) {
+                return Err(format!("missing lap after formation in slot {}", row.slot));
+            }
+        }
+        Ok(RaceResult {
+            green: *green,
+            last,
+            rows,
+            approach_kmh: self.approach_kmh,
+        })
+    }
+}

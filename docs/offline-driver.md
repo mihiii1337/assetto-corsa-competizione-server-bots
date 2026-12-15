@@ -38,6 +38,10 @@ Run `server-bots-sim.exe pass-test` for two straight passes in both input orders
 
 ## Transfer control at green
 
+For a [closed circuit](../simulator/README.md#run-a-race-on-a-closed-circuit), use `ClosedCourse::new` with one lap in the direction of travel. Repeat the first point at the end. This point sets the green signal. Specify three distances from green in metres for the timing line and the next two sector lines. Each line must cross the path only once.
+
+When the pole car is within 120 m of green, the driver permits a position difference of up to 0.25 m along the road before it reduces speed to align the rows. This prevents small steering corrections on a slight bend from slowing one column. The speed limit stays at 70 km/h.
+
 Use `CircuitLine::new` for a lane with no pit section. Include the full distance for all planned laps and enough road after the finish. Use one line per lane. The drivers in that lane share the geometry and speed plan.
 
 Give `Driver::rolling` the line, the distance along that line and the current vehicle. Include the distance of any previous lap. The function checks the heading, position and forward motion. It keeps the vehicle state. The first call to `controls` can then use the current field. The pit release signal has no effect on a rolling driver.

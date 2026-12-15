@@ -49,6 +49,10 @@ impl<'a> PassingField<'a> {
     pub fn step(&mut self, phase: Phase) -> Result<(), String> {
         self.field.step_with(phase, Some(&mut self.plan))
     }
+
+    pub(crate) fn approach_signal(&mut self) {
+        self.field.approach = true;
+    }
     pub fn samples(&self) -> &[Sample] {
         self.field.samples()
     }
@@ -59,6 +63,17 @@ impl<'a> PassingField<'a> {
     // Use the same index as the motion samples and commands.
     pub(crate) fn state(&self, index: usize) -> State {
         self.field.field.cars()[index].state()
+    }
+
+    // The planner uses the position before a physics step. Use the new
+    // pose for classification. Keep the station on the same lap.
+    pub(crate) fn station(&self, index: usize) -> f64 {
+        let pos = &self.field.positions[index];
+        if self.field.phase != Phase::Green {
+            return pos.s;
+        }
+        let lane = &self.field.lanes[pos.lane];
+        project(&lane.path, self.state(index), pos.s).0
     }
 }
 

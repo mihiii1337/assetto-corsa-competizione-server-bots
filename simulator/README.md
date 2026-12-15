@@ -29,6 +29,7 @@ New-Item -ItemType Directory -Path $out | Out-Null
 & $sim worker-test
 & $sim pass-test
 & $sim race-test
+& $sim circuit-test
 & $sim impact-test
 & $sim wall-test
 & $sim crossing-test
@@ -93,6 +94,22 @@ The table gives the position, grid slot, time from green, gap to the winner and 
 Slot 21 has a speed target of 29 m/s after green. Slot 23 starts in the next row in the same lane. It must pass slot 21, return to its original lane and finish ahead. The test checks the change of order from the measured positions on the circuit.
 
 The test repeats the race with the input order reversed. The starting positions stay the same. A pause of 750 ms between clock calls includes the last finish. Both runs must give the same lap times, sectors, order, gaps, pass and return times, and last step.
+
+## Run a race on a closed circuit
+
+Run `server-bots-sim.exe circuit-test` to drive through left and right turns on a [2.03 km test circuit](src/mixed_course.rs). The 24 cars have the same speed limits. Each driver uses the road shape and nearby traffic to select a speed. A pass is optional. The test runs twice. It reverses the input order for the second run and compares the sector times, finishing order and range of approach speeds.
+
+To use your own [position file](#positions-only), select a point on a straight. Give the horizontal distance in metres from the start of the file to this point. For example, use this command for a point at 640 m.
+
+```powershell
+& $sim race-route "positions.csv" 640
+```
+
+The file must contain two forward crossings of the same line. Include 10 m before the first crossing and 10 m after the second. The two paths must stay within 2 m of each other in this section. The [reader](src/race/recorded.rs) checks the direction at 1 m intervals and joins the paths over these 20 m. Supply one lap of 500 m to 20 km between the crossings. Keep your file outside the repository.
+
+The simulator uses the horizontal path as the centre of a flat road 10 m wide. It selects a start on the straightest 330 m section. The timing line is 100 m after green. Sector lines are at one third and two thirds of the lap distance from green. These are local test lines. The simulator does not use the recorded speed, lap times, pit lane or official track limits.
+
+The command runs one race and prints the approach speeds and results. The cars must stay on the road and avoid contact. The run stops if a car cannot hold 69.8 to 70 km/h in the last 100 m before green. Use a course with a long, nearly straight approach. The [closed circuit tests](tests/closed_course.rs) calculate the sector times again from the display positions. The Windows viewer still uses the oval.
 
 ## Check a race grid
 

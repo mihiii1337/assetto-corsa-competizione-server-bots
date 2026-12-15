@@ -36,6 +36,7 @@ const USAGE: &str = "server-bots-sim commands:
   follow-speed <positions.csv>
   follow-path <positions.csv>
   drive-route <positions.csv> <merge-m> <pit-end-m>
+  race-route <positions.csv> <crossing-m>
   lap-test
   grid-test
   formation-test
@@ -44,6 +45,7 @@ const USAGE: &str = "server-bots-sim commands:
   roster-test
   worker-test [--realtime]
   race-test
+  circuit-test
   pass-test
   impact-test
   wall-test
@@ -192,6 +194,11 @@ fn drive_route(route: Route) -> Result<(), String> {
 }
 
 fn run(args: &[OsString]) -> Result<(), Box<dyn std::error::Error>> {
+    let metres = |v: &OsString| {
+        v.to_str()
+            .and_then(|s| s.parse::<f64>().ok())
+            .ok_or("expected metres")
+    };
     match args {
         [op, kind, out] if op == "simulate" => {
             let slalom = match kind.to_str() {
@@ -232,12 +239,11 @@ fn run(args: &[OsString]) -> Result<(), Box<dyn std::error::Error>> {
             let points = trajectory::positions(&fs::read_to_string(file)?)?;
             println!("{}", guidance::follow_path(&points)?);
         }
+        [op, file, crossing] if op == "race-route" => {
+            let points = trajectory::positions(&fs::read_to_string(file)?)?;
+            race_test::route(&points, metres(crossing)?)?;
+        }
         [op, file, merge, end] if op == "drive-route" => {
-            let metres = |v: &OsString| {
-                v.to_str()
-                    .and_then(|s| s.parse::<f64>().ok())
-                    .ok_or("expected metres")
-            };
             let points = trajectory::positions(&fs::read_to_string(file)?)?;
             drive_route(Route::from_positions(
                 &points,
@@ -294,6 +300,7 @@ fn run(args: &[OsString]) -> Result<(), Box<dyn std::error::Error>> {
         [op] if op == "session-test" => session_test::run()?,
         [op] if op == "roster-test" => roster_test::run()?,
         [op] if op == "race-test" => race_test::run()?,
+        [op] if op == "circuit-test" => race_test::circuit()?,
         [op] if op == "pass-test" => pass_test::run()?,
         [op] if op == "worker-test" => worker_test::run(false)?,
         [op, mode] if op == "worker-test" && mode == "--realtime" => worker_test::run(true)?,

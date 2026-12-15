@@ -1,9 +1,12 @@
 //! Full offline race with a common green signal. Keep the same cars
 //! through the formation lap, two timed laps and the last finish.
 mod classification;
+mod closed;
 mod frame;
+mod recorded;
 
 pub use classification::Row;
+pub use closed::{ClosedCourse, RaceResult};
 pub use frame::{Car, Frame};
 
 use crate::{
@@ -31,7 +34,7 @@ pub const FRAME_TICKS: u64 = 16;
 const LINE_M: f64 = 100.;
 
 fn time_ms(tick: u64) -> u64 {
-    // Within this four-minute run, each 2.5 ms tick is exact in f64.
+    // Each 2.5 ms tick is exact in f64 for the supported race lengths.
     // Use the same rule as the lap clock at a half millisecond.
     (tick as f64 * 1000. / f64::from(HZ)).round_ties_even() as u64
 }
@@ -54,13 +57,21 @@ pub struct Finish {
 
 struct Race<'a> {
     field: PassingField<'a>,
+    layout: Layout<'a>,
     check: PassCheck,
     timing: FieldTiming<'a>,
     pole: usize,
     distance: f64,
+    approach_kmh: [f64; 2],
     green: Option<(u64, Classification)>,
     race_starts: [Option<u64>; 24],
     last_finish: Option<u64>,
+}
+
+// Only the oval regression requires a specific pass between slots 23 and 21.
+enum Layout<'a> {
+    Oval,
+    Closed(&'a ClosedCourse),
 }
 
 impl<'a> Race<'a> {
@@ -71,16 +82,32 @@ impl<'a> Race<'a> {
             Gate::new([200., 120.], PI, 5.)?,
             Gate::new([-300., 120.], PI, 5.)?,
         ];
+        Self::start(
+            slots,
+            PassingField::new(slots, centre, 140., road, &[(21, 29.)])?,
+            FieldTiming::new(slots, road, gates)?,
+            Layout::Oval,
+        )
+    }
+
+    fn start(
+        slots: &[u8; 24],
+        field: PassingField<'a>,
+        timing: FieldTiming<'a>,
+        layout: Layout<'a>,
+    ) -> Result<Self, String> {
         Ok(Self {
-            field: PassingField::new(slots, centre, 140., road, &[(21, 29.)])?,
+            field,
+            layout,
             check: PassCheck::default(),
-            timing: FieldTiming::new(slots, road, gates)?,
+            timing,
             pole: slots
                 .iter()
                 .position(|&s| s == 1)
                 .ok_or("missing pole car")?,
             green: None,
             distance: 0.,
+            approach_kmh: [f64::INFINITY, 0.],
             race_starts: [None; 24],
             last_finish: None,
         })
@@ -94,10 +121,15 @@ impl<'a> Race<'a> {
         } else {
             Phase::Formation
         };
-        let before = self.field.samples()[self.pole].center[0];
+        let before = self.field.samples()[self.pole].center;
+        if let Layout::Closed(course) = self.layout {
+            if phase == Phase::Formation && self.distance >= course.length_m() - 120. {
+                self.field.approach_signal();
+            }
+        }
         self.field.step(phase)?;
         let cars = self.field.samples();
-        if phase == Phase::Green {
+        if phase == Phase::Green && matches!(self.layout, Layout::Oval) {
             self.check.observe(cars)?;
         }
         let reports = self.timing.observe(cars)?;
@@ -112,26 +144,44 @@ impl<'a> Race<'a> {
         }
         if phase == Phase::Formation {
             let [x, y] = cars[self.pole].center;
-            // Unwrap the distance. The first movement can cross x = 0
-            // when the grid position is a fraction behind the line.
-            let s = station(x, y, 1.).0;
-            let advance = (s - self.distance + LAP_M * 0.5).rem_euclid(LAP_M) - LAP_M * 0.5;
-            if !(-1e-6..=21.0 / f64::from(HZ)).contains(&advance) {
-                return Err(format!("incorrect pole movement at tick {tick}"));
+            let (lap_m, signal) = match self.layout {
+                Layout::Oval => {
+                    let s = station(x, y, 1.).0;
+                    let advance = (s - self.distance + LAP_M * 0.5).rem_euclid(LAP_M) - LAP_M * 0.5;
+                    if !(-1e-6..=21.0 / f64::from(HZ)).contains(&advance) {
+                        return Err(format!("incorrect pole movement at tick {tick}"));
+                    }
+                    self.distance += advance;
+                    (LAP_M, before[0] < 0. && x >= 0. && y.abs() < 5.)
+                }
+                Layout::Closed(course) => {
+                    self.distance = self.field.station(self.pole) - course.pole_m;
+                    let crossed = course
+                        .signal
+                        .crossing(before, [x, y])
+                        .is_some_and(|(forward, _)| forward);
+                    (course.length_m(), crossed)
+                }
+            };
+            let approach = self.distance >= lap_m - 100.;
+            if approach {
+                for s in cars {
+                    let speed = s.speed_mps * 3.6;
+                    self.approach_kmh[0] = self.approach_kmh[0].min(speed);
+                    self.approach_kmh[1] = self.approach_kmh[1].max(speed);
+                    if !(69.8..=70.).contains(&speed) {
+                        return Err(format!(
+                        "slot {} outside formation speed range at tick {tick}: {:.4} km/h, {:.2} m to green",
+                        s.slot, 3.6*s.speed_mps, lap_m-self.distance,
+                    ));
+                    }
+                }
             }
-            self.distance += advance;
-            let approach = self.distance >= LAP_M - 100.;
-            if approach
-                && cars
-                    .iter()
-                    .any(|s| !(69.8..=70.).contains(&(s.speed_mps * 3.6)))
-            {
-                return Err(format!(
-                    "formation speed outside the target range at tick {tick}"
-                ));
-            }
-            if approach && before < 0. && x >= 0. && y.abs() < 5. {
+            if approach && signal {
                 self.green = Some((tick, Classification::new(time_ms(tick))));
+            }
+            if self.distance > lap_m + 5. && self.green.is_none() {
+                return Err("pole car missed the start signal".into());
             }
         }
         for report in reports {
@@ -229,11 +279,7 @@ fn drive(
 }
 
 fn result(race: &Race<'_>, last: u64) -> Result<Finish, String> {
-    let (green, score) = race.green.as_ref().ok_or("no green signal")?;
-    if race.last_finish != Some(last) {
-        return Err("the clock did not stop on the final lap report".into());
-    }
-    let rows = score.standings()?;
+    let RaceResult { green, rows, .. } = race.classify(last)?;
     let return_tick = race
         .check
         .return_tick
@@ -255,13 +301,8 @@ fn result(race: &Race<'_>, last: u64) -> Result<Finish, String> {
     {
         return Err("slot 23 did not finish ahead of slot 21".into());
     }
-    for row in &rows {
-        if race.race_starts[usize::from(row.slot - 1)] != Some(row.laps[0].start_ms) {
-            return Err(format!("missing lap after formation in slot {}", row.slot));
-        }
-    }
     Ok(Finish {
-        green: *green,
+        green,
         pass_tick: race.check.pass_tick.ok_or("slot 23 did not pass slot 21")?,
         return_tick,
         last,
@@ -299,25 +340,37 @@ pub fn outline() -> Vec<[f64; 2]> {
 /// Publish the grid, every 16th step, green, the pass and the final finish.
 /// Send only one frame if an event occurs on a regular display step.
 /// Return false from the callback to stop without taking another step.
-pub fn run_preview(mut publish: impl FnMut(Frame) -> bool) -> Result<(), String> {
+pub fn run_preview(publish: impl FnMut(Frame) -> bool) -> Result<(), String> {
     let centre = course_with_laps(1., 4);
     let road = Road::new(&centre, 5.)?;
     let slots = std::array::from_fn(|i| (i + 1) as u8);
-    let mut race = Race::new(&slots, &centre, &road)?;
+    let race = Race::new(&slots, &centre, &road)?;
+    display(race, LIMIT, publish, result).map(|_| ())
+}
+
+fn display<T>(
+    mut race: Race<'_>,
+    limit: u64,
+    mut publish: impl FnMut(Frame) -> bool,
+    finish: impl FnOnce(&Race<'_>, u64) -> Result<T, String>,
+) -> Result<Option<T>, String> {
     if !publish(race.frame()) {
-        return Ok(());
+        return Ok(None);
     }
-    for tick in 1..=LIMIT {
+    for tick in 1..=limit {
         if race.step(tick)?.is_break() {
-            result(&race, tick)?;
+            let result = finish(&race, tick)?;
             publish(race.frame());
-            return Ok(());
+            return Ok(Some(result));
         }
         let event = race.green.as_ref().is_some_and(|(t, _)| *t == tick)
             || race.check.pass_tick == Some(tick);
         if (event || tick.is_multiple_of(FRAME_TICKS)) && !publish(race.frame()) {
-            return Ok(());
+            return Ok(None);
         }
     }
-    Err("race did not finish within 240 seconds".into())
+    Err(format!(
+        "race did not finish within {} seconds",
+        limit / u64::from(HZ)
+    ))
 }
