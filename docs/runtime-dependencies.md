@@ -17,6 +17,8 @@ The Windows preview launches `engine/driver.exe` to run a shared simulation for 
 
 ## What can be tested today
 
+The [field clock](../simulator/README.md#check-the-field-clock) schedules a complete field at 400 Hz. The delay test compares motion and timing for 24 cars before and after a pause of up to 30 seconds. The optional real-time test measures start delay and calculation time separately. Both tests use a synthetic course and keep the samples in memory.
+
 The [roster test](../simulator/README.md#change-the-cars-during-a-session) removes a car during a timed lap. A new car uses the same slot after 400 steps. The other cars must keep their wheel rotation, sector times and best laps. This check covers changes in memory. It does not test a live connection.
 
 The [session test](offline-timing.md#time-a-field) connects pit departures, motion, road checks and timing for three cars. It compares two input orders through two timed laps. The field clock accepts all samples for a tick together. If any sample fails, all clocks keep their previous values.

@@ -139,6 +139,18 @@ fn crossing_test_compares_two_driver_orders() {
 }
 
 #[test]
+fn late_wakeups_keep_all_samples_and_laps() {
+    let dir = Sandbox::new();
+    let output = dir.run(&["worker-test"], true);
+    assert!(output.contains("12000 ticks due, limit 64 per call"));
+    assert!(output.contains("Worker samples match the reference at every tick"));
+    assert!(output.contains("24 cars, 24000 ticks, 576000 samples, 24 valid laps, 0 contacts"));
+    dir.run(&["worker-test", "unexpected"], false);
+    dir.run(&["worker-test", "--realtime", "extra"], false);
+    assert_eq!(fs::read_dir(&dir.0).unwrap().count(), 0);
+}
+
+#[test]
 fn roster_changes_preserve_the_other_drivers() {
     let dir = Sandbox::new();
     let result = dir.run(&["roster-test"], true);
