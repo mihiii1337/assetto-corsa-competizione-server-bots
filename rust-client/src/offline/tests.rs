@@ -192,11 +192,22 @@ fn local_csv_uses_a_new_grid_and_can_recover_after_invalid_input() {
     let screen = Screen::new(true);
     screen.click(&mut view, "Local CSV");
     view.local.path = Some(path.clone());
-    for value in ["NaN", "-1", "invalid", "80000"] {
+    for value in ["NaN", "-1", "invalid", "100001", "80000"] {
         view.local.crossing = value.into();
         screen.click(&mut view, "Start race");
         wait_for_input(&mut view, &screen);
-        assert!(view.setup_error.is_some());
+        let expected = if value == "80000" {
+            "beyond the end"
+        } else {
+            "between 10 and 100,000 m"
+        };
+        assert!(
+            view.setup_error
+                .as_ref()
+                .is_some_and(|msg| msg.contains(expected)),
+            "{:?}",
+            view.setup_error
+        );
         assert!(!view.player.active());
     }
     view.local.crossing = "140,0".into();

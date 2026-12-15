@@ -6,6 +6,10 @@ use std::{
     fs::File,
     io::Read,
     path::{Path, PathBuf},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc,
+    },
     thread::{self, JoinHandle},
 };
 
@@ -43,7 +47,12 @@ pub(super) enum Action {
 pub(super) struct LocalFile {
     pub(super) path: Option<PathBuf>,
     pub(super) crossing: String,
-    job: Option<JoinHandle<Result<ClosedCourse, String>>>,
+    job: Option<Import>,
+}
+
+struct Import {
+    cancel: Arc<AtomicBool>,
+    worker: JoinHandle<Result<ClosedCourse, String>>,
 }
 
 impl Default for LocalFile {
@@ -56,34 +65,85 @@ impl Default for LocalFile {
     }
 }
 
-const BYTE_LIMIT: u64 = 24 * 1024 * 1024;
+const BYTE_LIMIT: usize = 24 * 1024 * 1024;
 const SAMPLE_LIMIT: usize = 400_000;
 
-fn read_course(path: &Path, crossing: f64) -> Result<ClosedCourse, String> {
-    let file = File::open(path).map_err(|_| "Cannot open the file. Select a position CSV file.")?;
-    read_positions(file, crossing)
+fn check(cancel: &AtomicBool) -> Result<(), String> {
+    if cancel.load(Ordering::Relaxed) {
+        return Err("Import cancelled.".into());
+    }
+    Ok(())
 }
 
-fn read_positions(file: impl Read, crossing: f64) -> Result<ClosedCourse, String> {
-    let mut csv = String::new();
-    file.take(BYTE_LIMIT + 1)
-        .read_to_string(&mut csv)
-        .map_err(|_| "Cannot read the file. Use a UTF-8 CSV file.")?;
-    if csv.len() as u64 > BYTE_LIMIT || csv.lines().count() > SAMPLE_LIMIT + 1 {
-        return Err("Use a file of at most 24 MiB and 400,000 positions.".into());
+fn read_course(path: &Path, crossing: f64, cancel: &AtomicBool) -> Result<ClosedCourse, String> {
+    check(cancel)?;
+    let file = File::open(path).map_err(|_| "Cannot open the file. Select a position CSV file.")?;
+    read_positions(file, crossing, cancel)
+}
+
+fn read_positions(
+    mut file: impl Read,
+    crossing: f64,
+    cancel: &AtomicBool,
+) -> Result<ClosedCourse, String> {
+    const SIZE_ERROR: &str = "Use a file of at most 24 MiB and 400,000 positions.";
+    let mut data = Vec::new();
+    let mut chunk = [0u8; 64 * 1024];
+    loop {
+        check(cancel)?;
+        let n = file
+            .read(&mut chunk)
+            .map_err(|_| "Cannot read the position file.")?;
+        if n == 0 {
+            break;
+        }
+        if data.len() + n > BYTE_LIMIT {
+            return Err(SIZE_ERROR.into());
+        }
+        data.extend_from_slice(&chunk[..n]);
     }
-    let points = trajectory::positions(&csv)?;
+    check(cancel)?;
+    let csv = std::str::from_utf8(&data).map_err(|_| "Use a UTF-8 CSV file.")?;
+    if csv.lines().nth(SAMPLE_LIMIT + 1).is_some() {
+        return Err(SIZE_ERROR.into());
+    }
+    check(cancel)?;
+    let points = trajectory::positions(csv)?;
+    check(cancel)?;
     ClosedCourse::from_recording(&points, crossing)
 }
 
 #[test]
+fn stop_during_a_read_prevents_another_read_or_parsing() {
+    struct SlowFile<'a>(&'a AtomicBool);
+    impl Read for SlowFile<'_> {
+        fn read(&mut self, bytes: &mut [u8]) -> std::io::Result<usize> {
+            assert!(
+                !self.0.swap(true, Ordering::Relaxed),
+                "read after cancellation"
+            );
+            bytes[0] = 255;
+            Ok(1)
+        }
+    }
+    let flag = AtomicBool::new(false);
+    assert_eq!(
+        read_positions(SlowFile(&flag), 640., &flag)
+            .err()
+            .as_deref(),
+        Some("Import cancelled.")
+    );
+}
+
+#[test]
 fn reject_unreadable_or_oversize_recordings_before_route_extraction() {
-    assert!(matches!(read_positions(&[255u8][..],640.),Err(e) if e.contains("UTF-8")));
+    let flag = AtomicBool::new(false);
+    assert!(matches!(read_positions(&[255u8][..],640.,&flag),Err(e) if e.contains("UTF-8")));
     for file in [
-        std::io::repeat(b'x').take(BYTE_LIMIT + 1),
+        std::io::repeat(b'x').take(BYTE_LIMIT as u64 + 1),
         std::io::repeat(b'\n').take(SAMPLE_LIMIT as u64 + 2),
     ] {
-        assert!(matches!(read_positions(file,640.),Err(e) if e.contains("400,000")));
+        assert!(matches!(read_positions(file,640.,&flag),Err(e) if e.contains("400,000")));
     }
 }
 
@@ -97,13 +157,15 @@ impl LocalFile {
             .parse::<f64>()
             .ok()
             .filter(|v| (10.0..=100_000.).contains(v))
-            .ok_or("Enter the distance in metres from the start of the file. Use at least 10 m.")?;
-        self.job = Some(
-            thread::Builder::new()
-                .name("offline-circuit".into())
-                .spawn(move || read_course(&path, crossing))
-                .map_err(|_| "Cannot start the circuit reader.")?,
-        );
+            .ok_or("Enter a crossing distance between 10 and 100,000 m.")?;
+        self.cancel();
+        let cancel = Arc::new(AtomicBool::new(false));
+        let flag = Arc::clone(&cancel);
+        let worker = thread::Builder::new()
+            .name("offline-circuit".into())
+            .spawn(move || read_course(&path, crossing, &flag))
+            .map_err(|_| "Cannot start the circuit reader.")?;
+        self.job = Some(Import { cancel, worker });
         Ok(())
     }
 
@@ -112,18 +174,21 @@ impl LocalFile {
     }
 
     pub(super) fn cancel(&mut self) {
-        // Leave a pending file read on its own thread. No previous job
-        // can publish a route after the user changes the circuit.
-        self.job = None;
+        // Do not block the viewer on an OS read. Stop between chunks
+        // and processing stages. Discard any late result.
+        if let Some(job) = self.job.take() {
+            job.cancel.store(true, Ordering::Relaxed);
+        }
     }
 
     pub(super) fn poll(&mut self) -> Option<Result<ClosedCourse, String>> {
-        if !self.job.as_ref()?.is_finished() {
+        if !self.job.as_ref()?.worker.is_finished() {
             return None;
         }
         Some(
             self.job
                 .take()?
+                .worker
                 .join()
                 .unwrap_or_else(|_| Err("Cannot prepare the circuit.".into())),
         )

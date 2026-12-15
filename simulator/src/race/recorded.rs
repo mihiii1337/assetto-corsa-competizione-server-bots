@@ -57,8 +57,14 @@ fn check_overlap(route: &Route, start: f64, end: f64) -> Result<(), String> {
 /// within 30 degrees of the initial heading. The first point sets green.
 pub fn lap_from_route(route: &Route, start_m: f64) -> Result<Vec<[f64; 2]>, String> {
     let blend = f64::from(BLEND_M);
-    if !(blend..=route.length_m()).contains(&start_m) {
+    if !start_m.is_finite() || start_m < blend {
         return Err("expected a test line at least 10 m into the route".into());
+    }
+    if start_m > route.length_m() {
+        return Err(format!(
+            "The crossing is beyond the end of the recording ({:.1} m).",
+            route.length_m()
+        ));
     }
     let end = next_crossing(route, start_m)?;
     let length = end - start_m;
