@@ -154,3 +154,85 @@ fn keep_the_body_clear_of_a_parked_car_on_a_bend() {
         assert!(field.cars()[0].station_m > stopped.station_m + 8.);
     }
 }
+
+#[test]
+fn brake_for_a_row_partner_that_crosses_our_path_at_a_left_turn() {
+    for station in [246., 258.] {
+        check_turn_entry(station, 0.);
+    }
+}
+
+#[test]
+fn use_the_turn_rate_before_the_other_car_has_much_lateral_speed() {
+    check_turn_entry(254., 0.2);
+}
+
+fn check_turn_entry(station: f64, turn_seconds: f64) {
+    let course = ClosedCourse::mixed().unwrap();
+    let mut field = AssignedField::new(&course, &[2]).unwrap();
+    field.schedule_formation(0, 106_800 * u64::from(HZ) / 1000);
+    let grid = field.cars()[0].motion;
+    let (sin, cos) = grid.yaw_rad.sin_cos();
+    let partner = |x: f64, y: f64, forward: f64, across: f64| Body {
+        center: [
+            grid.center[0] + x * cos - y * sin,
+            grid.center[1] + x * sin + y * cos,
+        ],
+        velocity: [forward * cos - across * sin, forward * sin + across * cos],
+        yaw: grid.yaw_rad + across.atan2(forward),
+        inv_mass: 0.,
+        inv_inertia: 0.,
+        ..Vehicle::default().body()
+    };
+
+    // Start in the adjacent slot. Gain 0.8 m before the first bend.
+    let car = loop {
+        assert!(
+            field.tick() < u64::from(30 * HZ),
+            "car did not reach the bend"
+        );
+        let car = field.cars()[0];
+        if car.station_m >= station {
+            break car;
+        }
+        let gain = 1. + 0.8 / station;
+        let other = partner(car.station_m * gain, 3.5, car.motion.speed_mps * gain, 0.);
+        field
+            .step_with_numbered_traffic(Phase::Formation, &[other], &[100])
+            .unwrap();
+    };
+
+    // The road turns towards the other car at 260 m. That car starts
+    // to move towards the outside lane at up to 0.5 m/s.
+    let at = |tick: u32| {
+        let time = f64::from(tick) / f64::from(HZ);
+        let x = car.station_m + 0.8 + 19. * time;
+        if time < turn_seconds {
+            let across = -0.5 * time / turn_seconds;
+            let mut body = partner(x, 3.5 + across * time * 0.5, 19., across);
+            body.yaw_rate = -0.5 * 19. / (turn_seconds * (19. * 19. + across * across));
+            body
+        } else {
+            partner(x, 3.5 - 0.5 * (time - 0.5 * turn_seconds), 19., -0.5)
+        }
+    };
+    for tick in 0..2 * HZ {
+        let local = field
+            .step_with_numbered_traffic(Phase::Formation, &[at(tick)], &[100])
+            .unwrap()[0];
+        if tick == 0 {
+            assert!(local.controls.brake > 0.);
+        }
+        let mut body = Body {
+            center: local.motion.center,
+            velocity: local.velocity_mps,
+            yaw: local.motion.yaw_rad,
+            yaw_rate: local.state.yaw_rate_rps,
+            ..Vehicle::default().body()
+        };
+        assert!(
+            resolve(&mut body, &mut at(tick + 1)).unwrap().is_none(),
+            "contact at tick {tick}"
+        );
+    }
+}
