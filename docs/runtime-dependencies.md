@@ -17,6 +17,8 @@ The Windows preview launches `engine/driver.exe` to run a shared simulation for 
 
 ## What can be tested today
 
+The [roster test](../simulator/README.md#change-the-cars-during-a-session) removes a car during a timed lap. A new car uses the same slot after 400 steps. The other cars must keep their wheel rotation, sector times and best laps. This check covers changes in memory. It does not test a live connection.
+
 The [session test](offline-timing.md#time-a-field) connects pit departures, motion, road checks and timing for three cars. It compares two input orders through two timed laps. The field clock accepts all samples for a tick together. If any sample fails, all clocks keep their previous values.
 
 The [flat scene check](../simulator/tests/flat_scene.rs) starts the same car twice with a heading of 90 degrees. It checks all four wheel positions and the first step against a separate vehicle. All wheels must be on the road before release. The test plane has a fixed height of zero metres. This check does not cover elevation, suspension or circuit assets.

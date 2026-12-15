@@ -139,6 +139,19 @@ fn crossing_test_compares_two_driver_orders() {
 }
 
 #[test]
+fn roster_changes_preserve_the_other_drivers() {
+    let dir = Sandbox::new();
+    let result = dir.run(&["roster-test"], true);
+    assert!(result.contains("Synthetic roster | 3 cars, 2 slot orders, 0 contacts per run"));
+    assert!(result.contains(
+        "Slot 10 | 1 valid lap before removal, 400 ticks absent, 1 valid lap after rejoining"
+    ));
+    assert!(result.contains("Slots 3 and 24 | continuous motion and valid lap times"));
+    dir.run(&["roster-test", "extra"], false);
+    assert_eq!(fs::read_dir(&dir.0).unwrap().count(), 0);
+}
+
+#[test]
 fn wall_test_runs_two_sessions_and_reports_each_load_window() {
     let dir = Sandbox::new();
     let output = dir.run(&["wall-test"], true);

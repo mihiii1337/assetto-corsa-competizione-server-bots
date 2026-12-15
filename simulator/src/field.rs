@@ -42,6 +42,14 @@ impl Field {
         if !(1..=MAX_CARS).contains(&cars.len()) {
             return Err(format!("expected 1 to {MAX_CARS} cars"));
         }
+        Self::build(cars, walls)
+    }
+
+    pub(crate) fn empty(walls: Vec<Body>) -> Result<Self, String> {
+        Self::build(vec![], walls)
+    }
+
+    fn build(cars: Vec<Vehicle>, walls: Vec<Body>) -> Result<Self, String> {
         let bodies: Vec<_> = cars.iter().map(Vehicle::body).collect();
         if let Some(i) = bodies.iter().position(|body| !body.valid()) {
             return Err(format!("invalid initial pose for car {i}"));
@@ -70,7 +78,41 @@ impl Field {
         &self.cars
     }
 
-    /// Count accepted starter requests for a car since this field was created.
+    /// Check copies so an invalid pit assignment cannot move any car.
+    pub(crate) fn check_box(&self, car: &Vehicle) -> Result<(), String> {
+        if self.cars.len() >= MAX_CARS || !car.body().valid() {
+            return Err("full field or invalid initial pose".into());
+        }
+        for mut other in self
+            .cars
+            .iter()
+            .map(Vehicle::body)
+            .chain(self.walls.iter().copied())
+        {
+            if resolve(&mut car.body(), &mut other)?.is_some() {
+                return Err("box overlaps a vehicle or wall".into());
+            }
+        }
+        Ok(())
+    }
+
+    pub(crate) fn append_checked(&mut self, car: Vehicle) {
+        self.events.clear();
+        self.restarts[self.cars.len()] = 0;
+        self.bodies.push(car.body());
+        self.next.push(car.clone());
+        self.cars.push(car);
+    }
+
+    pub(crate) fn remove(&mut self, index: usize) {
+        self.events.clear();
+        self.restarts.copy_within(index + 1..self.cars.len(), index);
+        self.bodies.remove(index);
+        self.next.remove(index);
+        self.cars.remove(index);
+    }
+
+    /// Count accepted starter requests since this car entered the field.
     pub fn restart_count(&self, index: usize) -> Option<u64> {
         self.restarts[..self.cars.len()].get(index).copied()
     }

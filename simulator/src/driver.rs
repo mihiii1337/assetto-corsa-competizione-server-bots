@@ -228,16 +228,15 @@ impl Route {
     // At a shared stop the clearance can be only a few centimetres.
     // Steering from an offset pose would invalidate the clearance.
     fn aligned_for_crossing(&self, body: Body, s: f64, distance: f64) -> bool {
-        let (sin, cos) = body.yaw.sin_cos();
-        let lateral = cos * body.velocity[1] - sin * body.velocity[0];
-        let end = s + distance + 12.;
         // A driver that has passed the intersection still needs to
         // clear the nose of a stopped car on a diagonal approach.
-        if distance < -6.
-            || end > self.length_m() + 1e-6
-            || lateral.abs() > 1e-6
-            || body.yaw_rate.abs() > 1e-6
-        {
+        distance >= -6. && self.straight_ahead(body, s, s + distance + 12.)
+    }
+
+    fn straight_ahead(&self, body: Body, s: f64, end: f64) -> bool {
+        let (sin, cos) = body.yaw.sin_cos();
+        let lateral = cos * body.velocity[1] - sin * body.velocity[0];
+        if end > self.length_m() + 1e-6 || lateral.abs() > 1e-6 || body.yaw_rate.abs() > 1e-6 {
             return false;
         }
         let matches = |d: f64, [x, y]: [f64; 2]| {
@@ -253,18 +252,36 @@ impl Route {
                 .all(|p| matches(p.s, [p.x, p.y]))
     }
 
+    // On a straight exit the gap to a parked car entirely behind the
+    // rear bumper can only increase. Keep the usual margin on a bend.
+    fn parked_behind(&self, car: Body, other: Body, end: f64) -> bool {
+        if !other.valid() || other.velocity != [0.; 2] || other.yaw_rate != 0. {
+            return false;
+        }
+        let (sin, cos) = car.yaw.sin_cos();
+        let behind =
+            (car.center[0] - other.center[0]) * cos + (car.center[1] - other.center[1]) * sin;
+        let (s, c) = (other.yaw - car.yaw).sin_cos();
+        let length = car.half_length + other.half_length * c.abs() + other.half_width * s.abs();
+        behind > length + 1e-6 && self.straight_ahead(car, 0., end.min(self.length_m()))
+    }
+
     // The lane reservation alone misses a neighbouring box on the inside
     // of the turn. Project the other body on each local path frame.
     // Allow half a sample between centres and 0.75 m of tracking error.
     fn exit_clear(&self, car: Body, other: Body) -> bool {
+        self.path_clear(car, other, 0., self.merge_m)
+    }
+
+    fn path_clear(&self, car: Body, other: Body, start: f64, end: f64) -> bool {
         let margin = SPACING / 2. + 0.75;
         let reach = car.half_length.hypot(car.half_width)
             + other.half_length.hypot(other.half_width)
             + margin;
-        for p in self
-            .path
+        let first = self.path.partition_point(|p| p.s < start - SPACING);
+        for p in self.path[first..]
             .iter()
-            .take_while(|p| p.s <= self.merge_m + SPACING)
+            .take_while(|p| p.s <= end + SPACING)
         {
             let dx = p.x - other.center[0];
             let dy = p.y - other.center[1];
@@ -358,6 +375,18 @@ impl Driver {
         self.departed
     }
 
+    /// Do not put a new car within a departing driver's stopping
+    /// distance or block it before it can clear the merge.
+    pub(crate) fn clear_of_box(&self, car: &Vehicle, incoming: Body) -> bool {
+        let speed = car.state().speed_mps;
+        let ahead = speed * GAP_RESPONSE_S + speed.powi(2) / (2. * DECEL);
+        let end = (self.progress + ahead).max(self.route.merge_m + 3.) + STOP_GAP_M;
+        (self.progress == 0. && self.route.parked_behind(car.body(), incoming, end))
+            || self
+                .route
+                .path_clear(car.body(), incoming, self.progress, end)
+    }
+
     /// Only one waiting car may receive a release in a shared lane at a
     /// time. Keep the grant until the car moves. Check for traffic again
     /// on each starter tick. Once moving, the car follows the lane.
@@ -390,9 +419,10 @@ impl Driver {
             }
             let s = self.route.merge_m;
             let body = car.body();
+            let ahead = || traffic().filter(|other| !self.route.parked_behind(body, *other, s));
             if !release
-                || !clear_to_merge(self.route.point(s), self.route.heading(s), 5., traffic())
-                || !traffic().all(|other| self.route.exit_clear(body, other))
+                || !clear_to_merge(self.route.point(s), self.route.heading(s), 5., ahead())
+                || !ahead().all(|other| self.route.exit_clear(body, other))
             {
                 self.launch_requested = false;
                 return Ok(HOLD);

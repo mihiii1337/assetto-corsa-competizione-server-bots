@@ -3,6 +3,7 @@ mod formation_test;
 mod grid_test;
 mod lap_test;
 mod pit_test;
+mod roster_test;
 mod session_test;
 mod step_times;
 mod test_course;
@@ -37,6 +38,7 @@ const USAGE: &str = "server-bots-sim commands:
   formation-test
   pit-test
   session-test
+  roster-test
   wall-test
   crossing-test
   measure <run.ld> <first> <last> <signed-ratio> [gear-run.ld]
@@ -283,6 +285,7 @@ fn run(args: &[OsString]) -> Result<(), Box<dyn std::error::Error>> {
         [op] if op == "formation-test" => formation_test::run()?,
         [op] if op == "pit-test" => pit_test::run()?,
         [op] if op == "session-test" => session_test::run()?,
+        [op] if op == "roster-test" => roster_test::run()?,
         [op] if op == "wall-test" => wall_test::run()?,
         [op] if op == "crossing-test" => crossing_test::run()?,
         [op, count] if op == "bench" => {
