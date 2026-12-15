@@ -25,4 +25,12 @@ hypot(a_lateral, a_forward + 0.014g + q/m + g × grade) / (g + 3.5q/m)
 
 For the 150 s Misano #76 trace, sorted index `floor(0.99 × (n − 1))` gave 1.69529427 across 57,324 windows. This motivated 1.70. The 3.5 m² downforce area and other vehicle parameters are assumptions. Positions alone cannot isolate tire grip from downforce.
 
-The model omits suspension, individual wheel dynamics, banking, elevation, collisions and traffic. The [path controller](../simulator/src/guidance.rs) uses known geometry and observed pace. Following a line cannot establish equal responses to identical driver inputs.
+The model omits suspension, individual wheel dynamics, banking and elevation. The [path controller](../simulator/src/guidance.rs) uses known geometry and observed pace. Following a line cannot establish equal responses to identical driver inputs. Use the [recording procedure](recorded-inputs.md) to test measured inputs.
+
+## Vehicle contact
+
+The [vehicle field](../simulator/src/field.rs) can contain one to 24 vehicles. Each vehicle has a 4.8 m by 2.0 m rectangular body. These dimensions are model assumptions.
+
+The [contact solver](../simulator/src/contact.rs) tests four axes for separation. It applies an impulse only if the contact points move towards each other. It also corrects overlap. An impact away from the center can change the yaw rate. The field keeps the events for one step.
+
+The solver has no tangential friction. It checks each pair once per step. A fast object can pass through a thin obstacle between checks. Multiple contacts can require more steps to remove the overlap.

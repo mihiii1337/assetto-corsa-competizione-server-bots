@@ -1,0 +1,329 @@
+//! Frictionless, discrete contact between two planar rectangles. SI units.
+//! Resolve each pair once per step. This does not sweep between samples.
+
+type Vec2 = [f64; 2];
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Body {
+    pub center: [f64; 2],
+    pub velocity: [f64; 2],
+    /// Radians counterclockwise from +X.
+    pub yaw: f64,
+    /// Radians per second.
+    pub yaw_rate: f64,
+    pub half_length: f64,
+    pub half_width: f64,
+    /// Set both inverse properties to zero for an immovable obstacle.
+    pub inv_mass: f64,
+    pub inv_inertia: f64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Contact {
+    /// World point before correcting overlap.
+    pub point: [f64; 2],
+    /// Unit normal from A towards B.
+    pub normal: [f64; 2],
+    /// Initial overlap in metres.
+    pub penetration: f64,
+    /// Normal impulse magnitude in N·s.
+    pub impulse: f64,
+}
+
+fn dot(a: Vec2, b: Vec2) -> f64 {
+    a[0] * b[0] + a[1] * b[1]
+}
+
+fn along(p: Vec2, v: Vec2, scale: f64) -> Vec2 {
+    [p[0] + v[0] * scale, p[1] + v[1] * scale]
+}
+
+fn negate(v: Vec2) -> Vec2 {
+    [-v[0], -v[1]]
+}
+
+struct Rect {
+    axes: [Vec2; 2],
+    half: [f64; 2],
+}
+
+impl Body {
+    pub(crate) fn valid(&self) -> bool {
+        self.center
+            .into_iter()
+            .chain(self.velocity)
+            .chain([
+                self.yaw,
+                self.yaw_rate,
+                self.half_length,
+                self.half_width,
+                self.inv_mass,
+                self.inv_inertia,
+            ])
+            .all(f64::is_finite)
+            && self.half_length > 0.0
+            && self.half_width > 0.0
+            && self.inv_mass >= 0.0
+            && self.inv_inertia >= 0.0
+            && (self.inv_mass != 0.0 || self.inv_inertia == 0.0)
+    }
+}
+
+impl Rect {
+    fn new(body: &Body) -> Result<Self, String> {
+        if !body.valid() {
+            return Err("invalid contact body".into());
+        }
+        let (s, c) = body.yaw.sin_cos();
+        Ok(Self {
+            axes: [[c, s], [-s, c]],
+            half: [body.half_length, body.half_width],
+        })
+    }
+
+    fn radius(&self, n: Vec2) -> f64 {
+        self.half[0] * dot(self.axes[0], n).abs() + self.half[1] * dot(self.axes[1], n).abs()
+    }
+
+    // Add each clipped side's midpoint, weighted by its length. Their
+    // average lies in the overlap and is centered on symmetric impacts.
+    fn boundary(&self, other: &Self, delta: Vec2) -> (Vec2, f64) {
+        let mut sum = [0.0; 2];
+        let mut weight = 0.0;
+        for side in 0..2 {
+            let edge = self.axes[1 - side];
+            for sign in [-1.0, 1.0] {
+                let mid = along([0.0; 2], self.axes[side], sign * self.half[side]);
+                let offset = along(delta, mid, -1.0);
+                let mut hi = self.half[1 - side];
+                let mut lo = -hi;
+                for (axis, extent) in other.axes.into_iter().zip(other.half) {
+                    let slope = dot(axis, edge);
+                    let center = dot(axis, offset);
+                    if slope.abs() > f64::EPSILON {
+                        let limit = extent.copysign(slope);
+                        lo = lo.max((center - limit) / slope);
+                        hi = hi.min((center + limit) / slope);
+                    } else if center.abs() > extent {
+                        hi = lo;
+                        break;
+                    }
+                }
+                if hi > lo {
+                    let p = along(mid, edge, 0.5 * (lo + hi));
+                    sum = along(sum, p, hi - lo);
+                    weight += hi - lo;
+                }
+            }
+        }
+        (sum, weight)
+    }
+}
+
+/// Resolve a positive overlap. A gap, exact touch or two fixed bodies produce
+/// no contact. Separating bodies only receive geometric correction.
+pub fn resolve(a: &mut Body, b: &mut Body) -> Result<Option<Contact>, String> {
+    let ra = Rect::new(a)?;
+    let rb = Rect::new(b)?;
+    let inv_mass = a.inv_mass + b.inv_mass;
+    if inv_mass == 0.0 {
+        return Ok(None);
+    }
+    let delta = along(b.center, a.center, -1.0);
+    let magnitude = a
+        .center
+        .into_iter()
+        .chain(b.center)
+        .map(f64::abs)
+        .fold(0.0, f64::max);
+    let mut depth = f64::INFINITY;
+    let mut n = [0.0; 2];
+    for axis in ra.axes.into_iter().chain(rb.axes) {
+        let span = ra.radius(axis) + rb.radius(axis);
+        let offset = dot(delta, axis);
+        let overlap = span - offset.abs();
+        if !overlap.is_finite() {
+            return Err("unrepresentable rectangle projection".into());
+        }
+        if overlap <= 8.0 * f64::EPSILON * span.max(magnitude) {
+            return Ok(None);
+        }
+        if overlap < depth {
+            depth = overlap;
+            n = if offset < 0.0 { negate(axis) } else { axis };
+        }
+    }
+    let (sa, wa) = ra.boundary(&rb, delta);
+    let (sb, wb) = rb.boundary(&ra, negate(delta));
+    let total = along(sa, along(sb, delta, wb), 1.0);
+    let pa = along([0.0; 2], total, (wa + wb).recip());
+    let pb = along(pa, delta, -1.0);
+    let point = along(a.center, pa, 1.0);
+    // Each signed arm is r × n. It contributes to both the speed at the
+    // contact point and the effective inverse mass along the normal.
+    let arm = |p: Vec2| p[0] * n[1] - p[1] * n[0];
+    let (ma, mb) = (arm(pa), arm(pb));
+    let relative = dot(along(b.velocity, a.velocity, -1.0), n) + mb * b.yaw_rate - ma * a.yaw_rate;
+    let effective = inv_mass + ma * ma * a.inv_inertia + mb * mb * b.inv_inertia;
+    if !effective.is_finite() || !relative.is_finite() || !point.into_iter().all(f64::is_finite) {
+        return Err("unrepresentable contact".into());
+    }
+    // Suppress bounce on slow contact. Retain 10% of closing speed otherwise.
+    let bounce = if relative < -0.5 { 0.10 } else { 0.0 };
+    let impulse = (1.0 + bounce) * (-relative).max(0.0) / effective;
+    let change = |mut body: Body, sign: f64, lever: f64| {
+        body.center = along(body.center, n, sign * depth * (body.inv_mass / inv_mass));
+        body.velocity = along(body.velocity, n, sign * impulse * body.inv_mass);
+        body.yaw_rate += sign * impulse * lever * body.inv_inertia;
+        body
+    };
+    let next = (change(*a, -1.0, ma), change(*b, 1.0, mb));
+    if !next.0.valid() || !next.1.valid() {
+        return Err("unrepresentable contact response".into());
+    }
+    (*a, *b) = next;
+    Ok(Some(Contact {
+        point,
+        normal: n,
+        penetration: depth,
+        impulse,
+    }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::f64::consts::{FRAC_1_SQRT_2, FRAC_PI_4};
+
+    fn body(x: f64, y: f64) -> Body {
+        Body {
+            center: [x, y],
+            velocity: [0.0; 2],
+            yaw: 0.0,
+            yaw_rate: 0.0,
+            half_length: 2.0,
+            half_width: 1.0,
+            inv_mass: 1.0,
+            inv_inertia: 0.6,
+        }
+    }
+
+    fn close(actual: f64, expected: f64) {
+        assert!((actual - expected).abs() < 1e-10, "{actual} vs {expected}");
+    }
+
+    #[test]
+    fn rotated_near_miss_and_exact_touch_are_unchanged() {
+        let mut a = body(0.0, 0.0);
+        a.velocity = [10.0, 0.0];
+        let mut tilted = body(2.3, -2.3);
+        tilted.yaw = FRAC_PI_4; // Only a face of B separates the rectangles.
+        for mut b in [tilted, body(4.0, 0.0), body(0.0, 2.000001)] {
+            let old = (a, b);
+            assert_eq!(resolve(&mut a, &mut b).unwrap(), None);
+            assert_eq!((a, b), old);
+        }
+    }
+
+    #[test]
+    fn centered_impact_conserves_momentum_without_spin() {
+        let mut a = body(0.0, 0.0);
+        let mut b = body(3.9, 0.0);
+        a.velocity[0] = 10.0;
+        b.inv_mass = 0.5;
+        let hit = resolve(&mut a, &mut b).unwrap().unwrap();
+        close(hit.point[0], 1.95);
+        close(hit.point[1], 0.0);
+        close(hit.penetration, 0.1);
+        close(a.velocity[0] + 2.0 * b.velocity[0], 10.0);
+        close(b.velocity[0] - a.velocity[0], 1.0);
+        close(a.yaw_rate.abs() + b.yaw_rate.abs(), 0.0);
+        close(b.center[0] - a.center[0], 4.0);
+        assert!(resolve(&mut a, &mut b).unwrap().is_none());
+    }
+
+    #[test]
+    fn glancing_impact_preserves_tangential_velocity_and_angular_momentum() {
+        let mut a = body(0.0, 0.0);
+        let mut b = body(3.9, 1.8);
+        a.velocity = [5.0, 7.0];
+        b.velocity[1] = 7.0;
+        let hit = resolve(&mut a, &mut b).unwrap().unwrap();
+        close(hit.point[1], 0.9);
+        assert!(a.yaw_rate > 0.0 && b.yaw_rate > 0.0);
+        close(a.velocity[1], 7.0);
+        close(b.velocity[1], 7.0);
+        close(
+            a.yaw_rate / a.inv_inertia + b.yaw_rate / b.inv_inertia,
+            1.8 * hit.impulse,
+        );
+        let opening = b.velocity[0] - a.velocity[0] + 0.9 * (a.yaw_rate + b.yaw_rate);
+        close(opening, 0.5);
+    }
+
+    #[test]
+    fn rotated_wall_stays_fixed_in_either_order() {
+        let mut wall = body(2.1, -2.1);
+        wall.yaw = FRAC_PI_4;
+        wall.inv_mass = 0.0;
+        wall.inv_inertia = 0.0;
+        let mut car = body(0.0, 0.0);
+        car.velocity = [1.0, 0.0];
+        let (mut a, mut b) = (car, wall);
+        let h = resolve(&mut a, &mut b).unwrap().unwrap();
+        assert_eq!(b, wall);
+        let reverse = resolve(&mut wall, &mut car).unwrap().unwrap();
+        assert_eq!(wall, b);
+        close(h.normal[0], FRAC_1_SQRT_2);
+        close(h.normal[1], -FRAC_1_SQRT_2);
+        close(reverse.impulse, h.impulse);
+        assert!(h.impulse > 0.0);
+        close(a.yaw_rate, car.yaw_rate);
+        for i in 0..2 {
+            close(reverse.normal[i], -h.normal[i]);
+            close(reverse.point[i], h.point[i]);
+            close(a.velocity[i], car.velocity[i]);
+        }
+    }
+
+    #[test]
+    fn relative_speed_includes_rotation_and_never_pulls_bodies_together() {
+        for spin in [-1.0, 1.0] {
+            let mut a = body(0.0, 0.0);
+            let mut b = body(3.9, 1.0);
+            a.yaw_rate = spin;
+            let hit = resolve(&mut a, &mut b).unwrap().unwrap();
+            if spin < 0.0 {
+                assert!(hit.impulse > 0.0);
+            } else {
+                close(hit.impulse, 0.0);
+                close(a.yaw_rate, spin);
+                close(a.velocity[0], 0.0);
+                close(b.center[0] - a.center[0], 4.0);
+            }
+        }
+    }
+
+    #[test]
+    fn deeply_overlapping_rotated_rectangles_share_their_center() {
+        let mut a = body(0.0, 0.0);
+        let mut b = body(0.0, 0.0);
+        b.half_width = 0.7;
+        b.yaw = FRAC_PI_4;
+        let hit = resolve(&mut a, &mut b).unwrap().unwrap();
+        close(hit.point[0], 0.0);
+        close(hit.point[1], 0.0);
+        close(hit.impulse, 0.0);
+        assert!(resolve(&mut a, &mut b).unwrap().is_none());
+    }
+
+    #[test]
+    fn invalid_input_leaves_other_body_untouched() {
+        let mut a = body(0.0, 0.0);
+        let before = a;
+        let mut b = body(0.0, 0.0);
+        b.half_width = f64::NAN;
+        assert!(resolve(&mut a, &mut b).is_err());
+        assert_eq!(a, before);
+    }
+}

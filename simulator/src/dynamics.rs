@@ -2,6 +2,7 @@
 //! level pavement. The parameters are working estimates, not measured
 //! vehicle properties. SI units except where indicated.
 
+use crate::contact::Body;
 use std::f64::consts::TAU;
 
 pub const HZ: u32 = 400;
@@ -22,6 +23,9 @@ const DRAG_AREA: f64 = 1.0;
 pub const WHEEL_RADIUS: f64 = 0.33;
 const RATIOS: [f64; 6] = [11.2, 8.1, 6.35, 5.15, 4.30, 3.70]; // includes final drive
 const IDLE_RPM: f64 = 1000.0;
+const UPSHIFT_RPM: f64 = 7900.0;
+const DOWNSHIFT_RPM: f64 = 4800.0;
+const SHIFT_MARGIN_RPM: f64 = 400.0;
 pub const MAX_STEER_RAD: f64 = 0.45;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -135,21 +139,65 @@ impl Vehicle {
         self.state
     }
 
+    /// Set the initial pose in the test field. Velocity is in body axes.
+    pub fn place(&mut self, x_m: f64, y_m: f64, yaw_rad: f64) {
+        self.state.x_m = x_m;
+        self.state.y_m = y_m;
+        self.state.yaw_rad = yaw_rad;
+    }
+
+    /// Generic 4.8 by 2.0 metre rectangle centred on the model origin.
+    pub fn body(&self) -> Body {
+        let (s, c) = self.state.yaw_rad.sin_cos();
+        Body {
+            center: [self.state.x_m, self.state.y_m],
+            velocity: [
+                c * self.forward - s * self.lateral,
+                s * self.forward + c * self.lateral,
+            ],
+            yaw: self.state.yaw_rad,
+            yaw_rate: self.state.yaw_rate_rps,
+            half_length: 2.4,
+            half_width: 1.0,
+            inv_mass: 1. / MASS,
+            inv_inertia: 1. / YAW_INERTIA,
+        }
+    }
+
+    pub(crate) fn apply_body(&mut self, body: Body) {
+        self.place(body.center[0], body.center[1], body.yaw);
+        let [vx, vy] = body.velocity;
+        let (s, c) = body.yaw.sin_cos();
+        self.forward = c * vx + s * vy;
+        self.lateral = -s * vx + c * vy;
+        self.state.yaw_rate_rps = body.yaw_rate;
+        self.state.speed_mps = vx.hypot(vy);
+        self.state.rpm = self.rpm();
+    }
+
     fn ratio(&self) -> f64 {
         self.ratios[self.state.gear as usize - 1]
     }
 
+    fn shaft_rpm(&self, gear: u8) -> f64 {
+        self.forward / WHEEL_RADIUS * self.ratios[gear as usize - 1] * 60.0 / TAU
+    }
+
     fn rpm(&self) -> f64 {
-        let shaft = self.forward / WHEEL_RADIUS * self.ratio() * 60.0 / TAU;
-        shaft.max(IDLE_RPM)
+        self.shaft_rpm(self.state.gear).max(IDLE_RPM)
     }
 
     fn drive_force(&mut self, throttle: f64) -> f64 {
         if self.shift_ticks == 0 {
             let old = self.state.gear;
-            if self.state.rpm > 7900.0 && (old as usize) < RATIOS.len() {
+            if self.state.rpm > UPSHIFT_RPM && (old as usize) < self.ratios.len() {
                 self.state.gear += 1;
-            } else if self.state.rpm < 4800.0 && old > 1 {
+            } else if self.state.rpm < DOWNSHIFT_RPM
+                && old > 1
+                // A wide gap can put both gears beyond their shift thresholds.
+                // Leave headroom for the speed lost during the torque cut.
+                && self.shaft_rpm(old - 1) <= UPSHIFT_RPM - SHIFT_MARGIN_RPM
+            {
                 self.state.gear -= 1;
             }
             if self.state.gear != old {
@@ -316,6 +364,40 @@ mod tests {
         let stop = run(&mut car, Controls { brake: 1.0, ..GAS }, 6);
         assert_eq!((stop.speed_mps, stop.gear, stop.rpm), (0.0, 1, IDLE_RPM));
         assert_eq!(run(&mut car, Controls::default(), 1), stop);
+    }
+
+    #[test]
+    fn wide_ratio_gap_does_not_trap_full_throttle_in_repeated_shifts() {
+        let ratios = [12.0, 7.0, 6.0, 5.0, 4.0, 3.7];
+        let mut car = Vehicle::with_ratios(23.0, 1, ratios).unwrap();
+        let mut changes = 0;
+        for _ in 0..3 * HZ {
+            let gear = car.state().gear;
+            car.step(GAS);
+            changes += usize::from(gear != car.state().gear);
+        }
+        let state = car.state();
+        assert_eq!(
+            changes,
+            usize::from(state.gear - 1),
+            "{changes} shifts, {state:?}"
+        );
+        assert!(state.gear >= 2 && state.speed_mps > 30.0, "{state:?}");
+    }
+
+    #[test]
+    fn downshift_requires_headroom_but_still_works_at_idle() {
+        let ratios = [12.0, 7.0, 6.0, 5.0, 4.0, 3.7];
+        let mut car = Vehicle::with_ratios(22.5, 2, ratios).unwrap();
+        assert!(car.state().rpm < DOWNSHIFT_RPM && car.shaft_rpm(1) < UPSHIFT_RPM);
+        car.step(GAS);
+        assert_eq!(car.state().gear, 2);
+        let mut slower = Vehicle::with_ratios(20.0, 2, ratios).unwrap();
+        slower.step(GAS);
+        assert_eq!(slower.state().gear, 1);
+        let mut idle = Vehicle::with_ratios(0.0, 2, [30.0, 2.0, 1.8, 1.6, 1.4, 1.2]).unwrap();
+        idle.step(GAS);
+        assert_eq!(idle.state().gear, 1);
     }
 
     #[test]

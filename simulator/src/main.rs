@@ -1,7 +1,7 @@
 use server_bots_sim::{
     comparison,
     dynamics::{Controls, Vehicle, HZ},
-    guidance, tracking, trajectory,
+    gearing, guidance, measure, recording, tracking, trajectory,
 };
 use std::{
     env,
@@ -20,6 +20,7 @@ const USAGE: &str = "server-bots-sim commands:
   trajectory <positions.csv>
   follow-speed <positions.csv>
   follow-path <positions.csv>
+  measure <run.ld> <first> <last> <signed-ratio> [gear-run.ld]
   bench <1..24>";
 
 fn scenario(tick: u32, slalom: bool) -> Controls {
@@ -144,6 +145,43 @@ fn run(args: &[OsString]) -> Result<(), Box<dyn std::error::Error>> {
         [op, file] if op == "follow-path" => {
             let points = trajectory::positions(&fs::read_to_string(file)?)?;
             println!("{}", guidance::follow_path(&points)?);
+        }
+        [op, file, start, end, ratio, calibration @ ..]
+            if op == "measure" && calibration.len() <= 1 =>
+        {
+            let index = |v: &OsString| {
+                v.to_str()
+                    .and_then(|s| s.parse::<usize>().ok())
+                    .ok_or("expected a 60 Hz sample index")
+            };
+            let (first, last) = (index(start)?, index(end)?);
+            let ratio = ratio
+                .to_str()
+                .and_then(|s| s.parse::<f64>().ok())
+                .ok_or("expected a signed steering ratio")?;
+            let run = recording::read(&fs::read(file)?)?;
+            let ratios = if let [source] = calibration {
+                let other = recording::read(&fs::read(source)?)?;
+                let sample = run
+                    .speed_mps
+                    .get(first..=last)
+                    .filter(|s| s.len() >= 61)
+                    .ok_or("expected at least one second of recorded data")?;
+                if other.speed_mps.windows(sample.len()).any(|s| s == sample) {
+                    return Err(
+                        "the calibration includes the test interval. Select a separate run".into(),
+                    );
+                }
+                Some(gearing::estimate(&other)?)
+            } else {
+                None
+            };
+            let report = measure::run(&run, first, last, ratio, ratios)?;
+            match ratios {
+                Some(r) => println!("Separate gear calibration {r:.4?}"),
+                None => println!("Default gear ratios"),
+            }
+            println!("{report}");
         }
         [op, count] if op == "bench" => {
             let n = count

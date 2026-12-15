@@ -1,0 +1,231 @@
+//! Apply driver inputs from a recording. Only the initial speed and gear
+//! enter the model. Use the other measurements to calculate errors.
+use crate::{
+    comparison::ErrorStats,
+    dynamics::{Controls, State, Vehicle, HZ, MAX_STEER_RAD},
+    recording::Recording,
+};
+use std::fmt;
+
+const FAST: usize = 60;
+const SLOW: usize = 20;
+const STRIDE: usize = FAST / SLOW;
+const STEPS: usize = HZ as usize / SLOW;
+const _: () = assert!(HZ as usize == STEPS * SLOW);
+
+#[derive(Debug)]
+pub struct Report {
+    // Only run() can set the interval. RMS needs a nonempty sample set.
+    first: usize,
+    last: usize,
+    pub ratio: f64,
+    pub initial_mps: f64,
+    pub observed_mps: f64,
+    pub simulated_mps: f64,
+    pub gear_errors: usize,
+    pub distance_error_m: f64,
+    speed: ErrorStats,
+    rpm: ErrorStats,
+    lateral: ErrorStats,
+}
+
+impl Report {
+    pub fn frames(&self) -> std::ops::RangeInclusive<usize> {
+        self.first..=self.last
+    }
+    pub fn speed_rms(&self) -> f64 {
+        self.speed.rms((self.last - self.first) as u64)
+    }
+    pub fn rpm_rms(&self) -> f64 {
+        self.rpm.rms((self.last - self.first) as u64)
+    }
+    pub fn lateral_rms(&self) -> f64 {
+        self.lateral
+            .rms(((self.last - self.first) / STRIDE - 1) as u64)
+    }
+}
+
+impl fmt::Display for Report {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let count = self.last - self.first;
+        writeln!(
+            f,
+            "Frames {} to {} at {FAST} Hz. {} model steps at {HZ} Hz.",
+            self.first,
+            self.last,
+            count / STRIDE * STEPS
+        )?;
+        writeln!(
+            f,
+            "Signed steering ratio {:.3}. The model selects its own gears.",
+            self.ratio
+        )?;
+        writeln!(
+            f,
+            "Speed in m/s. Initial {:.3}, final recorded {:.3}, final model {:.3}.",
+            self.initial_mps, self.observed_mps, self.simulated_mps
+        )?;
+        writeln!(
+            f,
+            "Speed error   RMS {:.3} m/s   Peak {:.3} m/s",
+            self.speed_rms(),
+            self.speed.peak
+        )?;
+        writeln!(
+            f,
+            "Engine error  RMS {:.1} rpm   Peak {:.1} rpm",
+            self.rpm_rms(),
+            self.rpm.peak
+        )?;
+        writeln!(
+            f,
+            "Gear differences at {SLOW} Hz   {} of {}",
+            self.gear_errors,
+            count / STRIDE
+        )?;
+        writeln!(
+            f,
+            "Integrated speed difference (model minus recording)   {:+.3} m",
+            self.distance_error_m
+        )?;
+        write!(f, "Lateral acceleration error at {SLOW} Hz (assumes G_LAT in g)   RMS {:.3} m/s²   Peak {:.3} m/s²",
+            self.lateral_rms(), self.lateral.peak)
+    }
+}
+
+fn validate(r: &Recording, first: usize, last: usize, ratio: f64) -> Result<(), String> {
+    if !first.is_multiple_of(STRIDE)
+        || !last.is_multiple_of(STRIDE)
+        || last.saturating_sub(first) < FAST
+    {
+        return Err("use multiples of 3 for both indices and select at least one second".into());
+    }
+    if !(1.0..=60.0).contains(&ratio.abs()) {
+        return Err("specify the signed steering ratio (magnitude 1 to 60)".into());
+    }
+    if [
+        &r.speed_mps,
+        &r.rpm,
+        &r.steer_deg,
+        &r.throttle,
+        &r.brake,
+        &r.clutch,
+    ]
+    .iter()
+    .any(|v| v.len() <= last)
+        || r.gear.len() <= last / STRIDE
+        || r.lateral_raw.len() <= last / STRIDE
+    {
+        return Err("the recording does not cover the selected interval".into());
+    }
+    if r.steer_deg[first..first + 6].iter().any(|v| v.abs() > 3.0) {
+        return Err("start with the steering wheel within 3 degrees of centre for 0.1 s".into());
+    }
+    for i in first..=last {
+        let gear = r.gear[i / STRIDE];
+        if !(1..=6).contains(&gear) {
+            return Err(format!(
+                "gear {gear} at frame {i} is outside the supported range 1 to 6"
+            ));
+        }
+        if !(0.0..=0.01).contains(&r.clutch[i]) {
+            return Err(format!("frame {i} requires a released clutch (0 to 1%)"));
+        }
+        if !(0.0..=120.0).contains(&r.speed_mps[i])
+            || !(0.0..=20000.0).contains(&r.rpm[i])
+            || !(0.0..=1.0).contains(&r.throttle[i])
+            || !(0.0..=1.0).contains(&r.brake[i])
+            || !(-MAX_STEER_RAD..=MAX_STEER_RAD).contains(&(r.steer_deg[i].to_radians() / ratio))
+            || !r.lateral_raw[i / STRIDE].is_finite()
+        {
+            return Err(format!(
+                "invalid sample or steering outside model limits at frame {i}"
+            ));
+        }
+        if i > first && (r.speed_mps[i] - r.speed_mps[i - 1]).abs() > 1.0 {
+            return Err(format!("speed discontinuity at frame {i}"));
+        }
+    }
+    Ok(())
+}
+
+// Project the second difference of the position onto the lateral body axis.
+fn lateral(a: State, b: State, c: State) -> f64 {
+    let (sin, cos) = b.yaw_rad.sin_cos();
+    let x = (c.x_m - b.x_m) - (b.x_m - a.x_m);
+    let y = (c.y_m - b.y_m) - (b.y_m - a.y_m);
+    (y * cos - x * sin) * (SLOW * SLOW) as f64
+}
+
+/// Use inclusive 60 Hz sample indices. The initial pose is on a straight.
+/// Use a positive ratio for left-positive steering. The lateral channel
+/// must use the same sign convention as the steering wheel.
+pub fn run(
+    r: &Recording,
+    first: usize,
+    last: usize,
+    ratio: f64,
+    gearing: Option<[f64; 6]>,
+) -> Result<Report, String> {
+    validate(r, first, last, ratio)?;
+    let speed = r.speed_mps[first];
+    let gear = r.gear[first / STRIDE] as u8;
+    let mut car = match gearing {
+        Some(ratios) => Vehicle::with_ratios(speed, gear, ratios)?,
+        None => Vehicle::rolling(speed, gear)?,
+    };
+    let mut report = Report {
+        first,
+        last,
+        ratio,
+        initial_mps: speed,
+        observed_mps: r.speed_mps[last],
+        simulated_mps: speed,
+        gear_errors: 0,
+        distance_error_m: 0.0,
+        speed: ErrorStats::default(),
+        rpm: ErrorStats::default(),
+        lateral: ErrorStats::default(),
+    };
+    let mut previous_error = 0.0;
+    let mut prior = car.state();
+    // One 50 ms block contains three driver samples and twenty model steps.
+    // This integer schedule cannot drift. Hold each input until the first
+    // model step that starts at or after the next input time.
+    for base in (first..last).step_by(STRIDE) {
+        let start = car.state();
+        for tick in 0..STEPS {
+            let frame = base + tick * STRIDE / STEPS;
+            let before = car.state();
+            car.step(Controls {
+                throttle: r.throttle[frame],
+                brake: r.brake[frame],
+                steer: r.steer_deg[frame].to_radians() / ratio / MAX_STEER_RAD,
+            });
+            let after = car.state();
+            let next = (tick + 1) * STRIDE;
+            if next / STEPS == tick * STRIDE / STEPS {
+                continue;
+            }
+            // Interpolate only the model outputs to the real sample time.
+            let i = base + next / STEPS;
+            let alpha = 1.0 - (next % STEPS) as f64 / STRIDE as f64;
+            let sample = |a: f64, b: f64| a + (b - a) * alpha;
+            let error = sample(before.speed_mps, after.speed_mps) - r.speed_mps[i];
+            report.speed.record(error);
+            report.rpm.record(sample(before.rpm, after.rpm) - r.rpm[i]);
+            report.distance_error_m += (error + previous_error) * 0.5 / FAST as f64;
+            previous_error = error;
+        }
+        let now = car.state();
+        let k = base / STRIDE;
+        report.gear_errors += usize::from(now.gear as i8 != r.gear[k + 1]);
+        if base > first {
+            let observed = r.lateral_raw[k] * 9.81 * ratio.signum();
+            report.lateral.record(lateral(prior, start, now) - observed);
+        }
+        prior = start;
+    }
+    report.simulated_mps = car.state().speed_mps;
+    Ok(report)
+}

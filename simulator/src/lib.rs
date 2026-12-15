@@ -1,6 +1,12 @@
 //! Offline experiments. No game, live clients, track assets or network required.
 pub mod comparison;
+pub mod contact;
 pub mod dynamics;
+pub mod field;
+pub mod formation;
+pub mod gearing;
 pub mod guidance;
+pub mod measure;
+pub mod recording;
 pub mod tracking;
 pub mod trajectory;
