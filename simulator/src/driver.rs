@@ -26,6 +26,7 @@ enum TrafficSource {
     Local,
     ObservedFormation,
     ObservedDrive,
+    LaneChange,
 }
 
 fn moving_limit(lead: f64) -> f64 {
@@ -216,6 +217,18 @@ impl Route {
                 }
                 let lead = along.max(0.);
                 let space = gap - STOP_GAP_M;
+                // A leader can stop after the passing car has moved
+                // sideways. Check the entire remaining passage before
+                // continuing at the pit box speed.
+                if source == TrafficSource::LaneChange
+                    && gap < STOP_GAP_M + 1.
+                    && other.velocity == [0.; 2]
+                    && other.yaw_rate == 0.
+                    && self.beside_stopped_car(body, other, progress, s)
+                {
+                    target = target.min(BOX_SPEED);
+                    continue;
+                }
                 // A small throttle demand can balance gravity just
                 // before the stopping point. Hold the brake there.
                 if observed && lead < 0.01 && space <= 0.15 {
@@ -236,6 +249,27 @@ impl Route {
             }
         }
         target
+    }
+
+    fn beside_stopped_car(&self, car: Body, other: Body, start: f64, at: f64) -> bool {
+        let (sin, cos) = other.yaw.sin_cos();
+        let side = |[x, y]: [f64; 2]| (y - other.center[1]) * cos - (x - other.center[0]) * sin;
+        let sign = side(car.center).signum();
+        let clear = |point, yaw: f64| {
+            let (s, c) = (yaw - other.yaw).sin_cos();
+            let width = car.half_width * c.abs() + car.half_length * s.abs();
+            // Keep both vehicles on the same sides of a separating
+            // line. Include the current heading and both bumpers.
+            c > 0.98 && sign * side(point) > other.half_width + width + 0.30
+        };
+        let end = at + STOP_GAP_M;
+        let first = self.path.partition_point(|p| p.s < start);
+        end < self.length_m()
+            && clear(car.center, car.yaw)
+            && self.path[first..]
+                .iter()
+                .take_while(|p| p.s <= end)
+                .all(|p| clear([p.x, p.y], self.heading(p.s)))
     }
 
     // Measure how far the road leaves the tangent on both sides of
@@ -498,6 +532,7 @@ impl Route {
 
 pub struct Driver {
     route: Arc<Route>,
+    source: TrafficSource,
     progress: f64,
     error: f64,
     launch_requested: bool,
@@ -508,6 +543,7 @@ impl Driver {
     pub fn new(route: Route) -> Self {
         Self {
             route: Arc::new(route),
+            source: TrafficSource::ObservedDrive,
             progress: 0.,
             error: 0.,
             launch_requested: false,
@@ -530,6 +566,12 @@ impl Driver {
         car: &Vehicle,
     ) -> Result<Self, String> {
         Self::take_control(line, progress_m, car, true)
+    }
+
+    pub(crate) fn lane_change(line: &CircuitLine, car: &Vehicle) -> Result<Self, String> {
+        let mut driver = Self::rolling_from_grid(line, 0., car)?;
+        driver.source = TrafficSource::LaneChange;
+        Ok(driver)
     }
 
     fn take_control(
@@ -560,6 +602,7 @@ impl Driver {
         }
         Ok(Self {
             route: Arc::clone(&line.0),
+            source: TrafficSource::ObservedDrive,
             progress,
             error,
             launch_requested: false,
@@ -691,7 +734,7 @@ impl Driver {
                 self.progress,
                 i,
                 observed.iter().copied(),
-                TrafficSource::ObservedDrive,
+                self.source,
             ));
         }
         // Do not creep towards a stopped leader with a tiny throttle demand.

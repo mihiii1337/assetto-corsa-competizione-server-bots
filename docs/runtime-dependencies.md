@@ -20,7 +20,7 @@ The [long test](assigned-driver.md#check-the-results) keeps the same 24 cars for
 
 The [pit session](assigned-driver.md#start-in-the-pits) uses the same car and wheel samples from the box to the circuit. The [departure tests](../simulator/tests/practice.rs) check the pit speed, a late arrival, traffic at the pit exit and the first timed lap. The caller assigns each box and each race slot. The simulator builds a local pit lane from the centre line. It has no measured pit geometry or server connection in this mode.
 
-The [traffic input](assigned-driver.md#observe-other-cars) accepts world positions and velocities from another local controller. The [two-controller test](../rust-bridge/tests/shared_circuit.rs) splits the grid by row and exchanges samples every 40 steps. It checks separation at each exchange, the formation speed limit and lap results. The [pit tests](../simulator/tests/pit_traffic.rs) check the merge at each step. The driver cannot predict a sudden change in another car's path. The input has no live connection.
+The [traffic input](assigned-driver.md#observe-other-cars) accepts world positions and velocities from another local controller. The [two-controller test](../rust-bridge/tests/shared_circuit.rs) splits the grid by row and exchanges samples every 40 steps. It checks separation at each exchange, the formation speed limit and lap results. The [passing tests](../rust-bridge/tests/external_pass.rs) change the order of the observations, remove a car and block a lane. The [pit tests](../simulator/tests/pit_traffic.rs) check the merge at each step. The driver cannot predict a sudden change in another car's path. The input has no live connection.
 
 ## Windows preview
 

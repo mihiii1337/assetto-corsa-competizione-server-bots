@@ -200,7 +200,7 @@ impl RollingField {
     /// A phase error changes no state. Stop on a simulation error.
     /// Keep the last complete set of motion samples for diagnosis.
     pub fn step(&mut self, phase: Phase) -> Result<(), String> {
-        self.step_with(phase, None, &[])
+        self.step_with(phase, None, &[], &[])
     }
 
     fn step_with(
@@ -208,6 +208,7 @@ impl RollingField {
         phase: Phase,
         passing: Option<&mut passing::Plan<'_>>,
         traffic: &[Body],
+        numbers: &[u16],
     ) -> Result<(), String> {
         if self.stopped {
             return Err("the field has stopped".into());
@@ -220,7 +221,7 @@ impl RollingField {
         {
             return Err("expected a hold, a formation and then green".into());
         }
-        let result = self.advance(phase, passing, traffic);
+        let result = self.advance(phase, passing, traffic, numbers);
         self.stopped = result.is_err();
         result
     }
@@ -230,6 +231,7 @@ impl RollingField {
         phase: Phase,
         mut passing: Option<&mut passing::Plan<'_>>,
         traffic: &[Body],
+        numbers: &[u16],
     ) -> Result<(), String> {
         self.repeat_circuit();
         let mut grades = [0.; crate::field::MAX_CARS];
@@ -256,7 +258,7 @@ impl RollingField {
                     }
                 }
                 if let Some(plan) = passing.as_deref_mut() {
-                    plan.prepare(self, traffic)?;
+                    plan.prepare(self, traffic, numbers)?;
                     // prepare() projects each current pose onto the centre line.
                     self.sample_grades(elevation, &mut grades);
                 }

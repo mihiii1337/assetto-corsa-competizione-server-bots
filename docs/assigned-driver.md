@@ -118,6 +118,10 @@ Car 987 is stationary, 5.5 m ahead of car 720. At tick 40, car 720 must be at re
 
 The driver checks for traffic before pit release, at the exit, in formation and on the circuit. It can slow down or wait for room before a lane change. It models each observed car as a rectangle 4.8 m long and 2 m wide. It cannot apply a contact impulse to another controller. A sudden turn or late report can still cause an overlap.
 
+Keep the same number for each car in successive lists. You can change the order of the list. After the green signal in a race, one local driver at a time can pass a slower observed car on a long straight or a gentle bend. The driver checks the road and the gap to cars in front and behind. A blocked lane can delay the pass. The driver does not start a pass around a stationary car.
+
+The driver waits if it detects an oncoming car or a car below 10 m/s ahead in the passing lane. This can delay a pass even when the other car is far away. If the leader leaves during a lane change, the driver completes the change. It checks the road and all remaining cars before it returns. Only local cars get lap times. Practice and qualifying use the observations to control speed and pit release.
+
 For a partial grid, the driver estimates if the schedule allows one formation lap. It uses the time from release to green at 70 km/h. If the possible distance is at least one lap and less than two laps, the driver can reduce speed to avoid crossing the timing line before green. It spreads long delays over the lap. It makes the final correction between 600 m and 120 m before the signal. Traffic and road limits still apply. The controller sets the green time. A short formation, a full grid or a schedule for two or more laps uses the usual formation speed without this correction.
 
 ## Replies

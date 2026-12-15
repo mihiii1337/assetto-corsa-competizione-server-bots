@@ -3,6 +3,8 @@
 use super::Entry;
 use server_bots_sim::{contact::Body, dynamics::HZ};
 
+pub(super) const MAX_OBSERVED: usize = 24;
+
 #[derive(Clone, Copy, Debug)]
 pub struct Observation {
     pub number: u16,
@@ -30,7 +32,7 @@ impl Traffic {
         if self.tick != tick {
             return Err("Supply traffic at the current field tick.".into());
         }
-        if self.cars.len() > 24 || (!self.cars.is_empty() && ticks > HZ / 10) {
+        if self.cars.len() > MAX_OBSERVED || (!self.cars.is_empty() && ticks > HZ / 10) {
             return Err(
                 "Supply at most 24 other cars and advance at most 40 ticks with traffic.".into(),
             );
