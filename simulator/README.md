@@ -55,7 +55,9 @@ Use [Session](src/session.rs) to change the field between simulation steps. Read
 
 Run `server-bots-sim.exe worker-test` for a one-minute simulation. The test uses 24 cars on a synthetic circuit. It holds the cars for three seconds. It then runs six seconds of formation and gives the green signal. Each car must accelerate, brake, turn and complete one valid lap.
 
-The test supplies time to the [clock](src/pacer.rs). It simulates delays of 242.5 ms, 500 ms, 2 s and 30 s. The last delay includes all 24 lap finishes. Each call runs up to 64 steps. The caller repeats the call until all steps are complete. The clock keeps the original 2.5 ms step. The test compares all 576,000 motion and timing samples with a second field that advances one step at a time.
+The test supplies time to the [clock](src/pacer.rs). It simulates pauses of 242.5 ms, 500 ms, 2 s and 30 s between calls. The last pause includes all 24 lap finishes. The first step in this pause starts 29.9975 s late. Each call runs up to 64 steps. The caller repeats the call until all steps are complete. The clock keeps the original 2.5 ms step.
+
+The test compares all 576,000 motion and timing samples with a second field that advances one step at a time. Both fields use the same vehicle model. This comparison checks the clock. A model error can affect both fields in the same way.
 
 Run `server-bots-sim.exe worker-test --realtime` to measure one field on this computer. Allow at least one minute. This test uses a monotonic clock. It does not insert delays. It reports three different times.
 

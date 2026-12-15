@@ -81,7 +81,7 @@ fn compare(field: &mut Exercise<'_>, reference: &mut Exercise<'_>) -> Result<(),
             "incomplete delay test, {delayed_laps} laps during the last delay"
         ));
     }
-    println!("Pacing | delays of 242.5 ms, 500 ms, 2 s and 30 s | up to {peak} ticks due, limit {MAX_BATCH} per call");
+    println!("Pacing | pauses between calls of 242.5 ms, 500 ms, 2 s and 30 s | up to {peak} ticks due, limit {MAX_BATCH} per call");
     println!("Worker samples match the reference at every tick");
     Ok(())
 }
@@ -107,14 +107,7 @@ fn measure(field: &mut Exercise<'_>) -> Result<(), String> {
         peak_due = peak_due.max(batch.steps + batch.pending);
     }
     let duration = start.elapsed();
-    let budget = Duration::from_micros(2500);
-    let response = delays.iter().zip(&work).map(|(delay, cost)| *delay + *cost);
-    let worst_response = response.clone().max().unwrap();
-    let over = response.filter(|&time| time > budget).count();
-    delays.sort_unstable();
-    let p99 = delays[(delays.len() * 99).div_ceil(100) - 1];
-    let worst = delays.last().unwrap();
-    let late = delays.iter().filter(|&&d| d > budget).count();
+    let (p99, worst, late, worst_response, over) = delays_and_finishes(&mut delays, &work);
     println!(
         "Worker time {:.4} s | peak {peak_due} ticks due",
         duration.as_secs_f64()
@@ -130,4 +123,36 @@ fn measure(field: &mut Exercise<'_>) -> Result<(), String> {
         worst_response.as_secs_f64() * 1000.
     );
     Ok(())
+}
+
+// Calculate finish times before sorting. Each delay must stay with
+// the cost of the same step.
+fn delays_and_finishes(
+    delays: &mut [Duration],
+    work: &[Duration],
+) -> (Duration, Duration, usize, Duration, usize) {
+    assert_eq!(delays.len(), work.len());
+    let budget = Duration::from_micros(2500);
+    let response = delays.iter().zip(work).map(|(delay, cost)| *delay + *cost);
+    let worst_response = response.clone().max().unwrap();
+    let over = response.filter(|&time| time > budget).count();
+    delays.sort_unstable();
+    let p99 = delays[(delays.len() * 99).div_ceil(100) - 1];
+    let worst = *delays.last().unwrap();
+    let late = delays.iter().filter(|&&d| d > budget).count();
+    (p99, worst, late, worst_response, over)
+}
+
+#[test]
+fn finish_delay_uses_the_work_of_the_same_step() {
+    let us = Duration::from_micros;
+    let mut starts = [us(100); 100];
+    let mut work = [us(200); 100];
+    starts[0] = us(2600);
+    starts[1] = us(2300); // Exactly on the next deadline.
+    work[2] = us(2500);
+    assert_eq!(
+        delays_and_finishes(&mut starts, &work),
+        (us(2300), us(2600), 1, us(2800), 2)
+    );
 }
