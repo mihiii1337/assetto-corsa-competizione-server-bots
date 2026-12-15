@@ -59,8 +59,15 @@ pub(crate) fn crossing(car: &Vehicle, own: Body, other: Body) -> Option<(f64, f6
         let side = cos * dy - sin * dx;
         let ahead = cos * dx + sin * dy;
         let reach = own.half_width + other.half_length * a.abs() + other.half_width * b.abs();
-        if a < -0.99 && (0.0..=6.0).contains(&ahead) && side > reach + 0.01 && side <= reach + 0.5 {
-            return Some((ahead, 2.));
+        // Use the same margin here and in motion. Otherwise both cars
+        // can start for one tick and then immediately brake again.
+        if (0.0..=6.0).contains(&ahead) && side.abs() <= reach + MARGIN {
+            if a < -0.99 && side > reach + 0.01 {
+                return Some((ahead, 2.));
+            }
+            if a > 0.99 && side < -reach && car.state().speed_mps == 0. {
+                return Some((ahead, 0.));
+            }
         }
     }
     if across.abs() < 1e-8 || along.abs() > 0.25 * across.abs() || other.yaw_rate.abs() > 0.05 {
@@ -98,7 +105,9 @@ pub(crate) fn crossing(car: &Vehicle, own: Body, other: Body) -> Option<(f64, f6
     // or if even an acceleration of 15 m/s² cannot clear the crossing.
     let entry = (arrival - (width - MARGIN) / across.abs()).max(0.);
     let exit = arrival + (width - MARGIN) / across.abs();
-    let distance = start.max(end).max(0.);
+    // Measure the straight from the intersection of the centre lines.
+    // The end of the swept body can be beyond that intersection.
+    let distance = (x + along * arrival).max(0.);
     let braking_time = exit.min(speed / 10.);
     // A crawling car can occupy the crossing for a long time. Use
     // the full clearance time for the speed limit. Bound each trial.
@@ -116,8 +125,13 @@ pub(crate) fn crossing(car: &Vehicle, own: Body, other: Body) -> Option<(f64, f6
     if near < braking_time * (speed - 0.5 * 10. * braking_time)
         && (speed + 0.5 * 15. * entry) * entry >= near
         && contact_on_approach(car, other, after, true)
-        && !contact_on_approach(car, other, after, false)
     {
+        if contact_on_approach(car, other, after, false) {
+            // Both trials assume that the other car keeps its speed.
+            // Neither gives a way through. Leave the normal following
+            // rule in control. The other driver can also be braking.
+            return None;
+        }
         // Keep the normal speed plan. Other cars and corners can still
         // reduce it. Do not request extra throttle to force a passage.
         return Some((distance, f64::INFINITY));

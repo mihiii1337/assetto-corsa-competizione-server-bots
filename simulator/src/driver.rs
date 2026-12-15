@@ -232,7 +232,7 @@ impl Route {
         let lateral = cos * body.velocity[1] - sin * body.velocity[0];
         let end = s + distance + 12.;
         if distance < 0.
-            || end > self.length_m()
+            || end > self.length_m() + 1e-6
             || lateral.abs() > 1e-6
             || body.yaw_rate.abs() > 1e-6
         {

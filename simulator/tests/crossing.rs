@@ -179,6 +179,65 @@ fn check_diagonal(x: f64, vx: f64, vy: f64, gear: u8) {
 }
 
 #[test]
+fn diagonal_crossing_has_twelve_metres_of_straight_after_the_intersection() {
+    for side in [-1., 1.] {
+        let line = CircuitLine::new(&[[0., 0.], [112., 0.]]).unwrap();
+        let car = Vehicle::rolling(50., 4).unwrap();
+        let mut driver = Driver::rolling(&line, 0., &car).unwrap();
+        let mut other = Vehicle::rolling(2_f64.hypot(10.), 1).unwrap();
+        let gas = cruise(&other);
+        other.place(96.2, -side * 19., side * 10_f64.atan2(2.));
+        let mut field = Field::new(vec![car, other], vec![]).unwrap();
+        for tick in 1..=5 * HZ {
+            let cmd = driver.controls(field.cars(), 0, false).unwrap();
+            assert!(
+                field.step(&[cmd, gas]).unwrap().is_empty(),
+                "contact at tick {tick}"
+            );
+            if field.cars()[0].state().x_m > 106. {
+                break;
+            }
+        }
+        assert!(field.cars()[0].state().x_m > 106.);
+    }
+}
+
+#[test]
+fn preserve_the_passage_when_both_drivers_have_too_little_space_to_stop() {
+    for reverse in [false, true] {
+        let mut cars = Vec::new();
+        let mut drivers = Vec::new();
+        for (points, speed) in [
+            ([[-4., 0.], [300., 0.]], 8.),
+            ([[0., -13.8], [0., 300.]], 20.),
+        ] {
+            let line = CircuitLine::new(&points).unwrap();
+            let mut car = Vehicle::rolling(speed, 1).unwrap();
+            car.place(points[0][0], points[0][1], line.heading(0.));
+            drivers.push(Driver::rolling(&line, 0., &car).unwrap());
+            cars.push(car);
+        }
+        if reverse {
+            cars.reverse();
+            drivers.reverse();
+        }
+        let mut field = Field::new(cars, vec![]).unwrap();
+        for tick in 1..=4 * HZ {
+            let commands = [
+                drivers[0].controls(field.cars(), 0, false).unwrap(),
+                drivers[1].controls(field.cars(), 1, false).unwrap(),
+            ];
+            assert!(
+                field.step(&commands).unwrap().is_empty(),
+                "contact at tick {tick}"
+            );
+        }
+        assert!(field.cars()[usize::from(reverse)].state().x_m > 10.);
+        assert!(field.cars()[usize::from(!reverse)].state().y_m > 10.);
+    }
+}
+
+#[test]
 fn the_other_car_moves_along_both_axes_during_the_crossing() {
     for side in [-1., 1.] {
         let line = CircuitLine::new(&[[0., 0.], [300., 0.]]).unwrap();
@@ -201,13 +260,24 @@ fn the_other_car_moves_along_both_axes_during_the_crossing() {
 
 #[test]
 fn two_drivers_can_start_again_after_stopping_at_the_crossing() {
+    shared_stop(7.2, 10.);
+}
+
+#[test]
+fn a_shared_stop_uses_the_same_margin_at_rest_and_in_motion() {
+    for cm in 395..=415 {
+        shared_stop(f64::from(cm) / 100., 1.);
+    }
+}
+
+fn shared_stop(distance: f64, speed: f64) {
     for reverse in [false, true] {
-        let a_line = CircuitLine::new(&[[-7.2, 0.], [200., 0.]]).unwrap();
-        let b_line = CircuitLine::new(&[[0., -7.2], [0., 200.]]).unwrap();
-        let mut a = Vehicle::rolling(10., 1).unwrap();
+        let a_line = CircuitLine::new(&[[-distance, 0.], [200., 0.]]).unwrap();
+        let b_line = CircuitLine::new(&[[0., -distance], [0., 200.]]).unwrap();
+        let mut a = Vehicle::rolling(speed, 1).unwrap();
         let mut b = a.clone();
-        a.place(-7.2, 0., 0.);
-        b.place(0., -7.2, FRAC_PI_2);
+        a.place(-distance, 0., 0.);
+        b.place(0., -distance, FRAC_PI_2);
         let mut da = Driver::rolling(&a_line, 0., &a).unwrap();
         let mut db = Driver::rolling(&b_line, 0., &b).unwrap();
         let mut cars = vec![a, b];
