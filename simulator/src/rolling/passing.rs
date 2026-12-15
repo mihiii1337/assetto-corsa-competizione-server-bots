@@ -94,7 +94,9 @@ impl<'a> PassingField<'a> {
         self.field.approach = true;
     }
     pub(crate) fn schedule_green(&mut self, green_tick: Option<u64>) {
-        self.field.green_tick = green_tick;
+        self.field.schedule = green_tick.zip(self.field.circuit).map(|(tick, circuit)| {
+            super::schedule::Schedule::new(tick, circuit, self.field.samples(), &self.field.lanes)
+        });
     }
     pub(crate) fn set_grid_tick(&mut self, tick: u64) -> Result<(), String> {
         self.field.motion.set_grid_tick(tick)

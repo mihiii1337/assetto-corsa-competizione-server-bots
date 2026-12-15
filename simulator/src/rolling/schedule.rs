@@ -1,0 +1,224 @@
+//! Share the formation pace with drivers in other controllers. Use only
+//! the grid geometry, the caller's clock and the current observations.
+use super::{Body, Circuit, Lane, Sample, ROW_M, TARGET_KMH};
+use crate::{
+    dynamics::{State, HZ},
+    field::MAX_CARS,
+    guidance::project_near,
+};
+
+const SPEED: f64 = TARGET_KMH / 3.6;
+const PREVIEW_M: usize = 600;
+const ROW_TOLERANCE_M: f64 = 2.;
+
+struct Partner {
+    number: u16,
+    slot: usize, // zero-based
+}
+
+pub(super) struct Schedule {
+    green: u64,
+    pole_m: f64,
+    signal_m: f64,
+    local: [bool; MAX_CARS],
+    partners: Vec<Partner>,
+    observed: [Option<usize>; MAX_CARS],
+    active: [bool; MAX_CARS],
+    reserve: Vec<f64>,
+    segments: [Vec<Segment>; 2],
+}
+
+#[derive(Clone, Copy)]
+struct Segment {
+    length: f64,
+    speed: f64,
+}
+
+impl Schedule {
+    pub(super) fn new(green: u64, circuit: Circuit, cars: &[Sample], lanes: &[Lane; 2]) -> Self {
+        let signal_m = circuit.shift_at_m - circuit.lap_m;
+        let mut local = [false; MAX_CARS];
+        for car in cars {
+            local[usize::from(car.slot - 1)] = true;
+        }
+        // Sample each lane once. All rows use the same samples, with a
+        // whole-metre offset for the distance from the front row.
+        let steps = PREVIEW_M.min(circuit.lap_m.ceil() as usize);
+        let last = steps + (MAX_CARS - 1) / 2 * ROW_M as usize;
+        let segments = lanes.each_ref().map(|lane| {
+            let mut end = lane.distance(signal_m);
+            (1..=last)
+                .map(|i| {
+                    let start = lane.distance(signal_m - i as f64);
+                    let limit = Segment {
+                        length: end - start,
+                        speed: lane.formation_speed((start + end) * 0.5),
+                    };
+                    end = start;
+                    limit
+                })
+                .collect()
+        });
+        Self {
+            green,
+            pole_m: signal_m - circuit.lap_m,
+            signal_m,
+            local,
+            partners: Vec::with_capacity(MAX_CARS - cars.len()),
+            observed: [None; MAX_CARS],
+            active: [false; MAX_CARS],
+            reserve: vec![0.; steps + 1],
+            segments,
+        }
+    }
+
+    // A batch can omit the first sample after release. Match each
+    // observed number to a vacant slot while the grid moves off.
+    fn identify(&mut self, lanes: &[Lane; 2], traffic: &[Body], numbers: &[u16], local: f64) {
+        if local > self.pole_m + ROW_M
+            || numbers
+                .iter()
+                .all(|&n| self.partners.iter().any(|p| p.number == n))
+        {
+            return;
+        }
+        for (slot, &occupied) in self.local.iter().enumerate() {
+            if occupied || self.partners.iter().any(|p| p.slot == slot) {
+                continue;
+            }
+            let lane = &lanes[slot % 2];
+            let s = local - (slot / 2) as f64 * ROW_M;
+            let d = lane.distance(s);
+            let [x, y] = lane.line.point(d);
+            for (car, &number) in traffic.iter().zip(numbers) {
+                if (car.center[0] - x).hypot(car.center[1] - y) < 0.5
+                    && (car.yaw - lane.line.heading(d)).cos() > 0.98
+                    && !self.partners.iter().any(|p| p.number == number)
+                {
+                    self.partners.push(Partner { number, slot });
+                    break;
+                }
+            }
+        }
+    }
+
+    pub(super) fn limit(
+        &mut self,
+        lanes: &[Lane; 2],
+        traffic: &[Body],
+        numbers: &[u16],
+        local: f64,
+    ) -> (f64, f64) {
+        self.identify(lanes, traffic, numbers, local);
+        self.observed.fill(None);
+        let mut active = self.local;
+        let mut reference = local;
+        let mut pace = SPEED;
+        for partner in &self.partners {
+            let Some(j) = numbers.iter().position(|&n| n == partner.number) else {
+                continue;
+            };
+            let car = traffic[j];
+            let row = (partner.slot / 2) as f64 * ROW_M;
+            let lane = &lanes[partner.slot % 2];
+            let state = State {
+                x_m: car.center[0],
+                y_m: car.center[1],
+                ..State::default()
+            };
+            let (s, error) = project_near(&lane.path, state, local - row, ROW_TOLERANCE_M);
+            // A stopped car or one that left the formation must not
+            // set the pace. Traffic checks still apply to every car.
+            if error >= 1. || (s + row - local).abs() >= ROW_TOLERANCE_M {
+                continue;
+            }
+            let progress = lane.distance(s);
+            let heading = lane.line.heading(progress);
+            let (sin, cos) = heading.sin_cos();
+            let forward = car.velocity[0] * cos + car.velocity[1] * sin;
+            if forward < 0.5 {
+                continue;
+            }
+            active[partner.slot] = true;
+            self.observed[partner.slot] = Some(j);
+            // Do not slow down to stay beside a car on a straight.
+            // In a bend, correct for different lane lengths. A report
+            // can be up to 0.1 s old. Its velocity must fit a tangent
+            // between the last reported position and this position.
+            let adjacent = self.local[partner.slot ^ 1];
+            let follows = if adjacent {
+                let previous = lane.line.heading(progress - 0.1 * forward);
+                let (ps, pc) = previous.sin_cos();
+                let turn = sin * pc - cos * ps;
+                let across = car.velocity[1] * cos - car.velocity[0] * sin;
+                let earlier = car.velocity[1] * pc - car.velocity[0] * ps;
+                turn.abs() > 0.001
+                    && error < 0.25
+                    && across.min(earlier) < 0.1
+                    && across.max(earlier) > -0.1
+            } else {
+                true
+            };
+            if follows && (car.yaw - heading).cos() > 0.98 {
+                reference = reference.min(s + row);
+            }
+            pace = pace.min(lane.formation_speed(progress));
+        }
+        if active != self.active {
+            self.update_reserve(active);
+        }
+        (reference, pace)
+    }
+
+    pub(super) fn row_partner(&self, slot: u8) -> Option<usize> {
+        // Adjacent zero-based slots share a row. The low bit is the lane.
+        self.observed[usize::from(slot - 1) ^ 1]
+    }
+
+    // For each metre of the centre line, allow time for the longest
+    // lane segment at the lowest speed of the occupied slots. Express
+    // the extra time as distance at 70 km/h. An inside lane can save time.
+    fn update_reserve(&mut self, active: [bool; MAX_CARS]) {
+        self.active = active;
+        let mut sum = 0.;
+        for (i, r) in self.reserve[1..].iter_mut().enumerate() {
+            let mut speed = SPEED;
+            let mut longest = 0_f64;
+            for (slot, &occupied) in active.iter().enumerate() {
+                if occupied {
+                    let segment = self.segments[slot % 2][i + slot / 2 * ROW_M as usize];
+                    speed = speed.min(segment.speed);
+                    longest = longest.max(segment.length);
+                }
+            }
+            sum += SPEED * longest / speed - 1.;
+            *r = sum;
+        }
+    }
+
+    pub(super) fn approach(&self, reference: f64, tick: u64) -> f64 {
+        let distance = self.signal_m - reference;
+        if distance < 120. {
+            return SPEED;
+        }
+        let last = self.reserve.len() - 1;
+        let d = distance.min(last as f64);
+        let i = (d as usize).min(last - 1);
+        let reserve = self.reserve[i] + (d - i as f64) * (self.reserve[i + 1] - self.reserve[i]);
+        let remaining = self.green.saturating_sub(tick) as f64 / f64::from(HZ);
+        let lead = SPEED * remaining - distance - reserve;
+        let response_s = ((distance - 150.) / 30.).max(2.);
+        let correction =
+            (lead / response_s).clamp(0., (PREVIEW_M as f64 - distance).max(0.) * 0.12);
+        let mut pace = SPEED - correction;
+        // At 8 m/s the approach alone cannot absorb a long delay. Spread
+        // the extra time over the lap. Leave at most 15 s to lose in the
+        // last 500 m, where the normal approach can already request 8 m/s.
+        let early_distance = distance - 500.;
+        let extra_time = lead / SPEED - 15.;
+        if early_distance > 0. && extra_time > 0. {
+            pace = pace.min(early_distance / (early_distance / SPEED + extra_time));
+        }
+        pace.max(8.)
+    }
+}
