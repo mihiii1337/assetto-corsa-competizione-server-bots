@@ -383,11 +383,21 @@ impl RollingField {
 // front-row reference for both lanes and preserve empty rows.
 fn approach_pace(distance: f64, ticks: u64) -> f64 {
     const SPEED: f64 = TARGET_KMH / 3.6;
-    if !(120.0..600.).contains(&distance) {
+    if distance < 120. {
         return SPEED;
     }
-    let lead = SPEED * ticks as f64 / f64::from(crate::dynamics::HZ) - distance;
+    let remaining = ticks as f64 / f64::from(crate::dynamics::HZ);
+    let lead = SPEED * remaining - distance;
     let response_s = ((distance - 150.) / 30.).max(2.);
-    let correction = (lead / response_s).clamp(0., (600. - distance) * 0.12);
-    (SPEED - correction).max(8.)
+    let correction = (lead / response_s).clamp(0., (600. - distance).max(0.) * 0.12);
+    let mut pace = SPEED - correction;
+    // At 8 m/s the approach alone cannot absorb a long delay. Spread
+    // the extra time over the lap. Leave at most 15 s to lose in the
+    // last 500 m, where the normal approach can already request 8 m/s.
+    let early_distance = distance - 500.;
+    let extra_time = lead / SPEED - 15.;
+    if early_distance > 0. && extra_time > 0. {
+        pace = pace.min(early_distance / (early_distance / SPEED + extra_time));
+    }
+    pace.max(8.)
 }

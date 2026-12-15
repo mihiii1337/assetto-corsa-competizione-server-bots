@@ -135,7 +135,10 @@ impl Route {
             let margin = body.half_width + 0.5;
             // Project onto segments. Rounding the leader's position to a
             // waypoint would change the requested speed in half-metre jumps.
-            let reach = other.half_length.hypot(other.half_width) + margin;
+            // A car in the next lane can start a diagonal move before
+            // either rectangle reaches the edge of the current lane.
+            let reach =
+                other.half_length.hypot(other.half_width) + margin + if observed { 6. } else { 0. };
             let mut nearest_sq = reach.powi(2);
             let mut ahead = None;
             for pair in path[i..end].windows(2) {
@@ -161,11 +164,29 @@ impl Route {
                 let heading = self.heading(s);
                 let (a, b) = (other.yaw - heading).sin_cos();
                 let width = other.half_length * a.abs() + other.half_width * b.abs();
-                if nearest_sq > (width + margin).powi(2) {
-                    continue;
-                }
                 let (sin, cos) = heading.sin_cos();
-                let lead = (other.velocity[0] * cos + other.velocity[1] * sin).max(0.);
+                let along = other.velocity[0] * cos + other.velocity[1] * sin;
+                if nearest_sq > (width + margin).powi(2) {
+                    if !observed || along <= 0. {
+                        continue;
+                    }
+                    // Project the lateral velocity in the frame of the
+                    // road at the other car. Limit the prediction on a
+                    // bend to the next 0.15 radians of heading change.
+                    let [px, py] = self.point(s);
+                    let offset = (y - py) * cos - (x - px) * sin;
+                    let closing =
+                        offset.signum() * (other.velocity[0] * sin - other.velocity[1] * cos);
+                    let entry = offset.abs() - width - margin;
+                    if entry <= 0.
+                        || closing <= 0.
+                        || entry > 2. * closing
+                        || entry * other.yaw_rate.abs() > 0.15 * closing
+                    {
+                        continue;
+                    }
+                }
+                let lead = along.max(0.);
                 let space = gap - STOP_GAP_M;
                 // A small throttle demand can balance gravity just
                 // before the stopping point. Hold the brake there.

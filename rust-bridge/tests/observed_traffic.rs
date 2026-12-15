@@ -116,6 +116,34 @@ fn a_moving_leader_opens_the_same_gap_in_one_batch_as_in_single_steps() {
 }
 
 #[test]
+fn a_car_that_moves_diagonally_into_the_lane_causes_early_braking() {
+    let mut commands = vec![grid(1)];
+    let (sin, cos) = MIXED_YAW.sin_cos();
+    for step in 0..80 {
+        let t = step as f64 / 10.;
+        let mut car = on_straight(0.8 + 16. * t, -13.75 + 2.5 * t, 16.);
+        car["yawRad"] = (MIXED_YAW + 2.5_f64.atan2(16.)).into();
+        car["vxMps"] = (16. * cos - 2.5 * sin).into();
+        car["vzMps"] = (16. * sin + 2.5 * cos).into();
+        commands.push(observe(step * 40, 40, vec![car]));
+    }
+    let mut slowed = false;
+    for (step, reply) in run(&commands).iter().enumerate() {
+        let car = local_car(reply, step as u64 * 40);
+        let t = step as f64 / 10.;
+        if t <= 5. {
+            slowed |= car["speedKmh"].as_f64().unwrap() < 65. && t >= 4.;
+        }
+        // In the shared lane the two car centres must stay at least
+        // the combined length of the vehicles apart.
+        if (-15.5 + 2.5 * t).abs() < 2.5 {
+            assert!(0.8 + 16. * t - car["stationM"].as_f64().unwrap() > 4.8);
+        }
+    }
+    assert!(slowed);
+}
+
+#[test]
 fn only_a_fresh_snapshot_or_a_new_epoch_can_replace_active_traffic() {
     let mut cars: Vec<_> = (1..=23).map(parked).collect();
     cars.push(json!({"number":999, "xM":1e6, "zM":-1e6, "yawRad":-1e6,
