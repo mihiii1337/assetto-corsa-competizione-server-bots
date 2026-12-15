@@ -33,7 +33,9 @@ Use one [LapClock](../simulator/src/timing.rs) per slot. Supply the start and fi
 
 Send the motion sample and road result together at 400 Hz. The first sample sets the initial position. Each subsequent tick must increase by one. A wrong slot, missing tick or position jump above 0.30 m causes an error. A rejected sample leaves the clock unchanged.
 
-The clock measures the forward crossing of the vehicle centre within the width of each line. It interpolates the crossing between consecutive positions. It rounds each crossing time to the nearest millisecond. For an exact half millisecond, it selects the even integer. The differences between the crossing times give the three sector times. Their sum equals the elapsed time.
+The clock measures the forward crossing of the vehicle centre within the width of each line. It interpolates the crossing between consecutive positions. It rounds each crossing time to the nearest millisecond. For a half millisecond, it selects the even integer. It treats values within one picosecond of the midpoint as a tie. This tolerance limits the effect of rounding errors when the line is at an angle.
+
+The differences between the crossing times give the three sector times. Their sum equals the elapsed time.
 
 The first forward crossing of the start line starts the clock. If the car reverses across the last line and returns over it, the clock keeps the first time. A missing or out-of-order sector cannot produce a completed lap. The next forward start can begin a new lap.
 

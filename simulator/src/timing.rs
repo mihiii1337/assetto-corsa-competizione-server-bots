@@ -153,7 +153,13 @@ fn stamp(previous: u64, fraction: f64) -> u64 {
     let even_ms = scaled / (2 * hz) * 2;
     let remainder = (scaled - even_ms * hz) as f64 / f64::from(HZ);
     let partial_ms = fraction * (1000. / f64::from(HZ));
-    even_ms + (remainder + partial_ms).round_ties_even() as u64
+    // Projection onto an oblique line can move a mathematical tie to
+    // either side. Use a fixed one-picosecond tolerance, independent of
+    // the length of the session. Keep the integer base out of this step.
+    let ms = remainder + partial_ms;
+    let half = ms.floor() + 0.5;
+    let rounded = if (ms - half).abs() <= 1e-9 { half } else { ms };
+    even_ms + rounded.round_ties_even() as u64
 }
 
 impl LapClock {

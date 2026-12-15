@@ -307,6 +307,27 @@ fn quarter_turns_preserve_ties_away_from_the_gate_centre() {
 }
 
 #[test]
+fn oblique_centre_crossings_round_ties_and_resolve_both_sides() {
+    let [_, b, c] = gates();
+    for heading in [1.0, -1.0, 0.43, -0.75] {
+        let start = Gate::new([0., 0.], heading, 0.5).unwrap();
+        for (tick, tied_ms) in [(33, 84), (35, 88)] {
+            // The centre crossing is 2/5 of a tick after the first
+            // sample. A small shift in x moves it off the tie.
+            let lower = (tick * 5 + 2) / 2;
+            for (shift, expected) in [(0., tied_ms), (1e-9, lower), (-1e-9, lower + 1)] {
+                let mut clock = LapClock::new(4, [start, b, c]).unwrap();
+                let before = sample(tick, [-0.09375 + shift, 0.]);
+                let after = sample(tick + 1, [0.140625 + shift, 0.]);
+                clock.observe(&before, Road).unwrap();
+                clock.observe(&after, Road).unwrap();
+                assert_eq!(clock.start_ms(), Some(expected), "heading {heading}");
+            }
+        }
+    }
+}
+
+#[test]
 fn motion_along_a_line_does_not_start_the_clock() {
     let [a, b, c] = gates();
     let mut clock = LapClock::new(4, [c, a, b]).unwrap();
