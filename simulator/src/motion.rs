@@ -6,7 +6,7 @@ use crate::field::MAX_CARS;
 
 // The single-track model has no track width. Assume 1.6 m on both axles.
 const HALF_TRACK: f64 = 0.8;
-pub(crate) const WHEELS: [[f64; 2]; 4] = [
+const WHEELS: [[f64; 2]; 4] = [
     [FRONT_ARM, HALF_TRACK],
     [FRONT_ARM, -HALF_TRACK],
     [-REAR_ARM, HALF_TRACK],
@@ -27,6 +27,19 @@ pub struct Sample {
 }
 
 impl Sample {
+    /// World positions in the same order as wheel_rad. At zero heading
+    /// the front left wheel is offset towards positive X and positive Y.
+    pub fn wheel_centers(&self) -> [[f64; 2]; 4] {
+        let [x, y] = self.center;
+        let (sin, cos) = self.yaw_rad.sin_cos();
+        WHEELS.map(|[forward, left]| {
+            [
+                x + cos * forward - sin * left,
+                y + sin * forward + cos * left,
+            ]
+        })
+    }
+
     fn new(slot: u8, tick: u64, car: &Vehicle) -> Result<Self, String> {
         let s = car.state();
         if ![s.x_m, s.y_m, s.yaw_rad, s.speed_mps]
@@ -119,6 +132,12 @@ impl MotionSink {
         }
         std::mem::swap(&mut self.current, &mut self.next);
         Ok(&self.current)
+    }
+
+    /// Current poses in vehicle order. Before the first step, this gives
+    /// the initial poses at tick zero with zero wheel rotation.
+    pub fn current(&self) -> &[Sample] {
+        &self.current
     }
 
     /// Samples in vehicle order. Empty until the first successful step.

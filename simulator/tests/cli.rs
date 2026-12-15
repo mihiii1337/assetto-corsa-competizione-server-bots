@@ -86,6 +86,7 @@ fn grid_test_checks_two_orders_and_writes_no_files() {
     let dir = Sandbox::new();
     let output = dir.run(&["grid-test"], true);
     assert!(output.contains("24 cars, 2 slot orders, 24000 ticks each at 400 Hz"));
+    assert!(output.contains("96 wheels on the road at the start | height 0 m"));
     assert!(output.contains("69.8 to 70 km/h after 5 s of driving"));
     assert!(output.contains("1152000 samples, 0 contacts"));
     dir.run(&["grid-test", "unexpected"], false);
