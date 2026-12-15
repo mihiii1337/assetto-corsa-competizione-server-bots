@@ -10,6 +10,12 @@ The [standalone viewer](../rust-client/src/offline_main.rs) and the **Offline ra
 
 The [standalone build](../BUILDING.md#build-the-offline-race) does not start `driver.exe`. The oval and mixed circuit need no game, private data, Unicorn or Windows Hypervisor Platform. **Local CSV** reads a position file on request. The viewer draws the same single lap that the simulator uses. Each race has its own time limit. These checks do not test live driving or network timing.
 
+## Standalone driver
+
+The [field command](assigned-driver.md) uses the same [session clock](../rust-bridge/src/schedule.rs) as the live driver. The caller supplies the grid, release and green times. The [worker](../rust-bridge/src/independent.rs) advances the [assigned cars](../simulator/src/race/assigned.rs) together. The standalone build omits the game adapters.
+
+The [comparison tests](../rust-bridge/src/independent/checks.rs) use the green time from the offline race, reverse the list of cars and check two laps per car. They compare the approach speeds, sector times, finish times and best laps. The two programs share the same vehicle model. These tests check the driver interface and timing. They do not establish agreement with the game.
+
 ## Windows preview
 
 | Boundary and source | Host responsibility and remaining dependency | Offline acceptance check |

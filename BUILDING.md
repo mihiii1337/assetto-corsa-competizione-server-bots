@@ -48,6 +48,20 @@ For an optional test with three local position recordings, set `ACC_BOT_LONG_TRA
 cargo test --release --locked --manifest-path .\rust-client\Cargo.toml --lib recorded_races_reach -- --ignored --nocapture
 ```
 
+### Build the standalone driver
+
+Run these commands from the repository root. Keep the output in a separate folder. The standalone driver uses the Rust simulator. It needs no installed game, private profile, Unicorn or Windows Hypervisor Platform.
+
+```powershell
+cargo build --manifest-path .\rust-bridge\Cargo.toml --no-default-features --locked --release --bin driver --target-dir .\target\field
+& .\target\field\release\driver.exe --self-test
+cargo test --manifest-path .\rust-bridge\Cargo.toml --no-default-features --locked --profile release-test --lib --test assigned_driver --target-dir .\target\field
+```
+
+The self-test returns exit code 0 on success. Use the [two-car example](docs/assigned-driver.md#drive-two-cars) to check the output. The `release-test` profile uses the same panic behavior for the test program and the driver.
+
+Keep the default features for the Windows desktop package. Its live driver still needs the native library.
+
 ### Native library for the live driver
 
 The packager needs the Windows x64 `unicorn.dll` from Unicorn Engine 2.1.4. You can use the copy in the extracted release under `engine`. To obtain it independently, extract `unicorn/lib/unicorn.dll` from the [Windows x64 wheel on PyPI](https://pypi.org/project/unicorn/2.1.4/#files) with a ZIP reader. The wheel is a download container. The app loads the DLL directly.

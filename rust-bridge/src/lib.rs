@@ -1,5 +1,5 @@
-//! In-process bridge for the Windows x64 ACC 1.10.4 physics world.
-//! All addresses except the borrowed Unicorn instance and output buffers are guest addresses.
+// In-process bridge for the Windows x64 ACC 1.10.4 physics world.
+// All addresses except the borrowed Unicorn instance and output buffers are guest addresses.
 #[path = "../../checkpoint_json.rs"]
 mod checkpoint_json;
 mod clock;
@@ -19,7 +19,6 @@ mod platform;
 mod publish;
 mod race_reference;
 mod roster;
-mod schedule;
 mod sockets;
 mod track;
 mod vehicle;
@@ -41,7 +40,6 @@ const RIP: i32 = 41;
 const RSP: i32 = 44;
 const INTEGER_REGS: [i32; 4] = [38, 40, 106, 107];
 const XMM0: i32 = 122;
-const INVALID: i32 = -1;
 const INCOMPLETE: i32 = -2;
 const STREAM_ERROR: i32 = -3;
 

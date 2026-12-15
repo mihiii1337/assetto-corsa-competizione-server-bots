@@ -35,6 +35,10 @@ The local file supplies the road shape. The simulator sets its own green signal 
 
 Offline races do not connect to a server or send lap times to the lobby. A local circuit uses a road 10 m wide and local test limits. The two built-in circuits are flat. **Local CSV** estimates the road slope from the vertical positions in the file. Use zero for all `y_m` values to test the same path on level ground.
 
+### Control a race from another program
+
+The [standalone driver](docs/assigned-driver.md) accepts grid positions and start times from a local program. It returns each car's position, controls and lap times. This mode works offline only. You can [build it from source](BUILDING.md#build-the-standalone-driver) without the game. Preview 7 does not include this command.
+
 ## Project independence and game dependency
 
 Server Bots is developed independently of ACCD and Assetto Corsa Competizione. Neither the ACCD project nor Kunos Simulazioni is affiliated with or endorses Server Bots.

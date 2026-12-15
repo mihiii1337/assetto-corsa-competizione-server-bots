@@ -1,0 +1,353 @@
+//! Drive only the assigned slots. The caller supplies the phase at 400 Hz.
+use super::{ClosedCourse, APPROACH_M};
+use crate::{
+    dynamics::{Controls, State},
+    motion::Sample,
+    road::Surface,
+    rolling::{PassingField, Phase},
+    timing::{Lap, LapClock},
+};
+
+/// One car at the end of the last complete step, or on the initial grid.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct AssignedCar {
+    pub motion: Sample,
+    pub state: State,
+    /// Inputs for this step. All inputs are zero on the initial grid.
+    pub controls: Controls,
+    /// Distance along the centre line from the green signal. Includes
+    /// previous laps. Rows behind the front row start at negative distances.
+    pub station_m: f64,
+    /// Estimated height above the green signal in metres.
+    pub elevation_m: f64,
+    /// Rise per horizontal metre. Positive is uphill.
+    pub grade: f64,
+    /// A complete lap only on the tick that ends it.
+    pub lap: Option<Lap>,
+    pub best: Option<Lap>,
+    pub completed: u64,
+}
+
+/// A fixed set of drivers on a finite route. The course includes four
+/// copies of the circuit and extra road if needed for a late finish line.
+/// Formation uses the same route as racing. Stop before the road ends.
+pub struct AssignedField<'a> {
+    course: &'a ClosedCourse,
+    field: PassingField<'a>,
+    front: usize,
+    row_m: f64,
+    clocks: Vec<LapClock>,
+    cars: Vec<AssignedCar>,
+    next: Vec<AssignedCar>,
+    green: bool,
+    stopped: bool,
+}
+
+impl<'a> AssignedField<'a> {
+    /// Place one car in each specified slot at rest. Supply 1 to 24 unique
+    /// slots in 1..=24. Vacant rows and columns stay empty.
+    pub fn new(course: &'a ClosedCourse, slots: &[u8]) -> Result<Self, String> {
+        Self::new_at(course, slots, 0)
+    }
+
+    /// Place a fresh grid at this tick on the caller's 400 Hz clock.
+    /// As in the lap clock, the last supported tick is u64::MAX / 1000.
+    pub fn new_at(course: &'a ClosedCourse, slots: &[u8], tick: u64) -> Result<Self, String> {
+        let mut field = course.passing_field(slots)?;
+        field.set_grid_tick(tick)?;
+        // Anchor the approach to one assigned row. A car on the outside
+        // can be a few centimetres ahead of its partner on a bend.
+        let (front, &slot) = slots
+            .iter()
+            .enumerate()
+            .min_by_key(|(_, slot)| *slot)
+            .ok_or("expected at least one slot")?;
+        let mut assigned = Self {
+            course,
+            field,
+            front,
+            row_m: f64::from((slot - 1) / 2) * crate::formation::ROW_M,
+            clocks: slots
+                .iter()
+                .map(|&slot| LapClock::new(slot, course.gates))
+                .collect::<Result<_, _>>()?,
+            cars: Vec::with_capacity(slots.len()),
+            next: Vec::with_capacity(slots.len()),
+            green: false,
+            stopped: false,
+        };
+        assigned.publish(Phase::Hold)?;
+        Ok(assigned)
+    }
+
+    /// The initial grid or the last complete step, in the supplied order.
+    pub fn cars(&self) -> &[AssignedCar] {
+        &self.cars
+    }
+
+    pub fn tick(&self) -> u64 {
+        self.cars[0].motion.tick
+    }
+
+    /// Start in hold. Advance to formation, then to green. A phase can
+    /// repeat. An invalid transition changes nothing. A simulation or
+    /// timing error stops the field and preserves the last complete step.
+    pub fn step(&mut self, phase: Phase) -> Result<&[AssignedCar], String> {
+        if self.stopped {
+            return Err("the assigned field has stopped".into());
+        }
+        // PassingField checks the transition before it moves any car.
+        // It stops on a physics error and allows a retry on a phase error.
+        self.field.step(phase)?;
+        self.stopped = true;
+        self.publish(phase)?;
+        self.stopped = false;
+        if phase == Phase::Formation
+            && self.cars[self.front].station_m + self.row_m >= self.course.length_m() - APPROACH_M
+        {
+            self.field.approach_signal();
+        }
+        Ok(&self.cars)
+    }
+
+    fn publish(&mut self, phase: Phase) -> Result<(), String> {
+        if self.field.samples()[0].tick > u64::MAX / 1000 {
+            return Err("assigned tick exceeds the clock limit".into());
+        }
+        self.next.clear();
+        for (i, clock) in self.clocks.iter_mut().enumerate() {
+            let motion = self.field.samples()[i];
+            let lap = if phase == Phase::Green {
+                // PassingField checks all four wheels on every step.
+                // Use the last formation pose only as a baseline so a
+                // crossing on the first green step can start a lap.
+                if !self.green {
+                    clock.observe(&self.cars[i].motion, Surface::Road)?;
+                }
+                clock.observe(&motion, Surface::Road)?
+            } else {
+                None
+            };
+            let station_m = self.field.station(i) - self.course.pole_m;
+            let (elevation_m, grade) = self.course.profile_at(station_m);
+            self.next.push(AssignedCar {
+                motion,
+                state: self.field.state(i),
+                controls: self.field.commands()[i],
+                station_m,
+                elevation_m,
+                grade,
+                lap,
+                best: clock.best(),
+                completed: clock.completed(),
+            });
+        }
+        std::mem::swap(&mut self.cars, &mut self.next);
+        self.green = phase == Phase::Green;
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::dynamics::HZ;
+
+    fn oval() -> ClosedCourse {
+        ClosedCourse::new(&crate::race::outline(), [100., 600., 1100.]).unwrap()
+    }
+
+    #[test]
+    fn preserve_grid_gaps_and_hold_until_the_caller_releases_the_cars() {
+        let course = oval();
+        for slots in [&[][..], &[0], &[25], &[7, 7], &[1; 25]] {
+            assert!(AssignedField::new(&course, slots).is_err());
+        }
+        let mut field = AssignedField::new(&course, &[24, 3, 15]).unwrap();
+        assert_eq!(field.tick(), 0);
+        let grid = field.cars().to_vec();
+        assert_eq!(grid.len(), 3);
+        for (car, (slot, x, y)) in
+            grid.iter()
+                .zip([(24, -99., -1.75), (3, -9., 1.75), (15, -63., 1.75)])
+        {
+            assert_eq!(car.motion.slot, slot);
+            assert_eq!(car.motion.center, [x, y]);
+            assert_eq!(car.station_m, x);
+            assert_eq!(car.motion.speed_mps, 0.);
+            assert_eq!(car.motion.wheel_rad, [0.; 4]);
+        }
+        for tick in 1..=4 * u64::from(HZ) {
+            let cars = field.step(Phase::Hold).unwrap();
+            for (car, start) in cars.iter().zip(&grid) {
+                assert_eq!(
+                    car.motion,
+                    Sample {
+                        tick,
+                        ..start.motion
+                    }
+                );
+                assert_eq!(car.state, start.state);
+                assert_eq!(car.controls.brake, 1.);
+                assert_eq!((car.lap, car.best, car.completed), (None, None, 0));
+            }
+        }
+    }
+
+    #[test]
+    fn phase_errors_allow_a_retry_without_moving_the_cars() {
+        let course = oval();
+        let slots: [u8; 24] = std::array::from_fn(|i| (24 - i) as u8);
+        let mut field = AssignedField::new_at(&course, &slots, 51).unwrap();
+        let mut reference = AssignedField::new_at(&course, &slots, 51).unwrap();
+        for (invalid, valid) in [
+            (Phase::Green, Phase::Formation),
+            (Phase::Hold, Phase::Green),
+            (Phase::Formation, Phase::Green),
+            (Phase::Hold, Phase::Green),
+        ] {
+            assert!(field.step(invalid).is_err());
+            assert_eq!(field.tick(), reference.tick());
+            assert_eq!(field.cars(), reference.cars());
+            assert_eq!(field.step(valid).unwrap(), reference.step(valid).unwrap());
+        }
+        assert!(field.cars().iter().all(|c| c.state.speed_mps > 0.));
+    }
+
+    #[test]
+    fn a_crossing_on_the_first_green_step_starts_a_lap_on_the_callers_clock() {
+        let course = oval();
+        let mut field = AssignedField::new_at(&course, &[24], 913).unwrap();
+        let mut before = field.cars()[0];
+        assert_eq!(before.motion.tick, 913);
+        while before.station_m + before.motion.speed_mps / f64::from(HZ) < 100. {
+            before = field.step(Phase::Formation).unwrap()[0];
+            assert!(field.tick() < course.limit_ticks());
+        }
+        let first = field.step(Phase::Green).unwrap()[0];
+        let crossing_ms = |a: Sample, b: Sample| {
+            assert!(a.center[0] < 100. && b.center[0] >= 100.);
+            let fraction = (100. - a.center[0]) / (b.center[0] - a.center[0]);
+            ((a.tick as f64 + fraction) * 1000. / f64::from(HZ)).round_ties_even() as u64
+        };
+        let start_ms = crossing_ms(before.motion, first.motion);
+        assert!(first.motion.wheel_rad[0] > before.motion.wheel_rad[0]);
+        before = first;
+        loop {
+            let car = field.step(Phase::Green).unwrap()[0];
+            assert!(field.tick() < course.limit_ticks());
+            if let Some(lap) = car.lap {
+                assert_eq!(lap.slot, 24);
+                assert_eq!(lap.start_ms, start_ms);
+                assert_eq!(lap.finish_ms, crossing_ms(before.motion, car.motion));
+                assert_eq!(lap.sectors_ms.iter().sum::<u64>(), lap.elapsed_ms());
+                assert_eq!((car.best, car.completed), (Some(lap), 1));
+                let next = field.step(Phase::Green).unwrap()[0];
+                assert_eq!((next.lap, next.best, next.completed), (None, Some(lap), 1));
+                break;
+            }
+            assert_eq!((car.best, car.completed), (None, 0));
+            before = car;
+        }
+    }
+
+    #[test]
+    fn formation_never_starts_a_lap_even_after_the_leader_passes_the_signal() {
+        // A slight bend tests the speed control on approach to the signal.
+        // The leading car occupies the second position in the input array.
+        let mut points = crate::race::outline();
+        for p in points.iter_mut().rev().take_while(|p| p[0] > -120.) {
+            p[1] += (std::f64::consts::PI * p[0] / 120.).sin().powi(2);
+        }
+        let course = ClosedCourse::new(&points, [100., 600., 1100.]).unwrap();
+        let mut field = AssignedField::new(&course, &[24, 3]).unwrap();
+        let lap_m = course.length_m();
+        // Delay green until slot 3 has already passed the timing line twice.
+        while field.cars()[1].station_m < lap_m + 120. {
+            let cars = field.step(Phase::Formation).unwrap();
+            let approach = (lap_m - 100.0..=lap_m).contains(&cars[1].station_m);
+            for car in cars {
+                let kmh = car.motion.speed_mps * 3.6;
+                assert!(kmh <= 70.);
+                assert!(!approach || kmh >= 69.8);
+                assert_eq!((car.lap, car.best, car.completed), (None, None, 0));
+            }
+            assert!(field.tick() < course.limit_ticks());
+        }
+        let release = crate::race::time_ms(field.tick());
+        assert!(field.cars()[0].station_m < lap_m + 100.);
+        // Slot 24 can start its lap almost a circuit before slot 3.
+        while field.cars()[1].completed == 0 {
+            for car in field.step(Phase::Green).unwrap() {
+                if let Some(lap) = car.lap {
+                    assert!(lap.start_ms > release);
+                    let first_finish = if car.motion.slot == 24 { 2. } else { 3. };
+                    let distance = (first_finish + (car.completed - 1) as f64) * lap_m + 100.;
+                    assert!((car.station_m - distance).abs() < 0.3);
+                }
+            }
+            assert!(field.tick() < course.limit_ticks());
+        }
+        assert!(field.cars()[0].completed > 0);
+    }
+
+    #[test]
+    fn stop_at_the_clock_limit_and_keep_the_last_complete_sample() {
+        let course = oval();
+        let last = u64::MAX / 1000;
+        assert!(AssignedField::new_at(&course, &[3], last + 1).is_err());
+        let mut field = AssignedField::new_at(&course, &[3], last - 1).unwrap();
+        let car = field.step(Phase::Formation).unwrap()[0];
+        assert_eq!(car.motion.tick, last);
+        for _ in 0..2 {
+            assert!(field.step(Phase::Green).is_err());
+            assert_eq!(field.tick(), last);
+            assert_eq!(field.cars(), &[car]);
+        }
+    }
+
+    #[test]
+    fn stop_at_the_end_of_the_route_without_resetting_the_car() {
+        let course = oval();
+        let mut field = AssignedField::new(&course, &[24]).unwrap();
+        let mut last = field.step(Phase::Formation).unwrap()[0];
+        while let Ok(cars) = field.step(Phase::Green) {
+            last = cars[0];
+            assert!(last.motion.tick < course.limit_ticks());
+        }
+        assert!((4. * course.length_m() - last.station_m).abs() < 1.);
+        assert_eq!(last.completed, 3);
+        assert!(field.step(Phase::Green).is_err());
+        assert_eq!(field.cars(), &[last]);
+    }
+
+    #[test]
+    fn use_the_grade_at_each_row_for_both_motion_and_height() {
+        use crate::test_course::{point, LAP_M};
+        let launch = |slope| {
+            let recording: Vec<_> = (-100..=(LAP_M * 5.).ceil() as i32 + 100)
+                .map(|n| {
+                    let [x, z] = point((f64::from(n) / 5.).rem_euclid(LAP_M), 1.);
+                    [x, 100. + slope * x, z]
+                })
+                .collect();
+            let course = ClosedCourse::from_recording(&recording, 20.).unwrap();
+            let mut field = AssignedField::new(&course, &[24, 3]).unwrap();
+            let held = field.step(Phase::Hold).unwrap();
+            for car in held {
+                assert_eq!(car.motion.speed_mps, 0.);
+                assert!((car.grade.abs() - f64::abs(slope)).abs() < 1e-5);
+                assert!((car.elevation_m - car.grade * car.station_m).abs() < 0.01);
+            }
+            for _ in 0..HZ {
+                field.step(Phase::Formation).unwrap();
+            }
+            field.cars()[0]
+        };
+        let a = launch(0.04);
+        let b = launch(-0.04);
+        assert!((a.grade + b.grade).abs() < 1e-5);
+        let (up, down) = if a.grade > 0. { (a, b) } else { (b, a) };
+        assert!(up.motion.speed_mps + 0.4 < down.motion.speed_mps);
+    }
+}

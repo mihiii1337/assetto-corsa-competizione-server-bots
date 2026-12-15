@@ -59,6 +59,9 @@ impl<'a> PassingField<'a> {
     pub(crate) fn approach_signal(&mut self) {
         self.field.approach = true;
     }
+    pub(crate) fn set_grid_tick(&mut self, tick: u64) -> Result<(), String> {
+        self.field.motion.set_grid_tick(tick)
+    }
     pub fn samples(&self) -> &[Sample] {
         self.field.samples()
     }

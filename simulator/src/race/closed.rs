@@ -18,7 +18,7 @@ pub struct ClosedCourse {
     outline: std::ops::Range<usize>,
     elevation: Option<Elevation>,
     road: Road,
-    gates: [Gate; 3],
+    pub(super) gates: [Gate; 3],
     lap_m: f64,
     start_m: f64,
     pub(super) signal: Gate,
@@ -154,6 +154,14 @@ impl ClosedCourse {
         (30 + ((3. * self.lap_m + self.start_m + self.pole_m) / 10.).ceil() as u64) * u64::from(HZ)
     }
 
+    pub(super) fn passing_field(&self, slots: &[u8]) -> Result<PassingField<'_>, String> {
+        let mut field = PassingField::new(slots, &self.centre, self.pole_m, &self.road, &[])?;
+        if let Some(profile) = &self.elevation {
+            field.use_elevation(profile, self.pole_m);
+        }
+        Ok(field)
+    }
+
     /// Give a permutation of slots 1 to 24. Each driver chooses its own
     /// speed from the road and traffic. No slot has a reduced speed target.
     /// A false callback before the final finish cancels the run.
@@ -162,13 +170,9 @@ impl ClosedCourse {
         slots: &[u8; 24],
         publish: impl FnMut(Frame) -> bool,
     ) -> Result<Option<RaceResult>, String> {
-        let mut field = PassingField::new(slots, &self.centre, self.pole_m, &self.road, &[])?;
-        if let Some(profile) = &self.elevation {
-            field.use_elevation(profile, self.pole_m);
-        }
         let race = Race::start(
             slots,
-            field,
+            self.passing_field(slots)?,
             FieldTiming::new(slots, &self.road, self.gates)?,
             Layout::Closed(self),
         )?;

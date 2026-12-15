@@ -135,6 +135,7 @@ dependencies = [
  "goblin",
  "serde",
  "serde_json",
+ "server-bots-sim",
  "sha2",
  "windows-sys",
 ]
@@ -225,6 +226,10 @@ dependencies = [
  "serde_core",
  "zmij",
 ]
+
+[[package]]
+name = "server-bots-sim"
+version = "0.1.0"
 
 [[package]]
 name = "sha2"

@@ -109,6 +109,19 @@ impl MotionSink {
         }
     }
 
+    /// Set the time of a replacement grid before its first step. Drivers
+    /// and timing gates must use the same ticks as the published samples.
+    pub(crate) fn set_grid_tick(&mut self, tick: u64) -> Result<(), String> {
+        if self.tick != 0 {
+            return Err("cannot move the clock of an active field".into());
+        }
+        self.tick = tick;
+        for sample in &mut self.current {
+            sample.tick = tick;
+        }
+        Ok(())
+    }
+
     /// Start wheel rotation at zero at the current session tick.
     pub(crate) fn append(&mut self, slot: u8, car: &Vehicle) -> Result<(), String> {
         if !(1..=MAX_CARS).contains(&usize::from(slot)) {
@@ -127,7 +140,7 @@ impl MotionSink {
         self.next.clear();
     }
 
-    /// Record one complete 400 Hz step, starting at tick 1. If the step
+    /// Record one complete 400 Hz step after the current tick. If the step
     /// fails, the previous samples remain valid. Retry with the same tick.
     pub fn record(&mut self, tick: u64, cars: &[Vehicle]) -> Result<&[Sample], String> {
         if self.tick.checked_add(1) != Some(tick) {
@@ -148,12 +161,12 @@ impl MotionSink {
     }
 
     /// Current poses in vehicle order. Before the first step, this gives
-    /// the initial poses at tick zero with zero wheel rotation.
+    /// the initial poses at the grid tick with zero wheel rotation.
     pub fn current(&self) -> &[Sample] {
         &self.current
     }
 
-    /// Samples in vehicle order. Empty until the first successful step.
+    /// Samples in vehicle order. Empty at tick zero.
     pub fn latest(&self) -> &[Sample] {
         if self.tick == 0 {
             &[]

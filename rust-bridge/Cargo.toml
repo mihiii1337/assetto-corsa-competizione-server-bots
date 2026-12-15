@@ -6,15 +6,31 @@ license = "MIT"
 publish = false
 
 [lib]
+path = "src/native.rs"
 crate-type = ["cdylib", "rlib"]
 
+[[test]]
+name = "portable_session"
+required-features = ["game"]
+
+[features]
+default = ["game"]
+game = ["dep:flate2", "dep:goblin", "dep:sha2", "dep:windows-sys"]
+
 [dependencies]
-flate2 = "1"
-goblin = { version = "0.10", default-features = false, features = ["std", "pe64"] }
+flate2 = { version = "1", optional = true }
+goblin = { version = "0.10", optional = true, default-features = false, features = ["std", "pe64"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["float_roundtrip"] }
-sha2 = "0.10"
-windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_System_Hypervisor", "Win32_System_Memory", "Win32_System_Performance"] }
+server-bots-sim = { path = "../simulator" }
+sha2 = { version = "0.10", optional = true }
+windows-sys = { version = "0.59", optional = true, features = ["Win32_Foundation", "Win32_System_Hypervisor", "Win32_System_Memory", "Win32_System_Performance"] }
 
 [profile.release]
 panic = "abort"
+
+# Use the test harness panic strategy for the driver too. Otherwise Cargo
+# writes two versions of the bridge library to the same output path.
+[profile.release-test]
+inherits = "release"
+panic = "unwind"

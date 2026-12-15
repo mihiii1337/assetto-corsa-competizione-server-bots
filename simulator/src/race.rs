@@ -1,10 +1,12 @@
-//! Full offline race with a common green signal. Keep the same cars
-//! through the formation lap, two timed laps and the last finish.
+//! Offline races with a common green signal. Use an assigned field for
+//! caller-controlled starts or run a full field through two timed laps.
+mod assigned;
 mod classification;
 mod closed;
 mod frame;
 pub(crate) mod recorded;
 
+pub use assigned::{AssignedCar, AssignedField};
 pub use classification::Row;
 pub use closed::{ClosedCourse, RaceResult};
 pub use frame::{Car, Frame};
@@ -26,6 +28,7 @@ use std::{
 };
 
 const HOLD: u64 = 3 * HZ as u64;
+const APPROACH_M: f64 = 120.;
 /// Stop the simulation if the race does not finish in 240 simulated seconds.
 pub const LIMIT: u64 = 240 * HZ as u64;
 
@@ -123,7 +126,7 @@ impl<'a> Race<'a> {
         };
         let before = self.field.samples()[self.pole].center;
         if let Layout::Closed(course) = self.layout {
-            if phase == Phase::Formation && self.distance >= course.length_m() - 120. {
+            if phase == Phase::Formation && self.distance >= course.length_m() - APPROACH_M {
                 self.field.approach_signal();
             }
         }
