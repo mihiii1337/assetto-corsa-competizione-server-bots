@@ -29,6 +29,7 @@ New-Item -ItemType Directory -Path $out | Out-Null
 & $sim worker-test
 & $sim pass-test
 & $sim race-test
+& $sim impact-test
 & $sim wall-test
 & $sim crossing-test
 ```
@@ -114,6 +115,12 @@ At green, each [circuit driver](../docs/offline-driver.md#transfer-control-at-gr
 Run `server-bots-sim.exe crossing-test`. Two drivers approach a crossing on perpendicular straights. They start 300 m from the crossing at the same speed. The command runs the test at 20 and 50 m/s. It reverses the car order for each speed.
 
 The car from the right must cross first. Both cars must keep moving and clear the crossing without contact. The output gives the crossing times and the minimum gap between the bodies. The [driver guide](../docs/offline-driver.md#check-crossing-traffic) gives the limits of this check.
+
+## Check simultaneous impacts
+
+Run `server-bots-sim.exe impact-test`. In the first test, two cars approach a stationary car from opposite directions at 20 m/s. In the second test, one car hits a stationary car that touches a wall. The stationary car must stay in place in both tests.
+
+The command checks all input orders in four positions and orientations. It checks the rebound speed, energy and contact reports. It shows the highest speed of the middle car and the largest remaining overlap. Each must be less than 0.0000001 in the indicated unit. See the [vehicle model](../docs/vehicle-model.md#vehicle-contact) for the limits.
 
 ## Check wall contact during a restart
 

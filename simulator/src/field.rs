@@ -1,6 +1,7 @@
-//! A small offline field with discrete, single-pass contact resolution.
-//! Each car pair is visited once in index order, followed by static walls.
-//! Deep pileups can require further steps to separate.
+//! A small offline field with discrete contact at 400 Hz.
+//! Each step has a fixed limit on overlap and velocity corrections.
+
+mod impact;
 
 use crate::contact::{resolve, Body, Contact};
 use crate::dynamics::{Controls, Vehicle};
@@ -28,6 +29,7 @@ pub struct Field {
     next: Vec<Vehicle>,
     bodies: Vec<Body>,
     events: Vec<FieldContact>,
+    contacts: impact::Solver,
 }
 
 // The sum of the half extents bounds either projected radius at any yaw.
@@ -71,6 +73,7 @@ impl Field {
             walls,
             bodies,
             events: Vec::new(),
+            contacts: impact::Solver::default(),
         })
     }
 
@@ -143,44 +146,12 @@ impl Field {
             }
         }
 
-        let mut changed = [false; MAX_CARS];
-        for i in 0..self.bodies.len() {
-            let (left, right) = self.bodies.split_at_mut(i + 1);
-            let a = &mut left[i];
-            for (offset, b) in right.iter_mut().enumerate() {
-                if !overlap_possible(a, b) {
-                    continue;
-                }
-                if let Some(contact) = resolve(a, b)? {
-                    let j = i + 1 + offset;
-                    changed[i] = true;
-                    changed[j] = true;
-                    self.events.push(FieldContact {
-                        car: i,
-                        other: Target::Car(j),
-                        contact,
-                    });
-                }
-            }
-        }
-        for (i, a) in self.bodies.iter_mut().enumerate() {
-            for (j, wall) in self.walls.iter().enumerate() {
-                if !overlap_possible(a, wall) {
-                    continue;
-                }
-                let mut fixed = *wall;
-                if let Some(contact) = resolve(a, &mut fixed)? {
-                    changed[i] = true;
-                    self.events.push(FieldContact {
-                        car: i,
-                        other: Target::Wall(j),
-                        contact,
-                    });
-                }
-            }
-            // Skip the velocity frame round trip entirely for untouched cars.
+        let changed = self
+            .contacts
+            .solve(&mut self.bodies, &self.walls, &mut self.events)?;
+        for (i, body) in self.bodies.iter().enumerate() {
             if changed[i] {
-                self.next[i].apply_body(*a);
+                self.next[i].apply_body(*body);
             }
         }
         std::mem::swap(&mut self.cars, &mut self.next);

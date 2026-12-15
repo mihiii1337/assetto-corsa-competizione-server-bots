@@ -1,6 +1,7 @@
 mod crossing_test;
 mod formation_test;
 mod grid_test;
+mod impact_test;
 mod lap_test;
 mod pass_test;
 mod pit_test;
@@ -45,6 +46,7 @@ const USAGE: &str = "server-bots-sim commands:
   worker-test [--realtime]
   race-test
   pass-test
+  impact-test
   wall-test
   crossing-test
   measure <run.ld> <first> <last> <signed-ratio> [gear-run.ld]
@@ -297,6 +299,7 @@ fn run(args: &[OsString]) -> Result<(), Box<dyn std::error::Error>> {
         [op] if op == "worker-test" => worker_test::run(false)?,
         [op, mode] if op == "worker-test" && mode == "--realtime" => worker_test::run(true)?,
         [op] if op == "wall-test" => wall_test::run()?,
+        [op] if op == "impact-test" => impact_test::run()?,
         [op] if op == "crossing-test" => crossing_test::run()?,
         [op, count] if op == "bench" => {
             let n = count
