@@ -166,6 +166,55 @@ fn each_lane_reaches_green_when_reports_understate_the_turn_rate() {
 }
 
 #[test]
+fn a_command_across_green_restores_the_measured_rate() {
+    let course = oval(1.);
+    // Put the signal in a turn at tick 5380, halfway through a command.
+    let worker = |slot| {
+        let entry = Entry {
+            slot,
+            number: u16::from(slot),
+        };
+        Worker::new(&course, vec![entry], 1, 0, 3000, 13_450).unwrap()
+    };
+    let mut inside = worker(1);
+    let mut whole = worker(2);
+    let mut split = worker(2);
+    for car in [&mut inside, &mut whole, &mut split] {
+        for _ in 0..13 {
+            car.advance(1, 400).unwrap();
+        }
+    }
+    for _ in 0..4 {
+        let mut report = snapshot(&inside);
+        report.cars[0].yaw_rate_rps *= 0.1;
+        inside.advance(1, 40).unwrap();
+        whole.advance_with_traffic(1, 40, Some(&report)).unwrap();
+        split.advance_with_traffic(1, 40, Some(&report)).unwrap();
+    }
+    let mut report = snapshot(&inside);
+    assert_eq!(report.tick, 5360);
+    report.cars[0].yaw_rate_rps *= 0.1;
+    whole.advance_with_traffic(1, 40, Some(&report)).unwrap();
+    split.advance_with_traffic(1, 20, Some(&report)).unwrap();
+    assert_eq!(split.phase(), Phase::Formation);
+
+    // The reference controller sends the original observation at green,
+    // advanced by 20 steps with the reported velocities.
+    let car = &mut report.cars[0];
+    for _ in 0..20 {
+        let dt = 1. / f64::from(HZ);
+        car.x_m += car.vx_mps * dt;
+        car.z_m += car.vz_mps * dt;
+        car.yaw_rad += car.yaw_rate_rps * dt;
+    }
+    report.tick += 20;
+    split.advance_with_traffic(1, 20, Some(&report)).unwrap();
+    assert_eq!(whole.phase(), Phase::Green);
+    assert_eq!(split.phase(), Phase::Green);
+    assert!(whole.cars().eq(split.cars()));
+}
+
+#[test]
 fn leave_room_when_the_inside_car_widens_its_turn() {
     use server_bots_sim::{contact::resolve, dynamics::Vehicle};
     for (side, inside, outside) in [(1., 1, 2), (-1., 2, 1)] {

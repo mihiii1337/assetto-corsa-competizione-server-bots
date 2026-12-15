@@ -132,7 +132,7 @@ For a nonzero rate, the driver checks consecutive reports through at least 0.15 
 
 The first step always uses the measurements. A command for one step cannot use the estimate. The driver stops using the estimate at the next report or at the green signal, whichever comes first. At green, it calculates the heading from the original report and the elapsed time. An empty list clears the previous report.
 
-During hard braking in a bend, the outside driver can move the steering target up to 0.75 m towards the outside of the lane. This requires an observed car that moves across from the inside. The driver checks the outside for local and observed traffic before it steers away. A late lane change can still cause contact.
+For a partial grid with one-lap timing, the outside driver can steer away during hard braking in a bend. This requires an observed car that moves across from the inside. The driver checks the outside for local and observed traffic first. It can move the steering target up to 0.75 m towards the outside of the lane. A late lane change can still cause contact.
 
 The driver allows 9 m between rows. It uses the progress of the cars and the speed limits of both lanes to keep the rows together. An observed car that stops, leaves its row or disappears from the report cannot set the formation pace.
 

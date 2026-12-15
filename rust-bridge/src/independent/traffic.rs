@@ -280,14 +280,21 @@ mod tests {
             }],
         };
         let mut turns = FormationTurns::default();
-        let local = [outside_car()];
+        let mut local = [outside_car()];
         for i in 0..8 {
             // Each interval gives 0.02 rad. Seven are not sufficient.
             let sample = report(i * 40, i as f64 / 10. - 0.75);
+            let inside = sample.cars[0];
+            let (sin, cos) = inside.yaw_rad.sin_cos();
+            local[0].motion.center = [inside.x_m + 3.5 * sin, inside.z_m - 3.5 * cos];
+            local[0].motion.yaw_rad = inside.yaw_rad;
+            assert!(turns_away(&inside, 0.2, &local));
             let mut bodies = sample.prepare(sample.tick, 40, &[]).unwrap();
             turns.update(&mut bodies, Some(&sample), &local);
             assert_eq!(bodies[0].yaw_rate, 0.04);
         }
+        assert!((turns.low_angle[0] - 0.14).abs() < 1e-10);
+        local[0] = outside_car();
         let mut last = report(320, 0.05);
         last.cars.insert(
             0,
