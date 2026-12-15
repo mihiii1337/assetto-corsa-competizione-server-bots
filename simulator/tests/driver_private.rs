@@ -4,6 +4,7 @@ use server_bots_sim::{
     driver::{Driver, Route},
     dynamics::{State, HZ},
     field::Field,
+    pit::{Assignment, PitField},
     trajectory,
 };
 use std::{env, fs};
@@ -170,4 +171,53 @@ fn merge_6_behind_26() -> TestResult {
 #[ignore = "requires Misano #76 in ACC_BOT_LONG_TRACE and #26 in ACC_BOT_TRACE_26"]
 fn merge_76_behind_26() -> TestResult {
     merge_behind_26("ACC_BOT_LONG_TRACE")
+}
+
+#[test]
+#[ignore = "requires all four Misano recordings in the same ground coordinates"]
+fn ordered_departures_cross_one_shared_gate() -> TestResult {
+    // The slot numbers set the release order for this test only. They do
+    // not identify the original server assignments or the recorded drivers.
+    let inputs = [
+        (7, "ACC_BOT_TRACE_26", false),
+        (2, "ACC_BOT_REFERENCE_OUT", false),
+        (9, "ACC_BOT_TRACE_93", true),
+        (3, "ACC_BOT_LONG_TRACE", true),
+    ];
+    let mut assigned = Vec::new();
+    for (slot, var, stalled) in inputs {
+        assigned.push(Assignment {
+            slot,
+            route: route(var)?,
+            stalled,
+        });
+    }
+    let gate = Gate::new(&assigned[1].route, 32.);
+    let mut field = PitField::new(assigned, vec![], HZ * 14 / 10)?;
+    let mut crossed = Vec::new();
+    let mut peak = 0.0_f64;
+    for tick in 1..=25 * HZ {
+        let before: [State; 4] = std::array::from_fn(|i| field.cars()[i].state());
+        assert_eq!(field.step(tick > HZ)?, 0, "contact at tick {tick}");
+        for (i, sample) in field.samples().iter().enumerate() {
+            assert_eq!((sample.slot, sample.tick), (inputs[i].0, u64::from(tick)));
+            let after = field.cars()[i].state();
+            assert_eq!(sample.center, [after.x_m, after.y_m]);
+            if let Some(offset) = gate.crossing(before[i], after) {
+                assert!(field
+                    .first_motion(i)
+                    .is_some_and(|start| start < sample.tick));
+                assert!(sample.wheel_rad.iter().all(|v| *v > 0.));
+                peak = peak.max(offset.abs());
+                crossed.push(sample.slot);
+            }
+        }
+    }
+    assert_eq!(crossed, [2, 3, 7, 9]);
+    assert!(peak < 0.5);
+    for (i, (_, _, stalled)) in inputs.iter().enumerate() {
+        assert_eq!(field.restart_count(i), Some(u64::from(*stalled)));
+    }
+    println!("Four cars passed one gate in slot order, peak offset {peak:.3} m");
+    Ok(())
 }

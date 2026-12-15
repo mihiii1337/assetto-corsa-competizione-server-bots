@@ -8,6 +8,8 @@ pub mod formation;
 pub mod gearing;
 pub mod guidance;
 pub mod measure;
+pub mod motion;
+pub mod pit;
 pub mod recording;
 pub mod tracking;
 pub mod traffic;

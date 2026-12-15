@@ -53,6 +53,19 @@ impl Drop for Sandbox {
 }
 
 #[test]
+fn pit_test_checks_a_full_field_without_input_files() {
+    let dir = Sandbox::new();
+    let output = dir.run(&["pit-test"], true);
+    assert!(output.contains("24 exits in slot order"));
+    assert!(output.contains("2 restarts, 0 contacts"));
+    assert!(output.contains("1248000 samples"));
+    // The test checks the simulation. CPU scheduling can vary by machine.
+    assert!(output.contains("/52000 over 2.500 ms"));
+    assert_eq!(fs::read_dir(&dir.0).unwrap().count(), 0);
+    dir.run(&["pit-test", "unexpected"], false);
+}
+
+#[test]
 fn drive_route_checks_the_input_and_uses_no_recorded_pace() {
     let dir = Sandbox::new();
     let mut csv = format!("{}\n", trajectory::HEADER);
