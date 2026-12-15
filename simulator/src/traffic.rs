@@ -45,32 +45,17 @@ fn contact_on_approach(car: &Vehicle, other: Body, ticks: u32, brake: bool) -> b
 /// The driver must check the road ahead before using this prediction.
 pub(crate) fn crossing(car: &Vehicle, own: Body, other: Body) -> Option<(f64, f64)> {
     const MARGIN: f64 = 0.75;
+    const MAX_SLOPE: f64 = 0.25;
     let (sin, cos) = own.yaw.sin_cos();
     let [vx, vy] = other.velocity;
     let across = cos * vy - sin * vx;
     let along = cos * vx + sin * vy;
-    // Two cars can stop just short of the crossing. Only the car with
-    // a stationary car on its left can pass at walking speed. Require
-    // physical clearance outside the other car's nose.
-    if vx == 0. && vy == 0. && other.yaw_rate == 0. && car.state().speed_mps < 3. {
-        let dx = other.center[0] - own.center[0];
-        let dy = other.center[1] - own.center[1];
-        let (a, b) = (other.yaw - own.yaw).sin_cos();
-        let side = cos * dy - sin * dx;
-        let ahead = cos * dx + sin * dy;
-        let reach = own.half_width + other.half_length * a.abs() + other.half_width * b.abs();
-        // Use the same margin here and in motion. Otherwise both cars
-        // can start for one tick and then immediately brake again.
-        if (0.0..=6.0).contains(&ahead) && side.abs() <= reach + MARGIN {
-            if a < -0.99 && side > reach + 0.01 {
-                return Some((ahead, 2.));
-            }
-            if a > 0.99 && side < -reach && car.state().speed_mps == 0. {
-                return Some((ahead, 0.));
-            }
-        }
-    }
-    if across.abs() < 1e-8 || along.abs() > 0.25 * across.abs() || other.yaw_rate.abs() > 0.05 {
+    let moving = across.abs() >= 1e-8
+        && along.abs() <= MAX_SLOPE * across.abs()
+        && other.yaw_rate.abs() <= 0.05;
+    let slow =
+        car.state().speed_mps < 3. && other.yaw_rate.abs() <= 1e-6 && (0.0..3.0).contains(&across);
+    if !moving && !slow {
         return None;
     }
     let dx = other.center[0] - own.center[0];
@@ -78,7 +63,30 @@ pub(crate) fn crossing(car: &Vehicle, own: Body, other: Body) -> Option<(f64, f6
     let x = cos * dx + sin * dy;
     let y = cos * dy - sin * dx;
     let (a, b) = (other.yaw - own.yaw).sin_cos();
-    let width = own.half_width + other.half_length * a.abs() + other.half_width * b.abs() + MARGIN;
+    let reach = own.half_width + other.half_length * a.abs() + other.half_width * b.abs();
+    // Two cars can stop just short of the crossing. Only the car with
+    // a stationary car on its left can pass at walking speed. Require
+    // physical clearance outside the other car's nose.
+    if slow && b.abs() <= MAX_SLOPE * a.abs() && y.abs() <= reach + MARGIN {
+        // Use the centre-line intersection and the same margin here
+        // and in motion. The centre of a diagonal car is offset.
+        let distance = x - y * b / a;
+        if (-6.0..=6.0).contains(&distance) {
+            if a < 0. && y > reach + 0.01 && vx == 0. && vy == 0. {
+                return Some((distance, 2.));
+            }
+            // Keep yielding as the two cars slow down. Do this only
+            // if the driver can stop outside the other car's path.
+            let stop = car.state().speed_mps.powi(2) / 20.;
+            if a > 0. && y < -reach && distance * a > reach + stop + 0.01 {
+                return Some((distance, 0.));
+            }
+        }
+    }
+    if !moving {
+        return None;
+    }
+    let width = reach + MARGIN;
     let half = own.half_length + other.half_length * b.abs() + other.half_width * a.abs();
     let arrival = -y / across;
     let enter = (arrival - width / across.abs()).max(0.);
@@ -112,12 +120,13 @@ pub(crate) fn crossing(car: &Vehicle, own: Body, other: Body) -> Option<(f64, f6
     // A crawling car can occupy the crossing for a long time. Use
     // the full clearance time for the speed limit. Bound each trial.
     let after = (leave.min(12.) * f64::from(HZ)).ceil() as u32;
+    let no_lead = distance + 1e-6 >= speed * arrival;
     if near < 0. {
         // The rectangle for the entire interval can overlap the nose
         // while there is still room to stop beside a diagonal car.
         // Do not brake into a car that will pass behind us.
         let hits_at_speed = contact_on_approach(car, other, after, false);
-        if hits_at_speed && !contact_on_approach(car, other, after, true) {
+        if hits_at_speed && (no_lead || !contact_on_approach(car, other, after, true)) {
             return Some((distance, 0.));
         }
         return (!hits_at_speed).then_some((distance, f64::INFINITY));
@@ -128,8 +137,12 @@ pub(crate) fn crossing(car: &Vehicle, own: Body, other: Body) -> Option<(f64, f6
     {
         if contact_on_approach(car, other, after, false) {
             // Both trials assume that the other car keeps its speed.
-            // Neither gives a way through. Leave the normal following
-            // rule in control. The other driver can also be braking.
+            // Neither gives a way through. Brake on equal or later
+            // arrival. An earlier car can still clear the road if
+            // the other driver brakes. Keep its usual following rule.
+            if no_lead {
+                return Some((distance, 0.));
+            }
             return None;
         }
         // Keep the normal speed plan. Other cars and corners can still

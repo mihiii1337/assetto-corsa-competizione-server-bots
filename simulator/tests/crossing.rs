@@ -260,24 +260,33 @@ fn the_other_car_moves_along_both_axes_during_the_crossing() {
 
 #[test]
 fn two_drivers_can_start_again_after_stopping_at_the_crossing() {
-    shared_stop(7.2, 10.);
+    shared_stop(7.2, 10., FRAC_PI_2, 200.);
 }
 
 #[test]
 fn a_shared_stop_uses_the_same_margin_at_rest_and_in_motion() {
     for cm in 395..=415 {
-        shared_stop(f64::from(cm) / 100., 1.);
+        shared_stop(f64::from(cm) / 100., 1., FRAC_PI_2, 200.);
     }
 }
 
-fn shared_stop(distance: f64, speed: f64) {
+#[test]
+fn a_diagonal_stop_uses_the_intersection_and_leaves_room_to_pass() {
+    for (degrees, distance) in [(80_f64, 3.604), (95., 3.503), (100., 3.604)] {
+        shared_stop(distance, 0.016, degrees.to_radians(), 12.);
+    }
+}
+
+fn shared_stop(distance: f64, speed: f64, heading: f64, runout: f64) {
+    let (s, c) = heading.sin_cos();
     for reverse in [false, true] {
-        let a_line = CircuitLine::new(&[[-distance, 0.], [200., 0.]]).unwrap();
-        let b_line = CircuitLine::new(&[[0., -distance], [0., 200.]]).unwrap();
+        let a_line = CircuitLine::new(&[[-distance, 0.], [runout, 0.]]).unwrap();
+        let b_line =
+            CircuitLine::new(&[[-distance * c, -distance * s], [runout * c, runout * s]]).unwrap();
         let mut a = Vehicle::rolling(speed, 1).unwrap();
         let mut b = a.clone();
         a.place(-distance, 0., 0.);
-        b.place(0., -distance, FRAC_PI_2);
+        b.place(-distance * c, -distance * s, heading);
         let mut da = Driver::rolling(&a_line, 0., &a).unwrap();
         let mut db = Driver::rolling(&b_line, 0., &b).unwrap();
         let mut cars = vec![a, b];
@@ -300,9 +309,13 @@ fn shared_stop(distance: f64, speed: f64) {
             if stopped && field.cars()[i].state().speed_mps > 0. {
                 assert!(field.cars()[j].state().y_m > 0.);
             }
+            if runout == 12. && field.cars()[i].state().x_m > 0. {
+                break;
+            }
         }
         assert!(stopped);
-        assert!(field.cars()[i].state().x_m > 20. && field.cars()[j].state().y_m > 20.);
+        let finish = if runout == 12. { 0. } else { 20. };
+        assert!(field.cars()[i].state().x_m > finish && field.cars()[j].state().y_m > finish);
     }
 }
 
