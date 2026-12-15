@@ -88,7 +88,8 @@ pub(crate) fn crossing(car: &Vehicle, own: Body, other: Body) -> Option<(f64, f6
     let near = start.min(end) - half;
     let far = start.max(end) + half + MARGIN;
     let speed = own.velocity[0] * cos + own.velocity[1] * sin;
-    if x <= 0. || speed * enter > far {
+    // A car can start behind us and reach the lane ahead of us.
+    if speed * enter > far {
         return None;
     }
     // Use the body bounds without the extra margin for the last chance
@@ -97,13 +98,22 @@ pub(crate) fn crossing(car: &Vehicle, own: Body, other: Body) -> Option<(f64, f6
     // or if even an acceleration of 15 m/s² cannot clear the crossing.
     let entry = (arrival - (width - MARGIN) / across.abs()).max(0.);
     let exit = arrival + (width - MARGIN) / across.abs();
-    let distance = (start + end) * 0.5;
+    let distance = start.max(end).max(0.);
     let braking_time = exit.min(speed / 10.);
     // A crawling car can occupy the crossing for a long time. Use
     // the full clearance time for the speed limit. Bound each trial.
     let after = (leave.min(12.) * f64::from(HZ)).ceil() as u32;
-    if entry > 0.
-        && near < braking_time * (speed - 0.5 * 10. * braking_time)
+    if near < 0. {
+        // The rectangle for the entire interval can overlap the nose
+        // while there is still room to stop beside a diagonal car.
+        // Do not brake into a car that will pass behind us.
+        let hits_at_speed = contact_on_approach(car, other, after, false);
+        if hits_at_speed && !contact_on_approach(car, other, after, true) {
+            return Some((distance, 0.));
+        }
+        return (!hits_at_speed).then_some((distance, f64::INFINITY));
+    }
+    if near < braking_time * (speed - 0.5 * 10. * braking_time)
         && (speed + 0.5 * 15. * entry) * entry >= near
         && contact_on_approach(car, other, after, true)
         && !contact_on_approach(car, other, after, false)
@@ -111,9 +121,6 @@ pub(crate) fn crossing(car: &Vehicle, own: Body, other: Body) -> Option<(f64, f6
         // Keep the normal speed plan. Other cars and corners can still
         // reduce it. Do not request extra throttle to force a passage.
         return Some((distance, f64::INFINITY));
-    }
-    if near < 0. {
-        return None;
     }
     // Inside the margin there is still room to stop. Keep the brake
     // on until the other car leaves. Do not accelerate into its path.

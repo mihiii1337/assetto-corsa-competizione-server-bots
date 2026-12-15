@@ -146,6 +146,39 @@ fn clear_a_short_crossing_when_there_is_no_space_to_stop() {
 }
 
 #[test]
+fn check_the_crossing_point_even_when_the_other_car_starts_behind() {
+    check_diagonal(-4., 10., 42., 4);
+}
+
+#[test]
+fn a_diagonal_car_can_leave_room_to_stop_inside_the_projected_bounds() {
+    check_diagonal(2.5, 2., 10., 1);
+}
+
+fn check_diagonal(x: f64, vx: f64, vy: f64, gear: u8) {
+    for side in [-1., 1.] {
+        let line = CircuitLine::new(&[[0., 0.], [300., 0.]]).unwrap();
+        let car = Vehicle::rolling(1., 1).unwrap();
+        let mut driver = Driver::rolling(&line, 0., &car).unwrap();
+        let mut other = Vehicle::rolling(vx.hypot(vy), gear).unwrap();
+        let gas = cruise(&other);
+        other.place(x, -side * vy, side * vy.atan2(vx));
+        let mut field = Field::new(vec![car, other], vec![]).unwrap();
+        for tick in 1..=4 * HZ {
+            let cmd = driver.controls(field.cars(), 0, false).unwrap();
+            assert!(
+                field.step(&[cmd, gas]).unwrap().is_empty(),
+                "contact at tick {tick}"
+            );
+            let b = field.cars()[1].state();
+            let t = f64::from(tick) / f64::from(HZ);
+            assert!((b.x_m - x - vx * t).hypot(b.y_m - side * vy * (t - 1.)) < 1e-7);
+        }
+        assert!(field.cars()[0].state().x_m > 10.);
+    }
+}
+
+#[test]
 fn the_other_car_moves_along_both_axes_during_the_crossing() {
     for side in [-1., 1.] {
         let line = CircuitLine::new(&[[0., 0.], [300., 0.]]).unwrap();
