@@ -12,7 +12,7 @@ The [Rust model](../simulator/src/dynamics.rs) represents a rear-wheel-drive car
 
 ## Automatic shifts
 
-The default upshift threshold is 7,900 rpm. A [separate drive](recorded-inputs.md) can supply an estimate between 6,000 and 8,000 rpm. At more than 10% brake input, the model suppresses an upshift unless the car accelerates or engine speed exceeds 8,000 rpm.
+The default upshift threshold is 7,900 rpm. A [separate drive](recorded-inputs.md) can supply an estimate between 6,000 and 8,000 rpm. Above 10% brake input, an upshift requires both positive acceleration on the previous step and more effective throttle than brake. An engine speed above 8,000 rpm overrides this restriction.
 
 The model requests a lower gear below 4,800 rpm. It can also request one above 10% brake input when deceleration exceeds 0.5 m/s². The lower gear must leave at least 400 rpm below the upshift threshold. The recording gives the engaged gear. It does not give the driver's shift command.
 

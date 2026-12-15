@@ -221,8 +221,9 @@ impl Vehicle {
             // A rolling test can start just above the usual upshift point
             // under braking. Avoid an upshift followed by an immediate
             // downshift. Keep the high-rpm limit and allow acceleration.
-            let allow_upshift =
-                brake <= 0.1 || self.longitudinal_accel > 0.0 || self.state.rpm > 8000.0;
+            let allow_upshift = brake <= 0.1
+                || (throttle > brake && self.longitudinal_accel > 0.0)
+                || self.state.rpm > 8000.0;
             if allow_upshift
                 && self.state.rpm > self.upshift_rpm
                 && (old as usize) < self.ratios.len()
@@ -411,6 +412,25 @@ mod tests {
         let stop = run(&mut car, Controls { brake: 1.0, ..GAS }, 6);
         assert_eq!((stop.speed_mps, stop.gear, stop.rpm), (0.0, 1, IDLE_RPM));
         assert_eq!(run(&mut car, Controls::default(), 1), stop);
+    }
+
+    #[test]
+    fn full_brake_cancels_a_pending_acceleration_upshift() {
+        let speed = 7199.0 * TAU * WHEEL_RADIUS / (60.0 * RATIOS[0]);
+        let mut car = Vehicle::rolling(speed, 1)
+            .unwrap()
+            .with_upshift_rpm(7200.0)
+            .unwrap();
+        car.step(GAS);
+        assert!(car.state().rpm > 7200.0);
+        for _ in 0..HZ / 4 {
+            car.step(Controls {
+                throttle: 0.0,
+                brake: 1.0,
+                steer: 0.0,
+            });
+            assert_eq!(car.state().gear, 1);
+        }
     }
 
     #[test]

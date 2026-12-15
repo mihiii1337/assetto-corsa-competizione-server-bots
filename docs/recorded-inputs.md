@@ -42,7 +42,7 @@ Only initial speed and gear set the starting state. The model steps at 400 Hz, h
 
 By default the model uses generic gear ratios and a fixed upshift speed. For calibration, append a separate recording from the same car and setup. Select a run with steady acceleration in all six gears. The `measure` command rejects a calibration file that contains the exact test speed sequence.
 
-The tool estimates the upshift speed from shifts at 90% throttle or more in the calibration run. It needs at least five usable shifts and agreement across at least two gear pairs. If the estimate fails, the tool keeps the calibrated ratios and reports that it uses the default upshift speed.
+The tool estimates the upshift speed from shifts at 90% throttle or more in the calibration run. Throttle must stay at this level for the preceding 200 ms and through the first sample in the new gear. The tool needs at least five usable shifts and agreement across at least two gear pairs. If the estimate fails, the tool keeps the calibrated ratios and reports that it uses the default upshift speed.
 
 ## Compare several runs
 

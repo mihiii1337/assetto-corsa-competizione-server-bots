@@ -141,7 +141,11 @@ pub fn estimate_upshift_rpm(run: &Recording, ratios: [f64; 6]) -> Option<f64> {
             continue;
         };
         if (ratio / ratios[index] - 1.0).abs() > 0.05
-            || run.throttle[start..end].iter().any(|&x| x < 0.9)
+            // Include the entire 50 ms interval between the old and new
+            // gear readings. A lift here invalidates a full-load shift.
+            || run.throttle[start..=end + 3]
+                .iter()
+                .any(|x| !(0.90..=1.0).contains(x))
             || (end..=end + 3).any(|i| {
                 !(0.0..=0.02).contains(&run.brake[i])
                     || !(0.0..=0.01).contains(&run.clutch[i])
@@ -212,6 +216,25 @@ mod tests {
             run.rpm[shift - 3..=shift].fill(target - 1200.0);
         }
         run
+    }
+
+    #[test]
+    fn throttle_must_stay_high_until_the_first_sample_in_the_new_gear() {
+        let mut run = upshifts([7200.; 5]);
+        for shift in (120..=600).step_by(120) {
+            run.throttle[shift - 3..=shift].fill(0.0);
+        }
+        assert_eq!(estimate_upshift_rpm(&run, RATIOS), None);
+        for index in 117..=120 {
+            for invalid in [0.89, 1.01, f64::NAN] {
+                let mut run = upshifts([7200.; 5]);
+                run.throttle[index] = invalid;
+                assert_eq!(estimate_upshift_rpm(&run, RATIOS), None);
+            }
+        }
+        let mut run = upshifts([7200.; 5]);
+        run.throttle.fill(0.90);
+        assert!(estimate_upshift_rpm(&run, RATIOS).is_some());
     }
 
     #[test]
