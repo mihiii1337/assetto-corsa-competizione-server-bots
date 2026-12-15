@@ -20,6 +20,7 @@ New-Item -ItemType Directory -Path $out | Out-Null
 & $sim replay "$out\reference.csv" "$out\rerun.csv"
 & $sim compare "$out\reference.csv" "$out\rerun.csv"
 & $sim bench 24
+& $sim grid-test
 & $sim pit-test
 & $sim lap-test
 ```
@@ -35,6 +36,16 @@ For a standalone Windows x64 CLI, run `.\Build-Standalone.ps1 -OutputPath "$out\
 Run `server-bots-sim.exe lap-test` to drive three laps on a synthetic circuit. The command needs no input files. It prints all sector times, the elapsed time and validity for each lap. The second lap must be slower than the first lap. A shortcut must invalidate the faster third lap. Only a valid lap can set the best time.
 
 See [offline timing](../docs/offline-timing.md) for the reversal tests, road limits and optional checks on local routes.
+
+## Check a race grid
+
+Run `server-bots-sim.exe grid-test` to compare two starts with the same 24 slots in different orders. Each start lasts 60 seconds of simulation time. The grid has two columns on a level straight. This test needs no input files.
+
+The cars must stay in their assigned positions for three seconds. They must then start together and reach 69.8 to 70 km/h within five seconds. They must stay in that range for the rest of the test. The speed limit is 70 km/h from the first tick.
+
+The [test](src/grid_test.rs) compares each sample by slot. It checks the position, speed, heading and wheel travel. A difference between the runs or contact between cars causes an error. A [separate test](tests/grid_stall.rs) stalls one engine to check that only the correct slot shows a delay.
+
+The test uses local slot assignments. It does not check a connection to a server or a formation lap through corners.
 
 ## Test the vehicle field
 

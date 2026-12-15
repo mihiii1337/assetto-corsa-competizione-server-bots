@@ -17,6 +17,8 @@ The Windows preview launches `engine/driver.exe` to run a shared simulation for 
 
 ## What can be tested today
 
+The [grid test](../simulator/README.md#check-a-race-grid) starts 24 cars on a straight with two different slot orders. It compares the motion of each slot from the three-second hold through the controlled start. It checks a maximum speed of 70 km/h. The slots are local inputs. This test does not cover a full formation lap or a live session change.
+
 The [offline lap clock](offline-timing.md) checks finite lines and wheel positions on a flat test road. It accepts complete laps in sector order. Reversing across the last line and returning preserves the elapsed time and the first invalidation. The test uses local geometry. It cannot establish official track limits or sector positions.
 
 The [ordered pit test](offline-driver.md#release-a-field) runs a synthetic field of 24 cars. It measures the time for a complete offline step and checks each motion sample in memory. Wheel rotation assumes no slip. The test does not check the network format, actual server assignments or a live client.
