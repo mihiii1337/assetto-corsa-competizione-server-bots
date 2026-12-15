@@ -1,7 +1,7 @@
 //! Keep the calculation clock separate from the display clock.
 use server_bots_sim::{
     dynamics::HZ,
-    race::{run_preview, Frame, FRAME_TICKS, LIMIT},
+    race::{run_preview, ClosedCourse, Frame, FRAME_TICKS, LIMIT},
 };
 use std::{
     sync::mpsc::{self, Receiver, TryRecvError},
@@ -30,6 +30,7 @@ impl Worker {
 pub(super) struct Playback {
     worker: Option<Worker>,
     frames: Vec<Frame>,
+    limit_ticks: u64,
     cursor: f64,
     last: Option<Instant>,
     playing: bool,
@@ -42,6 +43,7 @@ impl Default for Playback {
         Self {
             worker: None,
             frames: Vec::new(),
+            limit_ticks: LIMIT,
             cursor: 0.,
             last: None,
             playing: false,
@@ -58,12 +60,23 @@ impl Drop for Playback {
 }
 
 impl Playback {
-    pub(super) fn start(&mut self) {
-        self.launch(|publish| run_preview(publish));
+    pub(super) fn start(&mut self, course: Option<ClosedCourse>) {
+        match course {
+            None => self.launch(LIMIT, |publish| run_preview(publish)),
+            Some(course) => self.launch(course.limit_ticks(), move |publish| {
+                let slots = std::array::from_fn(|i| (i + 1) as u8);
+                course.run(&slots, publish).map(|_| ())
+            }),
+        }
+    }
+
+    pub(super) fn limit_ticks(&self) -> u64 {
+        self.limit_ticks
     }
 
     fn launch(
         &mut self,
+        limit_ticks: u64,
         run: impl FnOnce(&mut dyn FnMut(Frame) -> bool) -> Result<(), String> + Send + 'static,
     ) {
         self.stop();
@@ -85,6 +98,7 @@ impl Playback {
         match spawn {
             Ok(result) => {
                 self.worker = Some(Worker { frames, result });
+                self.limit_ticks = limit_ticks;
                 self.playing = true;
             }
             Err(e) => self.error = Some(format!("Cannot start the offline worker. {e}")),
@@ -96,6 +110,7 @@ impl Playback {
             let _ = worker.finish();
         }
         self.frames = Vec::new();
+        self.limit_ticks = LIMIT;
         self.cursor = 0.;
         self.last = None;
         self.playing = false;
@@ -121,7 +136,7 @@ impl Playback {
                     last.tick < frame.tick && (frame.tick == next || (event && frame.tick < next))
                 }
             };
-            if !valid || frame.tick > LIMIT {
+            if !valid || frame.tick > self.limit_ticks {
                 return Err(format!("Invalid offline frame at tick {}.", frame.tick));
             }
             self.frames.push(frame);
@@ -232,10 +247,62 @@ mod tests {
     }
 
     #[test]
+    fn the_finish_must_be_at_or_before_the_run_limit() {
+        let mut p = Playback::default();
+        for tick in [9, 8] {
+            p.launch(8, move |send| {
+                send(frame(0, false));
+                send(frame(tick, true));
+                Ok(())
+            });
+            collect(&mut p, Instant::now());
+            if tick > 8 {
+                assert!(p.error().unwrap().contains("tick 9"));
+                assert!(!p.active() && p.latest().is_none());
+            } else {
+                assert_eq!(p.error(), None);
+                assert_eq!(p.limit_ticks(), 8);
+                assert!(p.latest().unwrap().finished);
+            }
+        }
+    }
+
+    #[test]
+    fn switching_circuits_clears_the_finish_and_replaces_the_grid_and_limit() {
+        let course = ClosedCourse::mixed().unwrap();
+        let limit = course.limit_ticks();
+        assert!(limit > LIMIT);
+        let mut p = Playback::default();
+        p.frames.push(frame(0, false));
+        p.frames.push(frame(16, true));
+        p.seek(16);
+        assert!(p.current().unwrap().finished);
+
+        let mut grids = Vec::new();
+        for (course, expected) in [(Some(course), limit), (None, LIMIT)] {
+            p.start(course);
+            assert!(p.playing() && p.current().is_none() && p.latest().is_none());
+            assert_eq!(p.limit_ticks(), expected);
+            let now = Instant::now();
+            while p.current().is_none() {
+                p.poll(now);
+                assert_eq!(p.error(), None);
+                assert!(now.elapsed() < Duration::from_secs(5), "missing grid");
+                thread::yield_now();
+            }
+            let grid = p.current().unwrap();
+            assert_eq!(grid.tick, 0);
+            assert!(!grid.finished && grid.pass_tick.is_none());
+            grids.push(grid.cars[0].center);
+        }
+        assert_ne!(grids[0], grids[1]);
+    }
+
+    #[test]
     fn pause_seek_and_replay_use_the_display_clock() {
         let mut p = Playback::default();
         let start = Instant::now();
-        p.launch(|send| {
+        p.launch(LIMIT, |send| {
             for tick in [0, 16, 32, 48, 51] {
                 send(frame(tick, tick == 51));
             }
@@ -273,7 +340,7 @@ mod tests {
     #[test]
     fn event_samples_do_not_move_the_regular_display_clock() {
         let mut p = Playback::default();
-        p.launch(|send| {
+        p.launch(LIMIT, |send| {
             for tick in [0, 16, 18, 32, 41, 48, 50] {
                 let mut f = frame(tick, tick == 50);
                 f.green_tick = (tick >= 18).then_some(18);
@@ -318,14 +385,14 @@ mod tests {
     #[test]
     fn an_early_exit_or_failed_finish_cannot_leave_a_partial_result() {
         let mut p = Playback::default();
-        p.launch(|send| {
+        p.launch(LIMIT, |send| {
             send(frame(0, false));
             Ok(())
         });
         collect(&mut p, Instant::now());
         assert!(p.error().unwrap().contains("before the finish"));
         assert!(!p.active() && !p.playing() && p.current().is_none());
-        p.launch(|send| {
+        p.launch(LIMIT, |send| {
             send(frame(0, false));
             send(frame(16, true));
             Err("timing failed".into())
@@ -333,7 +400,7 @@ mod tests {
         collect(&mut p, Instant::now());
         assert_eq!(p.error(), Some("timing failed"));
         assert!(p.latest().is_none());
-        p.launch(|send| {
+        p.launch(LIMIT, |send| {
             send(frame(0, false));
             send(frame(32, true));
             Ok(())
@@ -347,7 +414,9 @@ mod tests {
         use super::super::Dashboard;
         use eframe::egui::{self, pos2, vec2, Rect};
         let mut view = Dashboard {
-            route: server_bots_sim::race::outline(),
+            route: Some(
+                super::super::track::Map::new(server_bots_sim::race::outline(), true).unwrap(),
+            ),
             ..Default::default()
         };
         let mut grid = frame(0, false);
@@ -389,7 +458,7 @@ mod tests {
         for close in [false, true] {
             let mut p = Playback::default();
             let (tx, rx) = mpsc::channel();
-            p.launch(move |send| {
+            p.launch(LIMIT, move |send| {
                 for i in 0..QUEUE {
                     assert!(send(frame(i as u64 * FRAME_TICKS, false)));
                 }

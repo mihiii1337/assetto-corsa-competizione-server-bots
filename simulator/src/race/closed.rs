@@ -14,6 +14,7 @@ pub(super) const LAP_LENGTH_M: std::ops::RangeInclusive<f64> = 500.0..=20_000.;
 
 pub struct ClosedCourse {
     centre: Vec<[f64; 2]>,
+    outline: std::ops::Range<usize>,
     road: Road,
     gates: [Gate; 3],
     lap_m: f64,
@@ -34,6 +35,12 @@ pub struct RaceResult {
 }
 
 impl ClosedCourse {
+    /// Use the same synthetic circuit and timing lines in the viewer
+    /// and in the command-line comparison.
+    pub fn mixed() -> Result<Self, String> {
+        Self::new(&crate::mixed_course::mixed_loop(), [100., 800., 1415.])
+    }
+
     /// Extract one complete lap from a 400 Hz recording. The first
     /// crossing selects the shape only. Use separate local timing lines.
     pub fn from_recording(points: &[[f64; 3]], crossing_m: f64) -> Result<Self, String> {
@@ -85,6 +92,7 @@ impl ClosedCourse {
             .rev()
             .map(|d| line.point(lap_m - f64::from(d)))
             .collect();
+        let outline = centre.len()..centre.len() + points.len();
         centre.push(points[0]);
         let pole_m = centre
             .windows(2)
@@ -99,6 +107,7 @@ impl ClosedCourse {
         centre.extend((1..=extra).map(|d| line.point((d as f64) % lap_m)));
         Ok(Self {
             centre,
+            outline,
             road,
             gates,
             lap_m,
@@ -110,6 +119,12 @@ impl ClosedCourse {
 
     pub fn length_m(&self) -> f64 {
         self.lap_m
+    }
+
+    /// A single lap from the green signal to the same point. Exclude
+    /// the grid approach and the extra road beyond the finish.
+    pub fn outline(&self) -> &[[f64; 2]] {
+        &self.centre[self.outline.clone()]
     }
 
     /// Include the grid hold, formation and two race laps. Allow an

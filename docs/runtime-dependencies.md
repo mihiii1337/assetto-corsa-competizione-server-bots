@@ -8,7 +8,7 @@ The [closed circuit commands](../simulator/README.md#run-a-race-on-a-closed-circ
 
 The [standalone viewer](../rust-client/src/offline_main.rs) and the **Offline race** page use the same [Rust race](../simulator/src/race.rs). The [display](../rust-client/src/offline.rs) uses DirectX 12. A local thread calculates the race. The viewer keeps frames in memory and makes no server connection.
 
-The [standalone build](../BUILDING.md#build-the-offline-race) does not start `driver.exe`. It needs no game, private data, Unicorn or Windows Hypervisor Platform. The race uses a fixed test circuit. It does not test live driving or network timing.
+The [standalone build](../BUILDING.md#build-the-offline-race) does not start `driver.exe`. The oval and mixed circuit need no game, private data, Unicorn or Windows Hypervisor Platform. **Local CSV** reads a position file on request. The viewer draws the same single lap that the simulator uses. Each race has its own time limit. These checks do not test live driving or network timing.
 
 ## Windows preview
 

@@ -1,15 +1,19 @@
 //! In-memory playback for the independent field. The same dashboard runs
 //! inside the garage and as a separate app without live settings.
+mod circuits;
 mod playback;
+#[cfg(test)]
+mod tests;
 mod track;
 
+use circuits::{Circuit, LocalFile};
 use eframe::egui::{
     self, pos2, vec2, Align2, Color32, FontId, Painter, Pos2, Rect, Sense, Stroke, Ui,
 };
 use playback::Playback;
 use server_bots_sim::{
     dynamics::HZ,
-    race::{self, Frame},
+    race::{self, ClosedCourse, Frame},
 };
 use std::time::{Duration, Instant};
 
@@ -26,7 +30,10 @@ const SECOND: u64 = HZ as u64;
 pub struct Dashboard {
     player: Playback,
     focus: u8,
-    route: Vec<[f64; 2]>,
+    route: Option<track::Map>,
+    circuit: Circuit,
+    local: LocalFile,
+    setup_error: Option<String>,
     scroll_to_car: bool,
     list_height: f32,
 }
@@ -36,7 +43,10 @@ impl Default for Dashboard {
         Self {
             player: Playback::default(),
             focus: 23,
-            route: Vec::new(),
+            route: None,
+            circuit: Circuit::Oval,
+            local: LocalFile::default(),
+            setup_error: None,
             scroll_to_car: true,
             list_height: 0.,
         }
@@ -56,7 +66,7 @@ fn stamp(tick: u64) -> String {
     format!("{:02}:{:02}", s / 60, s % 60)
 }
 
-fn button(ui: &mut Ui, area: Rect, label: &str, active: bool, enabled: bool) -> bool {
+fn button(ui: &Ui, area: Rect, label: &str, active: bool, enabled: bool) -> bool {
     let res = ui.interact(
         area,
         ui.make_persistent_id(("race_control", label)),
@@ -71,7 +81,9 @@ fn button(ui: &mut Ui, area: Rect, label: &str, active: bool, enabled: bool) -> 
     p.rect_filled(
         area,
         6,
-        if active {
+        if !enabled {
+            RAIL
+        } else if active {
             if hovered {
                 Color32::WHITE
             } else {
@@ -101,16 +113,39 @@ fn button(ui: &mut Ui, area: Rect, label: &str, active: bool, enabled: bool) -> 
 
 impl Dashboard {
     pub fn start(&mut self) {
-        if self.route.is_empty() {
-            self.route = race::outline();
+        self.stop();
+        // On re-entry, wait for an explicit request before reading a file.
+        match self.circuit {
+            Circuit::Oval => self.prepare(Ok(None)),
+            Circuit::Mixed => self.prepare(ClosedCourse::mixed().map(Some)),
+            Circuit::Local => (),
         }
-        self.player.start();
-        self.scroll_to_car = true;
     }
+
+    fn prepare(&mut self, course: Result<Option<ClosedCourse>, String>) {
+        let result = course.and_then(|course| {
+            let points = course
+                .as_ref()
+                .map_or_else(race::outline, |c| c.outline().to_vec());
+            self.route = Some(track::Map::new(points, course.is_none())?);
+            self.player.start(course);
+            self.scroll_to_car = true;
+            Ok(())
+        });
+        self.setup_error = result.err();
+    }
+
     pub fn stop(&mut self) {
         self.player.stop();
+        self.local.cancel();
+        self.route = None;
+        self.setup_error = None;
     }
+
     pub fn show(&mut self, ctx: &egui::Context) {
+        if let Some(result) = self.local.poll() {
+            self.prepare(result.map(Some));
+        }
         self.player.poll(Instant::now());
         egui::CentralPanel::default()
             .frame(egui::Frame::new().fill(BG))
@@ -133,7 +168,7 @@ impl Dashboard {
                 let head = Rect::from_min_size(body.min, vec2(body.width(), 66.));
                 self.header(ui, head);
                 if self.player.current().is_none() {
-                    self.empty(ui, body);
+                    self.empty(ui, Rect::from_min_max(head.left_bottom(), body.max));
                     return;
                 }
                 let bottom = Rect::from_min_max(pos2(body.left(), body.bottom() - 99.), body.max);
@@ -154,11 +189,21 @@ impl Dashboard {
                 );
                 let reveal = std::mem::take(&mut self.scroll_to_car) || height != self.list_height;
                 self.list_height = height;
-                if let Some(slot) = standings(ui, list, frame, self.focus, reveal) {
+                if let Some(slot) = standings(
+                    ui,
+                    list,
+                    frame,
+                    self.focus,
+                    reveal,
+                    self.circuit == Circuit::Oval,
+                ) {
                     self.focus = slot;
                     ctx.request_repaint();
                 }
-                if let Some(slot) = track::view(ui, view, &self.route, frame, self.focus) {
+                let Some(map) = self.route.as_ref() else {
+                    return;
+                };
+                if let Some(slot) = track::view(ui, view, map, frame, self.focus) {
                     self.focus = slot;
                     self.scroll_to_car = true;
                     ctx.request_repaint();
@@ -166,7 +211,9 @@ impl Dashboard {
             });
         if self.player.playing() {
             ctx.request_repaint_after(Duration::from_millis(16));
-        } else if self.player.active() && !self.player.latest().is_some_and(|f| f.finished) {
+        } else if self.local.busy()
+            || (self.player.active() && !self.player.latest().is_some_and(|f| f.finished))
+        {
             ctx.request_repaint_after(Duration::from_millis(60));
         }
     }
@@ -182,22 +229,41 @@ impl Dashboard {
                 Stroke::new(5_f32, MINT),
             );
         }
-        text(
-            p,
-            pos2(x + 43., y - 8.),
-            Align2::LEFT_CENTER,
-            "Offline race",
-            23.,
-            TEXT,
-        );
-        text(
-            p,
-            pos2(x + 44., y + 13.),
-            Align2::LEFT_CENTER,
-            "Test circuit    /    24 cars    /    2 laps",
-            13.,
-            DIM,
-        );
+        let wide = r.width() >= 748.;
+        if wide {
+            text(
+                p,
+                pos2(x + 43., y - 8.),
+                Align2::LEFT_CENTER,
+                "Offline race",
+                23.,
+                TEXT,
+            );
+            text(
+                p,
+                pos2(x + 44., y + 13.),
+                Align2::LEFT_CENTER,
+                "24 cars    /    2 laps",
+                13.,
+                DIM,
+            );
+        }
+        let mut left = x + if wide { 192. } else { 43. };
+        for (circuit, width) in [
+            (Circuit::Oval, 60.),
+            (Circuit::Mixed, 68.),
+            (Circuit::Local, 86.),
+        ] {
+            let rect = Rect::from_min_size(pos2(left, y - 16.), vec2(width, 32.));
+            let selected = self.circuit == circuit;
+            if button(ui, rect, circuit.label(), selected, true) && !selected {
+                self.circuit = circuit;
+                self.focus = if circuit == Circuit::Oval { 23 } else { 1 };
+                self.start();
+                ui.ctx().request_repaint();
+            }
+            left += width + 6.;
+        }
         if let Some(f) = self.player.current() {
             let (label, c) = if f.finished {
                 ("FINISH", MINT)
@@ -220,7 +286,7 @@ impl Dashboard {
                 TEXT,
             );
         }
-        if self.player.active()
+        if (self.player.active() || self.local.busy())
             && button(
                 ui,
                 Rect::from_center_size(pos2(r.right() - 33., y), vec2(66., 32.)),
@@ -230,53 +296,74 @@ impl Dashboard {
             )
         {
             self.stop();
+            ui.ctx().request_repaint();
         }
     }
 
     fn empty(&mut self, ui: &mut Ui, r: Rect) {
-        let ready = !self.player.active();
-        let title = if self.player.error().is_some() {
-            "The simulation stopped"
-        } else if ready {
-            "Run an offline race"
-        } else {
-            "Preparing the grid…"
-        };
-        let msg = self
-            .player
-            .error()
-            .unwrap_or("The Rust model runs on this PC. No server or game profile is required.");
+        let error = self.setup_error.as_deref().or(self.player.error());
+        if self.player.active() || self.local.busy() {
+            let message = if self.local.busy() {
+                "Reading the circuit…"
+            } else {
+                "Preparing the grid…"
+            };
+            text(
+                ui.painter(),
+                r.center(),
+                Align2::CENTER_CENTER,
+                message,
+                22.,
+                TEXT,
+            );
+            return;
+        }
+        if self.circuit == Circuit::Local {
+            match self.local.show(ui, r, error) {
+                circuits::Action::Edit => {
+                    self.setup_error = None;
+                    self.player.stop();
+                }
+                circuits::Action::Load => {
+                    self.player.stop();
+                    self.setup_error = self.local.load().err();
+                    ui.ctx().request_repaint();
+                }
+                circuits::Action::None => {}
+            }
+            return;
+        }
         let center = r.center();
+        let title = if error.is_some() {
+            "The simulation stopped"
+        } else {
+            self.circuit.title()
+        };
         text(
             ui.painter(),
-            center - vec2(0., 48.),
+            center - vec2(0., 68.),
             Align2::CENTER_CENTER,
             title,
             23.,
             TEXT,
         );
-        let info = Rect::from_center_size(center, vec2((r.width() - 30.).min(530.), 64.));
+        let info = Rect::from_center_size(center, vec2((r.width() - 30.).min(530.), 72.));
         let mut sub = ui.new_child(egui::UiBuilder::new().max_rect(info));
         sub.vertical_centered(|ui| {
             ui.colored_label(
-                if self.player.error().is_some() {
-                    RED
-                } else {
-                    DIM
-                },
-                msg,
+                if error.is_some() { RED } else { DIM },
+                error.unwrap_or("Select a circuit above or start another race here."),
             );
         });
-        if ready
-            && button(
-                ui,
-                Rect::from_center_size(center + vec2(0., 55.), vec2(140., 38.)),
-                "Start race",
-                true,
-                true,
-            )
-        {
+        if button(
+            ui,
+            Rect::from_center_size(center + vec2(0., 55.), vec2(140., 38.)),
+            "Start race",
+            true,
+            true,
+        ) {
             self.start();
+            ui.ctx().request_repaint();
         }
     }
 
@@ -298,7 +385,7 @@ impl Dashboard {
         let seek = ui
             .interact(bar, ui.id().with("timeline"), Sense::click_and_drag())
             .on_hover_cursor(egui::CursorIcon::PointingHand);
-        let extent = if done { end } else { race::LIMIT };
+        let extent = if done { end } else { self.player.limit_ticks() };
         let pos = |t: u64| bar.left() + bar.width() * t as f32 / extent as f32;
         let p = ui.painter();
         p.rect_filled(
@@ -389,22 +476,23 @@ impl Dashboard {
         }
         let w = if small { 56. } else { 76. };
         for (i, (label, target)) in [
-            ("Grid", Some(0)),
-            ("Green", green),
-            ("Pass", passing),
             ("Finish", done.then_some(end)),
+            ("Pass", passing),
+            ("Green", green),
+            ("Grid", Some(0)),
         ]
         .into_iter()
+        .filter(|(label, _)| *label != "Pass" || self.circuit == Circuit::Oval)
         .enumerate()
         {
             let area = Rect::from_min_size(
-                pos2(r.right() - (4 - i) as f32 * (w + 5.) + 5., r.bottom() - 54.),
+                pos2(r.right() - (1 + i) as f32 * (w + 5.) + 5., r.bottom() - 54.),
                 vec2(w, 36.),
             );
             if button(ui, area, label, false, target.is_some()) {
                 if let Some(t) = target {
                     self.player.seek(t);
-                    if i == 2 {
+                    if label == "Pass" {
                         self.focus = 23;
                     }
                     self.scroll_to_car = true;
@@ -421,7 +509,14 @@ impl eframe::App for Dashboard {
     }
 }
 
-fn standings(ui: &mut Ui, area: Rect, frame: &Frame, focus: u8, reveal: bool) -> Option<u8> {
+fn standings(
+    ui: &mut Ui,
+    area: Rect,
+    frame: &Frame,
+    focus: u8,
+    reveal: bool,
+    oval: bool,
+) -> Option<u8> {
     let p = ui.painter_at(area);
     p.rect_filled(area, 12, PANEL);
     let x = area.left() + 12.;
@@ -499,7 +594,7 @@ fn standings(ui: &mut Ui, area: Rect, frame: &Frame, focus: u8, reveal: bool) ->
                 let y = row.center().y;
                 let color = if active {
                     MINT
-                } else if car.slot == 21 {
+                } else if oval && car.slot == 21 {
                     GOLD
                 } else {
                     TEXT
@@ -563,22 +658,31 @@ pub fn run() -> eframe::Result<()> {
 }
 
 pub fn self_test() -> Result<(), String> {
-    let mut player = Playback::default();
-    player.start();
     let start = Instant::now();
-    loop {
-        player.poll(Instant::now());
-        if let Some(msg) = player.error() {
-            return Err(msg.to_owned());
+    let mut view = Dashboard::default();
+    for circuit in [Circuit::Oval, Circuit::Mixed] {
+        view.circuit = circuit;
+        view.start();
+        loop {
+            view.player.poll(Instant::now());
+            if let Some(msg) = view.setup_error.as_deref().or(view.player.error()) {
+                return Err(msg.to_owned());
+            }
+            if view.player.latest().is_some_and(|f| f.finished) {
+                break;
+            }
+            if start.elapsed() > Duration::from_secs(120) {
+                return Err("The local worker timed out.".into());
+            }
+            std::thread::sleep(Duration::from_millis(10));
         }
-        if player.latest().is_some_and(|f| f.finished) {
-            break;
-        }
-        if start.elapsed() > Duration::from_secs(120) {
-            return Err("The local worker timed out.".into());
-        }
-        std::thread::sleep(Duration::from_millis(10));
+        check_playback(&mut view.player, circuit)?;
+        view.stop();
     }
+    Ok(())
+}
+
+fn check_playback(player: &mut Playback, circuit: Circuit) -> Result<(), String> {
     player.seek(0);
     if !player
         .current()
@@ -586,9 +690,23 @@ pub fn self_test() -> Result<(), String> {
     {
         return Err("Invalid grid.".into());
     }
+    let green = player
+        .latest()
+        .and_then(|f| f.green_tick)
+        .ok_or("Missing green signal.")?;
+    player.seek(green);
+    if !player.current().is_some_and(|f| {
+        f.tick == green
+            && f.cars
+                .iter()
+                .all(|c| (69.8..=70.).contains(&(3.6 * c.speed_mps)))
+    }) {
+        return Err("Invalid formation speed.".into());
+    }
     player.seek(u64::MAX);
     let finish = player.current().ok_or("No race result.")?;
     if !finish.finished
+        || finish.pass_tick.is_some() != (circuit == Circuit::Oval)
         || finish
             .cars
             .iter()
@@ -596,6 +714,5 @@ pub fn self_test() -> Result<(), String> {
     {
         return Err("Incomplete race.".into());
     }
-    player.stop();
     Ok(())
 }

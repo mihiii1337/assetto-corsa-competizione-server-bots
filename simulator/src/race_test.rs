@@ -1,5 +1,5 @@
 //! Run the simulator's timing and input order checks. Print both lap times.
-use server_bots_sim::{mixed_course::mixed_loop, race};
+use server_bots_sim::race;
 
 pub fn run() -> Result<(), String> {
     let finish = race::verify()?;
@@ -20,7 +20,7 @@ pub fn route(points: &[[f64; 3]], crossing: f64) -> Result<(), String> {
 }
 
 pub fn circuit() -> Result<(), String> {
-    let course = race::ClosedCourse::new(&mixed_loop(), [100., 800., 1415.])?;
+    let course = race::ClosedCourse::mixed()?;
     closed(course, "Mixed circuit", true)
 }
 
