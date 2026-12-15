@@ -110,13 +110,11 @@ impl ClosedCourse {
             .windows(2)
             .map(|p| (p[1][0] - p[0][0]).hypot(p[1][1] - p[0][1]))
             .sum();
+        // Reuse the second copy after its end. The other copies keep
+        // the route continuous behind and ahead of each car.
         for _ in 0..4 {
             centre.extend_from_slice(&points[1..]);
         }
-        // Let the leaders continue to drive while the last cars finish.
-        // A late timing line can use most of the fourth copy.
-        let extra = (1000. + start - lap_m).ceil().max(0.) as usize;
-        centre.extend((1..=extra).map(|d| line.point((d as f64) % lap_m)));
         Ok(Self {
             centre,
             outline,
@@ -155,7 +153,16 @@ impl ClosedCourse {
     }
 
     pub(super) fn passing_field(&self, slots: &[u8]) -> Result<PassingField<'_>, String> {
-        let mut field = PassingField::new(slots, &self.centre, self.pole_m, &self.road, &[])?;
+        self.passing_field_with_limits(slots, &[])
+    }
+
+    pub(super) fn passing_field_with_limits(
+        &self,
+        slots: &[u8],
+        limits: &[(u8, f64)],
+    ) -> Result<PassingField<'_>, String> {
+        let mut field = PassingField::new(slots, &self.centre, self.pole_m, &self.road, limits)?;
+        field.repeat_circuit(self.pole_m, self.lap_m);
         if let Some(profile) = &self.elevation {
             field.use_elevation(profile, self.pole_m);
         }

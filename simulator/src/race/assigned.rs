@@ -28,9 +28,8 @@ pub struct AssignedCar {
     pub completed: u64,
 }
 
-/// A fixed set of drivers on a finite route. The course includes four
-/// copies of the circuit and extra road if needed for a late finish line.
-/// Formation uses the same route as racing. Stop before the road ends.
+/// A fixed set of drivers on a repeating circuit. Formation and racing
+/// use the same vehicles and routes. Only green laps count for timing.
 pub struct AssignedField<'a> {
     course: &'a ClosedCourse,
     field: PassingField<'a>,
@@ -307,18 +306,24 @@ mod tests {
     }
 
     #[test]
-    fn stop_at_the_end_of_the_route_without_resetting_the_car() {
+    fn a_single_rear_slot_can_complete_twelve_laps() {
         let course = oval();
         let mut field = AssignedField::new(&course, &[24]).unwrap();
-        let mut last = field.step(Phase::Formation).unwrap()[0];
-        while let Ok(cars) = field.step(Phase::Green) {
-            last = cars[0];
-            assert!(last.motion.tick < course.limit_ticks());
+        field.step(Phase::Formation).unwrap();
+        for count in 1..=12 {
+            loop {
+                let car = field.step(Phase::Green).unwrap()[0];
+                assert!(car.motion.tick < 5 * course.limit_ticks());
+                if let Some(lap) = car.lap {
+                    assert_eq!(car.completed, count);
+                    assert!(lap.invalid.is_none());
+                    assert!(
+                        (car.station_m - (count as f64 * course.length_m() + 100.)).abs() < 0.3
+                    );
+                    break;
+                }
+            }
         }
-        assert!((4. * course.length_m() - last.station_m).abs() < 1.);
-        assert_eq!(last.completed, 3);
-        assert!(field.step(Phase::Green).is_err());
-        assert_eq!(field.cars(), &[last]);
     }
 
     #[test]

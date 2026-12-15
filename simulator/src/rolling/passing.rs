@@ -56,6 +56,13 @@ impl<'a> PassingField<'a> {
         self.plan.elevation = Some((profile, pole_m));
     }
 
+    pub(crate) fn repeat_circuit(&mut self, pole_m: f64, lap_m: f64) {
+        self.field.circuit = Some(super::Circuit {
+            shift_at_m: pole_m + 2. * lap_m,
+            lap_m,
+        });
+    }
+
     pub(crate) fn approach_signal(&mut self) {
         self.field.approach = true;
     }
@@ -79,10 +86,10 @@ impl<'a> PassingField<'a> {
     pub(crate) fn station(&self, index: usize) -> f64 {
         let pos = &self.field.positions[index];
         if self.field.phase != Phase::Green {
-            return pos.s;
+            return self.field.station(pos);
         }
         let lane = &self.field.lanes[pos.lane];
-        project(&lane.path, self.state(index), pos.s).0
+        self.field.offset(pos) + project(&lane.path, self.state(index), pos.s).0
     }
 }
 
@@ -171,7 +178,8 @@ impl Plan<'_> {
             if decide {
                 if let Some((car, rival)) = self.select(f) {
                     let gap = Frame::at(f, car).relative(f.samples()[rival].center).0;
-                    let rival_offset = f.positions[car].s + gap - f.positions[rival].s;
+                    let rival_offset =
+                        f.station(&f.positions[car]) + gap - f.station(&f.positions[rival]);
                     let change = begin(f, car)?;
                     self.active = Some(Pass {
                         car,
@@ -188,7 +196,7 @@ impl Plan<'_> {
         match &mut pass.stage {
             Stage::Outward(c) | Stage::Returning(c) => {
                 c.limit = lane_limit(f, pos.s);
-                if pos.s >= c.end {
+                if f.station(pos) >= c.end {
                     let next = 1 - pos.lane;
                     let lane = &f.lanes[next];
                     f.drivers[i] =
@@ -207,7 +215,7 @@ impl Plan<'_> {
                 // behind the rival. Check both distances in either case.
                 let frame = Frame::at(f, i);
                 let rival = &f.samples()[pass.rival];
-                let gap = f.positions[pass.rival].s + pass.rival_offset - pos.s;
+                let gap = f.station(&f.positions[pass.rival]) + pass.rival_offset - f.station(pos);
                 let ahead = frame.relative(rival.center).0;
                 *stalled_checks = if f.samples()[i].speed_mps <= rival.speed_mps + 0.1 {
                     stalled_checks.saturating_add(1)
@@ -308,7 +316,7 @@ fn begin(f: &mut RollingField, i: usize) -> Result<Change, String> {
     let connector = CircuitLine::new(&path)?;
     f.drivers[i] = Driver::rolling(&connector, 0., &f.field.cars()[i])?;
     Ok(Change {
-        end: pos.s + distance,
+        end: f.station(pos) + distance,
         limit: lane_limit(f, pos.s),
     })
 }

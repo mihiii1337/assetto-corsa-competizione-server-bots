@@ -122,3 +122,215 @@ fn recorded_fields() {
         compare(&ClosedCourse::from_recording(&positions, 640.).unwrap());
     }
 }
+
+#[cfg(not(debug_assertions))]
+mod continuous {
+    use super::*;
+
+    const LAPS: u64 = 10;
+    const WRAP_SECOND: u32 = 45;
+    const START_MS: u32 = 0_u32.wrapping_sub(WRAP_SECOND * 1000);
+
+    fn formation(course: &ClosedCourse) -> Worker<'_> {
+        // Stop the viewer at the signal. The worker gets only the time.
+        let slots = std::array::from_fn(|i| i as u8 + 1);
+        let mut green = None;
+        course
+            .run(&slots, |frame| {
+                green = frame.green_tick;
+                green.is_none()
+            })
+            .unwrap();
+        let green = green.unwrap();
+        let green_ms = (green * 1000 / u64::from(HZ)).try_into().unwrap();
+        let roster = slots
+            .into_iter()
+            .map(|slot| Entry {
+                number: 700 + u16::from(slot),
+                slot,
+            })
+            .collect();
+        let mut worker = Worker::new(course, roster, 1, START_MS, 3000, green_ms).unwrap();
+        let mut speeds = [f64::INFINITY, 0_f64];
+        let mut approach_ticks = 0;
+        for tick in 1..=green {
+            worker.advance(1, 1).unwrap();
+            let hold = tick <= 3 * u64::from(HZ);
+            assert_eq!(
+                worker.phase(),
+                if hold { Phase::Hold } else { Phase::Formation }
+            );
+            assert_eq!(worker.tick(), tick);
+            if tick == u64::from(WRAP_SECOND * HZ) {
+                assert_eq!(worker.stamp_ms(), 0.);
+            }
+            assert!(worker.finishes().is_empty());
+            let approach = worker.cars().next().unwrap().1.station_m >= course.length_m() - 100.;
+            approach_ticks += u64::from(approach);
+            for (_, car) in worker.cars() {
+                assert_eq!((car.completed, car.best, car.lap), (0, None, None));
+                let kmh = car.motion.speed_mps * 3.6;
+                assert!((0.0..=70.).contains(&kmh));
+                if approach {
+                    assert!(
+                        kmh >= 69.8,
+                        "slot {}, tick {tick}, {kmh} km/h",
+                        car.motion.slot
+                    );
+                    speeds = [speeds[0].min(kmh), speeds[1].max(kmh)];
+                }
+            }
+        }
+        assert!(approach_ticks >= 5 * u64::from(HZ));
+        eprintln!(
+            "Green at tick {green}, approach {:.5} to {:.5} km/h",
+            speeds[0], speeds[1]
+        );
+        worker
+    }
+
+    #[derive(Clone, Copy, Default)]
+    struct Score {
+        count: u64,
+        finish_ms: Option<u64>,
+        best: Option<Lap>,
+    }
+
+    impl Score {
+        fn record(&mut self, event: Finish, green_ms: u64) {
+            assert_eq!(event.number, 700 + u16::from(event.slot));
+            assert!(event.valid && !event.sectors_ms.contains(&0));
+            assert_eq!(event.sectors_ms.iter().sum::<u64>(), event.elapsed_ms);
+            let start_ms = event.finish_ms.checked_sub(event.elapsed_ms).unwrap();
+            assert!(start_ms > green_ms);
+            if let Some(previous) = self.finish_ms {
+                assert_eq!(start_ms, previous, "slot {}", event.slot);
+            }
+            self.count += 1;
+            self.finish_ms = Some(event.finish_ms);
+            if self
+                .best
+                .is_none_or(|best| event.elapsed_ms < best.elapsed_ms())
+            {
+                self.best = Some(Lap {
+                    slot: event.slot,
+                    start_ms,
+                    finish_ms: event.finish_ms,
+                    sectors_ms: event.sectors_ms,
+                    invalid: None,
+                });
+            }
+        }
+    }
+
+    fn drive(course: &ClosedCourse) {
+        assert_eq!(HZ, 400);
+        let start = Instant::now();
+        let mut worker = formation(course);
+        let green = worker.tick();
+        let hz = u64::from(HZ);
+        let mut previous: Vec<_> = worker.cars().map(|(_, car)| *car).collect();
+        let mut scores = [Score::default(); 24];
+        let mut completed = 0;
+        // Allow 10 m/s on average and one extra circuit for the initial crossing.
+        let limit = ((LAPS + 1) as f64 * course.length_m() / 10.).ceil() as u64;
+        for second in 1..=limit {
+            let tick = green + second * hz;
+            worker
+                .advance(1, HZ)
+                .unwrap_or_else(|error| panic!("After tick {}: {error}", worker.tick()));
+            assert_eq!(worker.tick(), tick);
+            assert_eq!(worker.phase(), Phase::Green);
+            let stamp = (f64::from(START_MS) + tick as f64 * 2.5) % 4294967296.;
+            assert_eq!(worker.stamp_ms(), stamp);
+            // A crossing can round to either edge of this one-second batch.
+            // The last sample only contains a lap if it ended on the last tick.
+            let batch = (tick - hz) * 1000 / hz..=(tick * 1000).div_ceil(hz);
+            for &event in worker.finishes() {
+                assert!(batch.contains(&event.finish_ms));
+                let i = usize::from(event.slot - 1);
+                scores[i].record(event, green * 1000 / hz);
+                // The timing line is 100 m after the signal on each course.
+                // Allow one metre for projection and one second of travel.
+                let line = (scores[i].count + 1) as f64 * course.length_m() + 100.;
+                let distance = worker.cars().nth(i).unwrap().1.station_m - line;
+                assert!(
+                    (-1.0..=121.).contains(&distance),
+                    "slot {}, tick {tick}, {distance} m past the expected finish",
+                    event.slot
+                );
+            }
+            assert_eq!(worker.cars().len(), 24);
+            for (i, (number, car)) in worker.cars().enumerate() {
+                let slot = i as u8 + 1;
+                assert_eq!(
+                    (number, car.motion.slot, car.motion.tick),
+                    (700 + u16::from(slot), slot, tick)
+                );
+                assert_eq!(
+                    (car.completed, car.best),
+                    (scores[i].count, scores[i].best),
+                    "slot {slot}, tick {tick}"
+                );
+                let advance = car.station_m - previous[i].station_m;
+                assert!(
+                    advance > 0. && advance <= 120.,
+                    "slot {slot}, tick {tick}, advance {advance} m"
+                );
+                for (angle, old) in car
+                    .motion
+                    .wheel_rad
+                    .into_iter()
+                    .zip(previous[i].motion.wheel_rad)
+                {
+                    assert!(angle > old, "wheel reset in slot {slot} at tick {tick}");
+                }
+                previous[i] = *car;
+            }
+            let slowest = scores.iter().map(|s| s.count).min().unwrap();
+            if slowest > completed {
+                completed = slowest;
+                let total: u64 = scores.iter().map(|s| s.count).sum();
+                eprintln!(
+                    "Tick {tick}, all 24 cars completed at least {completed} laps, {total} valid laps in {:.3} s",
+                    start.elapsed().as_secs_f64()
+                );
+                if completed >= LAPS {
+                    return;
+                }
+            }
+        }
+        panic!("Only {completed} laps for the last car after {limit} s of racing");
+    }
+
+    #[test]
+    #[ignore = "ten timed laps with 24 cars"]
+    fn mixed() {
+        drive(&ClosedCourse::mixed().unwrap());
+    }
+
+    fn recorded(key: &str) {
+        let path = env::var_os(key).unwrap_or_else(|| panic!("Set {key}."));
+        let text = fs::read_to_string(path).unwrap();
+        let positions = server_bots_sim::trajectory::positions(&text).unwrap();
+        drive(&ClosedCourse::from_recording(&positions, 640.).unwrap());
+    }
+
+    #[test]
+    #[ignore = "requires ACC_BOT_LONG_TRACE"]
+    fn trace_76() {
+        recorded("ACC_BOT_LONG_TRACE");
+    }
+
+    #[test]
+    #[ignore = "requires ACC_BOT_TRACE_26"]
+    fn trace_26() {
+        recorded("ACC_BOT_TRACE_26");
+    }
+
+    #[test]
+    #[ignore = "requires ACC_BOT_TRACE_93"]
+    fn trace_93() {
+        recorded("ACC_BOT_TRACE_93");
+    }
+}

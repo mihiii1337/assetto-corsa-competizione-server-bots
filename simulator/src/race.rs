@@ -5,6 +5,8 @@ mod classification;
 mod closed;
 mod frame;
 pub(crate) mod recorded;
+#[cfg(test)]
+mod wrap_pass;
 
 pub use assigned::{AssignedCar, AssignedField};
 pub use classification::Row;

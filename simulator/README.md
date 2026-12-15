@@ -97,6 +97,10 @@ The test repeats the race with the input order reversed. The starting positions 
 
 ## Run a race on a closed circuit
 
+The [standalone driver](../docs/assigned-driver.md#run-more-laps) can continue after the two timed laps in the viewer. Each car uses a local position on its lane to steer and brake. The driver keeps a separate count of the circuit lengths it has covered. It uses the total distance to keep the formation and to finish a pass. The road data stays the same size as the cars complete more laps.
+
+Run `cargo test --release --locked --test endurance` from the simulator folder to check 12 timed laps on both lanes and six formation laps on a slope. Run `cargo test --release --locked --lib race::wrap_pass` to check a pass across the fourth circuit boundary.
+
 Run `server-bots-sim.exe circuit-test` to drive through left and right turns on a [2.03 km test circuit](src/mixed_course.rs). The 24 cars have the same speed limits. Each driver uses the road shape and nearby traffic to select a speed. A pass is optional. The test runs twice. It reverses the input order for the second run and compares the sector times, finishing order and range of approach speeds.
 
 To use your own [position file](#positions-only), select a point on a straight. Give the horizontal distance in metres from the start of the file to this point. For example, use this command for a point at 640 m.

@@ -16,6 +16,8 @@ The [field command](assigned-driver.md) uses the same [session clock](../rust-br
 
 The [comparison tests](../rust-bridge/src/independent/checks.rs) use the green time from the offline race, reverse the list of cars and check two laps per car. They compare the approach speeds, sector times, finish times and best laps. The two programs share the same vehicle model. These tests check the driver interface and timing. They do not establish agreement with the game.
 
+The [long test](assigned-driver.md#check-the-results) keeps the same 24 cars for a full formation lap and ten timed laps. The [endurance tests](../simulator/tests/endurance.rs) check the motion of each wheel against two separate vehicles. A [passing test](../simulator/src/race/wrap_pass.rs) checks the return to the original lane when the driver starts to reuse the stored road.
+
 ## Windows preview
 
 | Boundary and source | Host responsibility and remaining dependency | Offline acceptance check |
