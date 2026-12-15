@@ -1,6 +1,6 @@
 # Offline lap timing
 
-The [Rust simulator](../simulator/README.md) uses local timing lines and a flat road. The Windows preview still uses its own timing system. The simulator sends no times to a server.
+The [Rust simulator](../simulator/README.md) checks local timing lines in the horizontal plane. On a recorded circuit the road grade changes vehicle forces. It does not change the timing geometry. The live driver uses its own timing system. The simulator sends no times to a server.
 
 ## Run the test
 

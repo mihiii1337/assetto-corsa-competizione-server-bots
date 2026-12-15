@@ -4,6 +4,7 @@ use super::{Phase, RollingField, OFFSET_M};
 use crate::{
     driver::{following_gap, CircuitLine, Driver},
     dynamics::{Controls, State, HZ},
+    elevation::Elevation,
     guidance::project,
     motion::Sample,
     road::{Road, Surface},
@@ -39,6 +40,7 @@ impl<'a> PassingField<'a> {
         }
         let plan = Plan {
             road,
+            elevation: None,
             pace: pace.into_iter().map(|v| v.unwrap_or(65.)).collect(),
             observations: vec![Pace::default(); slots.len()],
             active: None,
@@ -48,6 +50,10 @@ impl<'a> PassingField<'a> {
 
     pub fn step(&mut self, phase: Phase) -> Result<(), String> {
         self.field.step_with(phase, Some(&mut self.plan))
+    }
+
+    pub(crate) fn use_elevation(&mut self, profile: &'a Elevation, pole_m: f64) {
+        self.plan.elevation = Some((profile, pole_m));
     }
 
     pub(crate) fn approach_signal(&mut self) {
@@ -79,6 +85,7 @@ impl<'a> PassingField<'a> {
 
 pub(super) struct Plan<'a> {
     road: &'a Road,
+    pub(super) elevation: Option<(&'a Elevation, f64)>,
     pace: Vec<f64>,
     observations: Vec<Pace>,
     active: Option<Pass>,

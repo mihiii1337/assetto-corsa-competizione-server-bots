@@ -16,7 +16,7 @@ Extract the complete ZIP into a new folder. Open **Server Bots.exe** and select 
 
 ## Offline race
 
-Use **Offline race** in the launcher or [build the separate viewer](BUILDING.md#build-the-offline-race). You need no game, profile, cache or server. The [Rust simulator](simulator/README.md#view-the-race) runs 24 cars on a flat road. They complete one formation lap and two timed laps.
+Use **Offline race** in the launcher or [build the separate viewer](BUILDING.md#build-the-offline-race). You need no game, profile, cache or server. The [Rust simulator](simulator/README.md#view-the-race) runs 24 cars. They complete one formation lap and two timed laps.
 
 Preview 6 has the oval. A build from this branch also has **Mixed** and **Local CSV**. A change of circuit clears the current race.
 
@@ -28,12 +28,12 @@ Preview 6 has the oval. A build from this branch also has **Mixed** and **Local 
 
 The local file supplies the road shape. The simulator sets its own green signal and timing lines. The cars use their own controls. The viewer accepts UTF-8 files of up to 24 MiB and 400,000 positions. It keeps the file selection in memory only.
 
-- Select a car on the map or in the standings to see its speed and controls.
+- Select a car on the map or in the standings to see its speed and controls. In a build from this branch, **Grade** shows the slope in percent. A positive value means uphill. Height is relative to the green signal.
 - Press **Space** to pause or resume. Select **1×**, **4×** or **16×** to change playback speed.
 - Drag the time bar or select **Grid**, **Green** or **Finish** to pause at that point. **Pass** is available on the oval only.
 - Select **Replay** at the finish to watch again. **Stop** clears the race from memory. Select **Start race** to run it again.
 
-Offline races do not connect to a server or send lap times to the lobby. A local circuit uses a flat road 10 m wide and local test limits.
+Offline races do not connect to a server or send lap times to the lobby. A local circuit uses a road 10 m wide and local test limits. The two built-in circuits are flat. **Local CSV** estimates the road slope from the vertical positions in the file. Use zero for all `y_m` values to test the same path on level ground.
 
 ## Project independence and game dependency
 

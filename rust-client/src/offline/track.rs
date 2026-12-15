@@ -484,6 +484,15 @@ fn vehicle(p: &Painter, at: Pos2, scale: f32, angle: f32, paint: Color32) {
     }
 }
 
+fn road_value(value: f64, unit: &str) -> String {
+    // Suppress the sign when the displayed value rounds to zero.
+    if value.abs() < 0.05 {
+        format!("0.0 {unit}")
+    } else {
+        format!("{value:+.1} {unit}")
+    }
+}
+
 fn telemetry(p: &Painter, r: Rect, car: &Car, rank: usize, green: bool) {
     let left = r.left() + 14.;
     let y = r.top() + 19.;
@@ -525,24 +534,33 @@ fn telemetry(p: &Painter, r: Rect, car: &Car, rank: usize, green: bool) {
         13.,
         DIM,
     );
+    let height = if wide {
+        "Height from green"
+    } else {
+        "Rel. height"
+    };
     let fields = [
-        ("km/h", format!("{rate:.1}")),
-        ("Gear", car.gear.to_string()),
-        ("RPM", format!("{:.0}", car.rpm)),
-        ("Last lap", last),
+        (0., "km/h", format!("{rate:.1}")),
+        (0.145, "Gear", car.gear.to_string()),
+        (0.255, "RPM", format!("{:.0}", car.rpm)),
+        (0.40, "Grade", road_value(car.grade * 100., "%")),
+        (0.575, height, road_value(car.elevation_m, "m")),
+        (0.80, "Last lap", last),
     ];
-    let mid = y + (r.height() - 38.) * 0.42;
-    for ((key, value), x) in fields.into_iter().zip([0., 0.25, 0.43, 0.68]) {
-        let x = left + x * width;
+    // Keep the columns fixed as the car crosses a crest or completes a lap.
+    let size = (width * 0.04).min(r.height() * 0.20);
+    let mid = r.top() + r.height() * 0.42;
+    for (offset, key, value) in fields {
+        let x = left + offset * width;
+        text(p, pos2(x, mid), Align2::LEFT_CENTER, value, size, TEXT);
         text(
             p,
-            pos2(x, mid - 5.),
+            pos2(x, mid + size * 0.5 + 11.),
             Align2::LEFT_CENTER,
-            value,
-            if wide { 25. } else { 19. },
-            TEXT,
+            key,
+            12.,
+            DIM,
         );
-        text(p, pos2(x, mid + 14.), Align2::LEFT_CENTER, key, 12., DIM);
     }
     let y = r.bottom() - 14.;
     for (k, (name, v, c)) in [

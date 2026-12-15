@@ -16,6 +16,19 @@ pub fn run() -> Result<(), String> {
 
 pub fn route(points: &[[f64; 3]], crossing: f64) -> Result<(), String> {
     let course = race::ClosedCourse::from_recording(points, crossing)?;
+    let mut height = [0_f64; 2];
+    let mut grade = [0_f64; 2];
+    for metre in 0..course.length_m().ceil() as u32 {
+        let (y, rise) = course.profile_at(f64::from(metre));
+        height = [height[0].min(y), height[1].max(y)];
+        grade = [grade[0].min(rise), grade[1].max(rise)];
+    }
+    println!(
+        "Road profile | height range {:.2} m | grades {:+.2}% to {:+.2}% at 1 m intervals",
+        height[1] - height[0],
+        100. * grade[0],
+        100. * grade[1]
+    );
     closed(course, "Local circuit", false)
 }
 

@@ -8,6 +8,21 @@ fn field(variable: &str) -> TestResult {
     let text = fs::read_to_string(env::var_os(variable).ok_or(variable)?)?;
     let points = trajectory::positions(&text)?;
     let course = ClosedCourse::from_recording(&points, 640.)?;
+    let mut height = [0_f64; 2];
+    let mut grade = [0_f64; 2];
+    for metre in 0..course.length_m() as u32 {
+        let (y, rise) = course.profile_at(f64::from(metre));
+        height = [height[0].min(y), height[1].max(y)];
+        grade = [grade[0].min(rise), grade[1].max(rise)];
+    }
+    assert!((8.0..9.0).contains(&(height[1] - height[0])));
+    assert!(grade[0] < -0.005 && grade[1] > 0.005);
+    println!(
+        "{variable} | height range {:.2} m | grades {:.2}% to {:+.2}%",
+        height[1] - height[0],
+        100. * grade[0],
+        100. * grade[1]
+    );
     let mut slots = std::array::from_fn(|i| (i + 1) as u8);
     let run = |slots: &[u8; 24]| {
         course

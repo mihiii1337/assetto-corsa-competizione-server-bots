@@ -23,6 +23,10 @@ pub struct Car {
     pub center: [f64; 2],
     pub yaw_rad: f64,
     pub speed_mps: f64,
+    /// Estimated road height above the green signal in metres.
+    pub elevation_m: f64,
+    /// Rise per horizontal metre. Positive is uphill.
+    pub grade: f64,
     pub gear: u8,
     pub rpm: f64,
     pub throttle: f64,
@@ -49,8 +53,10 @@ impl Race<'_> {
                 .green
                 .as_ref()
                 .map_or([None; 2], |(_, score)| score.laps(slot));
-            let car = Car {
+            let mut car = Car {
                 slot,
+                elevation_m: 0.,
+                grade: 0.,
                 center: motion.center,
                 yaw_rad: motion.yaw_rad,
                 speed_mps: motion.speed_mps,
@@ -69,7 +75,11 @@ impl Race<'_> {
                 Layout::Oval => self.progress(&car),
                 // The assigned lane extends past the last lap. Its station
                 // already includes the distance of each previous lap.
-                Layout::Closed(_) => self.field.station(i),
+                Layout::Closed(course) => {
+                    let s = self.field.station(i);
+                    (car.elevation_m, car.grade) = course.profile_at(s - course.pole_m);
+                    s
+                }
             };
             (car, distance)
         });

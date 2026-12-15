@@ -3,6 +3,7 @@ pub mod comparison;
 pub mod contact;
 pub mod driver;
 pub mod dynamics;
+mod elevation;
 pub mod field;
 pub mod formation;
 pub mod gearing;

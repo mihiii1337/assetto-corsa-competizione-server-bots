@@ -1,6 +1,6 @@
 # Offline GT vehicle model
 
-The [Rust model](../simulator/src/dynamics.rs) represents a rear-wheel-drive car on dry, level pavement with one tire per axle. It starts at rest facing +X. Positive Y and positive steering point left. Units are metres, seconds, kilograms, radians and newtons, with engine speed in rpm.
+The [Rust model](../simulator/src/dynamics.rs) represents a rear-wheel-drive car on dry pavement with one tire per axle. It starts at rest facing +X. Positive Y and positive steering point left in the simulation plane. Units are metres, seconds, kilograms, radians and newtons, with engine speed in rpm. The steps below describe level ground.
 
 ## One 400 Hz step
 
@@ -9,6 +9,16 @@ The [Rust model](../simulator/src/dynamics.rs) represents a rear-wheel-drive car
 3. At speed `v`, dynamic pressure is `q = 0.5 × 1.225 × v²`. Total normal load is `mg + 3.5q`, with `m = 1390 kg` and `g = 9.81 m/s²`. Front load is `(1.35mg − 0.36m·a_prev) / 2.80 + 0.45 × 3.5q`, bounded to 5–95% of total load. The previous step supplies longitudinal acceleration.
 4. In each wheel frame, request `Fy = −C × atan2(vy, max(|vx|, 1.5))`. Front and rear stiffnesses are 120 and 165 kN/rad. For axle load `L`, limit combined force to `1.55L` at the front and `1.70L` at the rear. During forward braking, reserve lateral grip first. Limit the remaining braking force to at most `max(0, 1.38L − 0.44Fy²/L)`.
 5. Rotate forces into body axes. Subtract drag of `1.05q` and rolling resistance of `0.014mg`. Integrate acceleration `ΣF / m` and yaw acceleration `(1.45Fy_front − 1.35Fy_rear) / 2300`. Advance position and heading with midpoint velocities, rotate velocity into the new body frame, then update rpm.
+
+## Road grade
+
+For a [recorded circuit](../simulator/README.md#run-a-race-on-a-closed-circuit), X and Z define the horizontal path. The simulator estimates height from the recorded Y positions. It samples the slope at each car's distance along the centre line. Both lanes use the same profile. The profile repeats after each lap.
+
+Let `s` be rise divided by horizontal distance. The component of weight normal to the road is `W = mg / sqrt(1 + s²)`. Use `W` in place of `mg` for the static axle loads and rolling resistance. Subtract `W × s` from the forward force. Gravity acts through the centre of mass. Exclude its forward component from the acceleration used for load transfer. Near rest, the brakes can hold the car if enough brake force remains.
+
+During formation the driver adjusts the throttle for the slope. On a 20% descent the driver starts to brake 0.02 m/s below the limit. The speed check still stops the run if a car exceeds 70 km/h.
+
+This is a longitudinal approximation. The car moves in the horizontal plane. The model does not calculate pitch, banking, vertical acceleration or suspension motion. Distances and timing gates still use horizontal coordinates. The [slope tests](../simulator/tests/road_grade.rs) use a tilted oval to check grid hold, launch, formation speed and timing.
 
 ## Automatic shifts
 
@@ -32,7 +42,7 @@ hypot(a_lateral, a_forward + 0.014g + q/m + g × grade) / (g + 3.5q/m)
 
 For the 150 s Misano #76 trace, sorted index `floor(0.99 × (n − 1))` gave 1.69529427 across 57,324 windows. This motivated the original 1.70 estimate. The calculation above keeps the original 1.0 m² drag area for comparison. The current model uses a lower front limit to reduce excess yaw in recorded turns. These are working estimates. Positions alone cannot isolate tire grip from downforce.
 
-The model omits suspension, individual wheel dynamics, banking and elevation. The [path controller](../simulator/src/guidance.rs) uses known geometry and observed pace. Following a line cannot establish equal responses to identical driver inputs. Use the [recording procedure](recorded-inputs.md) to test measured inputs.
+The model omits suspension, individual wheel dynamics, banking and vertical motion. The [path controller](../simulator/src/guidance.rs) uses known geometry and observed pace. Following a line cannot establish equal responses to identical driver inputs. Use the [recording procedure](recorded-inputs.md) to test measured inputs.
 
 ## Engine stop and restart
 
