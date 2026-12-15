@@ -89,6 +89,9 @@ pub struct RollingField {
     drivers: Vec<Driver>,
     commands: Vec<Controls>,
     phase: Phase,
+    // Some start straights have a small bend. Allow a few centimetres
+    // of difference between rows on the approach to the signal.
+    approach: bool,
     stopped: bool,
 }
 
@@ -135,6 +138,7 @@ impl RollingField {
             drivers: Vec::with_capacity(slots.len()),
             commands: vec![Controls::default(); slots.len()],
             phase: Phase::Hold,
+            approach: false,
             stopped: false,
         })
     }
@@ -261,7 +265,8 @@ impl RollingField {
             .zip(self.field.cars())
         {
             let state = car.state();
-            let ahead = pos.s + pos.row_m - reference;
+            let allowance = if self.approach { 0.25 } else { 0. };
+            let ahead = (pos.s + pos.row_m - reference - allowance).max(0.);
             let error = (pace - 3.0 * ahead).max(0.) - state.speed_mps;
             *cmd = Controls {
                 throttle: (5.0 * error).clamp(0., 1.),

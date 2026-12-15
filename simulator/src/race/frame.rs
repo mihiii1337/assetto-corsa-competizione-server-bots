@@ -1,5 +1,5 @@
 //! Copy a consistent display frame after a complete physics and timing step.
-use super::{station, Race, LAP_M, LINE_M};
+use super::{station, Layout, Race, LAP_M, LINE_M};
 use std::cmp::Ordering;
 
 /// One 400 Hz field sample. The cars are in race order, independent
@@ -8,9 +8,9 @@ use std::cmp::Ordering;
 pub struct Frame {
     pub tick: u64,
     pub green_tick: Option<u64>,
-    /// The tick on which slot 23 passed slot 21.
+    /// The tick on which slot 23 passed slot 21 in the oval test.
     pub pass_tick: Option<u64>,
-    /// The tick on which slot 23 returned to its original lane.
+    /// The tick on which slot 23 returned to its original lane in the oval test.
     pub return_tick: Option<u64>,
     pub finished: bool,
     pub cars: [Car; 24],
@@ -65,7 +65,13 @@ impl Race<'_> {
                     .zip(green_tick)
                     .map(|(lap, green)| lap.finish_ms - super::time_ms(green)),
             };
-            (car, self.progress(&car))
+            let distance = match self.layout {
+                Layout::Oval => self.progress(&car),
+                // The assigned lane extends past the last lap. Its station
+                // already includes the distance of each previous lap.
+                Layout::Closed(_) => self.field.station(i),
+            };
+            (car, distance)
         });
         // The leaders keep moving while others finish. Their finish
         // times determine their final positions from that point on.

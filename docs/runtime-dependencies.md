@@ -4,6 +4,8 @@ The Windows preview launches `engine/driver.exe` to run a shared simulation for 
 
 ## Offline race
 
+The [closed circuit commands](../simulator/README.md#run-a-race-on-a-closed-circuit) run in the Rust simulator. Use the built-in circuit or a local position file. The simulator uses its own road model, driver and clocks. It does not send results to a server.
+
 The [standalone viewer](../rust-client/src/offline_main.rs) and the **Offline race** page use the same [Rust race](../simulator/src/race.rs). The [display](../rust-client/src/offline.rs) uses DirectX 12. A local thread calculates the race. The viewer keeps frames in memory and makes no server connection.
 
 The [standalone build](../BUILDING.md#build-the-offline-race) does not start `driver.exe`. It needs no game, private data, Unicorn or Windows Hypervisor Platform. The race uses a fixed test circuit. It does not test live driving or network timing.

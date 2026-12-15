@@ -53,6 +53,43 @@ impl Drop for Sandbox {
 }
 
 #[test]
+fn race_route_uses_a_local_position_file_without_changing_it() {
+    let dir = Sandbox::new();
+    let mut csv = format!("{}\n", trajectory::HEADER);
+    let course = server_bots_sim::test_course::course_with_laps(1., 1);
+    for (n, segment) in course.windows(2).enumerate() {
+        let [[x, z], [u, v]] = [segment[0], segment[1]];
+        for j in 0..5 {
+            let t = f64::from(j) / 5.;
+            writeln!(
+                csv,
+                "{},{},0,{}",
+                n * 5 + j as usize,
+                x + t * (u - x),
+                z + t * (v - z)
+            )
+            .unwrap();
+        }
+    }
+    fs::write(dir.0.join("path.csv"), &csv).unwrap();
+    for bad in ["-1", "NaN", "bad", "5000"] {
+        dir.run(&["race-route", "path.csv", bad], false);
+    }
+    let report = dir.run(&["race-route", "path.csv", "140"], true);
+    assert!(report.contains("24 finishers, 48 valid race laps, 0 contacts"));
+    assert!(report.contains("km/h"));
+    assert_eq!(
+        report
+            .lines()
+            .skip_while(|s| !s.starts_with("Pos Slot"))
+            .count(),
+        25
+    );
+    assert_eq!(dir.read("path.csv"), csv);
+    assert_eq!(fs::read_dir(&dir.0).unwrap().count(), 1);
+}
+
+#[test]
 fn lap_test_keeps_a_faster_shortcut_out_of_the_best_time() {
     let dir = Sandbox::new();
     let output = dir.run(&["lap-test"], true);
