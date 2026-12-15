@@ -1,5 +1,6 @@
 use server_bots_sim::{
     comparison,
+    driver::{Driver, Route},
     dynamics::{Controls, Vehicle, HZ},
     gearing, guidance, measure, recording, tracking, trajectory,
 };
@@ -20,6 +21,7 @@ const USAGE: &str = "server-bots-sim commands:
   trajectory <positions.csv>
   follow-speed <positions.csv>
   follow-path <positions.csv>
+  drive-route <positions.csv> <merge-m> <pit-end-m>
   measure <run.ld> <first> <last> <signed-ratio> [gear-run.ld]
   bench <1..24>";
 
@@ -105,6 +107,53 @@ fn bench(n: usize) {
     );
 }
 
+fn drive_route(route: Route) -> Result<(), String> {
+    let mut car = route.vehicle();
+    let length = route.length_m();
+    let pit_end = route.pit_end_m();
+    let [x, y] = route.point(length);
+    let heading = route.heading(length);
+    let (sin, cos) = heading.sin_cos();
+    let mut driver = Driver::new(route);
+    let mut peak = 0.0_f64;
+    let mut pit_speed = 0.0_f64;
+    let mut speed = 0.0_f64;
+    let deadline = (30. + length / 3.).ceil() as u32 * HZ;
+    for tick in 1..=deadline {
+        let before = car.state();
+        let controls = driver.controls(std::slice::from_ref(&car), 0, true)?;
+        peak = peak.max(driver.error_m());
+        if driver.progress_m() <= pit_end {
+            pit_speed = pit_speed.max(before.speed_mps);
+        }
+        car.step(controls);
+        let after = car.state();
+        speed = speed.max(after.speed_mps);
+        // Confirm a forward crossing of the end plane close to the last point.
+        if driver.progress_m() >= length - 1.
+            && (before.x_m - x) * cos + (before.y_m - y) * sin < 0.
+            && (after.x_m - x) * cos + (after.y_m - y) * sin >= 0.
+            && (after.yaw_rad - heading).cos() > 0.98
+            && (after.x_m - x).hypot(after.y_m - y) <= 2.
+        {
+            println!(
+                "Offline route {length:.3} m in {:.3} s at {HZ} Hz",
+                f64::from(tick) / f64::from(HZ)
+            );
+            println!(
+                "Peak path error {peak:.3} m, peak pit speed {:.2} km/h, peak speed {:.2} km/h",
+                pit_speed * 3.6,
+                speed * 3.6
+            );
+            return Ok(());
+        }
+        if driver.progress_m() >= length {
+            break;
+        }
+    }
+    Err("driver did not cross the end of the route".into())
+}
+
 fn run(args: &[OsString]) -> Result<(), Box<dyn std::error::Error>> {
     match args {
         [op, kind, out] if op == "simulate" => {
@@ -145,6 +194,19 @@ fn run(args: &[OsString]) -> Result<(), Box<dyn std::error::Error>> {
         [op, file] if op == "follow-path" => {
             let points = trajectory::positions(&fs::read_to_string(file)?)?;
             println!("{}", guidance::follow_path(&points)?);
+        }
+        [op, file, merge, end] if op == "drive-route" => {
+            let metres = |v: &OsString| {
+                v.to_str()
+                    .and_then(|s| s.parse::<f64>().ok())
+                    .ok_or("expected metres")
+            };
+            let points = trajectory::positions(&fs::read_to_string(file)?)?;
+            drive_route(Route::from_positions(
+                &points,
+                metres(merge)?,
+                metres(end)?,
+            )?)?;
         }
         [op, file, start, end, ratio, calibration @ ..]
             if op == "measure" && calibration.len() <= 1 =>

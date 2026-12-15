@@ -1,0 +1,50 @@
+# Offline pit departure and circuit tests
+
+The [Rust simulator](../simulator/README.md#drive-a-route-without-recorded-speed) runs these tests without a game or a network connection. The Windows preview still uses its existing driver. The simulator has no server connection.
+
+## Assign a route
+
+1. Select a route that starts at the centre of the assigned pit box. Use the same ground coordinates for all cars and walls.
+2. Set the merge distance and the end of the pit lane. Measure both along the path.
+3. Use `Route::vehicle` to put the car at rest in the box. The first metre of the route sets its heading.
+4. Give each car its own `Driver`. Keep the same car index for the entire test.
+5. Call `Driver::controls` for each car from the same field state. Pass the commands to `Field::step` once per tick. Stop the test if either call returns an error.
+
+Only the [vehicle model](vehicle-model.md) moves the car after placement. The driver sets the throttle, brake and steering. It provides no reverse gear or recovery after a collision.
+
+## Release a car
+
+Give one waiting car at a time permission to leave a shared lane of boxes. Keep the permission until departure. The caller must prevent conflicting departures from adjacent boxes.
+
+The [release check](../simulator/src/traffic.rs) reserves a straight lane from 18 m before the merge to 3 m after it. The lane extends 1.75 m to each side. The check includes the dimensions of each other car. It projects traffic along its current direction of travel for five seconds plus one second of reserve. It allows for acceleration of 5 m/s². This estimate cannot predict sudden changes of direction or a new start from rest.
+
+The car waits with the brake on if the lane is occupied. A [stalled engine](vehicle-model.md#engine-stop-and-restart) takes 400 ms to start. The driver checks the lane again during this delay. After departure, the driver limits speed for cars ahead on the same path. It aims to stop 6 m behind a stationary car, measured between vehicle centres. The driver does not plan overtaking.
+
+## Set speed from geometry
+
+The driver samples the horizontal route at intervals of at most 0.5 m. It estimates curvature from three points. The target lateral acceleration is 4 m/s² in the pit lane and 8.5 m/s² on the circuit. A backward pass limits speed before each bend using a deceleration of 7 m/s².
+
+The speed targets are at most 5.5 m/s through the first 18 m or the merge, whichever comes later. The limit then increases to 16.5 m/s in the lane and 65 m/s on the circuit. The driver stops the test if the car moves more than 2 m from the local path. The model has no information about track limits.
+
+## Repeat the tests
+
+The [public tests](../simulator/tests/pit_departure.rs) use a wall, an empty lane, approaching traffic and a stopped leader. The [synthetic circuit](../simulator/tests/circuit.rs) has five gates. The car must cross them in order and return to the first gate. The test changes the sample spacing on straights, elevation and time at rest. The gate times must stay the same.
+
+The [optional tests](../simulator/tests/driver_private.rs) require the four original position recordings in a common coordinate system. Keep these files private. Set each variable to the full path of the corresponding CSV file.
+
+| Variable | Car | Test |
+| --- | --- | --- |
+| `ACC_BOT_REFERENCE_OUT` | 6 | Pit departure |
+| `ACC_BOT_TRACE_26` | 26 | Through traffic and one lap |
+| `ACC_BOT_LONG_TRACE` | 76 | Pit departure and one lap |
+| `ACC_BOT_TRACE_93` | 93 | One lap |
+
+Run this command from the `simulator` directory.
+
+```powershell
+cargo test --release --offline --locked --test driver_private -- --ignored --nocapture
+```
+
+The tests use a merge at 18 m and a pit exit at 300 m. Cars 6 and 76 each wait for car 26 in a separate test. Each pair must cross the merge and the 100 m gate without contact. These tests use no circuit walls.
+
+The lap checks start at a local gate 640 m from each box. The centre of the car must pass four more gates in order and return to the first gate in the forward direction. The permitted lateral offset at each gate is 2 m. The tests also check local path progress. The recordings do not establish the official timing line or lap validity.

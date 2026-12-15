@@ -1,0 +1,169 @@
+//! Pit release check for a locally straight lane. All distances are in metres.
+
+use crate::contact::Body;
+
+// The car enters the lane before it reaches the merge point. Include the
+// nose at the merge and allow 0.75 m on each side of the 2 m wide car.
+const APPROACH: f64 = 18.0;
+const AHEAD: f64 = 3.0;
+const HALF_WIDTH: f64 = 1.75;
+const RESERVE_S: f64 = 1.0;
+const ACCEL_MPS2: f64 = 5.0;
+
+/// Check the lane before starting from rest. Exclude the departing car from
+/// `traffic`. Supply the lane heading in radians from +X and the time to
+/// reach lane speed near `merge`. Invalid input prevents release.
+///
+/// Project moving traffic along its current velocity. Allow for acceleration
+/// and one extra second of travel. This cannot predict a change of course
+/// or a new departure from rest.
+pub fn clear_to_merge(
+    merge: [f64; 2],
+    heading: f64,
+    seconds: f64,
+    traffic: impl IntoIterator<Item = Body>,
+) -> bool {
+    if !merge
+        .into_iter()
+        .chain([heading, seconds])
+        .all(f64::is_finite)
+        || seconds <= 0.0
+    {
+        return false;
+    }
+    let (s, c) = heading.sin_cos();
+    let lane = |[x, y]: [f64; 2]| [c * x + s * y, c * y - s * x];
+    let horizon = seconds + RESERVE_S;
+    traffic.into_iter().all(|car| {
+        if !car.valid() {
+            return false;
+        }
+        let [x, y] = lane([car.center[0] - merge[0], car.center[1] - merge[1]]);
+        let [vx, vy] = lane(car.velocity);
+        let speed = vx.hypot(vy);
+        // Sweep the entire segment up to v*t + a*t²/2. A car at rest
+        // occupies only its current position, including in adjacent boxes.
+        let extra = if speed > 0.0 {
+            0.5 * ACCEL_MPS2 * horizon * horizon / speed
+        } else {
+            0.0
+        };
+        let (dx, dy) = (vx * (horizon + extra), vy * (horizon + extra));
+
+        // Project the rectangle onto both lane axes. If the car turns at its
+        // current rate, a corner moves at most its arc length about the centre.
+        let (sin, cos) = (car.yaw - heading).sin_cos();
+        let radius = car.half_length.hypot(car.half_width);
+        let arc = radius * car.yaw_rate.abs() * horizon;
+        let length = car.half_length * cos.abs() + car.half_width * sin.abs();
+        let width = car.half_length * sin.abs() + car.half_width * cos.abs();
+        if ![x, y, dx, dy, radius, length, width]
+            .into_iter()
+            .all(f64::is_finite)
+        {
+            return false;
+        }
+        let reach = (length + arc).min(radius);
+        let side = HALF_WIDTH + (width + arc).min(radius);
+
+        // Clip to the same fraction of the segment on both axes. A crossing
+        // between the two endpoints must also prevent release.
+        let mut enter = 0.0_f64;
+        let mut leave = 1.0_f64;
+        for (p, delta, low, high) in [
+            (x, dx, -APPROACH - reach, AHEAD + reach),
+            (y, dy, -side, side),
+        ] {
+            if delta == 0.0 {
+                if p < low || p > high {
+                    return true;
+                }
+            } else {
+                let a = (low - p) / delta;
+                let b = (high - p) / delta;
+                enter = enter.max(a.min(b));
+                leave = leave.min(a.max(b));
+            }
+        }
+        enter > leave
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::dynamics::Vehicle;
+    use std::f64::consts::FRAC_PI_2;
+
+    fn car(x: f64, y: f64, vx: f64, vy: f64) -> Body {
+        Body {
+            center: [x, y],
+            velocity: [vx, vy],
+            ..Vehicle::default().body()
+        }
+    }
+
+    fn clear<const N: usize>(traffic: [Body; N]) -> bool {
+        clear_to_merge([0.0; 2], 0.0, 4.0, traffic)
+    }
+
+    #[test]
+    fn allows_departing_traffic_and_parked_neighbours() {
+        assert!(clear([]));
+        let passed = car(6.0, 0.0, 12.0, 0.0);
+        let parked = car(-12.0, 4.5, 0.0, 0.0);
+        assert!(clear([passed, parked, car(-12.0, -4.5, 0.0, 0.0)]));
+        assert!(!clear([passed, parked, car(-15.0, 0.0, 0.0, 0.0)]));
+        assert!(!clear([car(6.0, 0.0, -12.0, 0.0)]));
+    }
+
+    #[test]
+    fn allows_for_acceleration_and_a_late_merge() {
+        // At 5 m/s with 5 m/s² the car covers 60 m in 4 s or 87.5 m
+        // in 5 s. Its nose can reach the approach during the reserve.
+        let rear = car(-100.0, 0.0, 5.0, 0.0);
+        assert!(!clear([rear]));
+        assert!(clear_to_merge([0.0; 2], 0.0, 3.0, [rear]));
+        assert!(clear([car(-110.0, 0.0, 5.0, 0.0)]));
+    }
+
+    #[test]
+    fn checks_crossings_between_endpoints_on_both_axes() {
+        let mut crossing = car(-12.0, 10.0, 0.0, -8.0);
+        crossing.yaw = -FRAC_PI_2;
+        assert!(!clear([crossing]));
+        // The diagonal crosses the lane only after passing the merge.
+        assert!(clear([car(-24.0, 10.0, 10.0, -2.0)]));
+    }
+
+    #[test]
+    fn accounts_for_the_orientation_and_turn_of_a_nearby_car() {
+        let mut nearby = car(0.0, 3.9, 0.0, 0.0);
+        assert!(clear([nearby]));
+        nearby.yaw = FRAC_PI_2;
+        assert!(!clear([nearby]));
+        nearby.yaw = 0.0;
+        nearby.yaw_rate = -0.5;
+        assert!(!clear([nearby]));
+    }
+
+    #[test]
+    fn uses_the_lane_frame_for_position_velocity_and_yaw() {
+        let merge = [12.0, 40.0];
+        let mut rear = car(12.0, -60.0, 0.0, 5.0);
+        rear.yaw = FRAC_PI_2;
+        assert!(!clear_to_merge(merge, FRAC_PI_2, 4.0, [rear]));
+        rear.center[0] += 3.9;
+        assert!(clear_to_merge(merge, FRAC_PI_2, 4.0, [rear]));
+        rear.yaw = 0.0;
+        assert!(!clear_to_merge(merge, FRAC_PI_2, 4.0, [rear]));
+    }
+
+    #[test]
+    fn invalid_input_prevents_release() {
+        assert!(!clear_to_merge([0.0; 2], 0.0, 0.0, []));
+        assert!(!clear_to_merge([0.0; 2], f64::NAN, 4.0, []));
+        assert!(!clear_to_merge([f64::INFINITY, 0.0], 0.0, 4.0, []));
+        assert!(!clear([car(100.0, 0.0, f64::NAN, 0.0)]));
+    }
+}

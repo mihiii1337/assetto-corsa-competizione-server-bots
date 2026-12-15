@@ -24,6 +24,7 @@ const DRAG_AREA: f64 = 1.05;
 pub const WHEEL_RADIUS: f64 = 0.33;
 const RATIOS: [f64; 6] = [11.2, 8.1, 6.35, 5.15, 4.30, 3.70]; // includes final drive
 const IDLE_RPM: f64 = 1000.0;
+const START_TICKS: u32 = HZ * 400 / 1000;
 const UPSHIFT_RPM: f64 = 7900.0;
 const DOWNSHIFT_RPM: f64 = 4800.0;
 const SHIFT_MARGIN_RPM: f64 = 400.0;
@@ -52,9 +53,17 @@ pub struct State {
     pub gear: u8,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Engine {
+    Stopped,
+    Starting(u32), // Elapsed starter ticks.
+    Running,
+}
+
 #[derive(Clone, Debug)]
 pub struct Vehicle {
     state: State,
+    engine: Engine,
     ratios: [f64; 6],
     upshift_rpm: f64,
     forward: f64,
@@ -71,6 +80,7 @@ impl Default for Vehicle {
                 gear: 1,
                 ..State::default()
             },
+            engine: Engine::Running,
             ratios: RATIOS,
             upshift_rpm: UPSHIFT_RPM,
             forward: 0.0,
@@ -155,6 +165,28 @@ impl Vehicle {
         self.state
     }
 
+    /// Stop the engine without changing the position or motion of the car.
+    pub fn stall(&mut self) {
+        self.engine = Engine::Stopped;
+        self.state.rpm = 0.0;
+    }
+
+    /// The starter alone cannot supply drive torque.
+    pub fn engine_running(&self) -> bool {
+        self.engine == Engine::Running
+    }
+
+    pub(crate) fn start_if_stopped(&mut self) -> bool {
+        if self.engine != Engine::Stopped
+            || self.state.speed_mps != 0.0
+            || self.state.yaw_rate_rps != 0.0
+        {
+            return false;
+        }
+        self.engine = Engine::Starting(0);
+        true
+    }
+
     /// Apply one shift threshold from a separate calibration drive.
     pub fn with_upshift_rpm(mut self, rpm: f64) -> Result<Self, String> {
         if !(6000.0..=8000.0).contains(&rpm) {
@@ -209,7 +241,11 @@ impl Vehicle {
     }
 
     fn rpm(&self) -> f64 {
-        self.shaft_rpm(self.state.gear).max(IDLE_RPM)
+        match self.engine {
+            Engine::Stopped => 0.0,
+            Engine::Starting(ticks) => IDLE_RPM * ticks as f64 / START_TICKS as f64,
+            Engine::Running => self.shaft_rpm(self.state.gear).max(IDLE_RPM),
+        }
     }
 
     fn drive_force(&mut self, throttle: f64, brake: f64) -> f64 {
@@ -263,15 +299,20 @@ impl Vehicle {
         let coupled = (self.forward / 10.0).clamp(0.0, 1.0);
         // Give a full stop priority at the last tenth of brake travel.
         let cut = (brake * (1.0 - coupled)).max(10.0 * brake - 9.0);
-        let throttle = input(controls.throttle, 0.0) * (1.0 - cut);
         let (sin, cos) = (input(controls.steer, -1.0) * MAX_STEER_RAD).sin_cos();
-        let shifting = self.shift_ticks != 0;
-        let drive = self.drive_force(throttle, brake);
         let braking = brake * 1.65 * WEIGHT;
-        let coast = if shifting || self.shift_ticks != 0 {
-            0.0
+        let (throttle, drive, coast) = if self.engine_running() {
+            let throttle = input(controls.throttle, 0.0) * (1.0 - cut);
+            let shifting = self.shift_ticks != 0;
+            let drive = self.drive_force(throttle, brake);
+            let coast = if shifting || self.shift_ticks != 0 {
+                0.0
+            } else {
+                0.16 * WEIGHT * coupled * (1.0 - throttle)
+            };
+            (throttle, drive, coast)
         } else {
-            0.16 * WEIGHT * coupled * (1.0 - throttle)
+            (0.0, 0.0, 0.0)
         };
         let speed = self.state.speed_mps;
         let pressure = 0.5 * 1.225 * speed * speed;
@@ -329,6 +370,13 @@ impl Vehicle {
             self.lateral = 0.0;
             self.state.speed_mps = 0.0;
             self.state.yaw_rate_rps = 0.0;
+        }
+        if let Engine::Starting(ticks) = self.engine {
+            self.engine = if ticks + 1 == START_TICKS {
+                Engine::Running
+            } else {
+                Engine::Starting(ticks + 1)
+            };
         }
         self.state.rpm = self.rpm();
     }

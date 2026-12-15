@@ -17,6 +17,8 @@ The Windows preview launches `engine/driver.exe` to run a shared simulation for 
 
 ## What can be tested today
 
+The [offline Rust driver](offline-driver.md) can leave an assigned box, wait for traffic, start a stalled engine and follow a route. The tests use a synthetic wall and local gates. Tests on private routes do not include the walls of the real circuit. The test results do not resolve the reported live pit incident.
+
 The preview's [offline regression tests](../rust-bridge/src/installation/simulator/worker/offline.rs) still require the game and private Misano references. They cover pit departures, stalls and an optional position trace. See [local prerequisites](../BUILDING.md#optional-integration-tests).
 
 The separate [simulator CLI](../simulator/src/main.rs) runs a [generic planar model](../simulator/src/dynamics.rs) using only the Rust standard library. Its [comparison](../simulator/src/comparison.rs) checks post-step samples under matching controls. [Position traces](../simulator/src/trajectory.rs) instead begin with the initial pose. Align those tick conventions before comparing results. A similar speed curve alone cannot establish agreement on steering, tyre forces, collisions or race behavior. The launcher does not use this experiment to drive bots.
