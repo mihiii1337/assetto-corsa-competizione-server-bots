@@ -1,0 +1,104 @@
+//! A gentle bend can have several metres of drift from the initial
+//! tangent. Measure both lanes at the same distance along the road.
+use super::{Frame, Rival, Road, RollingField};
+
+pub(super) struct Projection {
+    pub x: f64,
+    pub y: f64,
+    pub yaw: f64,
+}
+
+impl Frame {
+    pub(super) fn project(&self, f: &RollingField, i: usize, center: [f64; 2]) -> Projection {
+        let (x, y) = self.relative(center);
+        let tangent = Projection {
+            x,
+            y,
+            yaw: self.yaw,
+        };
+        // Restrict the search to this branch of the road. A car in
+        // another turn can be close in the horizontal plane.
+        if x.abs() > 300. || y.abs() > 12. + 0.15 * x.abs() {
+            return tangent;
+        }
+        let pos = &f.positions[i];
+        let lane = &f.lanes[pos.lane];
+        let end = lane.path.last().unwrap().s;
+        let mut s = pos.s + x;
+        for _ in 0..2 {
+            if !(0.0..=end).contains(&s) {
+                return tangent;
+            }
+            let at = Self::at_station(f, i, s);
+            if (at.yaw - self.yaw).cos() < 0.3_f64.cos() {
+                return tangent;
+            }
+            let (along, side) = at.relative(center);
+            s += along;
+            if along.abs() < 0.05 {
+                return Projection {
+                    x: s - pos.s,
+                    y: side,
+                    yaw: at.yaw,
+                };
+            }
+        }
+        tangent
+    }
+}
+
+fn lane_point(f: &RollingField, lane: usize, s: f64) -> [f64; 2] {
+    let lane = &f.lanes[lane];
+    lane.line.point(lane.distance(s))
+}
+
+pub(super) fn blend(f: &RollingField, i: usize, delta: f64, fraction: f64) -> [f64; 2] {
+    let pos = &f.positions[i];
+    let s = pos.s + delta;
+    let a = lane_point(f, pos.lane, s);
+    let b = lane_point(f, 1 - pos.lane, s);
+    [
+        a[0] + (b[0] - a[0]) * fraction,
+        a[1] + (b[1] - a[1]) * fraction,
+    ]
+}
+
+pub(super) fn room(
+    f: &RollingField,
+    i: usize,
+    frame: &Frame,
+    road: &Road,
+    distance: f64,
+    rival: Rival,
+) -> bool {
+    if matches!(rival, Rival::Local { .. }) {
+        return super::straight(f, i, frame, road, distance);
+    }
+    let pos = &f.positions[i];
+    let sample = f.samples()[i];
+    if (sample.yaw_rad - frame.yaw).cos() < 0.999
+        || frame.relative(sample.center).1.abs() > 0.3
+        || pos.s < 2.
+        || pos.s + distance + 4. > f.lanes[pos.lane].path.last().unwrap().s
+    {
+        return false;
+    }
+
+    // Check a disk every 2 m along the road. Limit the total change
+    // of direction and also the change over each 10 m window. The
+    // latter excludes a tight turn followed by a turn the other way.
+    let mut headings = [0.; 5];
+    for (index, k) in (-2..=distance.ceil() as i32 + 4).step_by(2).enumerate() {
+        let d = f64::from(k);
+        let at = Frame::at_station(f, i, pos.s + d);
+        let j = index % headings.len();
+        if (at.yaw - frame.yaw).cos() < 0.10_f64.cos()
+            || (index >= headings.len() && (at.yaw - headings[j]).cos() < 0.02_f64.cos())
+            || !road.clear_disk(blend(f, i, d, 0.5), 3.4)
+        {
+            return false;
+        }
+        headings[j] = at.yaw;
+    }
+    true
+}

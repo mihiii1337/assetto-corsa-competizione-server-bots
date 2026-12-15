@@ -20,8 +20,8 @@ fn use_world_velocity_to_check_the_target_lane_on_a_rotated_straight() {
         field.step(Phase::Formation).unwrap();
     }
     let frame = Frame::at(&field, 0);
-    let clear = |other| clear_lane(&field, 0, &frame, 0., &[other]);
     let car = &field.samples()[0];
+    let clear = |other| clear_lane(&field, 0, &frame, 0., car.speed_mps, &[other]);
     let mut rear = alongside(car, OFFSET_M);
     rear.center[1] -= 45.;
     assert!(clear(rear));

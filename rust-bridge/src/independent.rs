@@ -269,10 +269,21 @@ impl<'a> Worker<'a> {
         snapshot: Option<&Traffic>,
     ) -> Result<(), String> {
         let mut observed = self.session.begin(epoch, self.tick(), ticks, snapshot)?;
+        // Projection keeps the order of the current batch. The next
+        // snapshot can list the same drivers in a different order.
+        let mut numbers = [0; traffic::MAX_OBSERVED];
+        if let Some(snapshot) = snapshot {
+            for (number, car) in numbers.iter_mut().zip(&snapshot.cars) {
+                *number = car.number;
+            }
+        }
         for _ in 0..ticks {
             let phase = self.next_phase()?;
-            self.session
-                .record(self.field.step_with_traffic(phase, &observed))?;
+            self.session.record(self.field.step_with_numbered_traffic(
+                phase,
+                &observed,
+                &numbers[..observed.len()],
+            ))?;
             self.phase = phase;
             traffic::project(&mut observed);
         }

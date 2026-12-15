@@ -119,13 +119,43 @@ impl<'a> AssignedField<'a> {
         phase: Phase,
         traffic: &[Body],
     ) -> Result<&[AssignedCar], String> {
+        self.advance(phase, traffic, &[])
+    }
+
+    /// Supply one stable race number per observed body. This allows
+    /// a driver to follow a rival across snapshots during a pass.
+    /// Anonymous traffic still affects braking and lane clearance.
+    pub fn step_with_numbered_traffic(
+        &mut self,
+        phase: Phase,
+        traffic: &[Body],
+        numbers: &[u16],
+    ) -> Result<&[AssignedCar], String> {
+        if numbers.len() != traffic.len()
+            || numbers.len() > crate::field::MAX_CARS
+            || numbers
+                .iter()
+                .enumerate()
+                .any(|(i, n)| !(1..=999).contains(n) || numbers[..i].contains(n))
+        {
+            return Err("Supply one unique number from 1 to 999 for each observed car.".into());
+        }
+        self.advance(phase, traffic, numbers)
+    }
+
+    fn advance(
+        &mut self,
+        phase: Phase,
+        traffic: &[Body],
+        numbers: &[u16],
+    ) -> Result<&[AssignedCar], String> {
         if self.stopped {
             return Err("the assigned field has stopped".into());
         }
         crate::traffic::validate_observations(traffic)?;
         // PassingField checks the transition before it moves any car.
         // It stops on a physics error and allows a retry on a phase error.
-        self.field.step_with_traffic(phase, traffic)?;
+        self.field.step_numbered(phase, traffic, numbers)?;
         self.stopped = true;
         self.publish(phase)?;
         self.stopped = false;
