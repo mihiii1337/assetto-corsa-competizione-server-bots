@@ -80,7 +80,7 @@ The test repeats the drive on both sides of the road. It also reverses the input
 
 [Build the Windows viewer](../BUILDING.md#build-the-offline-race) to watch one run of the [race test](#check-the-race-results). See the [playback controls](../README.md#offline-race). The viewer uses a fixed circuit and field. It needs no recording or game installation.
 
-The [race library](src/race.rs) sends the grid at tick zero, one frame every 16 steps and the final frame once. At 400 Hz, this gives 25 frames per simulated second. Playback speed does not change the physics or lap times. The simulation stops with an error if the field cannot finish in 240 simulated seconds.
+The [race library](src/race.rs) sends the grid at tick zero and one frame every 16 steps. At 400 Hz, this gives 25 regular frames per simulated second. The viewer also gets the exact steps for green, the pass and the last finish. Each step appears only once. Playback speed does not change the physics or lap times. The simulation stops with an error if the field cannot finish in 240 simulated seconds.
 
 ## Check the race results
 

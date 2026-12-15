@@ -109,13 +109,17 @@ impl Playback {
                 Err(TryRecvError::Empty) => break,
                 Err(TryRecvError::Disconnected) => self.worker.take().unwrap().finish()?,
             };
-            // The stride and race limit also bound the playback history.
-            let expected = self.latest().map_or(0, |last| last.tick + FRAME_TICKS);
-            let valid = if frame.finished {
-                self.latest()
-                    .is_some_and(|last| frame.tick > last.tick && frame.tick <= expected)
-            } else {
-                frame.tick == expected
+            // Green, the pass and the finish can fall between regular samples.
+            // An event never shifts the next regular sample.
+            let valid = match self.latest() {
+                None => frame.tick == 0 && !frame.finished,
+                Some(last) => {
+                    let next = (last.tick / FRAME_TICKS + 1) * FRAME_TICKS;
+                    let event = frame.finished
+                        || (last.green_tick.is_none() && frame.green_tick == Some(frame.tick))
+                        || (last.pass_tick.is_none() && frame.pass_tick == Some(frame.tick));
+                    last.tick < frame.tick && (frame.tick == next || (event && frame.tick < next))
+                }
             };
             if !valid || frame.tick > LIMIT {
                 return Err(format!("Invalid offline frame at tick {}.", frame.tick));
@@ -211,6 +215,7 @@ mod tests {
                 throttle: 0.,
                 brake: 0.,
                 steer: 0.,
+                timing_started: false,
                 laps_ms: [None; 2],
                 finish_ms: None,
             }),
@@ -263,6 +268,34 @@ mod tests {
         assert_eq!(p.current().unwrap().tick, 51);
         p.stop();
         assert!(!p.active() && p.frames.capacity() == 0);
+    }
+
+    #[test]
+    fn event_samples_do_not_move_the_regular_display_clock() {
+        let mut p = Playback::default();
+        p.launch(|send| {
+            for tick in [0, 16, 18, 32, 41, 48, 50] {
+                let mut f = frame(tick, tick == 50);
+                f.green_tick = (tick >= 18).then_some(18);
+                f.pass_tick = (tick >= 41).then_some(41);
+                send(f);
+            }
+            Ok(())
+        });
+        collect(&mut p, Instant::now());
+        assert_eq!(p.error(), None);
+        for (target, expected) in [
+            (17, 16),
+            (18, 18),
+            (31, 18),
+            (32, 32),
+            (41, 41),
+            (49, 48),
+            (50, 50),
+        ] {
+            p.seek(target);
+            assert_eq!(p.current().unwrap().tick, expected);
+        }
     }
 
     #[test]

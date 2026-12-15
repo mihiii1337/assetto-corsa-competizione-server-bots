@@ -53,13 +53,32 @@ fn one_frame_per_interval_and_one_final_frame_with_all_results() {
     let mut metres: [f64; 24] = std::array::from_fn(|i| -9. * (i / 2) as f64);
     let mut crossings = [[None; 3]; 24];
     let mut saw_partial_finish = false;
+    let mut saw_partial_start = false;
+    let mut saw_green = false;
     let mut saw_pass = false;
     run_preview(|frame| {
         if let Some(last) = &previous {
             assert!(!last.finished);
             let delta = frame.tick - last.tick;
             assert!((1..=FRAME_TICKS).contains(&delta));
-            assert!(frame.finished || delta == FRAME_TICKS);
+            assert!(frame.tick <= (last.tick / FRAME_TICKS + 1) * FRAME_TICKS);
+            assert!(
+                frame.finished
+                    || frame.tick.is_multiple_of(FRAME_TICKS)
+                    || frame.green_tick == Some(frame.tick)
+                    || frame.pass_tick == Some(frame.tick)
+            );
+            if last.green_tick.is_none() && frame.green_tick.is_some() {
+                assert_eq!(frame.green_tick, Some(frame.tick));
+                for car in &frame.cars {
+                    assert!((69.8..=70.).contains(&(3.6 * car.speed_mps)));
+                    assert!(!car.timing_started);
+                }
+                saw_green = true;
+            }
+            if last.pass_tick.is_none() && frame.pass_tick.is_some() {
+                assert_eq!(frame.pass_tick, Some(frame.tick));
+            }
             for (i, old) in last.cars.iter().enumerate() {
                 if old.finish_ms.is_some() {
                     let now = frame.cars[i];
@@ -103,6 +122,7 @@ fn one_frame_per_interval_and_one_final_frame_with_all_results() {
                     *stamp = Some(tick * 1000. / f64::from(HZ));
                 }
             }
+            assert_eq!(car.timing_started, crossings[index][0].is_some());
             for (i, lap) in car.laps_ms.iter().enumerate() {
                 let end = crossings[index][i + 1];
                 assert_eq!(lap.is_some(), end.is_some());
@@ -126,6 +146,7 @@ fn one_frame_per_interval_and_one_final_frame_with_all_results() {
             }
         }
         assert_eq!(frame.finished, done == 24);
+        saw_partial_start |= frame.cars[0].timing_started && !frame.cars[23].timing_started;
         saw_partial_finish |= (1..24).contains(&done);
         if let Some(pass) = frame.pass_tick {
             assert!(frame.green_tick.unwrap() < pass && pass <= frame.tick);
@@ -142,6 +163,7 @@ fn one_frame_per_interval_and_one_final_frame_with_all_results() {
     })
     .unwrap();
     let last = previous.unwrap();
+    assert!(saw_green && saw_partial_start);
     assert!(saw_partial_finish && saw_pass && last.finished && last.tick <= LIMIT);
     assert!(last.pass_tick.unwrap() < last.return_tick.unwrap());
     let duration = (last.tick - last.green_tick.unwrap()) * 1000 / u64::from(HZ);

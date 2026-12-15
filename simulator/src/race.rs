@@ -26,7 +26,7 @@ const HOLD: u64 = 3 * HZ as u64;
 /// Stop the simulation if the race does not finish in 240 simulated seconds.
 pub const LIMIT: u64 = 240 * HZ as u64;
 
-/// Number of 400 Hz steps between display frames.
+/// Number of 400 Hz steps between regular display frames.
 pub const FRAME_TICKS: u64 = 16;
 const LINE_M: f64 = 100.;
 
@@ -296,7 +296,8 @@ pub fn outline() -> Vec<[f64; 2]> {
 }
 
 /// Simulate a complete race at 400 Hz without waiting for a wall clock.
-/// Publish the grid, every 16th step and the final finish exactly once.
+/// Publish the grid, every 16th step, green, the pass and the final finish.
+/// Send only one frame if an event occurs on a regular display step.
 /// Return false from the callback to stop without taking another step.
 pub fn run_preview(mut publish: impl FnMut(Frame) -> bool) -> Result<(), String> {
     let centre = course_with_laps(1., 4);
@@ -312,7 +313,9 @@ pub fn run_preview(mut publish: impl FnMut(Frame) -> bool) -> Result<(), String>
             publish(race.frame());
             return Ok(());
         }
-        if tick.is_multiple_of(FRAME_TICKS) && !publish(race.frame()) {
+        let event = race.green.as_ref().is_some_and(|(t, _)| *t == tick)
+            || race.check.pass_tick == Some(tick);
+        if (event || tick.is_multiple_of(FRAME_TICKS)) && !publish(race.frame()) {
             return Ok(());
         }
     }

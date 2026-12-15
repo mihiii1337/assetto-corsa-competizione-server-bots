@@ -97,6 +97,8 @@ fn map(ui: &mut Ui, area: Rect, points: &[[f64; 2]], frame: &Frame, focus: u8) -
         "On the grid"
     } else if frame.green_tick.is_none() {
         "Formation lap"
+    } else if !frame.cars[0].timing_started {
+        "Green signal"
     } else if frame
         .return_tick
         .is_some_and(|tick| frame.tick - tick < 4 * super::SECOND)
@@ -359,6 +361,8 @@ fn telemetry(p: &Painter, r: Rect, car: &Car, rank: usize, green: bool) {
         .unwrap_or_else(|| "–".into());
     let pos = if !green {
         format!("P{rank}   /   Before green")
+    } else if !car.timing_started {
+        format!("P{rank}   /   Approaching timing line")
     } else if car.finish_ms.is_some() {
         format!("P{rank}   /   Finished")
     } else {

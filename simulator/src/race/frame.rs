@@ -29,6 +29,8 @@ pub struct Car {
     pub brake: f64,
     /// Normalized steering. Positive is left.
     pub steer: f64,
+    /// True after this car crosses the timing line for the first time after green.
+    pub timing_started: bool,
     /// Elapsed time of each complete race lap, excluding formation.
     pub laps_ms: [Option<u64>; 2],
     /// Elapsed time from the green signal to this car's second finish.
@@ -57,6 +59,7 @@ impl Race<'_> {
                 throttle: command.throttle,
                 brake: command.brake,
                 steer: command.steer,
+                timing_started: self.race_starts[usize::from(slot - 1)].is_some(),
                 laps_ms: laps.map(|lap| lap.map(|l| l.elapsed_ms())),
                 finish_ms: laps[1]
                     .zip(green_tick)
@@ -93,7 +96,7 @@ impl Race<'_> {
             return (s - self.distance + LAP_M * 0.5).rem_euclid(LAP_M) - LAP_M * 0.5;
         }
         let to_line = (s - LINE_M).rem_euclid(LAP_M);
-        if self.race_starts[usize::from(car.slot - 1)].is_none() {
+        if !car.timing_started {
             // The timing line is still ahead of this car after green.
             return to_line - LAP_M;
         }

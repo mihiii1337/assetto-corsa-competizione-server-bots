@@ -357,8 +357,20 @@ impl Dashboard {
             "Play"
         };
         if button(ui, next(if small { 72. } else { 94. }), name, true, true)
-            || ui.input(|i| i.key_pressed(egui::Key::Space) && i.focused)
-                && !ui.memory(|m| m.focused().is_some())
+            || ui.input(|i| {
+                i.focused
+                    && i.events.iter().any(|e| {
+                        matches!(
+                            e,
+                            egui::Event::Key {
+                                key: egui::Key::Space,
+                                pressed: true,
+                                repeat: false,
+                                ..
+                            }
+                        )
+                    })
+            }) && !ui.memory(|m| m.focused().is_some())
         {
             self.player.toggle();
             ui.ctx().request_repaint();
@@ -391,9 +403,7 @@ impl Dashboard {
             );
             if button(ui, area, label, false, target.is_some()) {
                 if let Some(t) = target {
-                    // The first available screen sample can follow the event by up to 15 ticks.
-                    self.player
-                        .seek(t.div_ceil(race::FRAME_TICKS) * race::FRAME_TICKS);
+                    self.player.seek(t);
                     if i == 2 {
                         self.focus = 23;
                     }
