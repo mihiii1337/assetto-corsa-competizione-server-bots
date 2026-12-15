@@ -186,7 +186,7 @@ impl PitField {
                 .all(|e| e.first_motion.is_none() || e.driver.progress_m() >= e.clear_m)
     }
 
-    fn can_clear_queue(&self, index: usize) -> bool {
+    fn can_clear_queue(&self, index: usize, traffic: &[Body]) -> bool {
         // A car can leave its own box and still stop too early to
         // release the car ahead. Check the entire clearance distance
         // and stopping gap before choosing which waiting car goes first.
@@ -195,7 +195,10 @@ impl PitField {
         // Cars that left their boxes can stop again in the queue.
         cars.iter()
             .enumerate()
-            .all(|(j, other)| index == j || driver.clear_of_box(&cars[index], other.body()))
+            .filter(|(j, _)| *j != index)
+            .map(|(_, other)| other.body())
+            .chain(traffic.iter().copied())
+            .all(|other| driver.clear_of_box(&cars[index], other))
     }
 
     /// Advance one tick and return the number of contacts. If permission
@@ -207,6 +210,7 @@ impl PitField {
             false,
             &[0.; MAX_CARS],
             &[f64::INFINITY; MAX_CARS],
+            &[],
         )
     }
 
@@ -218,6 +222,7 @@ impl PitField {
             true,
             &[0.; MAX_CARS],
             &[f64::INFINITY; MAX_CARS],
+            &[],
         )
     }
 
@@ -227,6 +232,7 @@ impl PitField {
         skip_blocked: bool,
         grades: &[f64; MAX_CARS],
         limits: &[f64; MAX_CARS],
+        traffic: &[Body],
     ) -> Result<usize, String> {
         if self.stopped {
             return Err("the pit test has stopped".into());
@@ -239,11 +245,11 @@ impl PitField {
             let offer = ready
                 && grant.is_none()
                 && self.entries[i].first_motion.is_none()
-                && (!skip_blocked || self.can_clear_queue(i));
+                && (!skip_blocked || self.can_clear_queue(i, traffic));
             let entry = &mut self.entries[i];
             self.commands[i] = entry
                 .driver
-                .controls_at_pace(self.field.cars(), i, offer, limits[i])
+                .controls_with_traffic(self.field.cars(), i, offer, limits[i], traffic)
                 .map_err(|e| format!("slot {} at tick {tick}: {e}", entry.slot))?;
             // A blocked box must not hold a car that can clear its exit.
             // Reserve the first clear box while its engine starts.

@@ -1,7 +1,11 @@
 //! Optional passing on straight sections. One driver at a time can
 //! leave its lane. Positions and velocities come from the physics step.
+#[cfg(test)]
+mod traffic_tests;
+
 use super::{Phase, RollingField, OFFSET_M};
 use crate::{
+    contact::Body,
     driver::{following_gap, CircuitLine, Driver},
     dynamics::{Controls, State, HZ},
     elevation::Elevation,
@@ -49,7 +53,15 @@ impl<'a> PassingField<'a> {
     }
 
     pub fn step(&mut self, phase: Phase) -> Result<(), String> {
-        self.field.step_with(phase, Some(&mut self.plan))
+        self.step_with_traffic(phase, &[])
+    }
+
+    pub(crate) fn step_with_traffic(
+        &mut self,
+        phase: Phase,
+        traffic: &[Body],
+    ) -> Result<(), String> {
+        self.field.step_with(phase, Some(&mut self.plan), traffic)
     }
 
     pub(crate) fn use_elevation(&mut self, profile: &'a Elevation, pole_m: f64) {
@@ -66,6 +78,9 @@ impl<'a> PassingField<'a> {
     pub(crate) fn approach_signal(&mut self) {
         self.field.approach = true;
     }
+    pub(crate) fn schedule_green(&mut self, green_tick: Option<u64>) {
+        self.field.green_tick = green_tick;
+    }
     pub(crate) fn set_grid_tick(&mut self, tick: u64) -> Result<(), String> {
         self.field.motion.set_grid_tick(tick)
     }
@@ -79,6 +94,10 @@ impl<'a> PassingField<'a> {
     // Use the same index as the motion samples and commands.
     pub(crate) fn state(&self, index: usize) -> State {
         self.field.field.cars()[index].state()
+    }
+
+    pub(crate) fn velocity_mps(&self, index: usize) -> [f64; 2] {
+        self.field.field.cars()[index].body().velocity
     }
 
     // The planner uses the position before a physics step. Use the new
@@ -162,7 +181,7 @@ impl Plan<'_> {
         self.pace[i]
     }
 
-    pub(super) fn prepare(&mut self, f: &mut RollingField) -> Result<(), String> {
+    pub(super) fn prepare(&mut self, f: &mut RollingField, traffic: &[Body]) -> Result<(), String> {
         // Use centre distances on both lanes. A local projection preserves
         // the lap number on circuits with repeated points.
         for (pos, car) in f.positions.iter_mut().zip(f.field.cars()) {
@@ -176,7 +195,7 @@ impl Plan<'_> {
         }
         let Some(pass) = self.active.as_mut() else {
             if decide {
-                if let Some((car, rival)) = self.select(f) {
+                if let Some((car, rival)) = self.select(f, traffic) {
                     let gap = Frame::at(f, car).relative(f.samples()[rival].center).0;
                     let rival_offset =
                         f.station(&f.positions[car]) + gap - f.station(&f.positions[rival]);
@@ -199,8 +218,11 @@ impl Plan<'_> {
                 if f.station(pos) >= c.end {
                     let next = 1 - pos.lane;
                     let lane = &f.lanes[next];
-                    f.drivers[i] =
-                        Driver::rolling(&lane.line, lane.distance(pos.s), &f.field.cars()[i])?;
+                    f.drivers[i] = Driver::rolling_from_grid(
+                        &lane.line,
+                        lane.distance(pos.s),
+                        &f.field.cars()[i],
+                    )?;
                     f.positions[i].lane = next;
                     if matches!(pass.stage, Stage::Returning(_)) {
                         self.active = None;
@@ -225,7 +247,7 @@ impl Plan<'_> {
                 let passed = gap < -12. && ahead < -12.;
                 let blocked = *stalled_checks >= 10 && gap > 12. && ahead > 12.;
                 if (passed || blocked)
-                    && clear_lane(f, i, &frame, 0.)
+                    && clear_lane(f, i, &frame, 0., traffic)
                     && straight(f, i, &frame, self.road, length(f, i) + 35.)
                 {
                     pass.stage = Stage::Returning(begin(f, i)?);
@@ -236,7 +258,7 @@ impl Plan<'_> {
         Ok(())
     }
 
-    fn select(&self, f: &RollingField) -> Option<(usize, usize)> {
+    fn select(&self, f: &RollingField, traffic: &[Body]) -> Option<(usize, usize)> {
         let mut best = None;
         for (i, car) in f.samples().iter().enumerate() {
             if car.speed_mps < 19. {
@@ -270,7 +292,7 @@ impl Plan<'_> {
                 || (closing < 1. && !following)
                 || self.pace[i] < lead.speed_mps + 8.
                 || (lead.yaw_rad - frame.yaw).cos() < 0.998
-                || !clear_lane(f, i, &frame, gap + room_to_return.max(30.))
+                || !clear_lane(f, i, &frame, gap + room_to_return.max(30.), traffic)
             {
                 continue;
             }
@@ -314,7 +336,7 @@ fn begin(f: &mut RollingField, i: usize) -> Result<Change, String> {
         })
         .collect();
     let connector = CircuitLine::new(&path)?;
-    f.drivers[i] = Driver::rolling(&connector, 0., &f.field.cars()[i])?;
+    f.drivers[i] = Driver::rolling_from_grid(&connector, 0., &f.field.cars()[i])?;
     Ok(Change {
         end: f.station(pos) + distance,
         limit: lane_limit(f, pos.s),
@@ -389,23 +411,44 @@ fn straight(f: &RollingField, i: usize, frame: &Frame, road: &Road, length: f64)
         .all(|x| road.clear_disk(frame.world(f64::from(x), frame.shift * 0.5), 3.4))
 }
 
-fn clear_lane(f: &RollingField, i: usize, frame: &Frame, ahead_needed: f64) -> bool {
+fn clear_lane(
+    f: &RollingField,
+    i: usize,
+    frame: &Frame,
+    ahead_needed: f64,
+    traffic: &[Body],
+) -> bool {
     let car = &f.samples()[i];
-    f.samples().iter().enumerate().all(|(j, other)| {
-        if i == j {
-            return true;
-        }
-        let (x, y) = frame.relative(other.center);
-        if (y - frame.shift).abs() > 3.0 {
-            return true;
-        }
+    let enough_room = |x: f64, speed: f64| {
         let (ahead, behind, gap) = if x >= 0. {
-            (other.speed_mps, car.speed_mps, x)
+            (speed, car.speed_mps, x)
         } else {
-            (car.speed_mps, other.speed_mps, -x)
+            (car.speed_mps, speed, -x)
         };
         // The outward move also needs room beyond the leader.
         gap > required_gap(ahead, behind) && (x < 0. || x > ahead_needed)
+    };
+    f.samples().iter().enumerate().all(|(j, other)| {
+        let (x, y) = frame.relative(other.center);
+        i == j || (y - frame.shift).abs() > 3.0 || enough_room(x, other.speed_mps)
+    }) && traffic.iter().all(|other| {
+        let (x, y) = frame.relative(other.center);
+        let (sin, cos) = (other.yaw - frame.yaw).sin_cos();
+        let width = other.half_length * sin.abs() + other.half_width * cos.abs();
+        let [vx, vy] = other.velocity;
+        let along = vx * frame.cos + vy * frame.sin;
+        let across = vy * frame.cos - vx * frame.sin;
+        // Include a car that can enter the target lane during the change.
+        let offset = y - frame.shift;
+        let end = offset + 3. * across;
+        if offset.min(end) > width + 2. || offset.max(end) < -width - 2. {
+            return true;
+        }
+        if x >= 0. && along < 0. {
+            // A car moving towards us also covers ground in three seconds.
+            return enough_room((x + 3. * along).max(0.), 0.);
+        }
+        enough_room(x, along.max(0.))
     })
 }
 

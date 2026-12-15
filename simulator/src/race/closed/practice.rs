@@ -2,9 +2,11 @@
 //! The caller assigns the box. Only the controller changes at the join.
 use super::ClosedCourse;
 use crate::{
+    contact::Body,
     driver::{CircuitLine, Driver, Route},
-    dynamics::HZ,
+    dynamics::{State, HZ},
     field::MAX_CARS,
+    guidance::project_near,
     pit::{Assignment, PitField},
     race::AssignedCar,
     road::Surface,
@@ -17,6 +19,9 @@ const JOIN_M: i32 = 135;
 const PREVIEW_M: i32 = 280;
 const BOX_PITCH_M: i32 = 8;
 const LIMIT_END_M: i32 = 2;
+// Another controller can use the full road width. Stop while the
+// exit is still more than 7 m from the centre line.
+const YIELD_M: f64 = 47.;
 
 // The distance driven on the pit route includes the turn out of the box.
 // Convert it back to a station on the circuit for height and the handover.
@@ -156,6 +161,7 @@ impl<'a> PracticeField<'a> {
         })?;
         self.cars.push(AssignedCar {
             motion: *self.field.current(index),
+            velocity_mps: self.field.cars()[index].body().velocity,
             state: self.field.cars()[index].state(),
             controls: self.field.command(index),
             station_m,
@@ -185,10 +191,13 @@ impl<'a> PracticeField<'a> {
     // Check for a car approaching from behind before the two paths
     // overlap. The usual following check can see the other car only
     // after it reaches the exit path. At that point it is too late.
-    fn exit_limit(&self, car: &AssignedCar) -> f64 {
+    fn exit_limit(&self, car: &AssignedCar, traffic: &[Body]) -> f64 {
         let s = car.station_m;
         if !(0.0..74.0).contains(&s) {
             return f64::INFINITY;
+        }
+        if !traffic.is_empty() && self.traffic_at_exit(car, traffic) {
+            return (12. * (YIELD_M - s).max(0.)).sqrt().min(16.5);
         }
         // Estimate when the two body envelopes first overlap. Allow
         // 6 m/s² for departure and 2 m/s² on the approach straight.
@@ -212,10 +221,75 @@ impl<'a> PracticeField<'a> {
         f64::INFINITY
     }
 
+    fn traffic_at_exit(&self, car: &AssignedCar, traffic: &[Body]) -> bool {
+        const GAP_M: f64 = 16.;
+        let s = car.station_m;
+        let speed = car.motion.speed_mps;
+        // Estimate travel time at 6 m/s² to each end of the merge.
+        let travel = |d: f64| ((speed * speed + 12. * d).sqrt() - speed) / 6.;
+        let entry = YIELD_M.max(s);
+        let join = f64::from(JOIN_M);
+        let entry_time = travel(entry - s);
+        let join_time = travel(join - s);
+        let pole = self.course.pole_m + self.course.lap_m;
+        for other in traffic {
+            let [vx, vz] = other.velocity;
+            let approach = vx.hypot(vz);
+            if approach == 0. {
+                continue;
+            }
+            // Search the approach only. Include the previous lap and
+            // allow the other driver to accelerate at up to 2 m/s².
+            let reach = join_time * (approach + join_time);
+            let end = pole + join + GAP_M;
+            let start = (pole + entry - GAP_M - reach).max(end - self.course.lap_m);
+            let position = State {
+                x_m: other.center[0],
+                y_m: other.center[1],
+                ..State::default()
+            };
+            let (at, offset) = project_near(
+                self.line.path(),
+                position,
+                (start + end) / 2.,
+                (end - start) / 2.,
+            );
+            if offset > super::WIDTH + 1e-6 {
+                continue;
+            }
+            let (sin, cos) = self.line.heading(at).sin_cos();
+            let along = vx * cos + vz * sin;
+            // At constant approach speed the minimum lead is at one
+            // endpoint. At 2 m/s² the maximum lead occurs when the two
+            // speeds match or at the nearest endpoint.
+            let first = at - pole + entry_time * along - entry;
+            let last = at - pole + join_time * along - join;
+            let closing = along - speed;
+            let t = (closing / 4.).clamp(entry_time, join_time);
+            let lead = at - pole - s + t * (closing - 2. * t);
+            if along > 0. && first.min(last) <= GAP_M && lead >= -GAP_M {
+                return true;
+            }
+        }
+        false
+    }
+
     /// Take one step at 400 Hz. Withdrawing release permission holds
     /// cars that have not moved. A failed step stops this session.
     pub fn step(&mut self, release: bool) -> Result<&[AssignedCar], String> {
+        self.step_with_traffic(release, &[])
+    }
+
+    /// Supply other drivers' positions and velocities in world coordinates
+    /// for this tick only. Only assigned cars enter the contact solver.
+    /// An invalid observation changes nothing.
+    pub fn step_with_traffic(
+        &mut self,
+        release: bool,
+        traffic: &[Body],
+    ) -> Result<&[AssignedCar], String> {
         self.check_active()?;
+        crate::traffic::validate_observations(traffic)?;
         self.stopped = true;
         if self.tick() >= u64::MAX / 1000 {
             return Err("pit tick exceeds the clock limit".into());
@@ -225,10 +299,14 @@ impl<'a> PracticeField<'a> {
         for (i, car) in self.cars.iter().enumerate() {
             grades[i] = car.grade;
             if self.runs[i].exit.is_some() {
-                limits[i] = self.exit_limit(car);
+                limits[i] = self.exit_limit(car, traffic);
             }
         }
-        if self.field.advance(release, true, &grades, &limits)? != 0 {
+        if self
+            .field
+            .advance(release, true, &grades, &limits, traffic)?
+            != 0
+        {
             return Err(format!(
                 "contact during the pit session at tick {}",
                 self.tick()
@@ -241,8 +319,11 @@ impl<'a> PracticeField<'a> {
             let station_m = if let Some(exit) = &run.exit {
                 let s = exit.station(progress);
                 if s >= f64::from(JOIN_M) {
-                    let driver =
-                        Driver::rolling(&self.line, self.course.pole_m + s, &self.field.cars()[i])?;
+                    let driver = Driver::rolling_from_grid(
+                        &self.line,
+                        self.course.pole_m + s,
+                        &self.field.cars()[i],
+                    )?;
                     *self.field.driver_mut(i) = driver;
                     run.exit = None;
                 }
@@ -273,6 +354,7 @@ impl<'a> PracticeField<'a> {
             let (elevation_m, grade) = self.course.profile_at(station_m);
             self.next.push(AssignedCar {
                 motion,
+                velocity_mps: self.field.cars()[i].body().velocity,
                 state: self.field.cars()[i].state(),
                 controls: self.field.command(i),
                 station_m,

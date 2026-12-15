@@ -87,7 +87,7 @@ fn a_roster_change_after_a_finish_keeps_the_result_once() {
     let car = Entry { number: 6, slot: 3 };
     let mut w = Pits::new(&course, vec![car], 1, 0, 0).unwrap();
     for _ in 0..155 {
-        w.advance(1, HZ).unwrap();
+        w.advance_with_traffic(1, HZ, None).unwrap();
         if !w.session.finishes.is_empty() {
             break;
         }
@@ -110,7 +110,7 @@ fn a_roster_change_after_a_finish_keeps_the_result_once() {
     assert_eq!(w.field.cars()[0], before);
     w.leave(1, 6).unwrap();
     w.join(1, car).unwrap();
-    w.advance(1, HZ).unwrap();
+    w.advance_with_traffic(1, HZ, None).unwrap();
     assert!(w.session.finishes.is_empty());
     assert_eq!(w.field.cars()[1].completed, 0);
     assert!(w.field.cars()[1].best.is_none());

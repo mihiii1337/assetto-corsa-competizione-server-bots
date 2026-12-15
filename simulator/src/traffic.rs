@@ -11,6 +11,26 @@ const HALF_WIDTH: f64 = 1.75;
 const RESERVE_S: f64 = 1.0;
 const ACCEL_MPS2: f64 = 5.0;
 
+/// Observations come from another controller. They have no local slot
+/// or contact response. Reject the entire set before any car moves.
+pub(crate) fn validate_observations(traffic: &[Body]) -> Result<(), String> {
+    if traffic.len() > crate::field::MAX_CARS
+        || traffic.iter().any(|b| {
+            !b.valid()
+                || b.half_length > 2.4
+                || b.half_width > 1.
+                || b.velocity[0].hypot(b.velocity[1]) > 150.
+                || b.yaw_rate.abs() > 20.
+                // Allow for 100 ms of motion after the initial sample.
+                || b.center.iter().any(|v| v.abs() > 1_000_015.)
+                || b.yaw.abs() > 1_000_002.
+        })
+    {
+        return Err("invalid external vehicle observations".into());
+    }
+    Ok(())
+}
+
 // On a very short approach the stopping distance can exceed the space
 // available. Test the two possible passages with the actual gear and
 // shift state. No input or position is written to the real car.

@@ -1,6 +1,7 @@
 //! Drive only the assigned slots. The caller supplies the phase at 400 Hz.
 use super::{ClosedCourse, APPROACH_M};
 use crate::{
+    contact::Body,
     dynamics::{Controls, State},
     motion::Sample,
     road::Surface,
@@ -13,6 +14,8 @@ use crate::{
 pub struct AssignedCar {
     pub motion: Sample,
     pub state: State,
+    /// Velocity of the centre of gravity along the world X and Y axes.
+    pub velocity_mps: [f64; 2],
     /// Inputs for this step. All inputs are zero on the initial grid.
     pub controls: Controls,
     /// Distance along the centre line from the green signal. Includes
@@ -79,6 +82,19 @@ impl<'a> AssignedField<'a> {
         Ok(assigned)
     }
 
+    /// Limit the pace of a partial grid to reach the end of one
+    /// formation lap near the scheduled green. The phase still comes
+    /// from the caller. A full grid sets the reference pace itself.
+    pub fn schedule_formation(&mut self, release_tick: u64, green_tick: u64) {
+        let max_distance = green_tick.saturating_sub(release_tick) as f64
+            / f64::from(crate::dynamics::HZ)
+            * (crate::formation::TARGET_KMH / 3.6);
+        let lap = self.course.length_m();
+        let align =
+            self.cars.len() < crate::field::MAX_CARS && (lap..2. * lap).contains(&max_distance);
+        self.field.schedule_green(align.then_some(green_tick));
+    }
+
     /// The initial grid or the last complete step, in the supplied order.
     pub fn cars(&self) -> &[AssignedCar] {
         &self.cars
@@ -92,12 +108,24 @@ impl<'a> AssignedField<'a> {
     /// repeat. An invalid transition changes nothing. A simulation or
     /// timing error stops the field and preserves the last complete step.
     pub fn step(&mut self, phase: Phase) -> Result<&[AssignedCar], String> {
+        self.step_with_traffic(phase, &[])
+    }
+
+    /// Include other drivers' positions and velocities in world coordinates
+    /// for this step only. Supply no assigned cars. An invalid observation
+    /// changes nothing. Only assigned cars enter the contact solver.
+    pub fn step_with_traffic(
+        &mut self,
+        phase: Phase,
+        traffic: &[Body],
+    ) -> Result<&[AssignedCar], String> {
         if self.stopped {
             return Err("the assigned field has stopped".into());
         }
+        crate::traffic::validate_observations(traffic)?;
         // PassingField checks the transition before it moves any car.
         // It stops on a physics error and allows a retry on a phase error.
-        self.field.step(phase)?;
+        self.field.step_with_traffic(phase, traffic)?;
         self.stopped = true;
         self.publish(phase)?;
         self.stopped = false;
@@ -132,6 +160,7 @@ impl<'a> AssignedField<'a> {
             self.next.push(AssignedCar {
                 motion,
                 state: self.field.state(i),
+                velocity_mps: self.field.velocity_mps(i),
                 controls: self.field.commands()[i],
                 station_m,
                 elevation_m,

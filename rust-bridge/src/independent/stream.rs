@@ -1,6 +1,6 @@
 //! Line-oriented transport for local controllers. A caller can advance
 //! several ticks per message without losing lap events inside the batch.
-use super::{Entry, Pits, Session, Worker};
+use super::{Entry, Observation, Pits, Session, Traffic, Worker};
 use serde::{
     de::{value::MapAccessDeserializer, MapAccess, Visitor},
     Deserialize, Deserializer,
@@ -15,31 +15,83 @@ use std::{
 const LINE_BYTES: u64 = 8192;
 const NEED_SESSION: &str = "Start a pit session or set the grid first.";
 
-// A derived struct also accepts [number, slot]. Require names so that a
-// pair of small integers cannot silently exchange the car and grid slot.
+// A derived struct also accepts a positional array. Require field names
+// for assignments, observations and their clock.
+fn object<'de, D: Deserializer<'de>, T: Deserialize<'de>>(input: D) -> Result<T, D::Error> {
+    struct Named<T>(std::marker::PhantomData<T>);
+    impl<'de, T: Deserialize<'de>> Visitor<'de> for Named<T> {
+        type Value = T;
+
+        fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.write_str("an object with named fields")
+        }
+
+        fn visit_map<A: MapAccess<'de>>(self, map: A) -> Result<T, A::Error> {
+            T::deserialize(MapAccessDeserializer::new(map))
+        }
+    }
+    input.deserialize_map(Named(std::marker::PhantomData))
+}
+
 impl<'de> Deserialize<'de> for Entry {
     fn deserialize<D: Deserializer<'de>>(input: D) -> Result<Self, D::Error> {
-        struct Car;
-        impl<'de> Visitor<'de> for Car {
-            type Value = Entry;
-
-            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-                f.write_str("a car with a number and a slot")
-            }
-
-            fn visit_map<A: MapAccess<'de>>(self, map: A) -> Result<Entry, A::Error> {
-                #[derive(Deserialize)]
-                #[serde(deny_unknown_fields)]
-                struct Fields {
-                    number: u16,
-                    slot: u8,
-                }
-                let Fields { number, slot } = Fields::deserialize(MapAccessDeserializer::new(map))?;
-                Ok(Entry { number, slot })
-            }
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Fields {
+            number: u16,
+            slot: u8,
         }
-        input.deserialize_map(Car)
+        let Fields { number, slot } = object(input)?;
+        Ok(Self { number, slot })
     }
+}
+
+impl<'de> Deserialize<'de> for Observation {
+    fn deserialize<D: Deserializer<'de>>(input: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields, rename_all = "camelCase")]
+        struct Fields {
+            number: u16,
+            x_m: f64,
+            z_m: f64,
+            yaw_rad: f64,
+            vx_mps: f64,
+            vz_mps: f64,
+            #[serde(default)]
+            yaw_rate_rps: f64,
+        }
+        let Fields {
+            number,
+            x_m,
+            z_m,
+            yaw_rad,
+            vx_mps,
+            vz_mps,
+            yaw_rate_rps,
+        } = object(input)?;
+        Ok(Self {
+            number,
+            x_m,
+            z_m,
+            yaw_rad,
+            vx_mps,
+            vz_mps,
+            yaw_rate_rps,
+        })
+    }
+}
+
+// An omitted set and an explicit empty set have different meanings.
+// Reject a null value so it cannot clear the last observation.
+fn snapshot<'de, D: Deserializer<'de>>(input: D) -> Result<Option<Traffic>, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Fields {
+        tick: u64,
+        cars: Vec<Observation>,
+    }
+    let Fields { tick, cars } = object(input)?;
+    Ok(Some(Traffic { tick, cars }))
 }
 
 #[derive(Deserialize)]
@@ -81,6 +133,8 @@ enum Command {
     Advance {
         epoch: u64,
         ticks: u32,
+        #[serde(default, deserialize_with = "snapshot")]
+        traffic: Option<Traffic>,
     },
 }
 
@@ -128,6 +182,7 @@ impl<'a> Active<'a> {
                 let mut report = json!({
                     "number":entry.number, "slot":motion.slot, "stationM":car.station_m,
                     "xM":motion.center[0], "zM":motion.center[1], "yawRad":motion.yaw_rad,
+                    "vxMps":car.velocity_mps[0], "vzMps":car.velocity_mps[1],
                     "speedKmh":motion.speed_mps*3.6, "wheelRad":motion.wheel_rad,
                     "heightM":car.elevation_m, "grade":car.grade,
                     "gear":s.gear, "rpm":s.rpm, "yawRateRps":s.yaw_rate_rps,
@@ -206,9 +261,13 @@ fn handle<'a>(
                 .pits()?
                 .leave(epoch, number)?;
         }
-        Command::Advance { epoch, ticks } => match field.as_mut().ok_or(NEED_SESSION)? {
-            Active::Race(w) => w.advance(epoch, ticks)?,
-            Active::Pits(_, w) => w.advance(epoch, ticks)?,
+        Command::Advance {
+            epoch,
+            ticks,
+            traffic,
+        } => match field.as_mut().ok_or(NEED_SESSION)? {
+            Active::Race(w) => w.advance_with_traffic(epoch, ticks, traffic.as_ref())?,
+            Active::Pits(_, w) => w.advance_with_traffic(epoch, ticks, traffic.as_ref())?,
         },
     }
     Ok(field.as_ref().ok_or(NEED_SESSION)?.reply())
