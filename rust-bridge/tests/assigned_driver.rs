@@ -207,6 +207,25 @@ fn release_and_green_use_the_clock_before_each_step() {
 }
 
 #[test]
+fn a_late_grid_keeps_the_same_passing_decisions_and_lap_times() {
+    let cars = json!([{"number":101,"slot":1},{"number":103,"slot":3},{"number":109,"slot":9}]);
+    let grid = json!({"op":"grid","epoch":1,"releaseMs":3000,"greenMs":43000,"cars":cars});
+    let mut commands = vec![grid.to_string(), advance(17), advance(383)];
+    commands.extend(vec![advance(400); 131]);
+    let direct = run(&commands);
+    assert!(direct.last().unwrap()["cars"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|car| car["completed"] == 1));
+    commands.insert(2, json!({"op":"assign","epoch":1,"cars":cars}).to_string());
+    let reassigned = run(&commands);
+    for (a, b) in direct[2..].iter().zip(&reassigned[3..]) {
+        assert_eq!(a, b, "different controls or times at tick {}", a["tick"]);
+    }
+}
+
+#[test]
 fn timed_laps_cross_the_clock_wrap_and_a_new_grid_resets_timing() {
     // Give green before either car reaches the 100 m timing line.
     let mut commands = vec![scheduled_grid(1, None, 7000)];

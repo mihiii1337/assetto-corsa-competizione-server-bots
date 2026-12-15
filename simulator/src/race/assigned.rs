@@ -34,7 +34,6 @@ pub struct AssignedCar {
 pub struct AssignedField<'a> {
     course: &'a ClosedCourse,
     field: PassingField<'a>,
-    initial_tick: u64,
     front: usize,
     row_m: f64,
     clocks: Vec<LapClock>,
@@ -54,7 +53,8 @@ impl<'a> AssignedField<'a> {
     /// Place a fresh grid at this tick on the caller's 400 Hz clock.
     /// As in the lap clock, the last supported tick is u64::MAX / 1000.
     pub fn new_at(course: &'a ClosedCourse, slots: &[u8], tick: u64) -> Result<Self, String> {
-        let field = course.passing_field(slots)?;
+        let mut field = course.passing_field(slots)?;
+        field.set_grid_tick(tick)?;
         // Anchor the approach to one assigned row. A car on the outside
         // can be a few centimetres ahead of its partner on a bend.
         let (front, &slot) = slots
@@ -65,7 +65,6 @@ impl<'a> AssignedField<'a> {
         let mut assigned = Self {
             course,
             field,
-            initial_tick: tick,
             front,
             row_m: f64::from((slot - 1) / 2) * crate::formation::ROW_M,
             clocks: slots
@@ -112,18 +111,12 @@ impl<'a> AssignedField<'a> {
     }
 
     fn publish(&mut self, phase: Phase) -> Result<(), String> {
-        // Shift ticks before the lap clock interpolates and rounds to ms.
-        let tick = self
-            .initial_tick
-            .checked_add(self.field.samples()[0].tick)
-            .filter(|&t| t <= u64::MAX / 1000)
-            .ok_or("assigned tick exceeds the clock limit")?;
+        if self.field.samples()[0].tick > u64::MAX / 1000 {
+            return Err("assigned tick exceeds the clock limit".into());
+        }
         self.next.clear();
         for (i, clock) in self.clocks.iter_mut().enumerate() {
-            let motion = Sample {
-                tick,
-                ..self.field.samples()[i]
-            };
+            let motion = self.field.samples()[i];
             let lap = if phase == Phase::Green {
                 // PassingField checks all four wheels on every step.
                 // Use the last formation pose only as a baseline so a
