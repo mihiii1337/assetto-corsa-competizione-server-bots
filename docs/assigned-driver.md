@@ -126,7 +126,9 @@ The driver waits if it detects an oncoming car or a car below 10 m/s ahead in th
 
 Give all controllers the same circuit, release time and green time. Assign each slot to only one driver. Send the other cars' positions from the start of the formation. During the first 9 m, the driver uses the position and heading of each numbered car to identify its grid slot. For best results, start each car at the position that the grid reply gives it.
 
-Send the turn rate in `yawRateRps` with each position report. If you omit it, the driver uses zero. In tight bends this can cause a delay at the green signal, especially when 100 ms elapse between reports.
+Send the turn rate in `yawRateRps` when it is available. If the rate is zero or absent, the projection keeps the last heading. On a bend, this projection can point across the other lane.
+
+The driver checks each new measurement for a lane change. Between reports, it uses the age of the projection to check the position and direction of the other car at the last measurement. If that car followed its own lane in the same row, the projection alone does not cause braking for an entry more than one second away. The driver still checks for an immediate conflict on each step.
 
 The driver allows 9 m between rows. It uses the progress of the cars and the speed limits of both lanes to keep the rows together. An observed car that stops, leaves its row or disappears from the report cannot set the formation pace.
 

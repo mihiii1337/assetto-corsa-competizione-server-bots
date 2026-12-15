@@ -15,6 +15,23 @@ use crate::{
 };
 pub use passing::PassingField;
 
+#[derive(Clone, Copy)]
+pub(crate) struct Observations<'a> {
+    pub bodies: &'a [Body],
+    pub numbers: &'a [u16],
+    pub age_ticks: u32,
+}
+
+impl<'a> Observations<'a> {
+    pub fn fresh(bodies: &'a [Body]) -> Self {
+        Self {
+            bodies,
+            numbers: &[],
+            age_ticks: 0,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Phase {
     Hold,
@@ -205,15 +222,14 @@ impl RollingField {
     /// A phase error changes no state. Stop on a simulation error.
     /// Keep the last complete set of motion samples for diagnosis.
     pub fn step(&mut self, phase: Phase) -> Result<(), String> {
-        self.step_with(phase, None, &[], &[])
+        self.step_with(phase, None, Observations::fresh(&[]))
     }
 
     fn step_with(
         &mut self,
         phase: Phase,
         passing: Option<&mut passing::Plan<'_>>,
-        traffic: &[Body],
-        numbers: &[u16],
+        traffic: Observations<'_>,
     ) -> Result<(), String> {
         if self.stopped {
             return Err("the field has stopped".into());
@@ -226,7 +242,7 @@ impl RollingField {
         {
             return Err("expected a hold, a formation and then green".into());
         }
-        let result = self.advance(phase, passing, traffic, numbers);
+        let result = self.advance(phase, passing, traffic);
         self.stopped = result.is_err();
         result
     }
@@ -235,8 +251,7 @@ impl RollingField {
         &mut self,
         phase: Phase,
         mut passing: Option<&mut passing::Plan<'_>>,
-        traffic: &[Body],
-        numbers: &[u16],
+        reports: Observations<'_>,
     ) -> Result<(), String> {
         self.repeat_circuit();
         let mut grades = [0.; crate::field::MAX_CARS];
@@ -250,8 +265,9 @@ impl RollingField {
                 brake: 1.,
                 ..Controls::default()
             }),
-            Phase::Formation => self.form_commands(&grades, traffic, numbers),
+            Phase::Formation => self.form_commands(&grades, reports),
             Phase::Green => {
+                let traffic = reports.bodies;
                 if self.phase != Phase::Green {
                     for (car, pos) in cars.iter().zip(&self.positions) {
                         let lane = &self.lanes[pos.lane];
@@ -263,7 +279,7 @@ impl RollingField {
                     }
                 }
                 if let Some(plan) = passing.as_deref_mut() {
-                    plan.prepare(self, traffic, numbers)?;
+                    plan.prepare(self, traffic, reports.numbers)?;
                     // prepare() projects each current pose onto the centre line.
                     self.sample_grades(elevation, &mut grades);
                 }
@@ -331,7 +347,7 @@ impl RollingField {
         }
     }
 
-    fn form_commands(&mut self, grades: &[f64], traffic: &[Body], numbers: &[u16]) {
+    fn form_commands(&mut self, grades: &[f64], reports: Observations<'_>) {
         // Convert each row to the station of its pole car. The least
         // advanced car sets the reference. A car that gets ahead slows
         // down. No car has to exceed the speed cap to recover its place.
@@ -342,7 +358,7 @@ impl RollingField {
             .map(|pos| self.station(pos) + pos.row_m)
             .fold(f64::INFINITY, f64::min);
         if let Some(plan) = &mut self.schedule {
-            (reference, pace) = plan.limit(&self.lanes, traffic, numbers, reference);
+            (reference, pace) = plan.limit(&self.lanes, reports, reference);
         }
         let allowance = if self.approach { 0.25 } else { 0. };
         let mut reductions = [0.; crate::field::MAX_CARS];
@@ -359,7 +375,9 @@ impl RollingField {
                 .schedule
                 .as_ref()
                 .and_then(|plan| plan.row_partner(self.samples()[i].slot));
-            let limit = lane.line.traffic_limit(car, progress, traffic, partner);
+            let limit = lane
+                .line
+                .traffic_limit(car, progress, reports.bodies, partner);
             if limit < 0.01 {
                 pace = 0.;
                 break;

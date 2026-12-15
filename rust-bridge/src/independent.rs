@@ -277,12 +277,13 @@ impl<'a> Worker<'a> {
                 *number = car.number;
             }
         }
-        for _ in 0..ticks {
+        for age in 0..ticks {
             let phase = self.next_phase()?;
-            self.session.record(self.field.step_with_numbered_traffic(
+            self.session.record(self.field.step_with_projected_traffic(
                 phase,
                 &observed,
                 &numbers[..observed.len()],
+                age,
             ))?;
             self.phase = phase;
             traffic::project(&mut observed);

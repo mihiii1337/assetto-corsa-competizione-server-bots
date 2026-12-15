@@ -66,17 +66,15 @@ impl<'a> PassingField<'a> {
         phase: Phase,
         traffic: &[Body],
     ) -> Result<(), String> {
-        self.step_numbered(phase, traffic, &[])
+        self.step_observed(phase, super::Observations::fresh(traffic))
     }
 
-    pub(crate) fn step_numbered(
+    pub(crate) fn step_observed(
         &mut self,
         phase: Phase,
-        traffic: &[Body],
-        numbers: &[u16],
+        traffic: super::Observations<'_>,
     ) -> Result<(), String> {
-        self.field
-            .step_with(phase, Some(&mut self.plan), traffic, numbers)
+        self.field.step_with(phase, Some(&mut self.plan), traffic)
     }
 
     pub(crate) fn use_elevation(&mut self, profile: &'a Elevation, pole_m: f64) {

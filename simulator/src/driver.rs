@@ -22,10 +22,16 @@ const GAP_RESPONSE_S: f64 = 0.8;
 const FOLLOW_TIME_S: f64 = 0.12;
 
 #[derive(Clone, Copy, PartialEq)]
+pub(crate) struct RowPartner {
+    // The index applies only to this batch of observations.
+    pub index: usize,
+    pub projected_tangent: bool,
+}
+
+#[derive(Clone, Copy, PartialEq)]
 enum TrafficSource {
     Local,
-    // Index in this observation batch of the car in the same grid row.
-    ObservedFormation(Option<usize>),
+    ObservedFormation(Option<RowPartner>),
     ObservedDrive,
     LaneChange,
 }
@@ -93,7 +99,7 @@ impl CircuitLine {
         car: &Vehicle,
         progress_m: f64,
         traffic: &[Body],
-        partner: Option<usize>,
+        partner: Option<RowPartner>,
     ) -> f64 {
         if traffic.is_empty() {
             return f64::INFINITY;
@@ -252,18 +258,22 @@ impl Route {
                         {
                             continue;
                         }
-                        // At the exit of a bend the tangent can point
-                        // across our lane even if the road turns away.
-                        // Check the full path up to the predicted entry.
-                        if source == TrafficSource::ObservedFormation(Some(index))
-                            && gap < body.half_length
-                            && entry > closing
-                        {
-                            let end = s + along * (entry / closing);
-                            if side * (self.heading(end) - heading).sin() < -0.15_f64.sin()
-                                && self.clear_of_partner(body, other, s, end, side)
-                            {
-                                continue;
+                        if let TrafficSource::ObservedFormation(Some(partner)) = source {
+                            if partner.index == index && gap < body.half_length && entry > closing {
+                                // On a bend the projection can point into
+                                // our lane. Only allow for this if entry
+                                // is more than a second away.
+                                if partner.projected_tangent {
+                                    continue;
+                                }
+                                // At a bend exit the tangent can point across
+                                // our lane. Check the full path up to entry.
+                                let end = s + along * (entry / closing);
+                                if side * (self.heading(end) - heading).sin() < -0.15_f64.sin()
+                                    && self.clear_of_partner(body, other, s, end, side)
+                                {
+                                    continue;
+                                }
                             }
                         }
                     }
@@ -876,7 +886,15 @@ mod tests {
                     [108., side * (bend - 8.)],
                 ])
                 .unwrap();
-                line.traffic_limit(&car, 25., &[other], Some(0))
+                line.traffic_limit(
+                    &car,
+                    25.,
+                    &[other],
+                    Some(RowPartner {
+                        index: 0,
+                        projected_tangent: false,
+                    }),
+                )
             };
             assert!(limit(2.) < 10.);
             assert!(limit(-3.).is_infinite());

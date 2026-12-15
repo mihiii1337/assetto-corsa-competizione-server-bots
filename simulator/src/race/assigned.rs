@@ -5,7 +5,7 @@ use crate::{
     dynamics::{Controls, State},
     motion::Sample,
     road::Surface,
-    rolling::{PassingField, Phase},
+    rolling::{Observations, PassingField, Phase},
     timing::{Lap, LapClock},
 };
 
@@ -119,7 +119,7 @@ impl<'a> AssignedField<'a> {
         phase: Phase,
         traffic: &[Body],
     ) -> Result<&[AssignedCar], String> {
-        self.advance(phase, traffic, &[])
+        self.advance(phase, Observations::fresh(traffic))
     }
 
     /// Supply one stable race number per observed body. This allows
@@ -131,6 +131,18 @@ impl<'a> AssignedField<'a> {
         traffic: &[Body],
         numbers: &[u16],
     ) -> Result<&[AssignedCar], String> {
+        self.step_with_projected_traffic(phase, traffic, numbers, 0)
+    }
+
+    /// Supply poses already projected at constant world velocity and
+    /// turn rate. Use age zero for the first step of each new report.
+    pub fn step_with_projected_traffic(
+        &mut self,
+        phase: Phase,
+        traffic: &[Body],
+        numbers: &[u16],
+        age_ticks: u32,
+    ) -> Result<&[AssignedCar], String> {
         if numbers.len() != traffic.len()
             || numbers.len() > crate::field::MAX_CARS
             || numbers
@@ -140,22 +152,33 @@ impl<'a> AssignedField<'a> {
         {
             return Err("Supply one unique number from 1 to 999 for each observed car.".into());
         }
-        self.advance(phase, traffic, numbers)
+        if !traffic.is_empty()
+            && (age_ticks >= crate::dynamics::HZ / 10 || u64::from(age_ticks) > self.tick())
+        {
+            return Err("Use a report from this session that is less than 40 ticks old.".into());
+        }
+        self.advance(
+            phase,
+            Observations {
+                bodies: traffic,
+                numbers,
+                age_ticks,
+            },
+        )
     }
 
     fn advance(
         &mut self,
         phase: Phase,
-        traffic: &[Body],
-        numbers: &[u16],
+        traffic: Observations<'_>,
     ) -> Result<&[AssignedCar], String> {
         if self.stopped {
             return Err("the assigned field has stopped".into());
         }
-        crate::traffic::validate_observations(traffic)?;
+        crate::traffic::validate_observations(traffic.bodies)?;
         // PassingField checks the transition before it moves any car.
         // It stops on a physics error and allows a retry on a phase error.
-        self.field.step_numbered(phase, traffic, numbers)?;
+        self.field.step_observed(phase, traffic)?;
         self.stopped = true;
         self.publish(phase)?;
         self.stopped = false;
@@ -213,6 +236,30 @@ mod tests {
 
     fn oval() -> ClosedCourse {
         ClosedCourse::new(&crate::race::outline(), [100., 600., 1100.]).unwrap()
+    }
+
+    #[test]
+    fn an_invalid_report_age_does_not_advance_the_clock() {
+        let course = oval();
+        let mut field = AssignedField::new(&course, &[1]).unwrap();
+        let other = [crate::dynamics::Vehicle::default().body()];
+        assert!(field
+            .step_with_projected_traffic(Phase::Hold, &other, &[21], 1)
+            .is_err());
+        assert_eq!(field.tick(), 0);
+        for age in 0..40 {
+            field
+                .step_with_projected_traffic(Phase::Hold, &other, &[21], age)
+                .unwrap();
+        }
+        assert!(field
+            .step_with_projected_traffic(Phase::Hold, &other, &[21], 40)
+            .is_err());
+        assert_eq!(field.tick(), 40);
+        field
+            .step_with_numbered_traffic(Phase::Hold, &other, &[21])
+            .unwrap();
+        assert_eq!(field.tick(), 41);
     }
 
     #[test]
