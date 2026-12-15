@@ -11,6 +11,7 @@ The repository contains the desktop application, its Rust driving process and th
 | `rust-guest/` | Field and race adapters compiled by `rust-bridge/build.rs` |
 | `atomic_file.rs`, `checkpoint_json.rs` | Shared file replacement and save decoding |
 | `Build-Portable.ps1` | Builds both programs, verifies the native dependency, runs self-tests and creates the ZIP |
+| [`simulator/`](simulator/README.md) | Standalone vehicle experiments and offline comparisons. This crate is excluded from the Windows preview. |
 
 ## Toolchain and native library
 
@@ -68,7 +69,38 @@ The tests marked `#[ignore]` need additional local inputs. The simulator tests u
 With those four inputs set, run the two offline Misano checks in sequence. One follows five cars as they leave boxes 2–6 and drive for 175 seconds. The other suppresses the first start for two cars and checks that each uses its starter once and moves away. Both tests use the local simulator without opening a game connection.
 
 ```powershell
-cargo test --release --locked --manifest-path .\rust-bridge\Cargo.toml --lib worker::offline -- --ignored --test-threads 1 --nocapture
+cargo test --release --locked --manifest-path .\rust-bridge\Cargo.toml --lib worker::offline -- --ignored --skip local_pit_trajectory --test-threads 1 --nocapture
 ```
+
+### Optional private reference recording
+
+The separate `local_pit_trajectory` test uses those same four inputs and the licensed Windows installation. It never joins a server. It records positions only. Keep this output outside the checkout. Choose a new output path for each run. The filename selects the fixture.
+
+| Filename | Car | Box | Simulated duration |
+| --- | ---: | ---: | ---: |
+| `misano-6.private.csv` | 6 | 2 | 32 s |
+| `misano-76.private.csv` | 76 | 6 | 150 s |
+| `misano-26.private.csv` | 26 | 4 | 150 s |
+| `misano-93.private.csv` | 93 | 3 | 150 s |
+
+```powershell
+$private = Join-Path $env:LOCALAPPDATA ("ACCD Bot Client/runs/" + [guid]::NewGuid().ToString('N'))
+New-Item -ItemType Directory -Path $private | Out-Null
+$env:ACC_BOT_REFERENCE_OUT = Join-Path $private 'misano-6.private.csv'
+cargo test --release --locked --manifest-path .\rust-bridge\Cargo.toml --lib local_pit_trajectory -- --ignored --test-threads 1 --nocapture
+if ($LASTEXITCODE) { throw "Reference run failed" }
+cargo test --release --locked --offline --manifest-path .\simulator\Cargo.toml --test private_trace misano_pit_exit -- --ignored --nocapture
+```
+
+Only the first test runs the preview driver. The second reads the positions with the [independent simulator](simulator/README.md). No reference data is included in the source tree or the release archive.
+
+For a longer run, set `ACC_BOT_REFERENCE_OUT` to a new path ending in one of the 150 s filenames above. Repeat the `local_pit_trajectory` command, then run the longer regression on that recording.
+
+```powershell
+$env:ACC_BOT_LONG_TRACE = $env:ACC_BOT_REFERENCE_OUT
+cargo test --release --locked --offline --manifest-path .\simulator\Cargo.toml --test private_trace misano_long_trace -- --ignored --nocapture
+```
+
+### Disposable server tests
 
 The packaged tests in `rust-bridge/tests/portable_session.rs` use `MISANO_TEST_LAUNCHER` and `MISANO_TEST_DATA` for the extracted launcher and a data-only Misano profile. The password rejection test starts its own loopback listener. The driving tests require a disposable Misano server with ports in the 36000–65535 range. A local harness supplies `MISANO_DISPOSABLE_FIXTURE` as a JSON array containing the private IPv4 address, TCP port, UDP port and temporary join password. For non-loopback fixtures also set `MISANO_TEST_SERVER_IP` to that same address. Never point these tests at a production session.

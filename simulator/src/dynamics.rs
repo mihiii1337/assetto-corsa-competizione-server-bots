@@ -1,0 +1,362 @@
+//! Planar single-track model for a generic rear-wheel-drive GT car on dry,
+//! level pavement. The parameters are working estimates, not measured
+//! vehicle properties. SI units except where indicated.
+
+use std::f64::consts::TAU;
+
+pub const HZ: u32 = 400;
+const DT: f64 = 1.0 / HZ as f64;
+const MASS: f64 = 1390.0;
+const WEIGHT: f64 = MASS * 9.81;
+const YAW_INERTIA: f64 = 2300.0;
+const FRONT_ARM: f64 = 1.45; // CG to front axle, m
+const REAR_ARM: f64 = 1.35;
+const WHEELBASE: f64 = FRONT_ARM + REAR_ARM;
+const CG_HEIGHT: f64 = 0.36;
+// Effective dry envelope for one reference run. With 3.5 m² assumed for
+// downforce, the 99th percentile of implied combined grip was about 1.70.
+// Positions alone cannot identify tire and aerodynamic parameters separately.
+const GRIP: f64 = 1.70;
+const DOWNFORCE_AREA: f64 = 3.5;
+const DRAG_AREA: f64 = 1.0;
+pub const WHEEL_RADIUS: f64 = 0.33;
+const RATIOS: [f64; 6] = [11.2, 8.1, 6.35, 5.15, 4.30, 3.70]; // includes final drive
+const IDLE_RPM: f64 = 1000.0;
+pub const MAX_STEER_RAD: f64 = 0.45;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Controls {
+    /// Pedal travel from 0 to 1.
+    pub throttle: f64,
+    pub brake: f64,
+    /// Normalized road-wheel steering from -1 to 1. Positive turns left.
+    pub steer: f64,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct State {
+    /// World position of the center of gravity. Initially facing +x, +y to the left.
+    pub x_m: f64,
+    pub y_m: f64,
+    pub yaw_rad: f64,
+    /// Magnitude of velocity at the center of gravity.
+    pub speed_mps: f64,
+    pub yaw_rate_rps: f64,
+    pub rpm: f64,
+    /// One-based forward gear.
+    pub gear: u8,
+}
+
+#[derive(Clone, Debug)]
+pub struct Vehicle {
+    state: State,
+    ratios: [f64; 6],
+    forward: f64,
+    lateral: f64,
+    longitudinal_accel: f64,
+    shift_ticks: u32,
+}
+
+impl Default for Vehicle {
+    fn default() -> Self {
+        Self {
+            state: State {
+                rpm: IDLE_RPM,
+                gear: 1,
+                ..State::default()
+            },
+            ratios: RATIOS,
+            forward: 0.0,
+            lateral: 0.0,
+            longitudinal_accel: 0.0,
+            shift_ticks: 0,
+        }
+    }
+}
+
+fn input(value: f64, minimum: f64) -> f64 {
+    if value.is_finite() {
+        value.clamp(minimum, 1.0)
+    } else {
+        0.0
+    }
+}
+
+/// Tire forces in wheel coordinates. Regularize slip near rest. Model ideal
+/// anti-lock braking by reserving lateral grip first under braking.
+fn axle(vx: f64, vy: f64, drive: f64, brake: f64, load: f64, stiffness: f64) -> (f64, f64) {
+    let fx = drive - brake * (vx / 0.1).clamp(-1.0, 1.0);
+    let fy = -stiffness * vy.atan2(vx.abs().max(1.5));
+    let limit = GRIP * load;
+    // Cancel opposing pedal forces before choosing the tire response. A
+    // barely touched brake must not give all grip to cornering under power.
+    // When sliding backwards, braking can add to the forward engine force.
+    // In that case let the brakes use only the remaining grip.
+    let traction = fx.clamp(0.0, drive);
+    if brake == 0.0 || traction > 0.0 {
+        let scale = limit / traction.hypot(fy).max(limit);
+        if fx == traction || scale < 1.0 {
+            return (traction * scale, fy * scale);
+        }
+    }
+    let fy = fy.clamp(-limit, limit);
+    let available = (limit * limit - fy * fy).sqrt();
+    (fx.clamp(-available, available), fy)
+}
+
+impl Vehicle {
+    /// Use one initial speed and gear for a straight-line test. The shaft
+    /// speed follows from the gear ratio. No later observation can set it.
+    pub fn rolling(speed_mps: f64, gear: u8) -> Result<Self, String> {
+        Self::with_ratios(speed_mps, gear, RATIOS)
+    }
+
+    pub fn with_ratios(speed_mps: f64, gear: u8, ratios: [f64; 6]) -> Result<Self, String> {
+        if !(0.0..=120.0).contains(&speed_mps) || !(1..=6).contains(&gear) {
+            return Err("invalid initial speed or gear".into());
+        }
+        if ratios.iter().any(|r| !(1.0..=30.0).contains(r))
+            || ratios.windows(2).any(|r| r[0] <= r[1])
+        {
+            return Err("expected six decreasing forward gear ratios".into());
+        }
+        let mut car = Self {
+            ratios,
+            ..Self::default()
+        };
+        car.state.gear = gear;
+        car.state.speed_mps = speed_mps;
+        car.forward = speed_mps;
+        car.state.rpm = car.rpm();
+        Ok(car)
+    }
+
+    pub fn state(&self) -> State {
+        self.state
+    }
+
+    fn ratio(&self) -> f64 {
+        self.ratios[self.state.gear as usize - 1]
+    }
+
+    fn rpm(&self) -> f64 {
+        let shaft = self.forward / WHEEL_RADIUS * self.ratio() * 60.0 / TAU;
+        shaft.max(IDLE_RPM)
+    }
+
+    fn drive_force(&mut self, throttle: f64) -> f64 {
+        if self.shift_ticks == 0 {
+            let old = self.state.gear;
+            if self.state.rpm > 7900.0 && (old as usize) < RATIOS.len() {
+                self.state.gear += 1;
+            } else if self.state.rpm < 4800.0 && old > 1 {
+                self.state.gear -= 1;
+            }
+            if self.state.gear != old {
+                self.shift_ticks = HZ * 80 / 1000;
+            }
+        }
+        if self.shift_ticks > 0 {
+            self.shift_ticks -= 1;
+            return 0.0;
+        }
+        // An idealized slipping clutch holds idle at low speed.
+        let rpm = self.state.rpm;
+        let torque = if rpm < 3000.0 {
+            390.0 + (rpm - IDLE_RPM) * 0.09
+        } else if rpm < 6000.0 {
+            570.0 + (rpm - 3000.0) * 0.01
+        } else {
+            (600.0 - (rpm - 6000.0) * 0.06) * ((8300.0 - rpm) / 300.0).clamp(0.0, 1.0)
+        };
+        throttle * torque.max(0.0) * self.ratio() * 0.91 / WHEEL_RADIUS
+    }
+
+    /// Advance exactly one tick. No wall clock or external simulation is used.
+    pub fn step(&mut self, controls: Controls) {
+        let brake = input(controls.brake, 0.0);
+        let throttle = input(controls.throttle, 0.0) * (1.0 - brake);
+        let (sin, cos) = (input(controls.steer, -1.0) * MAX_STEER_RAD).sin_cos();
+        let drive = self.drive_force(throttle);
+        let braking = brake * 1.55 * WEIGHT;
+        let speed = self.state.speed_mps;
+        let pressure = 0.5 * 1.225 * speed * speed;
+        let downforce = pressure * DOWNFORCE_AREA;
+        let normal = WEIGHT + downforce;
+        // Use the previous tick's acceleration for quasi-static load transfer.
+        let transfer = MASS * self.longitudinal_accel * CG_HEIGHT / WHEELBASE;
+        let front_load = (WEIGHT * REAR_ARM / WHEELBASE + 0.45 * downforce - transfer)
+            .clamp(0.05 * normal, 0.95 * normal);
+
+        let u = self.forward;
+        let v = self.lateral;
+        let r = self.state.yaw_rate_rps;
+        let front_v = v + FRONT_ARM * r;
+        let (fx, fy) = axle(
+            u * cos + front_v * sin,
+            front_v * cos - u * sin,
+            0.0,
+            0.68 * braking,
+            front_load,
+            140_000.0,
+        );
+        let front_x = fx * cos - fy * sin;
+        let front_y = fx * sin + fy * cos;
+        let (rear_x, rear_y) = axle(
+            u,
+            v - REAR_ARM * r,
+            drive,
+            0.32 * braking,
+            normal - front_load,
+            158_000.0,
+        );
+
+        // Integrate in the current body's fixed axes, then rotate velocity
+        // into the new body frame. Resistance opposes the direction of travel.
+        let resistance = (pressure * DRAG_AREA + 0.014 * WEIGHT) / speed.max(0.1);
+        self.longitudinal_accel = (front_x + rear_x - resistance * u) / MASS;
+        let du = self.longitudinal_accel * DT;
+        let dv = (front_y + rear_y - resistance * v) / MASS * DT;
+        let dr = (FRONT_ARM * front_y - REAR_ARM * rear_y) / YAW_INERTIA * DT;
+        let dyaw = (r + dr * 0.5) * DT;
+        let (sy, cy) = self.state.yaw_rad.sin_cos();
+        self.state.x_m += ((u + du * 0.5) * cy - (v + dv * 0.5) * sy) * DT;
+        self.state.y_m += ((u + du * 0.5) * sy + (v + dv * 0.5) * cy) * DT;
+        self.state.yaw_rate_rps += dr;
+        self.state.yaw_rad += dyaw;
+        let (s, c) = dyaw.sin_cos();
+        self.forward = (u + du) * c + (v + dv) * s;
+        self.lateral = (v + dv) * c - (u + du) * s;
+        self.state.speed_mps = self.forward.hypot(self.lateral);
+        if throttle == 0.0 && self.state.speed_mps < 0.01 && self.state.yaw_rate_rps.abs() < 0.01 {
+            self.forward = 0.0;
+            self.lateral = 0.0;
+            self.state.speed_mps = 0.0;
+            self.state.yaw_rate_rps = 0.0;
+        }
+        self.state.rpm = self.rpm();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const GAS: Controls = Controls {
+        throttle: 1.0,
+        brake: 0.0,
+        steer: 0.0,
+    };
+
+    fn run(vehicle: &mut Vehicle, controls: Controls, seconds: u32) -> State {
+        for _ in 0..seconds * HZ {
+            vehicle.step(controls);
+        }
+        vehicle.state()
+    }
+
+    #[test]
+    fn stationary_with_bad_input_and_under_braking() {
+        let mut car = Vehicle::default();
+        let rest = car.state();
+        let invalid = Controls {
+            throttle: f64::NAN,
+            brake: f64::INFINITY,
+            steer: f64::NEG_INFINITY,
+        };
+        assert_eq!(run(&mut car, invalid, 1), rest);
+        assert_eq!(
+            run(
+                &mut car,
+                Controls {
+                    brake: 1.0,
+                    steer: 1.0,
+                    ..GAS
+                },
+                1
+            ),
+            rest
+        );
+    }
+
+    #[test]
+    fn simultaneous_drive_and_cornering_share_grip() {
+        let (x, y) = axle(20.0, 10.0, 10_000.0, 0.0, 4000.0, 140_000.0);
+        assert!(x > 0.0 && y < 0.0);
+        assert!((x.hypot(y) - 4000.0 * GRIP).abs() < 1e-8);
+    }
+
+    #[test]
+    fn overlapping_pedals_are_continuous_at_net_zero_and_in_reverse() {
+        let epsilon = 1e-7;
+        for lateral in [0.1, 8.0] {
+            // Cross zero net force with and without saturated lateral grip.
+            let force = |brake| axle(15.0, lateral, 4000.0, brake, 3500.0, 140_000.0);
+            let zero = force(4000.0);
+            assert_eq!(zero.0, 0.0);
+            for side in [-epsilon, epsilon] {
+                let (x, y) = force(4000.0 + side);
+                assert!(x.hypot(y - zero.1) < 2.0 * epsilon);
+            }
+            let reverse = |brake| axle(-15.0, lateral, 4000.0, brake, 3500.0, 140_000.0);
+            let (x, y) = reverse(0.0);
+            let (bx, by) = reverse(epsilon);
+            assert!((bx - x).hypot(by - y) < 2.0 * epsilon);
+        }
+    }
+
+    #[test]
+    fn accelerates_shifts_coasts_and_stops() {
+        let mut car = Vehicle::default();
+        let fast = run(&mut car, GAS, 8);
+        assert!(fast.speed_mps > 35.0 && fast.speed_mps < 65.0 && fast.gear >= 3);
+        assert_eq!(fast.y_m, 0.0);
+        let coasting = run(&mut car, Controls::default(), 1);
+        assert!(coasting.speed_mps < fast.speed_mps);
+        let stop = run(&mut car, Controls { brake: 1.0, ..GAS }, 6);
+        assert_eq!((stop.speed_mps, stop.gear, stop.rpm), (0.0, 1, IDLE_RPM));
+        assert_eq!(run(&mut car, Controls::default(), 1), stop);
+    }
+
+    #[test]
+    fn light_steering_keeps_braking_stable() {
+        let mut car = Vehicle::default();
+        run(&mut car, GAS, 4);
+        let corner = run(&mut car, Controls { steer: 0.05, ..GAS }, 3);
+        let stop = run(
+            &mut car,
+            Controls {
+                steer: 0.05,
+                brake: 1.0,
+                ..GAS
+            },
+            6,
+        );
+        assert_eq!(stop.speed_mps, 0.0);
+        assert!((0.0..1.0).contains(&(stop.yaw_rad - corner.yaw_rad)));
+    }
+
+    #[test]
+    fn equal_inputs_repeat_and_opposite_steering_mirrors() {
+        let turn = |steer| {
+            let mut car = Vehicle::default();
+            run(&mut car, GAS, 2);
+            run(
+                &mut car,
+                Controls {
+                    steer,
+                    throttle: 0.14,
+                    brake: 0.0,
+                },
+                3,
+            )
+        };
+        let left = turn(0.11);
+        let right = turn(-0.11);
+        assert_eq!(left, turn(0.11));
+        assert!(left.y_m > 1.0 && left.yaw_rad > 0.1 && left.yaw_rate_rps > 0.0);
+        assert!((left.x_m - right.x_m).abs() < 1e-8);
+        assert!((left.y_m + right.y_m).abs() < 1e-8);
+        assert!((left.yaw_rad + right.yaw_rad).abs() < 1e-8);
+    }
+}

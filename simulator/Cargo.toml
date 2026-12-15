@@ -1,0 +1,12 @@
+[package]
+name = "server-bots-sim"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+description = "Offline vehicle dynamics experiments and trace comparison"
+publish = false
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[dependencies]

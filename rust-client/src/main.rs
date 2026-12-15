@@ -454,6 +454,17 @@ impl Garage {
             .show(ui, |ui| {
                 ui.set_min_width(ui.available_width());
                 title(ui, "Server connection");
+                ui.label(
+                    RichText::new("Do not run bots on servers registered with the public lobby.")
+                        .size(14.)
+                        .strong()
+                        .color(ALERT),
+                );
+                caption(
+                    ui,
+                    "Valid bot laps can be reported even over LAN. Check that lobby registration is off.",
+                );
+                ui.add_space(5.);
                 ui.add_enabled_ui(!busy, |ui| {
                     ui.columns(2, |c| {
                         let w = c[0].available_width() - 20.;

@@ -32,6 +32,63 @@ fn id(w: &Simulator, n: u16) -> i32 {
         .unwrap()
         .0
 }
+
+// One licensed, offline reference run. Positions only: the driver controls
+// are unknown, so this is not a matched-input vehicle-model comparison.
+#[test]
+#[ignore = "Requires an existing local Misano installation and a new private output file"]
+fn local_pit_trajectory() {
+    use std::io::Write;
+    let _guard = OFFLINE_WORLD.lock().unwrap_or_else(|e| e.into_inner());
+    let path = PathBuf::from(
+        std::env::var_os("ACC_BOT_REFERENCE_OUT").expect("set ACC_BOT_REFERENCE_OUT"),
+    );
+    assert!(path.is_absolute(), "use an absolute output path");
+    // Fixed fixtures keep independent evaluation separate from the short run.
+    let (number, slot, seconds) = match path.file_name().and_then(|p| p.to_str()) {
+        Some("misano-6.private.csv") => (6, 2, 32),
+        Some("misano-76.private.csv") => (76, 6, 150),
+        Some("misano-26.private.csv") => (26, 4, 150),
+        Some("misano-93.private.csv") => (93, 3, 150),
+        _ => panic!("use misano-<number>.private.csv with car 6, 26, 76 or 93"),
+    };
+    assert!(!path.exists(), "reference path already exists");
+    let mut w = world();
+    let car = id(&w, number);
+    w.park(car, slot).unwrap();
+    w.set_member(car, true).unwrap();
+    for _ in 0..140 {
+        w.step().unwrap();
+    }
+    w.depart(car).unwrap();
+    let mut samples = Vec::with_capacity(400 * seconds + 1);
+    let initial = w.position(car).unwrap();
+    assert!(initial.iter().all(|v| v.is_finite()));
+    samples.push(initial);
+    for _ in 0..400 * seconds {
+        w.step().unwrap();
+        let pos = w.position(car).unwrap();
+        assert!(pos.iter().all(|v| v.is_finite()));
+        samples.push(pos);
+    }
+    let distance: f64 = samples.windows(2).map(|p| dist(p[1], p[0])).sum();
+    assert!(
+        distance > 100.0,
+        "car failed to leave its pit, distance {distance:.2} m"
+    );
+    let file = std::fs::File::create_new(&path).unwrap();
+    let mut out = std::io::BufWriter::new(file);
+    writeln!(out, "tick,x_m,y_m,z_m").unwrap();
+    for (tick, [x, y, z]) in samples.iter().enumerate() {
+        writeln!(out, "{tick},{x},{y},{z}").unwrap();
+    }
+    out.flush().unwrap();
+    eprintln!(
+        "Offline car #{number}, pit {slot}, {seconds} s, {} samples, {distance:.2} m",
+        samples.len()
+    );
+}
+
 #[test]
 #[ignore = "Offline Misano local harness"]
 fn local_five() {

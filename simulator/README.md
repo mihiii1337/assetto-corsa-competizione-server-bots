@@ -1,0 +1,74 @@
+# Offline vehicle experiments
+
+This standalone Rust crate uses the standard library. It opens no game process, loads no game modules and makes no network connections. Its only inputs are generated controls or local CSV files. The [Windows preview](../README.md) still uses its existing driver for live sessions.
+
+The model advances a generic rear-wheel-drive GT car on flat, dry pavement at 400 Hz. It estimates front and rear tire forces, longitudinal load transfer, drag, downforce and yaw. The six-speed automatic transmission interrupts drive torque during shifts. The vehicle starts at rest with its engine idling. It has no reverse, wheel-by-wheel suspension, collision solver, traffic awareness or racing strategy.
+
+See the [model equations and calibration](../docs/vehicle-model.md) for the units and assumptions.
+
+## Try it without a game installation
+
+Run these commands in this directory with stable Rust. Use a fresh output directory. Existing files are never overwritten.
+
+```powershell
+cargo test --release --offline --locked --all-targets
+cargo build --release --offline --locked
+$sim = ".\target\release\server-bots-sim.exe"
+$out = Join-Path $env:TEMP ([guid]::NewGuid().ToString('N'))
+New-Item -ItemType Directory -Path $out | Out-Null
+& $sim simulate slalom "$out\reference.csv"
+& $sim replay "$out\reference.csv" "$out\rerun.csv"
+& $sim compare "$out\reference.csv" "$out\rerun.csv"
+& $sim bench 24
+```
+
+`straight` and `slalom` each generate 16 seconds of inputs. The first accelerates, coasts and brakes. The second adds steering reversals. Repeating a generated input trace with the same build should produce zero error. This establishes repeatability only.
+
+`bench` times 60 simulated seconds of independent vehicle steps for 1–24 cars. It counts field updates that exceed the 2.5 ms budget. The timings exclude contacts, rendering, communication and driver decisions.
+
+For a standalone Windows x64 CLI, run `.\Build-Standalone.ps1 -OutputPath "$out\server-bots-sim.exe"` from this directory with PowerShell 7 and the MSVC Rust toolchain. The script runs the tests and links the C runtime statically. This file contains only the offline commands. It cannot join a server.
+
+## Two types of evidence
+
+### Same inputs
+
+`replay` applies the recorded throttle, brake and steering to a new vehicle at rest, facing +X with +Y to the left. It ignores the recorded vehicle states after validating the file. `compare` requires the same sample count and exactly matching controls at each tick. It reports RMS and maximum errors in position, speed, wrapped heading, yaw rate and engine speed, plus the number of gear mismatches.
+
+```text
+tick,throttle,brake,steer,x_m,y_m,yaw_rad,speed_mps,yaw_rate_rps,rpm,gear
+```
+
+Tick 0 is the **result of the first step**. Use consecutive integer ticks at 400 Hz, pedals in [0, 1] and steering in [-1, 1] with positive values turning left. Match the vehicle origin, initial state and units before comparing. The current Misano recordings lack these controls.
+
+### Positions only
+
+These files start at the **initial position** at tick 0. The vertical axis is Y. Each subsequent tick advances 1/400 second.
+
+```text
+tick,x_m,y_m,z_m
+```
+
+Use a recording from the [optional local test](../BUILDING.md#optional-private-reference-recording) or a synthetic trajectory. Creating a Misano recording uses the licensed Windows installation. Analysis runs independently. Keep measurements and plots private.
+
+```powershell
+$file = $env:ACC_BOT_REFERENCE_OUT
+& $sim trajectory $file
+& $sim follow-speed $file
+& $sim follow-path $file
+cargo run --release --locked --offline --example segments -- $file
+cargo run --release --locked --offline --example envelope -- $file
+cargo run --release --locked --offline --example plot -- $file "$file.private.svg"
+```
+
+- **Trajectory** measures accumulated 3D distance, displacement and speeds over trailing 100 ms windows. Vibration, jumps and backward movement contribute to the distance.
+- **Follow-speed** uses throttle and brake on a straight line to follow the measured 3D speed. It cannot test direction or cornering.
+- **Follow-path** projects the recorded line onto X/Z and estimates initial heading from the first metre of displacement. The controller looks ahead along the known geometry. It uses recent speed and current progress to choose throttle and brake. Only pedal and steering inputs move the simulated vehicle. The test uses no recorded vehicle state to reset it.
+- **Segments** locates the largest position error in each ten-second interval. **Envelope** estimates acceleration from positions. **Plot** writes a standalone SVG with the paths, speed and time-matched error.
+
+Both controllers expect a near-stationary launch. They reject an initial 100 ms average over 1 m/s and jumps over 0.30 m per tick. A stationary first window alone cannot establish that every initial condition matches.
+
+The same-time error compares horizontal coordinates at the same tick. Distance to the local path uses the nearest point on nearby finite segments, including their ends. A car can stay on the line while falling behind. The two metrics expose that difference. The reference supplies a route and target pace, so this experiment cannot establish agreement with the game's driver or physics under identical inputs.
+
+## Model calibration
+
+The working dry-grip coefficient of 1.70 is an effective estimate from the longer car 76 measurement assuming a downforce area of 3.5 m². Several combinations of grip and downforce can describe the observed accelerations. The steering controller uses a speed-dependent lookahead and bounded gain. These settings need independent checks under different speeds, surfaces and maneuvers. They are not measured specifications for any particular car.

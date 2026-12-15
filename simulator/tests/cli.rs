@@ -1,0 +1,184 @@
+use server_bots_sim::{comparison, dynamics::HZ, trajectory};
+use std::fmt::Write;
+use std::fs;
+use std::path::PathBuf;
+use std::process::{self, Command};
+use std::sync::atomic::{AtomicU32, Ordering};
+
+struct Sandbox(PathBuf);
+
+impl Sandbox {
+    fn new() -> Self {
+        static NEXT: AtomicU32 = AtomicU32::new(0);
+        let path = std::env::temp_dir().join(format!(
+            "server bots sim {}-{}",
+            process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ));
+        fs::create_dir(&path).unwrap();
+        Self(path)
+    }
+
+    fn run(&self, args: &[&str], expected_success: bool) -> String {
+        let output = Command::new(env!("CARGO_BIN_EXE_server-bots-sim"))
+            .current_dir(&self.0)
+            .args(args)
+            .output()
+            .unwrap();
+        assert_eq!(
+            output.status.success(),
+            expected_success,
+            "{args:?} {output:?}"
+        );
+        if !expected_success {
+            assert!(!output.stderr.is_empty(), "{args:?} failed silently");
+            assert!(
+                !String::from_utf8_lossy(&output.stderr).contains("panicked"),
+                "{output:?}"
+            );
+        }
+        String::from_utf8(output.stdout).unwrap()
+    }
+
+    fn read(&self, name: &str) -> String {
+        fs::read_to_string(self.0.join(name)).unwrap()
+    }
+}
+
+impl Drop for Sandbox {
+    fn drop(&mut self) {
+        // Only this test's freshly created directory can enter the sandbox.
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+#[test]
+fn replay_is_byte_exact_for_both_scenarios() {
+    let hz = HZ as usize;
+    for scenario in ["straight", "slalom"] {
+        let dir = Sandbox::new();
+        dir.run(&["simulate", scenario, "original.csv"], true);
+        let original = dir.read("original.csv");
+        let inputs = comparison::reference_controls(&original).unwrap();
+        assert_eq!(inputs.len(), 16 * hz);
+        if scenario == "straight" {
+            assert!(inputs[..8 * hz]
+                .iter()
+                .all(|&(_, t, b, s)| (t, b, s) == (1.0, 0.0, 0.0)));
+            assert!(inputs[8 * hz..9 * hz]
+                .iter()
+                .all(|&(_, t, b, s)| (t, b, s) == (0.0, 0.0, 0.0)));
+            assert!(inputs[9 * hz..].iter().any(|&(_, _, b, _)| b > 0.0));
+            let last = original.lines().last().unwrap();
+            assert_eq!(last.split(',').nth(7).unwrap().parse::<f64>().unwrap(), 0.0);
+        } else {
+            assert!(inputs.iter().any(|i| i.3 > 0.0));
+            assert!(inputs.iter().any(|i| i.3 < 0.0));
+        }
+        dir.run(&["replay", "original.csv", "replayed.csv"], true);
+        assert!(
+            original == dir.read("replayed.csv"),
+            "{scenario} changed on replay"
+        );
+        let report = dir.run(&["compare", "original.csv", "replayed.csv"], true);
+        assert!(report.contains(&format!("Gear mismatches: 0 / {}", 16 * hz)));
+    }
+}
+
+#[test]
+fn replay_uses_exact_controls_and_starts_from_rest() {
+    let dir = Sandbox::new();
+    let trace = format!(
+        "{}\n0,0.500000000000001,0,0,100,50,1,25,0,5000,4",
+        comparison::HEADER
+    );
+    fs::write(dir.0.join("in.csv"), &trace).unwrap();
+    dir.run(&["replay", "in.csv", "out.csv"], true);
+    let out = dir.read("out.csv");
+    assert_eq!(
+        comparison::reference_controls(&out).unwrap(),
+        [(0, 0.500000000000001, 0.0, 0.0)]
+    );
+    let row = out.lines().nth(1).unwrap();
+    let speed: f64 = row.split(',').nth(7).unwrap().parse().unwrap();
+    assert!(speed > 0.0 && speed < 1.0, "{row}");
+    dir.run(&["compare", "in.csv", "out.csv"], true);
+}
+
+#[test]
+fn existing_outputs_and_input_are_never_overwritten() {
+    let dir = Sandbox::new();
+    dir.run(&["simulate", "straight", "in.csv"], true);
+    let reference = dir.read("in.csv");
+    fs::write(dir.0.join("out.csv"), "sentinel").unwrap();
+    dir.run(&["simulate", "slalom", "out.csv"], false);
+    assert_eq!(dir.read("out.csv"), "sentinel");
+    dir.run(&["replay", "in.csv", "out.csv"], false);
+    assert_eq!(dir.read("out.csv"), "sentinel");
+    dir.run(&["replay", "in.csv", "in.csv"], false);
+    assert!(reference == dir.read("in.csv"));
+}
+
+#[test]
+fn invalid_data_is_rejected_before_creating_output() {
+    let dir = Sandbox::new();
+    let one = format!("{}\n0,0,0,0,0,0,0,0,0,1000,1", comparison::HEADER);
+    fs::write(dir.0.join("in.csv"), &one).unwrap();
+    let malformed = format!("{one}\n1,0,0,0,0,NaN,0,0,0,1000,1");
+    for other in [
+        one.replacen("0,0,0,0,", "0,1,0,0,", 1),
+        format!("{one}\n1,0,0,0,0,0,0,0,0,1000,1"),
+        malformed.clone(),
+    ] {
+        fs::write(dir.0.join("other.csv"), other).unwrap();
+        dir.run(&["compare", "in.csv", "other.csv"], false);
+    }
+    fs::write(dir.0.join("bad.csv"), &malformed).unwrap();
+    dir.run(&["replay", "bad.csv", "out.csv"], false);
+    assert!(!dir.0.join("out.csv").exists());
+    assert_eq!(dir.read("bad.csv"), malformed);
+}
+
+#[test]
+fn position_only_tools_use_their_own_format() {
+    let dir = Sandbox::new();
+    let mut path = format!("{}\n", trajectory::HEADER);
+    for tick in 0..=4 * HZ {
+        let t = f64::from(tick) / f64::from(HZ);
+        writeln!(path, "{tick},{},0,0", t * t).unwrap();
+    }
+    fs::write(dir.0.join("path.csv"), &path).unwrap();
+    let summary = dir.run(&["trajectory", "path.csv"], true);
+    assert!(summary.contains("3D path 16.000 m"), "{summary}");
+    let follow = dir.run(&["follow-speed", "path.csv"], true);
+    assert!(follow.contains("Reference 3D path 16.000 m"), "{follow}");
+    assert!(follow.contains("RMS"), "{follow}");
+    let guided = dir.run(&["follow-path", "path.csv"], true);
+    assert!(guided.contains(" / 16.000 m"), "{guided}");
+    assert!(
+        guided.contains("Distance to local path, RMS 0.000 m"),
+        "{guided}"
+    );
+    dir.run(&["replay", "path.csv", "out.csv"], false);
+    assert!(!dir.0.join("out.csv").exists());
+    assert_eq!(path, dir.read("path.csv"));
+    fs::write(dir.0.join("bad.csv"), format!("{path}7,1,2,3\n")).unwrap();
+    dir.run(&["trajectory", "bad.csv"], false);
+    dir.run(&["follow-speed", "bad.csv"], false);
+    dir.run(&["follow-path", "bad.csv"], false);
+}
+
+#[test]
+fn cli_rejects_bad_arguments_and_limits_bench_field_size() {
+    let dir = Sandbox::new();
+    assert!(dir.run(&["--help"], true).contains("follow-speed"));
+    dir.run(&["simulate", "unknown", "out.csv"], false);
+    dir.run(&["simulate", "straight", "out.csv", "extra"], false);
+    dir.run(&["replay", "missing.csv", "out.csv"], false);
+    assert!(!dir.0.join("out.csv").exists());
+    for invalid in ["0", "25", "-1", "1.5"] {
+        dir.run(&["bench", invalid], false);
+    }
+    let report = dir.run(&["bench", "24"], true);
+    assert!(report.contains(&format!("24 cars, {} field steps", HZ * 60)));
+}

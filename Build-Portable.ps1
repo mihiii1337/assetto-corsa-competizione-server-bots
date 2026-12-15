@@ -31,6 +31,7 @@ try {
     Copy-Item -LiteralPath $lib -Destination (Join-Path $engine 'unicorn.dll')
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'rust-bridge/UNICORN-COPYING.txt') -Destination $engine
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'Portable-Preview.txt') -Destination (Join-Path $package 'README.txt')
+    Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'LICENSE') -Destination (Join-Path $package 'LICENSE.txt')
     & cargo run --quiet --locked --release --manifest-path (Join-Path $PSScriptRoot 'rust-client/Cargo.toml') --target-dir $buildTarget --example release_notices -- (Join-Path $package 'THIRD-PARTY.txt')
     if ($LASTEXITCODE) { throw 'Third-party notice generation failed.' }
     $env:PATH = "$env:SystemRoot\System32;$env:SystemRoot"
@@ -38,7 +39,7 @@ try {
         $launch = Start-Process -FilePath (Join-Path $package $program) -WorkingDirectory $package -ArgumentList '--self-test' -WindowStyle Hidden -Wait -PassThru
         if ($launch.ExitCode -ne 0) { throw "Self-test failed for $program." }
     }
-    $allowed = @('Server Bots.exe','README.txt','THIRD-PARTY.txt','engine/driver.exe','engine/unicorn.dll','engine/UNICORN-COPYING.txt')
+    $allowed = @('Server Bots.exe','README.txt','LICENSE.txt','THIRD-PARTY.txt','engine/driver.exe','engine/unicorn.dll','engine/UNICORN-COPYING.txt')
     $paths = Get-ChildItem -LiteralPath $package -File -Recurse -Force | ForEach-Object { $_.FullName.Substring($package.Length+1).Replace('\','/') }
     if (Compare-Object $allowed $paths) { throw 'Unexpected package contents.' }
     [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($output)) | Out-Null

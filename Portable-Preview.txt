@@ -1,6 +1,14 @@
 Assetto Corsa Competizione Server Bots
 Windows x64 | 0.1.0-preview.5 | mihiii1337
 
+WARNING - PUBLIC LOBBY
+
+Do not run bots on a server registered with the public lobby. The server can
+report valid bot laps to the lobby even when the bots connect over LAN.
+As the operator, you are responsible for checking that registration is off.
+The app does not check lobby registration or block connections based on it.
+On ACCD, verify "registerToLobby": 0 in the active cfg/configuration.json.
+
 This preview needs an existing Misano profile and matching local scene cache.
 A fresh game installation alone cannot produce them yet. See issue #5.
 
@@ -27,10 +35,16 @@ FIRST RUN
 
 PREVIEW REQUIREMENTS AND COVERAGE
 
+Server Bots is developed independently of ACCD and Assetto Corsa Competizione.
+Neither the ACCD project nor Kunos Simulazioni is affiliated with or endorses
+Server Bots. The driver uses Unicorn to run AI driving, vehicle physics and
+network motion encoding code from AC2-Win64-Shipping.exe in your separately
+installed, licensed copy of the game. This package includes no game files.
+
 The GUI requires DirectX 12. Driving uses Windows Hypervisor Platform and a
 matching local game installation, Misano checkpoints, grid and cached scene.
-The application does not create these files on a clean PC. This test build
-includes no game data. No Python, Rust toolchain or package manager is needed.
+The application does not create these files on a clean PC.
+No Python, Rust toolchain or package manager is needed.
 Use a private LAN test server. The driver declines other circuits and endpoints
 outside loopback and private IPv4 networks. Use only on a server you manage.
 
@@ -45,7 +59,12 @@ engine/driver.exe     Rust driving, timing and network worker
 engine/unicorn.dll    Native x64 execution library
 engine/UNICORN-COPYING.txt
 README.txt            This guide
+LICENSE.txt           MIT license for original Server Bots code
 THIRD-PARTY.txt       Third-party component notices
+
+Third-party components retain their own licenses. See THIRD-PARTY.txt and
+engine/UNICORN-COPYING.txt for Unicorn Engine. The MIT license grants no
+rights to Assetto Corsa Competizione or its game files.
 
 WHERE YOUR FILES GO
 
