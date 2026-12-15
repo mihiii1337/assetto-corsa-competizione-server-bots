@@ -21,7 +21,7 @@ const MINT: Color32 = Color32::from_rgb(113, 239, 186);
 const GREEN: Color32 = Color32::from_rgb(20, 97, 74);
 const ALERT: Color32 = Color32::from_rgb(148, 60, 28);
 const TITLE: &str = "Assetto Corsa Competizione Server Bots";
-const VERSION: &str = "0.1.0-preview.6";
+const VERSION: &str = "0.1.0-preview.7";
 
 fn data_dir() -> io::Result<PathBuf> {
     env::var_os("LOCALAPPDATA")

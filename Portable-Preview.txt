@@ -1,5 +1,5 @@
 Assetto Corsa Competizione Server Bots
-Windows x64 | 0.1.0-preview.6 | mihiii1337
+Windows x64 | 0.1.0-preview.7 | mihiii1337
 
 WARNING - PUBLIC LOBBY
 
@@ -11,10 +11,25 @@ On ACCD, verify "registerToLobby": 0 in the active cfg/configuration.json.
 
 OFFLINE RACE
 
-Open Server Bots.exe and select Offline race. The 24 cars use a flat test
-circuit. This mode needs no game installation, profile, cache or server.
-Select Green to inspect the start or Pass to follow car 23. Select Finish
-to see the results. Stop clears the race from memory.
+Open Server Bots.exe and select Offline race. This mode needs Windows x64
+and DirectX 12. You need no game installation, profile, cache or server.
+All 24 cars drive one formation lap and two timed laps.
+
+Oval starts automatically. Select Pass to follow car 23 on the oval.
+Select Mixed for a 2.03 km circuit with left and right turns.
+Select Local CSV to use a 400 Hz position file from your PC.
+Changing the circuit clears the previous race.
+
+For Local CSV, select Choose CSV. Enter the horizontal distance in metres
+from the start of the file to a point on a straight that you cross twice.
+Select Start race. The header must be tick,x_m,y_m,z_m. Start at tick 0.
+Use one row per tick. Keep 10 m before the first crossing and 10 m after
+the second. Use UTF-8. The limits are 400,000 positions and 24 MiB.
+The simulator estimates the road grade from y_m. Use zero for level ground.
+
+Select a car to see its controls, road grade and height relative to green.
+Select Green to inspect the start. Select Finish to see the results.
+Stop clears the race from memory. No recordings are in the ZIP.
 
 LIVE SESSIONS
 
