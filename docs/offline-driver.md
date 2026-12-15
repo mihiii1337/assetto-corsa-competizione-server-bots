@@ -47,11 +47,29 @@ The recorder estimates rotation from the distance between consecutive wheel posi
 
 ## Set speed from geometry
 
-The driver samples the horizontal route at intervals of at most 0.5 m. It estimates curvature from three points. The target lateral acceleration is 4 m/s² in the pit lane and 8.5 m/s² on the circuit. A backward pass limits speed before each bend using a deceleration of 7 m/s².
+The driver samples the horizontal route at intervals of at most 0.5 m. It estimates curvature from the current point and one point on each side. It sets a speed target for each point. These values are estimates for the dry test surface.
 
-The speed targets are at most 5.5 m/s through the first 18 m or the merge, whichever comes later. The limit then increases to 16.5 m/s in the lane and 65 m/s on the circuit. The driver stops the test if the car moves more than 2 m from the local path. The model has no information about track limits.
+| Setting | Pit lane | Circuit |
+| --- | --- | --- |
+| Distance to each adjacent point used to estimate curvature | 3 m | 10 m |
+| Target lateral acceleration | 4 m/s² | 12 m/s² |
+| Deceleration for a bend | 7 m/s² | 9 m/s² |
+
+On the circuit, the driver uses the lowest speed target from the current point to 4 m ahead. This gives the brakes time to act. The driver then calculates the speed limits backwards from each bend. For traffic, it keeps the longer stopping distance based on 7 m/s².
+
+The steering controller looks ahead by 3 m plus the distance the car travels in 0.65 seconds. Between 16.5 and 21.5 m/s on the circuit, it gradually reduces this time to 0.55 seconds and increases the steering response. This helps the car change direction between short bends.
+
+The speed targets are at most 5.5 m/s through the first 18 m or the merge, whichever comes later. The limit then increases to 16.5 m/s in the lane and 65 m/s on the circuit. The driver stops the test if the car moves more than 2 m from the local path. The [lap clock](offline-timing.md) checks road limits separately.
 
 ## Repeat the tests
+
+Run the following command from the `simulator` directory.
+
+```powershell
+cargo test --release --locked --offline --test circuit --test corner_pace --test traffic_braking
+```
+
+The [corner tests](../simulator/tests/corner_pace.rs) compare left and right turns with radii of 36 m and 100 m. They also check the heading at the exit of four alternating bends. The [traffic test](../simulator/tests/traffic_braking.rs) checks the speed through the pit exit. It then checks that the car brakes early and stops 5 to 7 m behind a stationary car.
 
 The [public tests](../simulator/tests/pit_departure.rs) use a wall, an empty lane, approaching traffic and a stopped leader. The [synthetic circuit](../simulator/tests/circuit.rs) has five gates. The car must cross them in order and return to the first gate. The test changes the sample spacing on straights, elevation and time at rest. The gate times must stay the same.
 

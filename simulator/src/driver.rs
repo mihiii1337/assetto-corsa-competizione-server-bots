@@ -11,7 +11,10 @@ const MAX_LENGTH: f64 = 100_000.0;
 const BOX_SPEED: f64 = 5.5;
 const LANE_SPEED: f64 = 16.5;
 const CRUISE: f64 = 65.0;
+// Retain the larger stopping distance in the pit lane and behind traffic.
 const DECEL: f64 = 7.0;
+const CIRCUIT_DECEL: f64 = 9.0;
+const BRAKE_PREVIEW_M: f64 = 4.0;
 const HOLD: Controls = Controls {
     throttle: 0.0,
     brake: 1.0,
@@ -101,12 +104,11 @@ impl Route {
             merge_m,
             pit_end_m,
         };
-        // Set a corner speed from lateral acceleration. Propagate speed
-        // limits backwards so the car brakes before it reaches a bend.
-        for i in (0..=n).rev() {
+        // Set a corner speed from lateral acceleration.
+        for i in 0..=n {
             let s = route.path[i].s;
             let in_lane = s <= pit_end_m;
-            let radius = if in_lane { 3.0 } else { 7.0 };
+            let radius = if in_lane { 3.0 } else { 10.0 };
             let [ax, ay] = route.point(s - radius);
             let [bx, by] = route.point(s);
             let [cx, cy] = route.point(s + radius);
@@ -114,19 +116,33 @@ impl Route {
             let side_product =
                 (bx - ax).hypot(by - ay) * (cx - ax).hypot(cy - ay) * (cx - bx).hypot(cy - by);
             let curve = 2.0 * twice_area / side_product.max(1e-9);
-            let lateral = if in_lane { 4.0 } else { 8.5 };
+            let lateral = if in_lane { 4.0 } else { 12.0 };
             let corner = (lateral / curve.max(1e-6)).sqrt();
-            let mut limit = if s <= merge_m.max(18.0) {
+            let limit = if s <= merge_m.max(18.0) {
                 BOX_SPEED
             } else if in_lane {
                 LANE_SPEED
             } else {
                 CRUISE
             };
-            if i < n {
-                limit = limit.min((route.speeds[i + 1].powi(2) + 2.0 * DECEL * ds).sqrt());
-            }
             route.speeds[i] = limit.min(corner);
+        }
+        // Allow for the brake response. Work forwards so each window
+        // contains only original limits. Never raise a limit on exit.
+        let preview = (BRAKE_PREVIEW_M / ds).floor() as usize;
+        let first = route.path.partition_point(|p| p.s <= pit_end_m);
+        for i in first..=n {
+            route.speeds[i] = route.speeds[i..=(i + preview).min(n)]
+                .iter()
+                .copied()
+                .fold(f64::INFINITY, f64::min);
+        }
+        // Propagate each limit back through the braking zone. Include the
+        // pit lane if a tight bend starts immediately after the exit.
+        for i in (0..n).rev() {
+            let decel = if i < first { DECEL } else { CIRCUIT_DECEL };
+            let limit = (route.speeds[i + 1].powi(2) + 2.0 * decel * ds).sqrt();
+            route.speeds[i] = route.speeds[i].min(limit);
         }
         Ok(route)
     }
@@ -326,10 +342,17 @@ impl Driver {
         }
         let delta = target - state.speed_mps;
         self.launch_requested = delta > 0.;
+        // Increase the steering response as the car accelerates away
+        // from pit speed. This also helps in short, alternating turns.
+        let blend = if self.progress > self.route.pit_end_m {
+            ((state.speed_mps - LANE_SPEED) / 5.).clamp(0., 1.)
+        } else {
+            0.
+        };
         Ok(Controls {
             throttle: (delta * 1.4).clamp(0., 1.),
             brake: (-delta * 0.5).clamp(0., 1.),
-            steer: steering(path, state, self.progress),
+            steer: steering(path, state, self.progress, blend),
         })
     }
 }

@@ -75,10 +75,12 @@ pub(crate) fn project(path: &[Point], state: State, previous: f64) -> (f64, f64)
 
 /// Pure pursuit. Extend the final segment as a tangent so steering remains
 /// defined when less than one lookahead distance remains.
-pub(crate) fn steering(path: &[Point], state: State, progress: f64) -> f64 {
+/// The circuit driver blends in a shorter preview and more slip
+/// compensation at speed. Trace following keeps its original settings.
+pub(crate) fn steering(path: &[Point], state: State, progress: f64, blend: f64) -> f64 {
     // Look farther ahead at speed. A short preview can keep the wheel
     // at full lock when the front tires saturate on corner exit.
-    let target = progress + 3.0 + 0.65 * state.speed_mps;
+    let target = progress + 3.0 + (0.65 - 0.10 * blend) * state.speed_mps;
     let j = path.partition_point(|p| p.s < target).min(path.len() - 1);
     let (a, b) = (path[j - 1], path[j]);
     let t = (target - a.s) / (b.s - a.s);
@@ -89,7 +91,7 @@ pub(crate) fn steering(path: &[Point], state: State, progress: f64) -> f64 {
     // Generic 2.8 m wheelbase and 0.45 rad maximum steering angle.
     // A purely geometric steering demand understeers at speed. Compensate for
     // slip using a bounded gain. The model still limits the tire forces.
-    let gain = (1.0 + 0.0009 * state.speed_mps.powi(2)).min(5.0);
+    let gain = (1.0 + (0.0009 + 0.0002 * blend) * state.speed_mps.powi(2)).min(5.0);
     (gain * (2.8 * curvature).atan() / MAX_STEER_RAD).clamp(-1.0, 1.0)
 }
 
@@ -202,7 +204,7 @@ pub fn simulate_path(points: &[[f64; 3]]) -> Result<(Guidance, Vec<[f64; 2]>), S
             .position
             .add((state.x_m - reference.x).hypot(state.y_m - reference.y));
         result.cross_track.add(distance);
-        controls.steer = steering(&path, state, s);
+        controls.steer = steering(&path, state, s, 0.0);
         let slot = tick % WINDOW;
         if tick >= WINDOW {
             let target = (reference.s - trace[tick - WINDOW].s) / WINDOW_S;

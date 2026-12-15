@@ -66,6 +66,17 @@ fn lap_test_keeps_a_faster_shortcut_out_of_the_best_time() {
     ] {
         assert!(output.contains(expected), "{output}");
     }
+    // Keep a margin over the former 40.220 s valid lap. The shortcut
+    // is faster but must not set this time.
+    let first = output
+        .lines()
+        .find_map(|s| s.strip_prefix("Best valid lap 1 | "))
+        .unwrap()
+        .strip_suffix(" ms")
+        .unwrap()
+        .parse::<u64>()
+        .unwrap();
+    assert!(first < 38_000, "{output}");
     assert_eq!(fs::read_dir(&dir.0).unwrap().count(), 0);
     dir.run(&["lap-test", "unexpected"], false);
 }
