@@ -53,6 +53,29 @@ impl Drop for Sandbox {
 }
 
 #[test]
+fn drive_route_checks_the_input_and_uses_no_recorded_pace() {
+    let dir = Sandbox::new();
+    let mut csv = format!("{}\n", trajectory::HEADER);
+    for i in 0..=500 {
+        writeln!(&mut csv, "{i},0,0,{}", f64::from(i) / 4.).unwrap();
+    }
+    let save = |text: &str| fs::write(dir.0.join("route.csv"), text).unwrap();
+    save(&csv);
+    let cmd = ["drive-route", "route.csv", "18", "100"];
+    let report = dir.run(&cmd, true);
+    assert!(report.contains("125.000 m") && report.contains("Peak path error 0.000 m"));
+    for parameters in [["no", "50"], ["12", "NaN"], ["18", "17"], ["18", "126"]] {
+        dir.run(&[cmd[0], cmd[1], parameters[0], parameters[1]], false);
+    }
+    for row in ["502,0,0,125", "501,0,0,130", "501,0,0,NaN"] {
+        save(&format!("{csv}{row}\n"));
+        dir.run(&cmd, false);
+    }
+    save("tick,x_m,y_m,z_m\n0,0,0,0\n1,0,0,0\n");
+    dir.run(&cmd, false);
+}
+
+#[test]
 fn replay_is_byte_exact_for_both_scenarios() {
     let hz = HZ as usize;
     for scenario in ["straight", "slalom"] {

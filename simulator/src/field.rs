@@ -23,6 +23,7 @@ pub struct FieldContact {
 
 pub struct Field {
     cars: Vec<Vehicle>,
+    restarts: [u64; MAX_CARS],
     walls: Vec<Body>,
     next: Vec<Vehicle>,
     bodies: Vec<Body>,
@@ -58,6 +59,7 @@ impl Field {
         Ok(Self {
             next: cars.clone(),
             cars,
+            restarts: [0; MAX_CARS],
             walls,
             bodies,
             events: Vec::new(),
@@ -68,16 +70,30 @@ impl Field {
         &self.cars
     }
 
+    /// Count accepted starter requests for a car since this field was created.
+    pub fn restart_count(&self, index: usize) -> Option<u64> {
+        self.restarts[..self.cars.len()].get(index).copied()
+    }
+
     /// Advance one 400 Hz tick and return contacts for just this step.
-    /// The reusable buffer holds at most one entry per pair. A failed
-    /// step leaves the externally visible vehicle states unchanged.
+    /// At rest, positive throttle with no brake starts a stalled engine.
+    /// The starter takes 400 ms. A failed step leaves vehicle states and
+    /// restart counts unchanged. The buffer holds at most one entry per pair.
     pub fn step(&mut self, controls: &[Controls]) -> Result<&[FieldContact], String> {
         if controls.len() != self.cars.len() {
             return Err("expected one set of controls per car".into());
         }
         self.events.clear();
         self.next.clone_from_slice(&self.cars);
+        let mut restarts = self.restarts;
         for (i, (car, &command)) in self.next.iter_mut().zip(controls).enumerate() {
+            if command.throttle.is_finite()
+                && command.throttle > 0.0
+                && command.brake == 0.0
+                && car.start_if_stopped()
+            {
+                restarts[i] += 1;
+            }
             car.step(command);
             self.bodies[i] = car.body();
             if !self.bodies[i].valid() {
@@ -126,6 +142,7 @@ impl Field {
             }
         }
         std::mem::swap(&mut self.cars, &mut self.next);
+        self.restarts = restarts;
         Ok(&self.events)
     }
 }
@@ -151,6 +168,102 @@ mod tests {
             inv_inertia: 0.0,
             ..car
         }
+    }
+
+    #[test]
+    fn two_stalled_cars_wait_for_release_and_restart_once_each() {
+        use crate::formation::{Formation, Start};
+        let mut grid = Formation::new(&[3, 4]).unwrap();
+        let mut cars = grid.cars(Start::Standing).unwrap();
+        let initial = [cars[0].body(), cars[1].body()];
+        for car in &mut cars {
+            car.stall();
+            assert_eq!(car.state().rpm, 0.0);
+        }
+        let mut field = Field::new(cars, vec![]).unwrap();
+        assert_eq!(field.restart_count(2), None);
+        for _ in 0..HZ {
+            let commands = grid.controls(field.cars(), false).unwrap();
+            field.step(commands).unwrap();
+        }
+        for command in [
+            Controls::default(),
+            Controls { brake: 0.01, ..GAS },
+            Controls {
+                throttle: f64::INFINITY,
+                ..GAS
+            },
+        ] {
+            field.step(&[command; 2]).unwrap();
+        }
+        for (i, car) in field.cars().iter().enumerate() {
+            assert_eq!(field.restart_count(i), Some(0));
+            assert!(!car.engine_running());
+            assert_eq!(car.state().rpm, 0.0);
+        }
+
+        let spin_up = HZ * 400 / 1000;
+        for tick in 1..=HZ {
+            let commands = grid.controls(field.cars(), true).unwrap();
+            assert!(field.step(commands).unwrap().is_empty());
+            for (i, car) in field.cars().iter().enumerate() {
+                assert_eq!(field.restart_count(i), Some(1));
+                assert_eq!(car.engine_running(), tick >= spin_up);
+                assert!(car.state().rpm > 0.0);
+                if tick <= spin_up {
+                    assert_eq!(car.body(), initial[i]);
+                } else {
+                    assert!(car.state().speed_mps > 0.0);
+                    assert!(car.state().x_m > initial[i].center[0]);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn stalled_car_rolls_without_drive_or_engine_braking_until_stationary() {
+        let mut coasting = Vehicle::rolling(12.0, 1).unwrap();
+        let mut stalled = coasting.clone();
+        stalled.stall();
+        assert_eq!(stalled.body(), coasting.body());
+        let mut field = Field::new(vec![stalled.clone()], vec![]).unwrap();
+        for _ in 0..HZ {
+            field.step(&[GAS]).unwrap();
+            stalled.step(Controls::default());
+            coasting.step(Controls::default());
+            assert_eq!(field.restart_count(0), Some(0));
+            assert_eq!(field.cars()[0].state(), stalled.state());
+            assert_eq!(stalled.state().rpm, 0.0);
+        }
+        assert!(stalled.state().speed_mps > coasting.state().speed_mps);
+        assert!(stalled.state().speed_mps < 12.0);
+        for _ in 0..HZ {
+            field.step(&[Controls { brake: 1.0, ..GAS }]).unwrap();
+        }
+        assert_eq!(field.cars()[0].state().speed_mps, 0.0);
+        assert_eq!(field.restart_count(0), Some(0));
+        field.step(&[GAS]).unwrap();
+        assert_eq!(field.restart_count(0), Some(1));
+    }
+
+    #[test]
+    fn late_contact_error_discards_starter_progress_and_request() {
+        let mut car = Vehicle::default();
+        car.stall();
+        // The diagonal projection overflows after the starter advances.
+        let barrier = Body {
+            half_length: f64::MAX,
+            half_width: f64::MAX,
+            yaw: std::f64::consts::FRAC_PI_4,
+            ..wall()
+        };
+        let mut field = Field::new(vec![car], vec![barrier]).unwrap();
+        assert!(field.step(&[GAS]).is_err());
+        assert_eq!(field.restart_count(0), Some(0));
+        assert_eq!(field.cars()[0].state().rpm, 0.0);
+        field.walls.clear();
+        field.step(&[GAS]).unwrap();
+        assert_eq!(field.restart_count(0), Some(1));
     }
 
     #[test]

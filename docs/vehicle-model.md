@@ -34,6 +34,12 @@ For the 150 s Misano #76 trace, sorted index `floor(0.99 × (n − 1))` gave 1.6
 
 The model omits suspension, individual wheel dynamics, banking and elevation. The [path controller](../simulator/src/guidance.rs) uses known geometry and observed pace. Following a line cannot establish equal responses to identical driver inputs. Use the [recording procedure](recorded-inputs.md) to test measured inputs.
 
+## Engine stop and restart
+
+The caller can stop the engine with `Vehicle::stall`. The car keeps its position and velocity. A stopped engine supplies no drive force or engine braking. The wheel brakes, air drag and rolling resistance still act on the car.
+
+`Field::step` starts a stopped engine when the vehicle is stationary, the driver applies throttle and the brake is off. The starter turns the engine for 160 ticks (400 ms). Engine speed increases to idle. The engine can supply torque on the next tick. The field counts one start for this sequence. A vehicle step outside the field does not request a start.
+
 ## Vehicle contact
 
 The [vehicle field](../simulator/src/field.rs) can contain one to 24 vehicles. Each vehicle has a 4.8 m by 2.0 m rectangular body. These dimensions are model assumptions.

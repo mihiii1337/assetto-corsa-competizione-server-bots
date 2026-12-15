@@ -10,10 +10,10 @@ const WINDOW: usize = HZ as usize / 10;
 const WINDOW_S: f64 = WINDOW as f64 / HZ as f64;
 
 #[derive(Clone, Copy, Default)]
-struct Point {
-    x: f64,
-    y: f64,
-    s: f64, // horizontal distance along the reference
+pub(crate) struct Point {
+    pub(crate) x: f64,
+    pub(crate) y: f64,
+    pub(crate) s: f64, // horizontal distance along the reference
 }
 
 fn normalize(points: &[[f64; 3]]) -> Result<(Vec<Point>, f64), String> {
@@ -52,7 +52,7 @@ fn normalize(points: &[[f64; 3]]) -> Result<(Vec<Point>, f64), String> {
 }
 
 /// Project locally to avoid jumping to another branch at a crossing.
-fn project(path: &[Point], state: State, previous: f64) -> (f64, f64) {
+pub(crate) fn project(path: &[Point], state: State, previous: f64) -> (f64, f64) {
     let start = path
         .partition_point(|p| p.s < previous - 0.5)
         .saturating_sub(1);
@@ -75,7 +75,7 @@ fn project(path: &[Point], state: State, previous: f64) -> (f64, f64) {
 
 /// Pure pursuit. Extend the final segment as a tangent so steering remains
 /// defined when less than one lookahead distance remains.
-fn steering(path: &[Point], state: State, progress: f64) -> f64 {
+pub(crate) fn steering(path: &[Point], state: State, progress: f64) -> f64 {
     // Look farther ahead at speed. A short preview can keep the wheel
     // at full lock when the front tires saturate on corner exit.
     let target = progress + 3.0 + 0.65 * state.speed_mps;

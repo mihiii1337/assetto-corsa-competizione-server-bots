@@ -40,6 +40,26 @@ Each test uses 24 vehicles for 60 simulated seconds. The first test uses two col
 
 Each vehicle uses the slot that the caller assigns to it. For example, `[3, 15, 24]` puts three vehicles in those slots and leaves the other slots open. The grid is on a straight test surface. This test does not check a server, a circuit or an actual race start.
 
+## Drive a route without recorded speed
+
+Run the public [pit departure tests](tests/pit_departure.rs) and [circuit test](tests/circuit.rs) with synthetic routes.
+
+```powershell
+cargo test --release --offline --locked --test pit_departure --test circuit
+```
+
+To test your own route, use a [position file](#positions-only) that starts in a pit box. Set the merge distance and the end of the pit lane in metres from the start of the route. These example distances are test inputs.
+
+```powershell
+& $sim drive-route $env:ACC_BOT_REFERENCE_OUT 18 300
+```
+
+The command drives one car. It reports elapsed simulation time, maximum distance from the path and peak speeds. It stops at the end of the route. The time includes the pit departure. It is not a lap time.
+
+The [driver](src/driver.rs) uses the horizontal route shape. It ignores vertical motion and recorded pace. The merge must be 10 to 20 m from the start. The pit lane must end after the merge. The maximum route length is 100 km. A horizontal jump above 0.30 m per tick stops the test.
+
+See [driver checks and limits](../docs/offline-driver.md) for the traffic model, starter and optional lap tests.
+
 ## Compare the model with measurements
 
 ### Recorded driver inputs
