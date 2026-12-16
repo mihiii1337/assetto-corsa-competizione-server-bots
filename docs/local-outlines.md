@@ -19,6 +19,31 @@ You can use the [RaceIQ track folder](https://github.com/SpeedHQ/RaceIQ/tree/36a
 
 Use **Local CSV** for a 400 Hz position recording alone. Use **Track map** for a racing line. Use UTF-8. The maximum size of each map or sector file is 8 MiB.
 
+## Import height from a saved replay
+
+The standalone Rust driver can make a position file from a local Assetto Corsa Competizione replay. The viewer can then read the height. The game can stay closed.
+
+1. Put the racing line and its optional sector file in a local folder. Use a folder without a position file for that circuit.
+2. Select a saved replay with a complete lap on the same layout. Include at least 30 m more on the circuit. Use the command below with your file paths.
+
+```powershell
+.\driver.exe --import-height ".\tracks\spielberg-raceline.csv" ".\session.rpy"
+```
+
+3. Check that the driver reports the number of saved positions. In this example, it makes `spielberg-positions.csv` beside the racing line. The driver does not replace an existing file.
+4. Open the racing line in **Track map**. Start a race and check **Grade**. Keep the replay and the position file private.
+
+The reader checks one car at a time. It uses the first continuous pass that meets the height checks below. It splits a drive at a clock reset, a gap of more than 0.25 s or a movement faster than 119 m/s. It interpolates the positions at 400 Hz. Interpolation does not increase the accuracy of the recording.
+
+The output has a new tick count and three coordinates. It contains the matching pass and the overlap for the height check. It contains no names, identifiers, controls or recorded lap times. The driver checks the selected section again before it writes the file.
+
+### Import limits
+
+- The reader supports one replay format with a header that starts with the bytes `19 00` in hexadecimal. It checks the position records and the adjacent timestamps. Other versions can use a different format.
+- The maximum input size is 256 MiB. The reader checks up to 48 sections of almost 2,000 s each. For a long drive, consecutive sections overlap by at least 1,000 s. A saved pass, including the overlap at the end of the lap, must fit in 400,000 samples at 400 Hz. If a pass fails the grade check, the reader looks for a later pass.
+- A replay can contain a full lap outside the permitted distance from the map. If the import fails, check the layout and try a different replay. The driver does not fill missing bends with a flat road.
+- This command does not supply a pit lane, a starting grid or a live profile. Use a separate [pit layout](measured-pits.md) for practice or qualifying.
+
 ## Add height from a recorded drive
 
 1. Prepare a [400 Hz position file](../simulator/README.md#run-a-race-on-a-closed-circuit) with the header `tick,x_m,y_m,z_m`. Start at tick zero. Use at most 400,000 positions and 24 MiB. Keep your recording private.

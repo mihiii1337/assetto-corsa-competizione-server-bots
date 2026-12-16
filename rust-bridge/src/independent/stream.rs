@@ -3,6 +3,8 @@
 mod drive;
 mod pits;
 mod relay;
+mod replay;
+pub use replay::import_height;
 #[path = "../../../track_outline.rs"]
 mod track_outline;
 mod updates;

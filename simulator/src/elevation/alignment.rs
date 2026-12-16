@@ -15,6 +15,13 @@ fn cell(x: f64, z: f64) -> (i32, i32) {
 
 impl Elevation {
     pub(crate) fn align(trace: &[[f64; 3]], outline: &[[f64; 2]]) -> Result<Self, String> {
+        Self::align_pass(trace, outline).map(|(profile, _)| profile)
+    }
+
+    pub(crate) fn align_pass(
+        trace: &[[f64; 3]],
+        outline: &[[f64; 2]],
+    ) -> Result<(Self, std::ops::Range<usize>), String> {
         let n = outline.len().saturating_sub(1);
         if n <= OVERLAP
             || outline.windows(2).any(|v| {
@@ -60,9 +67,15 @@ impl Elevation {
         let mut count = 0;
         let mut gap = 0.;
         let mut overlap = Vec::with_capacity(OVERLAP);
-        for pair in trace.windows(2) {
-            let [x, y, z] = pair[0];
-            let [u, h, v] = pair[1];
+        let mut first = 0;
+        let mut cursor = 0;
+        let mut next_pass = 0;
+        let mut profile_error = None;
+        while cursor + 1 < trace.len() {
+            let index = cursor;
+            cursor += 1;
+            let [x, y, z] = trace[index];
+            let [u, h, v] = trace[cursor];
             let step = (u - x).hypot(v - z);
             if step == 0. {
                 continue;
@@ -86,9 +99,15 @@ impl Elevation {
                 gap += step;
                 continue;
             };
+            if count == 0 {
+                first = index;
+            }
             let height = y + t * (h - y);
             gap = (1. - t) * step;
             next = (i + 1) % n;
+            if count == n {
+                next_pass = index;
+            }
             if count >= n {
                 let old = heights[i];
                 if (height - old).abs() > MAX_OVERLAP_M {
@@ -99,20 +118,30 @@ impl Elevation {
                     let offset = overlap.len() as f64 - f64::from(BLEND_M);
                     overlap.push((i, height + blend_weight(offset) * (old - height)));
                     if overlap.len() == OVERLAP {
-                        for (j, y) in overlap {
+                        for (j, y) in overlap.drain(..) {
                             heights[j] = y;
                         }
-                        return Self::from_lap(&heights, outline);
+                        match Self::from_lap(&heights, outline) {
+                            Ok(road) => return Ok((road, first..index + 2)),
+                            Err(error) => profile_error = Some(error),
+                        }
+                        // The positions matched but the grade failed. Try
+                        // the next pass from its first crossing. All n
+                        // heights must be set again before another blend.
+                        cursor = next_pass;
+                        count = 0;
+                        gap = 0.;
+                        continue;
                     }
                 }
             }
             heights[i] = height;
             count += 1;
         }
-        Err(
+        Err(profile_error.unwrap_or_else(|| {
             "Record one complete lap and at least 30 m more in the same direction as the map."
-                .into(),
-        )
+                .into()
+        }))
     }
 }
 

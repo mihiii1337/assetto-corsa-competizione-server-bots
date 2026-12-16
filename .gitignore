@@ -13,6 +13,8 @@
 *.private.*
 *.ld
 *.ldx
+*.rpy
+*-positions.csv
 **/settings.json
 **/runs/
 **/scene-cache/
