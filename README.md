@@ -82,12 +82,12 @@ The Windows package includes its native runtime. No Python installation or Rust 
 
 **Offline race · 25/25 layouts tested with local outlines.** [Build the current source and supply the JSON files](docs/local-outlines.md). Preview 9 has no JSON selector. These tests use flat roads and local timing lines. Track files are not included.
 
-**Live sessions · 1/25 tracks supported** in the Windows preview. The total counts circuit layouts in the tested installation, including DLC.
+**Server sessions · 1/25 layouts in Preview 9.** The current source also has experimental support for Nürburgring GP. Both layouts need local profiles. The total includes DLC.
 
 | Track | Tested on |
 | --- | --- |
 | Misano World Circuit Marco Simoncelli | ACCD · qualifying, changes to the driver roster and short rolling starts |
-| Nürburgring GP (experimental source build) | Local tests of the profile, pit positions, qualifying, grid and simulated start. No server test yet. |
+| Nürburgring GP (experimental source build) | Private ACCD test with five cars. The server assigned separate pit boxes, saved five valid qualifying laps and set the grid in qualifying order. All five cars completed a short rolling start. |
 
 Compatibility with the official Assetto Corsa Competizione Dedicated Server is a goal. Testing so far has used ACCD.
 

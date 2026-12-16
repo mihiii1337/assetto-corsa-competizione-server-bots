@@ -45,4 +45,8 @@ For the GP cold start test, also set `ACC_BOT_TEST_GAME` to the installed game e
 cargo test --manifest-path rust-bridge/Cargo.toml --locked --profile release-test --lib -- installation::simulator::worker::offline::gp::cold_start_practice_qualifying_and_grid --exact --ignored --test-threads 1 --nocapture
 ```
 
-A server test must still check actual box assignments, qualifying times and a short rolling start. The older single-track C entry points still use Misano.
+In a separate test, five bots connected to a private ACCD server on the same PC. Public lobby registration and LAN discovery were off. The server assigned five different pit boxes. It saved a valid qualifying lap for each car. The three sector times for each car added up to its lap time. The five grid positions matched the qualifying order.
+
+All five cars completed a short rolling start. The highest speed the bot client recorded during the final approach was 69.28 km/h. The test did not verify a full race lap, a full formation lap or the view from a human driver’s car.
+
+The older single-track C entry points still use Misano.
