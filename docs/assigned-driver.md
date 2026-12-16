@@ -136,7 +136,7 @@ The first step uses the measured position, velocity, heading and turn rate. For 
 
 For a longer command, the driver can use the estimated rate to calculate the heading after the first step. The estimate expires at the next report or at green, whichever comes first. At green, the driver calculates the heading from the original report and the elapsed time. An empty list clears the previous report.
 
-On a straight, the driver can check up to three seconds ahead if the other car in its row points and moves across the lane. The driver checks the relative speed along the road. It continues the extra brake check only if the other car's nose can stay alongside for another 1.5 seconds. It measures this time from when the centres pass or from the current position if they have already passed. The normal traffic checks still apply.
+At a bend exit, the driver can check up to three seconds ahead if the inside car in its row moves across the lane. The inside car must travel at least 16.5 m/s along the road. The driver uses the relative speed to check if the nose of the inside car can stay alongside for 1.5 seconds after the centres pass. If the centres have already passed, the check starts at the current position. The usual traffic checks still apply on a straight.
 
 For a partial grid with one-lap timing, the outside driver can steer away during hard braking in a bend. This requires an observed car that moves across from the inside. The driver checks the outside for local and observed traffic first. It can move the steering target up to 0.90 m towards the outside of the lane. A late lane change can still cause contact.
 

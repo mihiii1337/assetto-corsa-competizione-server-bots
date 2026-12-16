@@ -22,6 +22,7 @@ const STOP_GAP_M: f64 = 6.0;
 const GAP_RESPONSE_S: f64 = 0.8;
 const FOLLOW_TIME_S: f64 = 0.12;
 const CROSSING_TIME_S: f64 = 1.5;
+const EXIT_PREVIEW_S: f64 = 3.;
 
 #[derive(Clone, Copy, PartialEq)]
 enum TrafficSource {
@@ -187,11 +188,7 @@ impl Route {
                     _ => None,
                 };
                 let crossing = partner.is_some()
-                    && crossing_beside(body, other, self.heading(progress))
-                    && (self.heading(progress + CROSSING_TIME_S * state.speed_mps)
-                        - self.heading(progress))
-                    .cos()
-                        > 0.05_f64.cos();
+                    && self.crossing_at_exit(body, other, progress, state.speed_mps);
                 if gap <= 0. && !crossing {
                     continue;
                 }
@@ -269,7 +266,7 @@ impl Route {
                             && toward >= 0.
                             && (self.heading(s + STOP_GAP_M) - heading).cos() > 0.01_f64.cos()
                         {
-                            3.
+                            EXIT_PREVIEW_S
                         } else {
                             2.
                         };
@@ -333,6 +330,15 @@ impl Route {
             }
         }
         target
+    }
+
+    // At a bend exit the inside car can run wide as the lanes straighten.
+    // Use a fixed length behind us. Braking must not shorten this check.
+    fn crossing_at_exit(&self, car: Body, other: Body, progress: f64, speed: f64) -> bool {
+        let heading = self.heading(progress);
+        let previous = self.heading(progress - EXIT_PREVIEW_S * TARGET_KMH / 3.6);
+        crossing_beside(car, other, heading, previous)
+            && (self.heading(progress + CROSSING_TIME_S * speed) - heading).cos() > 0.05_f64.cos()
     }
 
     // At the end of a straight, look for a turn toward the adjacent
@@ -896,7 +902,7 @@ fn forecast_rate(car: Body, other: Body, offset: f64, estimate: f64) -> f64 {
 // A row partner can move across our lane as its centre falls behind.
 // Continue the brake checks while its nose is still alongside and it
 // points and moves towards our lane.
-fn crossing_beside(car: Body, other: Body, heading: f64) -> bool {
+fn crossing_beside(car: Body, other: Body, heading: f64, previous: f64) -> bool {
     let (sin, cos) = heading.sin_cos();
     let dx = other.center[0] - car.center[0];
     let dy = other.center[1] - car.center[1];
@@ -904,7 +910,12 @@ fn crossing_beside(car: Body, other: Body, heading: f64) -> bool {
     let side = offset.signum();
     let closing = side * (other.velocity[0] * sin - other.velocity[1] * cos);
     let lead = dx * cos + dy * sin;
-    if lead <= -other.half_length || closing <= 0.3 {
+    let forward = other.velocity[0] * cos + other.velocity[1] * sin;
+    if lead <= -other.half_length
+        || closing <= 0.3
+        || side * (heading - previous).sin() <= 0.05
+        || forward < LANE_SPEED
+    {
         return false;
     }
     if side * (other.yaw - heading).sin() >= -0.01 || side * (other.yaw - car.yaw).sin() >= -0.01 {
@@ -923,20 +934,26 @@ mod tests {
     use super::*;
 
     #[test]
-    fn keep_braking_when_the_partner_moves_across_with_its_centre_behind() {
-        let line = CircuitLine::new(&[[-25., 0.], [120., 0.]]).unwrap();
+    fn check_the_inside_partner_only_at_the_exit_of_a_bend() {
         let mut car = Vehicle::rolling(18.6, 3).unwrap();
         car.place(0., 0., 0.);
         for side in [1., -1.] {
-            let limit = |x, speed| {
+            let route =
+                |offset| CircuitLine::new(&[[-80., offset], [-12., 0.], [120., 0.]]).unwrap();
+            let exit = route(side * 10.);
+            let check = |line: &CircuitLine, x, speed, forward| {
                 let other = Body {
                     center: [x, side * 3.42],
-                    velocity: [18., -side * speed],
+                    velocity: [forward, -side * speed],
                     yaw: -side * 0.03,
                     ..car.body()
                 };
-                line.traffic_limit(&car, 25., &[other], Some(0), 0.)
+                line.traffic_limit(&car, line.length_m() - 120., &[other], Some(0), 0.)
             };
+            let limit = |x, speed| check(&exit, x, speed, 18.);
+            assert!(check(&route(0.), -0.2, 0.5, 18.).is_infinite());
+            assert!(check(&route(-side * 10.), -0.2, 0.5, 18.).is_infinite());
+            assert!(check(&exit, -0.2, 0.5, 15.).is_infinite());
             assert!(limit(0.001, 0.5) < 10.);
             assert!(limit(-0.001, 0.5) < 10.);
             assert!(limit(-0.2, 0.5) < 10.);

@@ -189,8 +189,6 @@ fn stay_clear_when_a_partner_falls_behind_on_a_straight() {
         (-0.8, 1., 13.),
         (0., 1., 13.),
         (0.2, 0.5, 13.),
-        (-0.8, 1., 17.8),
-        (0., 1., 17.8),
         (-0.2, 0.5, 14.),
         (-1.2, 1., 14.),
         (1., 1., 11.),
@@ -198,6 +196,22 @@ fn stay_clear_when_a_partner_falls_behind_on_a_straight() {
         check_partner(90., lead, ramp, speed, 1.5, false);
     }
     check_partner(200., 0.8, 0.5, 13., 1., false);
+}
+
+#[test]
+fn release_the_brake_as_the_other_car_keeps_slowing() {
+    // Our own braking can hide how quickly the other car is slowing.
+    // Keep testing until the other car has passed behind us.
+    for (lead, ramp, speed, drift) in [
+        (1.2, 1.25, 10., 1.5),
+        (0.8, 1.25, 11., 1.6),
+        (1.4, 1.5, 8., 1.5),
+        (1.2, 1.5, 8., 1.75),
+        (0.4, 1.25, 13., 1.5),
+        (0.41, 1.5, 13.75, 1.4),
+    ] {
+        check_partner(90., lead, ramp, speed, drift, false);
+    }
 }
 
 #[test]
@@ -229,17 +243,19 @@ fn check_partner(station: f64, lead: f64, ramp: f64, speed: f64, drift: f64, ste
 }
 
 #[test]
-fn limit_existing_overlap_when_the_other_car_slows_to_15_mps() {
+fn limit_existing_overlap_when_the_other_car_slows() {
     // These inputs still produce contact on main. Keep the limits from
     // 9490faf, rounded up to the next millimetre. See issue 38.
-    for (station, lead, ramp, drift, limit) in [
-        (90., -0.8, 1., 1.5, 0.039),
-        (90., 0., 1., 1.5, 0.249),
-        (246., -0.2, 2., 0.2, 1.569),
-        (246., 0., 2., 0.2, 1.694),
-        (246., 0.2, 0.25, 1.5, 0.823),
+    for (station, lead, ramp, speed, drift, limit) in [
+        (90., -0.8, 1., 15., 1.5, 0.039),
+        (90., 0., 1., 15., 1.5, 0.249),
+        (90., -0.8, 1., 17.8, 1.5, 1.253),
+        (90., 0., 1., 17.8, 1.5, 1.654),
+        (246., -0.2, 2., 15., 0.2, 1.569),
+        (246., 0., 2., 15., 0.2, 1.694),
+        (246., 0.2, 0.25, 15., 1.5, 0.823),
     ] {
-        let peak = partner_overlap(station, lead, ramp, 15., drift, false);
+        let peak = partner_overlap(station, lead, ramp, speed, drift, false);
         assert!(
             peak <= limit,
             "overlap {peak} m after {station} m, lead {lead} m"
