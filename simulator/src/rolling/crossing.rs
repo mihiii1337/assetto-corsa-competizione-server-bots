@@ -93,11 +93,17 @@ impl OutsideCar {
         (STOP_GAP_M - self.gap) / self.speed
     }
 
+    fn pass_order(&self, other: &Self) -> std::cmp::Ordering {
+        self.clear_time()
+            .total_cmp(&other.clear_time())
+            .then(self.number.cmp(&other.number))
+    }
+
     fn fallback_until(&self, tick: u64) -> u64 {
-        // Allow one stop gap at the current position. Limit the fallback
-        // to three seconds after the last report. This is less than the
-        // 62 m preview at formation speed.
-        let time = self.clear_time().min(3.);
+        // Our car can move at BOX_SPEED after the row partner clears
+        // us. Allow for this motion if the outside report stops.
+        // Only cars faster than PACE + 2 m/s qualify for this pass.
+        let time = ((STOP_GAP_M - self.gap) / (self.speed - BOX_SPEED)).min(3.);
         tick.saturating_add((time * f64::from(HZ)).ceil() as u64)
     }
 
@@ -597,11 +603,7 @@ impl RollingField {
                     let straight = |d| lane.straight_for(progress, sin, cos, d);
                     if let Some(v) = outside_cars()
                         .filter(|v| v.needs_room_at_bend(speed, shift, straight))
-                        .min_by(|a, b| {
-                            a.clear_time()
-                                .total_cmp(&b.clear_time())
-                                .then(a.number.cmp(&b.number))
-                        })
+                        .min_by(OutsideCar::pass_order)
                     {
                         crossings[i].brake = true;
                         crossings[i].bend_pass = Some(BendPass {
@@ -609,6 +611,10 @@ impl RollingField {
                             until: v.fallback_until(tick),
                             remaining_m: STOP_GAP_M + lead,
                         });
+                    } else if prior_pass.is_some() && lead > -STOP_GAP_M {
+                        // The outside car can turn away while the partner
+                        // still crosses in front. Keep the original deadline.
+                        crossings[i].brake = true;
                     }
                 }
             }
@@ -715,6 +721,26 @@ mod tests {
     use crate::{driver::CircuitLine, dynamics::Vehicle};
 
     #[test]
+    fn choose_the_first_car_to_clear_in_either_report_order() {
+        let car = |number, gap, speed| OutsideCar {
+            number,
+            gap,
+            speed,
+            margin: 0.5,
+            offset: 2.5,
+        };
+        let near = car(200, -54., 24.);
+        for (speed, expected) in [(34., 201), (32., 200)] {
+            // At 32 m/s both cars take 2.5 s to clear the gap.
+            let far = car(201, -74., speed);
+            for cars in [[&near, &far], [&far, &near]] {
+                let first = cars.into_iter().min_by(|a, b| a.pass_order(b)).unwrap();
+                assert_eq!(first.number, expected);
+            }
+        }
+    }
+
+    #[test]
     fn limit_a_missing_outside_report_to_three_seconds() {
         let mut car = OutsideCar {
             number: 20,
@@ -724,7 +750,8 @@ mod tests {
             speed: 25.,
         };
         assert_eq!(car.fallback_until(17), 17 + 3 * u64::from(HZ));
-        car.gap = -19.;
+        // The outside car must gain 19.5 m at 25 - 5.5 m/s.
+        car.gap = -13.5;
         assert_eq!(car.fallback_until(17), 17 + u64::from(HZ));
     }
 

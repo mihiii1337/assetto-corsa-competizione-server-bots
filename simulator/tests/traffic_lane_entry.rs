@@ -843,6 +843,29 @@ fn finish_the_yield_when_a_report_omits_cars_before_the_bend() {
 }
 
 #[test]
+fn keep_braking_if_the_outside_car_turns_away_during_the_crossing() {
+    let course = ClosedCourse::mixed().unwrap();
+    for slot in [1, 2] {
+        let mut field = AssignedField::new(&course, &[slot]).unwrap();
+        let run = simulate_reports(
+            &mut field,
+            slot,
+            191.47506,
+            (0.03956, 0.5156, 17.60898, 1.3111),
+            false,
+            Reports {
+                outside_turn: Some((160, 0.01)),
+                ..Reports::new(1, None)
+            },
+            Some((70.09099, 2.59452, 29.43004)),
+        );
+        assert_eq!(run.contact_ticks, 0, "slot {slot}");
+        assert!(run.resume_gap.is_some_and(|d| (6.0..6.1).contains(&d)));
+        assert!(field.cars()[0].motion.speed_mps > 10.);
+    }
+}
+
+#[test]
 fn keep_the_gap_until_the_row_partner_has_crossed() {
     let course = ClosedCourse::mixed().unwrap();
     let mut field = AssignedField::new(&course, &[1]).unwrap();
@@ -1111,6 +1134,8 @@ struct Reports {
     phase: Option<u32>,
     missing_partner: std::ops::Range<u32>,
     missing_outside: std::ops::Range<u32>,
+    // Last straight step and outward turn rate in rad/s.
+    outside_turn: Option<(u32, f64)>,
 }
 
 impl Reports {
@@ -1120,6 +1145,7 @@ impl Reports {
             phase,
             missing_partner: 0..0,
             missing_outside: 0..0,
+            outside_turn: None,
         }
     }
 }
@@ -1158,6 +1184,7 @@ fn simulate_reports(
         phase,
         missing_partner,
         missing_outside,
+        outside_turn,
     } = reports;
     let (lead, ramp, speed, drift) = change;
     let side = if slot.is_multiple_of(2) { 1. } else { -1. };
@@ -1258,6 +1285,18 @@ fn simulate_reports(
     let third = |tick: u32| {
         outside.map(|(behind, lateral, speed)| {
             let x = start - lead - behind + speed * f64::from(tick) / f64::from(HZ);
+            if let Some((from, rate)) = outside_turn.filter(|&(from, _)| tick > from) {
+                // Sample a circular arc at every step.
+                assert!(rate > 0. && interval == 1);
+                let dt = f64::from(tick - from) / f64::from(HZ);
+                let (sin, cos) = (dt * rate).sin_cos();
+                let radius = speed / rate;
+                let x = x - speed * dt + radius * sin;
+                let y = -side * (lateral + radius * (1. - cos));
+                let mut car = partner(origin, x, y, speed * cos, -side * speed * sin);
+                car.yaw_rate = -side * rate;
+                return car;
+            }
             partner(origin, x, -side * lateral, speed, 0.)
         })
     };

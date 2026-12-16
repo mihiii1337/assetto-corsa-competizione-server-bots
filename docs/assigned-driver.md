@@ -346,11 +346,13 @@ With space on the outside and no row behind, the driver can let a slower car pas
 
 The driver can already be braking when a bend comes within 62 m. A faster car can approach on the outside while the other car in the row crosses in front. The driver checks whether a return to formation speed would delay the outside pass until the bend. This check can extend braking only if there are at least two seconds of straight road at the higher speed of the two cars in the row.
 
-The driver lets the other car in the row move 6 m ahead. It can then accelerate up to 5.5 m/s while the outside car passes. A lower speed limit still applies.
+If several cars can pass, the driver selects the car that will clear the gap first. For equal times, it selects the lower race number.
+
+The driver lets the other car in the row move 6 m ahead. If the outside car turns away, the driver can keep braking while the other car still crosses in front. After the gap reaches 6 m, the driver can accelerate up to 5.5 m/s while the outside car passes. A lower speed limit still applies.
 
 If the report omits either car during this move, the driver can keep the speed limit. It uses the current gap to the car in its row when available. If that car is missing, the driver uses 16.5 m/s for its speed to estimate the gap. It does not use an estimated position to steer.
 
-The driver calculates how long the outside car needs to pass the current position of the local car by 6 m. It uses the speed of the outside car for this calculation. This time limits how long the driver can keep the decision without further reports. The maximum is 3 s from the last step that confirmed the need for the pass. When both cars return, the driver checks their positions again. If a car disappears before the driver detects the crossing, contact is still possible.
+The driver estimates how long the outside car needs to move 6 m ahead. For this time limit, it subtracts 5.5 m/s from the speed of the outside car. This allows for movement of the local car. The maximum is 3 s from the last step that confirmed the need for the pass. When both cars return, the driver checks their positions again. If a car disappears before the driver detects the crossing, contact is still possible.
 
 ### The inside car at a bend
 
