@@ -15,6 +15,7 @@ pub(super) enum Clearance {
 pub(super) struct Crossing {
     pub brake: bool,
     pub shift: f64,
+    pub shift_allowed: bool,
     behind: bool,
 }
 
@@ -191,7 +192,17 @@ impl RollingField {
                     && !near_tail
                     && !(initial_lead > 1.55 && passes_behind())
                     && (1.0..2. * OFFSET_M - 0.01).contains(&across);
-                let room = if crossing {
+                // A late steering input can move the tail into the path
+                // of the other car. Start with 0.7 m of side clearance.
+                // During braking, require a gain of more than 2.5 m
+                // for each metre the other car moves towards us.
+                let can_start = across > width + 0.7
+                    && initial_lead >= -1.
+                    && (self.commands[i].brake == 0. || gain > 2.5 * closing);
+                crossings[i].shift_allowed = crossing && (pos.shift_allowed || can_start);
+                // The first decision never reserves space on the outside.
+                // Check the other cars again on each step.
+                let room = if crossings[i].shift_allowed {
                     self.lateral_space(i, traffic, Clearance::Straight)
                 } else {
                     0.

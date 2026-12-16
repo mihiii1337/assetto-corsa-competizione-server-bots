@@ -605,6 +605,29 @@ fn hold_the_lane_when_a_bend_or_an_outside_car_can_interrupt_a_close_pass() {
 }
 
 #[test]
+fn do_not_start_a_late_steering_move_during_a_slow_crossing_or_braking() {
+    let course = ClosedCourse::mixed().unwrap();
+    for slot in [1, 2] {
+        // The slow crossings reach the steering threshold when the
+        // other car is already passing the tail. In the other two
+        // cases the driver is already braking for the car in front.
+        for (change, interval, brakes) in [
+            ((0., 5., 16.7, 0.8), 1, false),
+            ((0., 5., 16.7, 0.8), 40, false),
+            ((0., 4.25, 17.04, 0.7), 1, false),
+            ((0., 4.25, 17.04, 0.7), 40, false),
+            ((1.24, 1.5, 11.7, 2.8), 1, true),
+            ((1.52, 1.5, 12.3, 2.6), 40, true),
+        ] {
+            let mut field = AssignedField::new(&course, &[slot]).unwrap();
+            let run = run_reports(&mut field, slot, 90., change, false, interval);
+            assert_eq!(!run.brakes.is_empty(), brakes);
+            assert_eq!(run.peak, 0., "slot {slot}, {change:?}, {interval}");
+        }
+    }
+}
+
+#[test]
 fn keep_the_outside_clear_if_another_car_can_catch_us_during_braking() {
     let course = ClosedCourse::mixed().unwrap();
     for slot in [1, 2] {
