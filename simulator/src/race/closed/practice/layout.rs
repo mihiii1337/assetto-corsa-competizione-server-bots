@@ -2,8 +2,8 @@
 use super::{CircuitLine, ClosedCourse, Exit, PracticeField, Route, HZ, MAX_CARS, PREVIEW_M};
 use crate::pit::{Assignment, PitField};
 
-// Subtraction of decimal stations can round an exact 0.1 m segment
-// down by a few trillionths of a metre. Compare both lengths alike.
+// Decimal station differences and interpolated offsets can round
+// down by a few trillionths of a metre at an inclusive limit.
 const LENGTH_TOLERANCE_M: f64 = 1e-9;
 
 /// One departure path. Give [station, offset] in metres. The station is
@@ -73,8 +73,8 @@ impl ClosedCourse {
         // Leave room to stop from pit speed and space to converge.
         if !(1..=MAX_CARS).contains(&boxes.len())
             || !(limit_end_m > -self.lap_m
-                && limit_end_m + 30. <= yield_m
-                && yield_m + 50. <= join_m
+                && yield_m - limit_end_m >= 30. - LENGTH_TOLERANCE_M
+                && join_m - yield_m >= 50. - LENGTH_TOLERANCE_M
                 && (0.0..self.lap_m).contains(&join_m))
         {
             return Err(
@@ -194,7 +194,7 @@ impl PreparedPits {
             || !(path[0][0] > -course.lap_m && path[0][0] < self.limit_end_m)
             || path.last() != Some(&[self.join_m, 0.])
             || path[path.len() - 2][1] != 0.
-            || path[path.len() - 2][0] > self.join_m - 10.
+            || self.join_m - path[path.len() - 2][0] < 10. - LENGTH_TOLERANCE_M
         {
             return Err("expected a forward path with a final 10 m on the circuit".into());
         }
@@ -234,7 +234,8 @@ impl PreparedPits {
             }
             if a <= self.yield_m {
                 let t = ((self.yield_m - a) / span).min(1.);
-                if side * left < 8. || side * (left + (right - left) * t) < 8. {
+                let nearest = (side * left).min(side * (left + (right - left) * t));
+                if nearest < 8. - LENGTH_TOLERANCE_M {
                     return Err(
                         "allow at least 8 m from the centre line through the yield point".into(),
                     );

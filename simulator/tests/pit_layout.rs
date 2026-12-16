@@ -105,6 +105,62 @@ fn accept_decimal_stations_at_the_slope_limit_on_both_sides() {
 }
 
 #[test]
+fn accept_exact_decimal_clearances_and_reject_shorter_ones() {
+    fn check(pits: &PitLayout, valid: bool) {
+        let result = ClosedCourse::mixed().unwrap().with_pit_layout(pits.clone());
+        assert_eq!(
+            result.is_ok(),
+            valid,
+            "layout {pits:?}, error {:?}",
+            result.err()
+        );
+    }
+
+    let mut pits = layout(1.);
+    pits.boxes.truncate(1);
+    pits.limit_end_m = 24.76;
+    pits.yield_m = 54.76;
+    check(&pits, true);
+    pits.yield_m -= 0.00001;
+    check(&pits, false);
+
+    // The handover is 50 m after the yield point. The last 10 m
+    // are on the centre line. Test each limit independently.
+    for (start, join, penultimate) in [(54.77, 104.77, 94.77), (78.01, 128.01, 118.01)] {
+        pits.yield_m = start;
+        pits.join_m = join;
+        let points = &mut pits.boxes[0].points;
+        points.truncate(6);
+        points.extend([
+            [start, 10.],
+            [start + 8., 8.96],
+            [start + 16., 6.48],
+            [start + 24., 3.52],
+            [start + 32., 1.04],
+            [penultimate, 0.],
+            [join, 0.],
+        ]);
+        check(&pits, true);
+        pits.yield_m += 0.00001;
+        check(&pits, false);
+        pits.yield_m = start;
+        pits.boxes[0].points[11][0] += 0.00001;
+        check(&pits, false);
+    }
+
+    for side in [1., -1.] {
+        let mut pits = layout(side);
+        pits.boxes.truncate(1);
+        // Interpolation at station 80 gives an exact offset of 8 m.
+        pits.boxes[0].points[7] = [70.1, side * 8.99];
+        pits.boxes[0].points[8] = [91.1, side * 6.89];
+        check(&pits, true);
+        pits.boxes[0].points[8][1] -= side * 0.00001;
+        check(&pits, false);
+    }
+}
+
+#[test]
 fn reject_a_blocked_queue_and_an_exit_that_the_car_cannot_drive() {
     let mut pits = layout(1.);
     pits.boxes.truncate(2);

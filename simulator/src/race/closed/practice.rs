@@ -344,6 +344,10 @@ impl<'a> PracticeField<'a> {
         let latest = plan.map_or(join_time, |plan| {
             join_time.max(travel((plan.yield_m - s).max(0.)) + plan.duration_s)
         });
+        // A faster car needs space to slow after the merge. Allow a
+        // relative deceleration of 10 m/s² when it catches up.
+        let braking_gap =
+            |v: f64| GAP_M + plan.map_or(0., |p| (v - p.speed_mps).max(0.).powi(2) / 20.);
         let pole = self.course.pole_m + self.course.lap_m;
         for other in traffic {
             let [vx, vz] = other.velocity;
@@ -355,7 +359,10 @@ impl<'a> PracticeField<'a> {
             // allow the other driver to accelerate at up to 2 m/s².
             let reach = latest * (approach + latest);
             let end = pole + join + GAP_M;
-            let start = (pole + entry - GAP_M - reach).max(end - self.course.lap_m);
+            // Search far enough for the braking check too. The speed
+            // along the circuit cannot exceed the observed speed.
+            let from = (entry - GAP_M).min(join - braking_gap(approach));
+            let start = (pole + from - reach).max(end - self.course.lap_m);
             let position = State {
                 x_m: other.center[0],
                 y_m: other.center[1],
@@ -380,12 +387,8 @@ impl<'a> PracticeField<'a> {
             let closing = along - speed;
             let t = (closing / 4.).clamp(entry_time, join_time);
             let lead = at - pole - s + t * (closing - 2. * t);
-            // A faster car needs space to slow after the merge. Allow
-            // a relative deceleration of 10 m/s² when it catches up.
-            let catch = plan.is_some_and(|p| {
-                let gap = GAP_M + (along - p.speed_mps).max(0.).powi(2) / 20.;
-                at - pole + latest * (along + latest) - join >= -gap
-            });
+            let catch = plan.is_some()
+                && at - pole + latest * (along + latest) - join >= -braking_gap(along);
             if along > 0. && first.min(last) <= GAP_M && (lead >= -GAP_M || catch) {
                 return true;
             }

@@ -1,6 +1,7 @@
 //! Synthetic pit traffic on the Mixed start straight and first bend.
 use server_bots_sim::{
-    dynamics::HZ,
+    contact::Body,
+    dynamics::{Vehicle, HZ},
     race::{ClosedCourse, PitLayout, PitRoute, PracticeField},
 };
 
@@ -36,6 +37,49 @@ fn pits(pitch: f64, yield_m: f64, join_m: f64) -> PitLayout {
         join_m,
         boxes,
     }
+}
+
+#[test]
+fn allow_braking_distance_beyond_a_short_merge_for_an_observed_car() {
+    let mut layout = pits(8., 145., 195.);
+    layout.boxes.truncate(1);
+    let course = ClosedCourse::mixed()
+        .unwrap()
+        .with_pit_layout(layout)
+        .unwrap();
+    let [x, z] = course.outline()[0];
+    let [a, b] = course.outline()[1];
+    let yaw = (b - z).atan2(a - x);
+    let (sin, cos) = yaw.sin_cos();
+    let observed = |s: f64, speed: f64| Body {
+        center: [x + s * cos, z + s * sin],
+        velocity: [speed * cos, speed * sin],
+        yaw,
+        ..Vehicle::default().body()
+    };
+    let mut field = PracticeField::new_at(&course, &[24], 0).unwrap();
+    for _ in 0..40 * HZ {
+        if field.cars()[0].station_m >= 24. {
+            break;
+        }
+        field.step(true).unwrap();
+    }
+    // Keep the car at the yield line until the group passes.
+    for tick in 0..15 * HZ {
+        let at = 40. * f64::from(tick) / f64::from(HZ);
+        let traffic: [Body; 12] = std::array::from_fn(|i| observed(at - 32. * i as f64, 40.));
+        let car = field.step_with_traffic(true, &traffic).unwrap()[0];
+        if (144.0..145.).contains(&car.station_m) && car.motion.speed_mps == 0. {
+            // The next car cannot reach the exit during the merge. It
+            // still needs more than the 50 m merge length to slow down.
+            let fast = observed(-215., 75.);
+            let waiting = field.step_with_traffic(true, &[fast]).unwrap()[0];
+            assert_eq!(waiting.controls.throttle, 0.);
+            assert!(field.step(true).unwrap()[0].controls.throttle > 0.);
+            return;
+        }
+    }
+    panic!("the car did not wait at the yield line");
 }
 
 #[test]
