@@ -17,7 +17,8 @@ const LENGTH_TOLERANCE_M: f64 = 1e-9;
 /// path on one side, within 100 m of the circuit centre and at least
 /// 8 m from it through the yield point. Put the final two points on
 /// the centre line, at least 10 m apart. End at the handover station.
-/// After the first 18 m, keep the path clear of all other pit boxes.
+/// After the first 18 m, follow one shared lane. Keep that lane clear
+/// of all other pit boxes.
 #[derive(Clone, Debug)]
 pub struct PitRoute {
     pub slot: u8,
@@ -89,14 +90,15 @@ impl ClosedCourse {
         };
         let mut field = PitField::empty(vec![], 0)?;
         let line = CircuitLine::new(&self.centre)?;
-        for PitRoute { slot, points } in boxes {
+        for PitRoute { slot, points } in &boxes {
+            let slot = *slot;
             if !(1..=MAX_CARS as u8).contains(&slot)
                 || pits.routes.iter().any(|(id, _, _)| *id == slot)
             {
                 return Err(format!("invalid or repeated pit slot {slot}"));
             }
             let (exit, route) = pits
-                .build(&line, &self, &points)
+                .build(&line, &self, points)
                 .map_err(|e| format!("pit box {slot}: {e}"))?;
             field.append(Assignment {
                 slot,
@@ -117,6 +119,7 @@ impl ClosedCourse {
                 }
             }
         }
+        pits.check_shared_lane(&boxes)?;
         let slots: Vec<_> = pits.routes.iter().map(|r| r.0).collect();
         self.pits = Some(pits);
         // Use the same driver, slope and steering as the actual session.
@@ -184,6 +187,40 @@ pub(super) struct Merge {
 }
 
 impl PreparedPits {
+    // The driver reserves space for the turn out of each box. After
+    // that turn it follows the car ahead in one lane. Separate lanes
+    // could let two cars reach the same point side by side.
+    fn check_shared_lane(&self, boxes: &[PitRoute]) -> Result<(), String> {
+        let paths = self
+            .routes
+            .iter()
+            .zip(boxes)
+            .map(|((_, exit, route), b)| (exit.station(route.merge_m()), b));
+        let (_, reference) = paths.clone().min_by(|a, b| a.0.total_cmp(&b.0)).unwrap();
+        for (from, path) in paths {
+            if path.slot == reference.slot {
+                continue;
+            }
+            // Between consecutive stations the offset is linear. Check
+            // the start and every change of slope on either path.
+            let stations = path
+                .points
+                .iter()
+                .chain(&reference.points)
+                .map(|p| p[0])
+                .filter(|&s| s > from);
+            for s in std::iter::once(from).chain(stations) {
+                if (path.offset(s) - reference.offset(s)).abs() > LENGTH_TOLERANCE_M {
+                    return Err(format!(
+                        "pit boxes {} and {} must use one shared pit lane after the first 18 m",
+                        reference.slot, path.slot
+                    ));
+                }
+            }
+        }
+        Ok(())
+    }
+
     fn build(
         &self,
         line: &CircuitLine,
@@ -263,5 +300,17 @@ impl PreparedPits {
             },
             route,
         ))
+    }
+}
+
+impl PitRoute {
+    fn offset(&self, station: f64) -> f64 {
+        let i = self
+            .points
+            .partition_point(|p| p[0] < station)
+            .clamp(1, self.points.len() - 1);
+        let [a, left] = self.points[i - 1];
+        let [b, right] = self.points[i];
+        left + (right - left) * ((station - a) / (b - a))
     }
 }

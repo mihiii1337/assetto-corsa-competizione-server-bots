@@ -251,6 +251,47 @@ fn reject_a_route_that_runs_through_a_box_further_down_the_lane() {
 }
 
 #[test]
+fn reject_separate_lanes_that_converge_after_the_box_turn() {
+    // Distinct lanes let drivers draw level before the common path.
+    // This applies to two lanes on the same side of the circuit too.
+    for side in [1., -1.] {
+        let mut pits = layout(1.);
+        pits.boxes.truncate(2);
+        if side > 0. {
+            // Only one path has this extra point. Checking the other
+            // path's control points alone would miss the second lane.
+            pits.boxes[1].points.insert(6, [25., 18.]);
+        } else {
+            pits.boxes[0].points.splice(..6, [[-198.434, 10.]]);
+            pits.boxes[1].points.splice(..6, [[-100., 10.]]);
+            for [_, offset] in &mut pits.boxes[1].points {
+                *offset = -*offset;
+            }
+        }
+        for _ in 0..2 {
+            let error = ClosedCourse::mixed()
+                .unwrap()
+                .with_pit_layout(pits.clone())
+                .err()
+                .unwrap();
+            assert!(error.contains("one shared pit lane"), "{error}");
+            pits.boxes.reverse();
+        }
+    }
+}
+
+#[test]
+fn allow_extra_points_on_the_same_shared_lane() {
+    let mut pits = layout(1.);
+    pits.boxes[0].points.insert(6, [-12., 10.]);
+    pits.boxes[1].points.insert(7, [70., 9.5]);
+    ClosedCourse::mixed()
+        .unwrap()
+        .with_pit_layout(pits)
+        .unwrap();
+}
+
+#[test]
 fn count_a_crossing_in_the_handover_tick_only_if_the_line_is_ahead() {
     for join in [99.99, 100., 100.01] {
         let mut pits = layout(1.);
