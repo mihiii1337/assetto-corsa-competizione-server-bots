@@ -186,6 +186,36 @@ impl PitField {
                 .all(|e| e.first_motion.is_none() || e.driver.progress_m() >= e.clear_m)
     }
 
+    /// Check a trial field before accepting a set of box positions.
+    /// Removing a parked car can only remove constraints on other cars.
+    pub(crate) fn check_release_order(mut self) -> Result<(), String> {
+        while !self.order.is_empty() {
+            // The driver also checks the merge reservation. Two clear
+            // departure paths can still cross each other's merge area.
+            let mut next = None;
+            for &i in &self.order {
+                if self.can_clear_queue(i, &[])
+                    && self.entries[i]
+                        .driver
+                        .controls(self.field.cars(), i, true)?
+                        .throttle
+                        > 0.
+                {
+                    next = Some(i);
+                    break;
+                }
+            }
+            let Some(index) = next else {
+                return Err(format!(
+                    "no clear departure path for the remaining pit boxes, including slot {}",
+                    self.entries[self.order[0]].slot
+                ));
+            };
+            self.remove(index);
+        }
+        Ok(())
+    }
+
     fn can_clear_queue(&self, index: usize, traffic: &[Body]) -> bool {
         // A car can leave its own box and still stop too early to
         // release the car ahead. Check the entire clearance distance

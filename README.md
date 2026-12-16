@@ -49,6 +49,8 @@ The supplied test uses **Mixed**. Expect 24 cars, ten timed laps per car and 240
 
 The current source also supports [practice, qualifying and a race in one process](docs/assigned-driver.md#start-in-the-pits). Assign pit boxes first. Supply the race grid separately. Drivers can join or leave during practice and qualifying. Build the driver from source for these commands. Preview 8 supports the race grid only.
 
+Use [a local pit layout](docs/assigned-driver.md#supply-a-pit-layout) to set the box positions and exit paths for a circuit. The [example for Mixed](rust-bridge/examples/mixed-pits.json) has boxes 2, 7 and 24 on the left. Without a layout, the driver uses 24 boxes on the right.
+
 The standalone driver can [observe cars from a second controller](docs/assigned-driver.md#observe-other-cars). The local drivers check for traffic before leaving the pits, during formation and on the circuit. Use the source build for this offline test.
 
 ## Project independence and game dependency

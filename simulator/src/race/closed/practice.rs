@@ -1,5 +1,6 @@
-//! Practice and qualifying use a local row of pit boxes on the right.
+//! Practice and qualifying use the circuit's pit layout when available.
 //! The caller assigns the box. Only the controller changes at the join.
+mod layout;
 use super::ClosedCourse;
 use crate::{
     contact::Body,
@@ -12,6 +13,8 @@ use crate::{
     road::Surface,
     timing::LapClock,
 };
+pub(super) use layout::PreparedPits;
+pub use layout::{PitLayout, PitRoute};
 
 // Metres from the green signal. The first timing line on Mixed is at
 // +100 m. Pass it on the exit route before enabling the lap clock.
@@ -25,16 +28,18 @@ const YIELD_M: f64 = 47.;
 
 // The distance driven on the pit route includes the turn out of the box.
 // Convert it back to a station on the circuit for height and the handover.
+#[derive(Clone)]
 struct Exit {
-    first: i32,
-    distance: Vec<f64>,
+    // [distance along the route, station from the green signal].
+    samples: Vec<[f64; 2]>,
+    merge: Option<layout::Merge>,
 }
 
 impl Exit {
     fn build(line: &CircuitLine, course: &ClosedCourse, slot: u8) -> Result<(Self, Route), String> {
         let first = -22 - (i32::from(slot) - 1) * BOX_PITCH_M;
         let mut points: Vec<[f64; 2]> = Vec::new();
-        let mut distance = Vec::new();
+        let mut samples = Vec::new();
         let mut length = 0.;
         let smooth = |x: f64| {
             let t = x.clamp(0., 1.);
@@ -59,20 +64,27 @@ impl Exit {
                 length += dx.hypot(dz);
             }
             points.push(point);
-            distance.push(length);
+            samples.push([length, f64::from(m)]);
         }
         // Keep the limiter active until the rear axle has cleared zero.
-        let route = Route::new(&points, 18., distance[(LIMIT_END_M - first) as usize])?;
-        Ok((Self { first, distance }, route))
+        let route = Route::new(&points, 18., samples[(LIMIT_END_M - first) as usize][0])?;
+        Ok((
+            Self {
+                samples,
+                merge: None,
+            },
+            route,
+        ))
     }
 
     fn station(&self, progress: f64) -> f64 {
         let i = self
-            .distance
-            .partition_point(|&d| d <= progress)
-            .clamp(1, self.distance.len() - 1);
-        let start = self.distance[i - 1];
-        f64::from(self.first) + (i - 1) as f64 + (progress - start) / (self.distance[i] - start)
+            .samples
+            .partition_point(|&[d, _]| d <= progress)
+            .clamp(1, self.samples.len() - 1);
+        let [start, a] = self.samples[i - 1];
+        let [end, b] = self.samples[i];
+        a + (b - a) * ((progress - start) / (end - start))
     }
 }
 
@@ -128,7 +140,12 @@ impl<'a> PracticeField<'a> {
     /// a forward crossing on the circuit.
     pub fn stage(&self, index: usize) -> &'static str {
         let run = &self.runs[index];
-        if run.exit.is_some() && self.cars[index].station_m < f64::from(LIMIT_END_M) {
+        let end = self
+            .course
+            .pits
+            .as_ref()
+            .map_or(f64::from(LIMIT_END_M), |p| p.limit_end_m);
+        if run.exit.is_some() && self.cars[index].station_m < end {
             "pit"
         } else if run.clock.start_ms().is_none() {
             "outLap"
@@ -150,8 +167,11 @@ impl<'a> PracticeField<'a> {
         if self.field.index(slot).is_some() {
             return Err(format!("pit box {slot} is already assigned"));
         }
-        let (exit, route) = Exit::build(&self.line, self.course, slot)?;
-        let station_m = f64::from(exit.first);
+        let (exit, route) = match &self.course.pits {
+            Some(pits) => pits.exit(slot)?,
+            None => Exit::build(&self.line, self.course, slot)?,
+        };
+        let station_m = exit.samples[0][1];
         let (elevation_m, grade) = self.course.profile_at(station_m);
         let index = self.cars.len();
         self.field.append(Assignment {
@@ -191,12 +211,41 @@ impl<'a> PracticeField<'a> {
     // Check for a car approaching from behind before the two paths
     // overlap. The usual following check can see the other car only
     // after it reaches the exit path. At that point it is too late.
-    fn exit_limit(&self, car: &AssignedCar, traffic: &[Body]) -> f64 {
+    fn exit_limit(&self, car: &AssignedCar, exit: &Exit, traffic: &[Body]) -> f64 {
         let s = car.station_m;
+        if let Some(pits) = &self.course.pits {
+            // Check both kinds of traffic before the paths meet. Stop
+            // before the yield line. Do not stop on the racing line.
+            if s < pits.limit_end_m - 2. || s >= pits.yield_m {
+                return f64::INFINITY;
+            }
+            if self.traffic_at_exit(
+                car,
+                traffic.iter().copied(),
+                pits.yield_m,
+                pits.join_m,
+                exit.merge,
+            ) || exit
+                .merge
+                .is_some_and(|plan| self.returning_at_exit(car, plan, pits.join_m))
+            {
+                // Allow 0.5 m for the controller's brake response.
+                return (12. * (pits.yield_m - 0.5 - s).max(0.)).sqrt().min(16.5);
+            }
+            return f64::INFINITY;
+        }
         if !(0.0..74.0).contains(&s) {
             return f64::INFINITY;
         }
-        if !traffic.is_empty() && self.traffic_at_exit(car, traffic) {
+        if !traffic.is_empty()
+            && self.traffic_at_exit(
+                car,
+                traffic.iter().copied(),
+                YIELD_M,
+                f64::from(JOIN_M),
+                None,
+            )
+        {
             return (12. * (YIELD_M - s).max(0.)).sqrt().min(16.5);
         }
         // Estimate when the two body envelopes first overlap. Allow
@@ -221,16 +270,84 @@ impl<'a> PracticeField<'a> {
         f64::INFINITY
     }
 
-    fn traffic_at_exit(&self, car: &AssignedCar, traffic: &[Body]) -> bool {
+    // Local cars follow the same speed plan. Estimate their motion
+    // through the next bend. A straight projection at approach speed
+    // can keep the entire queue waiting on the inside of a turn.
+    fn returning_at_exit(&self, car: &AssignedCar, plan: layout::Merge, join: f64) -> bool {
+        let speed = car.motion.speed_mps;
+        let s = car.station_m;
+        let time = |end: f64, accel: f64| {
+            ((speed * speed + 2. * accel * (end - s)).sqrt() - speed) / accel
+        };
+        // Estimate the earliest arrival at the shared lane at 11 m/s².
+        // Use 7.5 m/s² for a slower departure or the longer trial time.
+        let entry = time(plan.overlap_m, 11.);
+        let end = time(join, 7.5).max(time(plan.yield_m, 7.5) + plan.duration_s);
+        let pole = self.course.pole_m + self.course.lap_m;
+        for (other, run) in self.cars.iter().zip(&self.runs) {
+            if run.exit.is_some() {
+                continue;
+            }
+            let mut at = join + 16. - (join + 16. - other.station_m).rem_euclid(self.course.lap_m);
+            let mut v = other.motion.speed_mps;
+            if plan.overlap_m - at > end * (v + 5. * end) + 80. {
+                continue;
+            }
+            let mut t = 0.;
+            for (first, until) in [(true, entry), (false, end)] {
+                while t < until {
+                    let dt = (until - t).min(0.2);
+                    let limit = self.line.speed_at(pole + at + v * dt);
+                    let next = (v + 3. * dt).min(limit).max(v - 10. * dt);
+                    at += (v + next) * 0.5 * dt;
+                    t += dt;
+                    v = next;
+                }
+                if first && at > plan.overlap_m + 16. {
+                    break;
+                }
+                let gap = 16. + (v - plan.speed_mps).max(0.).powi(2) / 20.;
+                if at >= join - gap || (first && at >= plan.overlap_m - 16.) {
+                    return true;
+                }
+            }
+        }
+        false
+    }
+
+    fn traffic_at_exit(
+        &self,
+        car: &AssignedCar,
+        traffic: impl Iterator<Item = Body>,
+        overlap_m: f64,
+        join: f64,
+        plan: Option<layout::Merge>,
+    ) -> bool {
         const GAP_M: f64 = 16.;
         let s = car.station_m;
         let speed = car.motion.speed_mps;
         // Estimate travel time at 6 m/s² to each end of the merge.
         let travel = |d: f64| ((speed * speed + 12. * d).sqrt() - speed) / 6.;
-        let entry = YIELD_M.max(s);
-        let join = f64::from(JOIN_M);
+        let entry = overlap_m.max(s);
         let entry_time = travel(entry - s);
         let join_time = travel(join - s);
+        // A car that starts on the inside of a bend can reach the
+        // common lane early. Allow 12 m/s² for this part of the check.
+        let earliest = |d: f64| ((speed * speed + 24. * d).sqrt() - speed) / 12.;
+        let (first_time, last_time) = if plan.is_some() {
+            (earliest(entry - s), earliest(join - s))
+        } else {
+            (entry_time, join_time)
+        };
+        // A turn can limit the speed even with the throttle open. Use
+        // the longer estimate if the test car needed more time.
+        let latest = plan.map_or(join_time, |plan| {
+            join_time.max(travel((plan.yield_m - s).max(0.)) + plan.duration_s)
+        });
+        // A faster car needs space to slow after the merge. Allow a
+        // relative deceleration of 10 m/s² when it catches up.
+        let braking_gap =
+            |v: f64| GAP_M + plan.map_or(0., |p| (v - p.speed_mps).max(0.).powi(2) / 20.);
         let pole = self.course.pole_m + self.course.lap_m;
         for other in traffic {
             let [vx, vz] = other.velocity;
@@ -240,9 +357,12 @@ impl<'a> PracticeField<'a> {
             }
             // Search the approach only. Include the previous lap and
             // allow the other driver to accelerate at up to 2 m/s².
-            let reach = join_time * (approach + join_time);
+            let reach = latest * (approach + latest);
             let end = pole + join + GAP_M;
-            let start = (pole + entry - GAP_M - reach).max(end - self.course.lap_m);
+            // Search far enough for the braking check too. The speed
+            // along the circuit cannot exceed the observed speed.
+            let from = (entry - GAP_M).min(join - braking_gap(approach));
+            let start = (pole + from - reach).max(end - self.course.lap_m);
             let position = State {
                 x_m: other.center[0],
                 y_m: other.center[1],
@@ -262,12 +382,14 @@ impl<'a> PracticeField<'a> {
             // At constant approach speed the minimum lead is at one
             // endpoint. At 2 m/s² the maximum lead occurs when the two
             // speeds match or at the nearest endpoint.
-            let first = at - pole + entry_time * along - entry;
-            let last = at - pole + join_time * along - join;
+            let first = at - pole + first_time * along - entry;
+            let last = at - pole + last_time * along - join;
             let closing = along - speed;
             let t = (closing / 4.).clamp(entry_time, join_time);
             let lead = at - pole - s + t * (closing - 2. * t);
-            if along > 0. && first.min(last) <= GAP_M && lead >= -GAP_M {
+            let catch = plan.is_some()
+                && at - pole + latest * (along + latest) - join >= -braking_gap(along);
+            if along > 0. && first.min(last) <= GAP_M && (lead >= -GAP_M || catch) {
                 return true;
             }
         }
@@ -298,8 +420,8 @@ impl<'a> PracticeField<'a> {
         let mut limits = [f64::INFINITY; MAX_CARS];
         for (i, car) in self.cars.iter().enumerate() {
             grades[i] = car.grade;
-            if self.runs[i].exit.is_some() {
-                limits[i] = self.exit_limit(car, traffic);
+            if let Some(exit) = &self.runs[i].exit {
+                limits[i] = self.exit_limit(car, exit, traffic);
             }
         }
         if self
@@ -318,7 +440,20 @@ impl<'a> PracticeField<'a> {
             let progress = self.field.station_after(i);
             let station_m = if let Some(exit) = &run.exit {
                 let s = exit.station(progress);
-                if s >= f64::from(JOIN_M) {
+                let join = self
+                    .course
+                    .pits
+                    .as_ref()
+                    .map_or(f64::from(JOIN_M), |p| p.join_m);
+                if s >= join {
+                    // One step can cross both the handover and the timing
+                    // line. Retain the previous pose only for a line ahead.
+                    if join < self.course.start_m {
+                        let previous = &self.cars[i].motion;
+                        if self.course.road.grid_surface(previous)? == Surface::Road {
+                            run.clock.observe(previous, Surface::Road)?;
+                        }
+                    }
                     let driver = Driver::rolling_from_grid(
                         &self.line,
                         self.course.pole_m + s,

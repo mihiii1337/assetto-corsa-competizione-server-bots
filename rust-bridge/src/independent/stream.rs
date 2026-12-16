@@ -1,5 +1,7 @@
 //! Line-oriented transport for local controllers. A caller can advance
 //! several ticks per message without losing lap events inside the batch.
+mod pits;
+
 use super::{Entry, Observation, Pits, Session, Traffic, Worker};
 use serde::{
     de::{value::MapAccessDeserializer, MapAccess, Visitor},
@@ -8,6 +10,7 @@ use serde::{
 use serde_json::{json, Value};
 use server_bots_sim::{race::ClosedCourse, rolling::Phase, trajectory};
 use std::{
+    ffi::{OsStr, OsString},
     fs::File,
     io::{self, BufRead, Read, Write},
 };
@@ -301,16 +304,7 @@ fn serve(course: &ClosedCourse, mut input: impl BufRead, mut output: impl Write)
     }
 }
 
-fn course() -> io::Result<ClosedCourse> {
-    let mut args = std::env::args_os().skip(2);
-    let Some(path) = args.next() else {
-        return ClosedCourse::mixed().map_err(io::Error::other);
-    };
-    let crossing = args
-        .next()
-        .and_then(|s| s.to_str()?.parse::<f64>().ok())
-        .filter(|s| s.is_finite() && *s >= 10. && args.next().is_none())
-        .ok_or_else(|| io::Error::other("Use --field or --field positions.csv crossing_m."))?;
+fn recording(path: &OsStr, crossing: f64) -> io::Result<ClosedCourse> {
     const LIMIT: u64 = 24 * 1024 * 1024;
     let mut csv = String::new();
     File::open(path)?.take(LIMIT + 1).read_to_string(&mut csv)?;
@@ -323,13 +317,71 @@ fn course() -> io::Result<ClosedCourse> {
     ClosedCourse::from_recording(&points, crossing).map_err(io::Error::other)
 }
 
+fn course(args: &[OsString]) -> io::Result<ClosedCourse> {
+    let usage = || {
+        io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "Use driver --field [positions.csv crossing_m] [--pits path.json].",
+        )
+    };
+    let (source, layout) = match args {
+        [source @ .., flag, path] if flag == "--pits" && path != "--pits" && !path.is_empty() => {
+            (source, Some(path))
+        }
+        _ => (args, None),
+    };
+    let course = match source {
+        [] => ClosedCourse::mixed().map_err(io::Error::other)?,
+        [path, crossing] if path != "--pits" => {
+            let crossing = crossing
+                .to_str()
+                .and_then(|s| s.parse::<f64>().ok())
+                .filter(|s| s.is_finite() && *s >= 10.)
+                .ok_or_else(usage)?;
+            recording(path, crossing)?
+        }
+        _ => return Err(usage()),
+    };
+    match layout {
+        Some(path) => {
+            let layout = pits::read(File::open(path)?)?;
+            course.with_pit_layout(layout).map_err(io::Error::other)
+        }
+        None => Ok(course),
+    }
+}
+
 pub fn run() -> io::Result<()> {
-    serve(&course()?, io::stdin().lock(), io::stdout().lock())
+    let course = course(&std::env::args_os().skip(2).collect::<Vec<_>>())?;
+    serve(&course, io::stdin().lock(), io::stdout().lock())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reject_incomplete_or_repeated_field_arguments_before_opening_a_file() {
+        for args in [
+            &["--pits"][..],
+            &["--pits", ""],
+            &["--pits", "--pits"],
+            &["--pits", "a.json", "--pits", "b.json"],
+            &["--pits", "a.json", "positions.csv", "100"],
+            &["positions.csv"],
+            &["positions.csv", "--pits", "a.json"],
+            &["positions.csv", "9", "--pits", "a.json"],
+            &["positions.csv", "inf", "--pits", "a.json"],
+            &["positions.csv", "100", "--pits"],
+            &["positions.csv", "100", "--pits", "a.json", "extra"],
+        ] {
+            let input: Vec<_> = args.iter().map(OsString::from).collect();
+            assert!(
+                matches!(course(&input), Err(e) if e.kind() == io::ErrorKind::InvalidInput),
+                "{args:?}"
+            );
+        }
+    }
 
     #[test]
     fn invalid_and_oversized_lines_do_not_consume_the_next_command() {
