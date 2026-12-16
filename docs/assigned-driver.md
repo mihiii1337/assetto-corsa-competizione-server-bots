@@ -424,6 +424,19 @@ The message includes the type byte, both IDs, the sequence byte and the time. It
 
 The driver estimates the pitch and vertical speed from the road slope. It uses the speed at each wheel centre to estimate rotation. It assumes no wheel slip. The wheel and steering scales are estimates from local observations. The model has no body roll or suspension movement. A successful read of the message does not confirm the display in the game.
 
+### Report the location of each car
+
+Use `driver --field --motion 12 --location-frames`. Supply the [motion update](#get-outgoing-motion-messages) destinations in `updates` on each `advance` command. Read `locationFrames` even when a short command produces no motion sample. Without destinations, the driver omits this array.
+
+The array contains the first location for each assignment and then only changes. It contains one object for each change. Use `number` and `slot` to select the car. The six bytes in `bytes` include the length and the assigned car ID. Keep the location record separate from the motion reports.
+
+- A car in the `pit` stage has location 2. At the end of the local speed limit, the stage changes to `outLap` and the location changes to 1. This boundary depends on the pit layout. It does not identify the physical end of every pit lane.
+- A car on the grid or on a timed lap has location 1.
+- The driver checks the location at the end of each successful `advance` with destinations. A rejected command does not change the last reported location.
+- A new epoch, a new occupant, a different slot or a change of connection or car ID causes a new report. A car that leaves and joins again also gets a new report.
+
+Use a short interval between requests. The server can close practice or qualifying when the timer expires if it has no car on the track. Check the server state before you process more laps.
+
 ## Observe other cars
 
 A local controller can send the motion of up to 24 other cars with each `advance` command. These cars have no slot in this driver. Only the local cars get controls, contact forces and lap results.

@@ -1,8 +1,9 @@
-//! Encode local samples for a controller. No connection or clock state
-//! survives the command. The controller supplies the first sequence byte.
+//! Encode local samples for a controller. The controller supplies the first
+//! sequence byte. Keep only the last location for each active assignment.
 use super::{relay::Relay, Active, ClosedCourse, MotionFrame, Named};
-use crate::independent::MotionCar;
+use crate::independent::{Entry, MotionCar};
 use serde::{Deserialize, Serialize, Serializer};
+use serde_json::{json, Value};
 use server_bots_sim::{dynamics::MAX_STEER_RAD, motion::wheel_rates};
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
@@ -13,6 +14,62 @@ pub(super) struct Destination {
     connection_id: u16,
     car_id: u16,
     sequence: u8,
+}
+
+#[derive(PartialEq)]
+struct Location {
+    entry: Entry,
+    connection: u16,
+    car: u16,
+    code: u8,
+}
+
+#[derive(Default)]
+pub(super) struct Locations {
+    epoch: Option<u64>,
+    last: Vec<Location>,
+}
+
+impl Locations {
+    // A car can leave and join again between two motion requests.
+    pub(super) fn retain(&mut self, active: &Active<'_>) {
+        let session = active.session();
+        if self.epoch != Some(session.epoch) {
+            self.last.clear();
+            self.epoch = Some(session.epoch);
+        } else {
+            self.last.retain(|l| session.entries.contains(&l.entry));
+        }
+    }
+
+    // Called only after a successful advance with validated destinations.
+    // The limit marker separates the pit stage from the out lap.
+    pub(super) fn changes(&mut self, active: &Active<'_>, ordered: &[Destination]) -> Value {
+        let mut frames = Vec::new();
+        for (i, d) in ordered.iter().enumerate() {
+            let entry = active.session().entries[i];
+            let code = match active {
+                Active::Pits(_, w) if w.field.stage(i) == "pit" => 2,
+                _ => 1,
+            };
+            let current = Location {
+                entry,
+                connection: d.connection_id,
+                car: d.car_id,
+                code,
+            };
+            if self.last.contains(&current) {
+                continue;
+            }
+            self.last.retain(|l| l.entry != entry);
+            self.last.push(current);
+            let [lo, hi] = d.car_id.to_le_bytes();
+            frames.push(
+                json!({"number":entry.number,"slot":entry.slot,"bytes":[4,0,0x32,lo,hi,code]}),
+            );
+        }
+        Value::Array(frames)
+    }
 }
 
 #[derive(Serialize)]

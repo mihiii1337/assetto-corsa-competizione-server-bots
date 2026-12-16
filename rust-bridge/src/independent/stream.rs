@@ -30,6 +30,7 @@ const NEED_SESSION: &str = "Start a pit session or set the grid first.";
 struct Reports {
     lines: bool,
     timing_frames: bool,
+    location_frames: bool,
     motion: Option<u32>,
 }
 
@@ -366,6 +367,7 @@ fn handle<'a, 'b>(
     course: &'a ClosedCourse,
     reports: Reports,
     field: &'b mut Option<Active<'a>>,
+    locations: &mut updates::Locations,
     line: &[u8],
 ) -> Result<Response<'a, 'b>, String> {
     // An internally tagged enum also accepts positional arrays. Check
@@ -520,6 +522,9 @@ fn handle<'a, 'b>(
             active.advance(epoch, ticks, snapshot.as_ref())?;
             let mut reply = active.reply(reports);
             if let Some(destinations) = destinations {
+                if reports.location_frames {
+                    reply.fields["locationFrames"] = locations.changes(active, &destinations);
+                }
                 reply.updates = Some(updates::encode(
                     course,
                     reply
@@ -537,6 +542,7 @@ fn handle<'a, 'b>(
         }
     }
     let active = field.as_ref().ok_or(NEED_SESSION)?;
+    locations.retain(active);
     Ok(Response::Once(active.reply(reports)))
 }
 
@@ -553,6 +559,7 @@ fn serve(
     mut output: impl Write,
 ) -> io::Result<()> {
     let mut field = None;
+    let mut locations = updates::Locations::default();
     let mut buf = Vec::new();
     loop {
         buf.clear();
@@ -570,7 +577,7 @@ fn serve(
             }
             Err("A command can contain at most 8192 bytes including its line ending.".into())
         } else {
-            handle(course, reports, &mut field, &buf)
+            handle(course, reports, &mut field, &mut locations, &buf)
         };
         match result {
             Ok(Response::Once(reply)) => write_line(&mut output, &reply)?,
@@ -603,7 +610,7 @@ fn course(args: &[OsString]) -> io::Result<(ClosedCourse, Reports)> {
     let usage = || {
         io::Error::new(
             io::ErrorKind::InvalidInput,
-            "Use driver --field [positions.csv crossing_m | --map track.json] [--pits path.json] [--timing default | --timing start_m first_m second_m] [--timing-frames] [--motion ticks] [--short-green fraction].",
+            "Use driver --field [positions.csv crossing_m | --map track.json] [--pits path.json] [--timing default | --timing start_m first_m second_m] [--timing-frames] [--motion ticks [--location-frames]] [--short-green fraction].",
         )
     };
     let metres = |s: &OsString| {
@@ -619,6 +626,7 @@ fn course(args: &[OsString]) -> io::Result<(ClosedCourse, Reports)> {
             || s == "--map"
             || s == "--short-green"
             || s == "--timing-frames"
+            || s == "--location-frames"
     };
     let (mut source, mut rest) = match args {
         [path, crossing, tail @ ..] if !option(path) && !path.is_empty() => {
@@ -629,11 +637,16 @@ fn course(args: &[OsString]) -> io::Result<(ClosedCourse, Reports)> {
     let mut layout = None;
     let mut report_lines = false;
     let mut timing_frames = false;
+    let mut location_frames = false;
     let mut motion = None;
     let mut gates = None;
     let mut short_green = None;
     while !rest.is_empty() {
         rest = match rest {
+            [flag, tail @ ..] if flag == "--location-frames" && !location_frames => {
+                location_frames = true;
+                tail
+            }
             [flag, tail @ ..] if flag == "--timing-frames" && !timing_frames => {
                 timing_frames = true;
                 tail
@@ -681,6 +694,9 @@ fn course(args: &[OsString]) -> io::Result<(ClosedCourse, Reports)> {
             _ => return Err(usage()),
         };
     }
+    if location_frames && motion.is_none() {
+        return Err(usage());
+    }
     let mut course = match (source, gates) {
         (Some(Source::Recording(path, crossing)), gates) => recording(path, crossing, gates)?,
         (Some(Source::Map(path)), gates) => {
@@ -707,6 +723,7 @@ fn course(args: &[OsString]) -> io::Result<(ClosedCourse, Reports)> {
         Reports {
             lines: report_lines,
             timing_frames,
+            location_frames,
             motion,
         },
     ))
@@ -730,6 +747,8 @@ mod tests {
     fn reject_incomplete_or_repeated_field_arguments_before_opening_a_file() {
         for args in [
             &["--motion"][..],
+            &["--location-frames"],
+            &["--motion", "1", "--location-frames", "--location-frames"],
             &["--timing-frames", "--timing-frames"],
             &["--map", "--timing-frames"],
             &["--short-green"],
