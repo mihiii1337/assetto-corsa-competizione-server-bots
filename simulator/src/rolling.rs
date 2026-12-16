@@ -14,7 +14,7 @@ use crate::{
     road::Road,
     scene::start_grid,
 };
-use crossing::{Clearance, Crossing};
+use crossing::{Clearance, Crossing, OutsidePass};
 pub use passing::PassingField;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -185,6 +185,7 @@ struct Position {
     brake_shift: bool,
     // The straight crossing requested the brake on the previous step.
     yielding: bool,
+    outside_pass: OutsidePass,
     // Local centre-line distance in the stored geometry.
     s: f64,
     // Shift count includes formation and is independent of the lap clock.
@@ -254,6 +255,7 @@ impl RollingField {
                 shift_allowed: false,
                 brake_shift: false,
                 yielding: false,
+                outside_pass: OutsidePass::default(),
             });
         }
         let (field, motion) = start_grid(road, slots, cars)?;
@@ -465,12 +467,13 @@ impl RollingField {
         let mut reductions = [0.; crate::field::MAX_CARS];
         let mut limits = [f64::INFINITY; crate::field::MAX_CARS];
         let mut crossings = [Crossing::default(); crate::field::MAX_CARS];
-        let mut front = self.crossing_rows(traffic, &mut crossings);
+        let mut front = self.crossing_rows(traffic, numbers, &mut crossings);
         // A missing report or the end of a crossing clears these decisions.
         for (pos, crossing) in self.positions.iter_mut().zip(&crossings) {
             pos.shift_allowed = crossing.shift_allowed;
             pos.brake_shift = crossing.shift != 0. && !crossing.shift_allowed;
             pos.yielding = crossing.brake;
+            pos.outside_pass = crossing.outside_pass;
         }
         let mut approach = pace;
         for (i, (pos, car)) in self.positions.iter().zip(self.field.cars()).enumerate() {

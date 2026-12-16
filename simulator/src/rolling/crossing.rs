@@ -1,11 +1,84 @@
 //! Keep a rear row from braking a driver into the path of a car
 //! that is crossing behind it. All distances refer to vehicle centres.
-use super::{Body, Lane, RollingField, OFFSET_M, ROW_M};
+use super::{Body, Lane, RollingField, OFFSET_M, ROW_M, TARGET_KMH};
 use crate::driver::{LANE_SPEED, STOP_GAP_M};
 use crate::field::MAX_CARS;
 
 // At this speed it takes about two seconds to close the normal side gap.
 const MIN_CLOSING_MPS: f64 = 0.65;
+const PACE: f64 = TARGET_KMH / 3.6;
+const RESPONSE_S: f64 = 0.2;
+
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub(super) enum OutsidePass {
+    #[default]
+    None,
+    Blocked(u16),
+    Resuming,
+}
+
+// A parallel car on the side opposite the crossing. The gap is
+// positive in front. The margin is the distance between the sides.
+struct OutsideCar {
+    number: u16,
+    gap: f64,
+    margin: f64,
+    speed: f64,
+}
+
+impl OutsideCar {
+    fn parallel(
+        body: &Body,
+        other: &Body,
+        number: u16,
+        side: f64,
+        heading: f64,
+        (sin, cos): (f64, f64),
+    ) -> Option<Self> {
+        if other.yaw_rate != 0.
+            || (other.velocity[0] * sin - other.velocity[1] * cos).abs() > 1e-6
+            || (other.yaw - heading).sin().abs() > 1e-6
+        {
+            return None;
+        }
+        let x = other.center[0] - body.center[0];
+        let y = other.center[1] - body.center[1];
+        let offset = side * (x * sin - y * cos);
+        let margin = offset - body.half_width - other.half_width;
+        (margin >= 1e-6).then_some(Self {
+            number,
+            gap: x * cos + y * sin,
+            margin,
+            speed: other.velocity[0] * cos + other.velocity[1] * sin,
+        })
+    }
+
+    fn passing(&self, speed: f64) -> bool {
+        self.speed > speed + 2. && self.margin < 0.5
+    }
+
+    fn blocks_move(&self, speed: f64) -> bool {
+        self.passing(speed) && (0.0..STOP_GAP_M).contains(&self.gap)
+    }
+
+    fn just_passed(&self, speed: f64, previous: OutsidePass) -> bool {
+        // Allow up to 100 ms between position reports. An unrelated
+        // car further ahead must not release the brake.
+        previous == OutsidePass::Blocked(self.number)
+            && self.passing(speed)
+            && (STOP_GAP_M..STOP_GAP_M + 0.1 * (self.speed - speed)).contains(&self.gap)
+    }
+
+    fn passes_during_correction(&self, restore_s: f64) -> bool {
+        if self.gap >= 0. || self.speed <= PACE || self.margin >= 0.30 {
+            return false;
+        }
+        // Allow one second to open the gap. Keep the normal gap
+        // for a pass beyond the two-second steering preview.
+        let level_s = -self.gap / (self.speed - PACE);
+        (1.0..=2.).contains(&(level_s - restore_s))
+    }
+}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Clearance {
@@ -19,6 +92,7 @@ pub(super) struct Crossing {
     pub brake: bool,
     pub shift: f64,
     pub shift_allowed: bool,
+    pub outside_pass: OutsidePass,
     /// Side of a parallel pass when the row partner can cross behind.
     /// Zero keeps the normal following distance on both sides.
     pub pass_side: f64,
@@ -113,6 +187,7 @@ impl RollingField {
     pub(super) fn crossing_rows(
         &self,
         traffic: &[Body],
+        numbers: &[u16],
         crossings: &mut [Crossing; MAX_CARS],
     ) -> Option<FrontRows> {
         let plan = self.schedule.as_ref()?;
@@ -147,6 +222,16 @@ impl RollingField {
             if forward <= 5. {
                 continue;
             }
+            let outside_cars = || {
+                traffic
+                    .iter()
+                    .zip(numbers)
+                    .enumerate()
+                    .filter(|(j, _)| *j != report.index)
+                    .filter_map(|(_, (v, &number))| {
+                        OutsideCar::parallel(&body, v, number, side, heading, (sin, cos))
+                    })
+            };
 
             // The physical gap controls the row. The steering target and
             // brake decision use the lane centre so that a steering correction
@@ -290,9 +375,47 @@ impl RollingField {
                 } else {
                     0.
                 };
-                // If a car blocks the move, check the start conditions
-                // again after that car passes.
-                let can_shift = space != 0. && (pos.shift_allowed || can_start);
+                // After an outside pass, a projected speed can keep a
+                // second brake request active. Check the gap again when
+                // the same car clears us. Allow half a second to steer
+                // and 0.30 m for a change of heading at both ends.
+                if !only_partner && straight && crossing {
+                    if space == 0. {
+                        // Track the nearest car, independent of report order.
+                        if let Some(car) = outside_cars()
+                            .filter(|v| v.blocks_move(speed))
+                            .min_by(|a, b| a.gap.total_cmp(&b.gap).then(a.number.cmp(&b.number)))
+                        {
+                            crossings[i].outside_pass = OutsidePass::Blocked(car.number);
+                        }
+                    } else if gain > 0.
+                        && forward < LANE_SPEED
+                        && lead >= 0.
+                        && straight_at_contact()
+                    {
+                        let restart = || {
+                            braking
+                                && speed < LANE_SPEED
+                                && !can_start
+                                && !pos.shift_allowed
+                                && ahead >= 0.
+                                && initial_lead > 0.30
+                                && gain > 0.6 * closing
+                                && across > width + 0.7
+                                && across
+                                    > width
+                                        + other.half_length * angle.sin().abs()
+                                        + 0.5 * closing
+                                        + 0.30
+                                && outside_cars().any(|v| v.just_passed(speed, pos.outside_pass))
+                        };
+                        if pos.outside_pass == OutsidePass::Resuming || restart() {
+                            crossings[i].outside_pass = OutsidePass::Resuming;
+                        }
+                    }
+                }
+                let resume = crossings[i].outside_pass == OutsidePass::Resuming;
+                let can_shift = space != 0. && (pos.shift_allowed || can_start || resume);
                 crossings[i].shift_allowed = can_shift;
                 if can_shift && across < 2. * OFFSET_M - 0.1 {
                     crossings[i].shift = space;
@@ -307,10 +430,11 @@ impl RollingField {
                 };
                 // A driver already on the brake must draw level before
                 // we can release it from the pace of the rear row.
-                pass = straight
-                    && (lead >= 0. || (!braking && lead >= -0.5))
-                    && lateral > 0.5
-                    && clear(lead, lateral + remaining);
+                pass = resume
+                    || straight
+                        && (lead >= 0. || (!braking && lead >= -0.5))
+                        && lateral > 0.5
+                        && clear(lead, lateral + remaining);
                 // Allow at least a second before the sides meet when
                 // it was only the row behind that requested the brake.
                 if crossing
@@ -346,7 +470,8 @@ impl RollingField {
                             && closing > MIN_CLOSING_MPS + 1e-6
                             && straight_at_contact()
                     };
-                    crossings[i].brake = yield_now
+                    crossings[i].brake = !resume
+                        && yield_now
                         && ahead < length
                         && (ahead <= 1.55 || gain < 0.6 * closing || finish_yield())
                         && (pos.row_m < last
@@ -422,9 +547,24 @@ impl RollingField {
                     .iter()
                     .any(|p| p.row_m == pos.row_m + ROW_M && p.lane != pos.lane);
 
-            // Let normal row correction resume as the gap opens. Request
-            // only the speed needed for a stop gap 0.2 seconds from now.
-            let request = forward + (STOP_GAP_M - lead) / 0.2;
+            // A close pass can require a second brake input while the
+            // row behind us slows down. In this case leave a full row
+            // between us and the crossing car. Compare both times at
+            // the formation speed limit, even after we start to brake.
+            let close_pass = !only_partner
+                && clear
+                && closing > 0.3
+                && other.yaw_rate == 0.
+                && forward < PACE
+                && closing * STOP_GAP_M >= (PACE - forward) * body.half_width
+                && (speed > LANE_SPEED || lead > STOP_GAP_M + body.half_length)
+                && lane.straight(progress, sin, cos)
+                && outside_cars().any(|v| {
+                    let restore_s = (STOP_GAP_M - lead) / (PACE - forward) - RESPONSE_S;
+                    v.passes_during_correction(restore_s)
+                });
+            let gap = if close_pass { ROW_M } else { STOP_GAP_M };
+            let request = forward + (gap - lead) / RESPONSE_S;
             if (clear || early || pass) && request > 0. {
                 front = Some(FrontRows {
                     last_row_m: pos.row_m,
@@ -441,6 +581,28 @@ impl RollingField {
 mod tests {
     use super::*;
     use crate::{driver::CircuitLine, dynamics::Vehicle};
+
+    #[test]
+    fn only_the_car_that_blocked_the_move_can_release_it() {
+        let mut car = OutsideCar {
+            number: 20,
+            gap: STOP_GAP_M - 0.01,
+            margin: 0.4,
+            speed: 25.,
+        };
+        let blocked = OutsidePass::Blocked(car.number);
+        assert!(car.blocks_move(15.));
+        assert!(!car.just_passed(15., blocked));
+        car.gap = STOP_GAP_M;
+        assert!(!car.blocks_move(15.));
+        assert!(car.just_passed(15., blocked));
+        assert!(!car.just_passed(15., OutsidePass::None));
+        assert!(!car.just_passed(15., OutsidePass::Blocked(21)));
+        assert!(!car.just_passed(24., blocked));
+        // The car cannot move this far in a single report interval.
+        car.gap += 1.1;
+        assert!(!car.just_passed(15., blocked));
+    }
 
     #[test]
     fn check_the_full_straight() {
