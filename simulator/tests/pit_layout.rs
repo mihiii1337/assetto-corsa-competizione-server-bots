@@ -144,6 +144,40 @@ fn reject_boxes_that_reserve_each_others_merge() {
 }
 
 #[test]
+fn reject_a_route_that_runs_through_a_box_further_down_the_lane() {
+    let mut pits = layout(1.);
+    pits.boxes.truncate(2);
+    // The first car can leave its own box. It then stops 6 m behind
+    // the second car and blocks the turn out of that box.
+    pits.boxes[0].slot = 1;
+    pits.boxes[0].points.splice(..6, [[-90., 10.]]);
+    pits.boxes[1].points.splice(
+        ..6,
+        [
+            [-50., 10.],
+            [-48., 10.7],
+            [-45., 11.5],
+            [-42., 11.8],
+            [-39., 11.25],
+            [-36., 10.4],
+            [-34., 10.],
+        ],
+    );
+    for _ in 0..2 {
+        let error = ClosedCourse::mixed()
+            .unwrap()
+            .with_pit_layout(pits.clone())
+            .err()
+            .unwrap();
+        assert!(
+            error.contains("path from pit box 1 crosses pit box 2"),
+            "{error}"
+        );
+        pits.boxes.reverse();
+    }
+}
+
+#[test]
 fn count_a_crossing_in_the_handover_tick_only_if_the_line_is_ahead() {
     for join in [99.99, 100., 100.01] {
         let mut pits = layout(1.);

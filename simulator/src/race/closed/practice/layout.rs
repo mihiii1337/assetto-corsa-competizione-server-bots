@@ -13,6 +13,7 @@ use crate::pit::{Assignment, PitField};
 /// path on one side, within 100 m of the circuit centre and at least
 /// 8 m from it through the yield point. Put the final two points on
 /// the centre line, at least 10 m apart. End at the handover station.
+/// After the first 18 m, keep the path clear of all other pit boxes.
 #[derive(Clone, Debug)]
 pub struct PitRoute {
     pub slot: u8,
@@ -101,6 +102,17 @@ impl ClosedCourse {
             pits.routes.push((slot, exit, route));
         }
         field.check_release_order()?;
+        // A driver can stop beyond the initial reservation and block a
+        // parked car. Check the full lane even for an unassigned box.
+        for (slot, exit, route) in &pits.routes {
+            let join = exit.samples.partition_point(|&[_, s]| s < join_m);
+            let distance = exit.samples[join][0];
+            for (other, _, parked) in &pits.routes {
+                if slot != other && !route.lane_clear_of_box(parked, distance) {
+                    return Err(format!("path from pit box {slot} crosses pit box {other}"));
+                }
+            }
+        }
         let slots: Vec<_> = pits.routes.iter().map(|r| r.0).collect();
         self.pits = Some(pits);
         // Use the same driver, slope and steering as the actual session.

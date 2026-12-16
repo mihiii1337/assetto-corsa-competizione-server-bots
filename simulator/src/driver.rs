@@ -743,6 +743,17 @@ impl Route {
         self.path_clear(car, other, 0., self.merge_m)
     }
 
+    /// Another driver can occupy a box after the initial release.
+    /// Keep that parking space clear along the rest of the pit lane.
+    pub(crate) fn lane_clear_of_box(&self, other: &Self, end: f64) -> bool {
+        self.path_clear(
+            self.vehicle().body(),
+            other.vehicle().body(),
+            self.merge_m,
+            end,
+        )
+    }
+
     fn path_clear(&self, car: Body, other: Body, start: f64, end: f64) -> bool {
         let margin = SPACING / 2. + 0.75;
         let reach = car.half_length.hypot(car.half_width)

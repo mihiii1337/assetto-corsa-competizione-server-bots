@@ -96,7 +96,7 @@ Use a UTF-8 JSON file without a byte order mark. The maximum file size is 8 MiB.
 | `boxes` | List of 1 to 24 boxes. Give each box a unique integer `slot` from 1 to 24 and a list of `points`. |
 
 1. Give 3 to 4096 pairs of `[station, offset]` for each box. Use metres for the pairs and for all three markers. Measure the station along the circuit from the green signal. A negative station is on the previous lap. A positive offset is to the left.
-2. Start at the centre of the box. The first metre sets the heading. Give the car more than 18 m of travel before the speed limit ends.
+2. Start at the centre of the box. The first metre sets the heading. Give the car more than 18 m of travel before the speed limit ends. After the first 18 m, keep the route clear of every other parking space. A driver can occupy an empty box later.
 3. Increase the station by at least 0.1 m per segment. Change the offset by at most 1 m per metre. Keep the path on one side and within 100 m of the centre line.
 4. Stay at least 8 m from the centre line through the yield point. Use gradual turns. Put the last two points on the centre line, at least 10 m apart. End at `[joinM, 0]`.
 
