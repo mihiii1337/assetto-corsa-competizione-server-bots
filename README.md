@@ -45,6 +45,8 @@ Offline races do not connect to a server or send lap times to the lobby. A local
 
 The [standalone driver](docs/assigned-driver.md) accepts grid positions and start times from a local program. It returns each car's position, controls and lap times. The `--field` command can continue past two timed laps. Send more `advance` commands to keep the same cars on the circuit. This mode works offline only.
 
+Build the current source to [run the field in real time](docs/assigned-driver.md#read-replies-in-real-time). The `drive` command runs up to 60 seconds of local driving. It sends a report every 30 ms. The last interval can be shorter. Use `advance` if you supply traffic from another controller. Preview 9 does not include `drive`.
+
 The short test uses **Mixed**. Car 6 wins the race at 61.907 seconds. Car 720 sets the fastest lap and finishes second. The last reply gives the race order at tick 38,001.
 
 For the ten-lap test, open **Run ten laps.cmd** on Windows or run `./driver --field < mixed.jsonl` on Linux. Expect 24 cars and 240 valid laps. On Linux, the driver writes 657 lines of JSON. Read all replies for the individual lap times. You can also [build the driver from source](BUILDING.md#build-the-standalone-driver).

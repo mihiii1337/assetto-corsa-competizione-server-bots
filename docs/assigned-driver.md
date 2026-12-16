@@ -1,6 +1,6 @@
 # Standalone driver
 
-Use `driver --field` to test a start and timed laps with 1 to 24 cars. A local program supplies the grid and the clock. The driver uses the same Rust vehicle model as the offline viewer. The command does not open a network connection or send results to a lobby.
+Use `driver --field` to test a start and timed laps with 1 to 24 cars. A local program supplies the grid and requests steps. It can also ask the driver to [run in real time](#read-replies-in-real-time). The driver uses the same Rust vehicle model as the offline viewer. The command does not open a network connection or send results to a lobby.
 
 ## Drive two cars
 
@@ -166,7 +166,7 @@ Check the layout with traffic before you use it for a full session. The trial ru
 
 ## Commands
 
-Send one UTF-8 JSON object per line to standard input. Include the line ending in the limit of 8,192 bytes. Read one JSON reply per line from standard output. Close the input to stop the process. The simulation advances only when a command requests steps.
+Send one UTF-8 JSON object per line to standard input. Include the line ending in the limit of 8,192 bytes. Read one JSON reply per line from standard output. Each command gives one reply except `drive`, which can give several replies. Close the input after the last reply to stop the process. The simulation advances only when a command requests steps.
 
 | Command | Required data | Effect |
 | --- | --- | --- |
@@ -176,6 +176,7 @@ Send one UTF-8 JSON object per line to standard input. Include the line ending i
 | `join` | `epoch`, `car` | Add one car in an available box during practice or qualifying. |
 | `leave` | `epoch`, `number` | Remove one car during practice or qualifying. The clock can run with no cars. |
 | `advance` | `epoch`, `ticks` | Run 1 to 400 steps of 2.5 ms each. Return the last state and all lap events in the batch. |
+| [`drive`](#read-replies-in-real-time) | `epoch`, `ticks` | Run 1 to 24,000 steps. Send a reply every 12 steps and at the last step. |
 
 - Use a positive integer for `epoch`. Increase it for each new session. Use the current value for all other commands.
 - Start or replace a field with 1 to 24 cars. Read the results before removing a car. A new occupant of the same box starts at rest with no laps.
@@ -183,6 +184,24 @@ Send one UTF-8 JSON object per line to standard input. Include the line ending i
 - Give times as whole milliseconds from session entry. Use 0 to 3,600,000 for `releaseMs`. For a race, set `greenMs` at least 1,000 ms later and at most 3,600,000 ms from entry.
 - Use the optional `startMs` on `grid` or `pits` to set the initial clock reading. Its range is 0 to 4,294,967,295. The default is zero. The clock returns to zero after 4,294,967,296 ms.
 - To [start before the green signal](#start-before-the-green-signal), give `formationM` on `grid` only.
+
+## Read replies in real time
+
+Build the current source to use `drive`. Preview 9 does not include this command. Start `driver --field` on Mixed. Send each line after you read all replies to the previous command.
+
+```jsonl
+{"op":"grid","epoch":1,"releaseMs":0,"greenMs":7000,"cars":[{"number":6,"slot":3}]}
+{"op":"drive","epoch":1,"ticks":25}
+{"op":"advance","epoch":1,"ticks":1}
+```
+
+The grid reply gives tick 0. The three `drive` replies give ticks 12, 24 and 25. The first two have `driveEnd: false`. The last has `driveEnd: true`. The `advance` reply gives tick 26.
+
+- Each `drive` starts a new timer. The driver schedules a reply every 30 ms. It sends a final reply after any remaining steps. The timer stops at the requested tick or at [session end](#set-a-session-finish), whichever comes first.
+- For a one-minute test, request 24,000 ticks. Expect 2,000 replies if the session stays open. To change drivers during a pit session, use shorter commands. A `join` or `leave` command must wait for the last reply.
+- Read each line promptly. A slow reader or a busy computer can delay the replies. The driver keeps all steps and reports. It can send several late replies in quick succession.
+- Read the lap events and any requested sector or motion samples in **each** reply. Stop reading for this command when `driveEnd` is true or `ok` is false. The driver reads the next command only after this one ends.
+- To [observe other cars](#observe-other-cars), use `advance`. The driver rejects a `traffic` field on `drive`. If the previous report included other cars, first send an `advance` with an empty traffic list at the current tick.
 
 ## Use the complete order
 
@@ -232,7 +251,7 @@ At tick 18,000 the phase changes to `flag`. At tick 38,000 it is still `flag`. T
 | First tick at or after | Phase | Effect |
 | --- | --- | --- |
 | `flagMs` | `flag` | The driver rejects `join` and `leave`. |
-| `endMs` | `ended` | The driver stops the batch and rejects further `advance` commands. |
+| `endMs` | `ended` | The driver stops the batch and rejects further `advance` and `drive` commands. |
 
 The driver compares the crossing time in whole milliseconds with each limit. A lap must finish before `endMs` to count. An invalid lap counts towards the lap total but cannot set a best time. To start another session, send `grid` or `pits` with a higher `epoch`.
 
@@ -247,7 +266,7 @@ Omit both limits to run without a time limit. The driver then omits `results` an
 
 ## Read motion between commands
 
-Build the current source to use `--motion`. This option is not in Preview 9. Set the interval to a whole number of steps from 1 to 400. At 400 Hz, an interval of 12 steps gives one sample every 30 ms of simulation time. The driver sends the samples together when the command completes.
+Build the current source to use `--motion`. This option is not in Preview 9. Set the interval to a whole number of steps from 1 to 400. At 400 Hz, an interval of 12 steps gives one sample every 30 ms of simulation time. Each reply includes all samples from its batch of steps.
 
 Use the driver path from the two-car example. In PowerShell, run this test on **Mixed**.
 
