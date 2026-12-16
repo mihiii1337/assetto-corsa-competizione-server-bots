@@ -6,6 +6,7 @@ use serde::Serialize;
 use server_bots_sim::{
     contact::Body,
     dynamics::HZ,
+    formation::TARGET_KMH,
     race::{AssignedCar, AssignedField, ClosedCourse, PracticeField},
     rolling::Phase,
     timing::{Crossing, Invalidation, Lap},
@@ -247,6 +248,7 @@ pub struct Worker<'a> {
     field: AssignedField<'a>,
     session: Session,
     schedule: Schedule,
+    formation_m: Option<f64>,
     phase: Phase,
     turns: traffic::FormationTurns,
 }
@@ -262,8 +264,25 @@ impl<'a> Worker<'a> {
         release_ms: u32,
         green_ms: u32,
     ) -> Result<Self, String> {
+        Self::with_formation(course, entries, epoch, start_ms, release_ms, green_ms, None)
+    }
+
+    /// Set a short formation distance, or omit it to start at the signal.
+    /// The clock still gives green if traffic delays the approach.
+    pub fn with_formation(
+        course: &'a ClosedCourse,
+        entries: Vec<Entry>,
+        epoch: u64,
+        start_ms: u32,
+        release_ms: u32,
+        green_ms: u32,
+        formation_m: Option<f64>,
+    ) -> Result<Self, String> {
         if epoch == 0 || green_ms > 3_600_000 || green_ms.saturating_sub(release_ms) < 1000 {
             return Err("Use a positive epoch and allow at least one second of formation. Give green within one hour.".into());
+        }
+        if formation_m.is_some_and(|m| m > f64::from(green_ms - release_ms) * TARGET_KMH / 3600.) {
+            return Err("Allow more time to cover formationM at the formation speed limit.".into());
         }
         let start = f64::from(start_ms);
         let release = f64::from(start_ms.wrapping_add(release_ms));
@@ -276,13 +295,14 @@ impl<'a> Worker<'a> {
             index: 0,
             kind: 10,
         };
-        let mut field = AssignedField::new_at(course, &slots(&entries)?, 0)?;
+        let mut field = place_grid(course, &entries, 0, formation_m)?;
         set_formation(&mut field, start_ms, &schedule);
         Ok(Self {
             course,
             field,
             session: Session::new(entries, epoch, start_ms),
             schedule,
+            formation_m,
             phase: Phase::Hold,
             turns: traffic::FormationTurns::default(),
         })
@@ -345,7 +365,7 @@ impl<'a> Worker<'a> {
         if self.next_phase()? != Phase::Hold {
             return Err("The grid has already been released.".into());
         }
-        self.field = AssignedField::new_at(self.course, &slots(&entries)?, self.tick())?;
+        self.field = place_grid(self.course, &entries, self.tick(), self.formation_m)?;
         set_formation(&mut self.field, self.session.start_ms, &self.schedule);
         self.session.entries = entries;
         self.session.clear_reports();
@@ -409,6 +429,19 @@ impl<'a> Worker<'a> {
         }
         self.session.publish();
         Ok(())
+    }
+}
+
+fn place_grid<'a>(
+    course: &'a ClosedCourse,
+    entries: &[Entry],
+    tick: u64,
+    formation_m: Option<f64>,
+) -> Result<AssignedField<'a>, String> {
+    let slots = slots(entries)?;
+    match formation_m {
+        Some(m) => AssignedField::short_at(course, &slots, tick, m),
+        None => AssignedField::new_at(course, &slots, tick),
     }
 }
 

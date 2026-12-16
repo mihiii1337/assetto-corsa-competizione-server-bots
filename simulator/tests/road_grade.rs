@@ -29,6 +29,46 @@ fn slots() -> [u8; 24] {
 }
 
 #[test]
+fn a_short_start_uses_the_grade_under_each_row_before_green() {
+    let course = tilted(0.04);
+    // Put pole 30 m beyond the bend. The last row is still in the bend.
+    let x = course.outline()[0][0];
+    let exit = if course.outline()[1][0] > x {
+        -340.
+    } else {
+        260.
+    };
+    let distance = (x - exit).abs() - 30.;
+    let mut field = AssignedField::short_at(&course, &[1, 24], 0, distance).unwrap();
+    for (car, back) in field.cars().iter().zip([0., 99.]) {
+        let station = -distance - back;
+        let (height, grade) = course.profile_at(course.length_m() + station);
+        assert!((car.station_m - station).abs() < 1e-6);
+        assert!((car.elevation_m - height).abs() < 1e-6);
+        assert!((car.grade - grade).abs() < 1e-6);
+    }
+    let first = field.cars()[0].grade;
+    let last = field.cars()[1].grade;
+    assert!(first.abs() > 0.039 && last.abs() < 0.02);
+    for _ in 0..HZ {
+        field.step(Phase::Formation).unwrap();
+    }
+    let (front, rear) = (&field.cars()[0], &field.cars()[1]);
+    assert!(front.station_m > -distance && rear.station_m > -distance - 99.);
+    let gain = rear.motion.speed_mps - front.motion.speed_mps;
+    assert!(gain * (first - last).signum() > 0.1);
+    while field.cars()[0].station_m < 0. {
+        assert!(field.tick() < u64::from(30 * HZ));
+        field.step(Phase::Formation).unwrap();
+    }
+    assert!((field.cars()[1].station_m + 99.).abs() < 1.);
+    for car in field.cars() {
+        assert!((69.8..=70.).contains(&(3.6 * car.motion.speed_mps)));
+        assert!((car.elevation_m - first * car.station_m).abs() < 0.01);
+    }
+}
+
+#[test]
 fn a_vertical_shift_changes_only_the_absolute_height_across_green() {
     assert_eq!(ClosedCourse::mixed().unwrap().green_y_m(), 0.);
     let course = tilted(0.04);

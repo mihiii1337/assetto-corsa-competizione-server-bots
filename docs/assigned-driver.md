@@ -21,6 +21,32 @@ The driver starts both cars on **Mixed**. It leaves the other 22 slots empty. Fo
 
 To use your own road shape, replace `--field` with `--field .\positions.csv 640`. In this example, the recording crosses the straight at 640 m twice. Select a suitable distance for your file. Use the [400 Hz position format](../simulator/README.md#run-a-race-on-a-closed-circuit). The maximum file size is 24 MiB. The file can contain up to 400,000 positions. The driver calculates local timing lines.
 
+## Start before the green signal
+
+Build the current source to use `formationM`. Preview 9 starts the front row at the signal.
+
+Use `formationM` on `grid` to set the distance from the front row to the signal. Give the distance in metres along the centre line. Use a positive number less than one lap. Omit the field to start at the signal.
+
+For example, use the same PowerShell window and driver as above. Each second has 400 steps.
+
+```powershell
+$frames = & {
+    '{"op":"grid","epoch":1,"formationM":150,"releaseMs":3000,"greenMs":11765,"cars":[{"number":6,"slot":1},{"number":76,"slot":22},{"number":120,"slot":24}]}'
+    1..11 | ForEach-Object { '{"op":"advance","epoch":1,"ticks":400}' }
+    '{"op":"advance","epoch":1,"ticks":306}'
+    '{"op":"advance","epoch":1,"ticks":1}'
+} | & $driver --field | ForEach-Object { $_ | ConvertFrom-Json }
+
+$frames[0,3,12,13] | Select-Object tick, phase, stampMs
+$frames[12].cars | Format-Table slot, stationM, speedKmh, brake
+```
+
+The initial values of `stationM` are −150, −240 and −249 m. An `assign` command before release keeps the distance and clock. Each car starts from rest. The timing line stays 100 m after the signal on Mixed.
+
+In this example the cars wait for 3 s. They drive in formation for 3,506 steps. At tick 4,706 the front row is at the signal. The first green step is tick 4,707. The drivers can then accelerate above 70 km/h.
+
+Set `greenMs` for your circuit. The driver rejects a distance that requires more than 70 km/h on average. Allow extra time for acceleration and bends. Check the position of the front row at green. Traffic can delay the cars. The clock gives the signal even if the front row is early or late.
+
 ## Read sector times during a lap
 
 Add `--timing default` to keep the circuit lines and get a report at each crossing. On Mixed, these lines are at 100, 800 and 1415 metres. Without this option the reply has no `crossings` list.
@@ -156,6 +182,7 @@ Send one UTF-8 JSON object per line to standard input. Include the line ending i
 - Give each local car a different `number` from 1 to 999. Give each car a different `slot` from 1 to 24, or use the [complete order](#use-the-complete-order). The driver keeps the input order of the local cars.
 - Give times as whole milliseconds from session entry. Use 0 to 3,600,000 for `releaseMs`. For a race, set `greenMs` at least 1,000 ms later and at most 3,600,000 ms from entry.
 - Use the optional `startMs` on `grid` or `pits` to set the initial clock reading. Its range is 0 to 4,294,967,295. The default is zero. The clock returns to zero after 4,294,967,296 ms.
+- To [start before the green signal](#start-before-the-green-signal), give `formationM` on `grid` only.
 
 ## Use the complete order
 
@@ -279,7 +306,7 @@ The driver waits if it detects an oncoming car or a car below 10 m/s ahead in th
 
 ### Formation with more than one controller
 
-Give all controllers the same circuit, release time and green time. Assign each slot to only one driver. Send the other cars' positions from the start of the formation. During the first 9 m, the driver uses the position and heading of each numbered car to identify its grid slot. For best results, start each car at the position that the grid reply gives it.
+Give all controllers the same circuit, formation distance, release time and green time. Assign each slot to only one driver. Send the other cars' positions from the start of the formation. During the first 9 m, the driver uses the position and heading of each numbered car to identify its grid slot. For best results, start each car at the position that the grid reply gives it.
 
 Send the measured turn rate in `yawRateRps` when it is available. If the rate is zero or absent, the driver can estimate it from two successive reports for the same car. This applies only when the cars are side by side in a bend. The car on the inside must turn away from the local car. The change in heading must agree with the positions and velocities.
 
@@ -337,7 +364,9 @@ In a bend the driver can move its steering target 0.8 m towards the outside when
 
 On a straight, the driver does not slow down to stay beside the other car in its row. In a bend, the two lanes have different lengths. The driver corrects the difference in progress if the other car follows its lane. It checks for obstacles and traffic in both cases. Missing or late reports can cause gaps.
 
-For each partial grid, the driver calculates the distance it could travel from release to green at 70 km/h. If this distance is at least one lap and less than two laps, the driver adjusts its pace. It allows extra time for the final bends and distributes long delays over the lap. The last timing correction ends 120 m before the signal. Road and traffic limits still apply. The controller gives the green signal even if a car is late.
+For a partial grid with `formationM`, the driver checks the other cars and keeps the rows together. It does not adjust the pace for a delayed signal.
+
+For a partial grid without `formationM`, the driver calculates the distance it could travel from release to green at 70 km/h. If this distance is at least one lap and less than two laps, the driver adjusts its pace. It allows extra time for the final bends and distributes long delays over the lap. The last timing correction ends 120 m before the signal. Road and traffic limits still apply. The controller gives the green signal even if a car is late.
 
 A single controller with all 24 slots sets the reference pace. It does not adjust the pace for a delayed signal. Short formations and schedules for two or more laps also use the usual formation pace.
 

@@ -38,6 +38,7 @@ pub struct AssignedCar {
 pub struct AssignedField<'a> {
     course: &'a ClosedCourse,
     field: PassingField<'a>,
+    short_m: Option<f64>,
     front: usize,
     row_m: f64,
     clocks: Vec<LapClock>,
@@ -57,7 +58,35 @@ impl<'a> AssignedField<'a> {
     /// Place a fresh grid at this tick on the caller's 400 Hz clock.
     /// As in the lap clock, the last supported tick is u64::MAX / 1000.
     pub fn new_at(course: &'a ClosedCourse, slots: &[u8], tick: u64) -> Result<Self, String> {
-        let mut field = course.passing_field(slots)?;
+        Self::place(course, slots, tick, None)
+    }
+
+    /// Place the front row this many metres before the green signal.
+    /// Use the actual approach to the signal, including bends and grades.
+    pub fn short_at(
+        course: &'a ClosedCourse,
+        slots: &[u8],
+        tick: u64,
+        distance_m: f64,
+    ) -> Result<Self, String> {
+        if !(distance_m > 0. && distance_m < course.length_m()) {
+            return Err("Use a positive formationM less than one lap.".into());
+        }
+        Self::place(course, slots, tick, Some(distance_m))
+    }
+
+    fn place(
+        course: &'a ClosedCourse,
+        slots: &[u8],
+        tick: u64,
+        short_m: Option<f64>,
+    ) -> Result<Self, String> {
+        // Keep the timing lines and the repeat point fixed. For a short
+        // start, use the end of the first complete copy of the circuit.
+        let mut field = match short_m {
+            Some(m) => course.place_field(slots, &[], course.pole_m + course.length_m() - m)?,
+            None => course.passing_field(slots)?,
+        };
         field.set_grid_tick(tick)?;
         // Anchor the approach to one assigned row. A car on the outside
         // can be a few centimetres ahead of its partner on a bend.
@@ -69,6 +98,7 @@ impl<'a> AssignedField<'a> {
         let mut assigned = Self {
             course,
             field,
+            short_m,
             front,
             row_m: f64::from((slot - 1) / 2) * crate::formation::ROW_M,
             clocks: slots
@@ -84,17 +114,17 @@ impl<'a> AssignedField<'a> {
         Ok(assigned)
     }
 
-    /// Limit the pace of a partial grid to reach the end of one
-    /// formation lap near the scheduled green. The phase still comes
-    /// from the caller. A full grid sets the reference pace itself.
+    /// Identify the other cars on a partial grid. Adjust the pace for
+    /// a scheduled full formation lap only. The caller sets the phase.
     pub fn schedule_formation(&mut self, release_tick: u64, green_tick: u64) {
         let max_distance = green_tick.saturating_sub(release_tick) as f64
             / f64::from(crate::dynamics::HZ)
             * (crate::formation::TARGET_KMH / 3.6);
         let lap = self.course.length_m();
-        let align =
-            self.cars.len() < crate::field::MAX_CARS && (lap..2. * lap).contains(&max_distance);
-        self.field.schedule_green(align.then_some(green_tick));
+        let align = self.cars.len() < crate::field::MAX_CARS
+            && (self.short_m.is_some() || (lap..2. * lap).contains(&max_distance));
+        self.field
+            .schedule_green(align.then_some(green_tick), self.short_m);
     }
 
     /// The initial grid or the last complete step, in the supplied order.
@@ -205,8 +235,13 @@ impl<'a> AssignedField<'a> {
         self.stopped = true;
         self.publish(phase)?;
         self.stopped = false;
+        let signal_m = if self.short_m.is_some() {
+            0.
+        } else {
+            self.course.length_m()
+        };
         if phase == Phase::Formation
-            && self.cars[self.front].station_m + self.row_m >= self.course.length_m() - APPROACH_M
+            && self.cars[self.front].station_m + self.row_m >= signal_m - APPROACH_M
         {
             self.field.approach_signal();
         }
@@ -218,6 +253,11 @@ impl<'a> AssignedField<'a> {
             return Err("assigned tick exceeds the clock limit".into());
         }
         self.next.clear();
+        let origin_m = if self.short_m.is_some() {
+            self.course.pole_m + self.course.length_m()
+        } else {
+            self.course.pole_m
+        };
         for (i, clock) in self.clocks.iter_mut().enumerate() {
             let motion = self.field.samples()[i];
             let lap = if phase == Phase::Green {
@@ -231,7 +271,7 @@ impl<'a> AssignedField<'a> {
             } else {
                 None
             };
-            let station_m = self.field.station(i) - self.course.pole_m;
+            let station_m = self.field.station(i) - origin_m;
             let (elevation_m, grade) = self.course.profile_at(station_m);
             self.next.push(AssignedCar {
                 motion,
