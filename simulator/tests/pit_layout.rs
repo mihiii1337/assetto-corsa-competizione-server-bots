@@ -114,6 +114,36 @@ fn reject_a_blocked_queue_and_an_exit_that_the_car_cannot_drive() {
 }
 
 #[test]
+fn reject_boxes_that_reserve_each_others_merge() {
+    let mut pits = layout(1.);
+    pits.boxes.retain(|b| b.slot == 24);
+    // Both parked cars have space to turn. Their paths exchange sides
+    // before the merge, so neither driver can reserve that space.
+    let mut points = pits.boxes[0].points.clone();
+    for [_, offset] in &mut points[..6] {
+        *offset = 26. - *offset;
+    }
+    points.splice(6..6, [[-50., 16.], [40., 10.]]);
+    pits.boxes.push(PitRoute { slot: 1, points });
+    for route in &pits.boxes {
+        let single = PitLayout {
+            boxes: vec![route.clone()],
+            ..pits.clone()
+        };
+        ClosedCourse::mixed()
+            .unwrap()
+            .with_pit_layout(single)
+            .unwrap();
+    }
+    let error = ClosedCourse::mixed()
+        .unwrap()
+        .with_pit_layout(pits)
+        .err()
+        .unwrap();
+    assert!(error.contains("no clear departure path"), "{error}");
+}
+
+#[test]
 fn count_a_crossing_in_the_handover_tick_only_if_the_line_is_ahead() {
     for join in [99.99, 100., 100.01] {
         let mut pits = layout(1.);

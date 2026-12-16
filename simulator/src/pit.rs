@@ -190,7 +190,22 @@ impl PitField {
     /// Removing a parked car can only remove constraints on other cars.
     pub(crate) fn check_release_order(mut self) -> Result<(), String> {
         while !self.order.is_empty() {
-            let Some(&index) = self.order.iter().find(|&&i| self.can_clear_queue(i, &[])) else {
+            // The driver also checks the merge reservation. Two clear
+            // departure paths can still cross each other's merge area.
+            let mut next = None;
+            for &i in &self.order {
+                if self.can_clear_queue(i, &[])
+                    && self.entries[i]
+                        .driver
+                        .controls(self.field.cars(), i, true)?
+                        .throttle
+                        > 0.
+                {
+                    next = Some(i);
+                    break;
+                }
+            }
+            let Some(index) = next else {
                 return Err(format!(
                     "no clear departure path for the remaining pit boxes, including slot {}",
                     self.entries[self.order[0]].slot
