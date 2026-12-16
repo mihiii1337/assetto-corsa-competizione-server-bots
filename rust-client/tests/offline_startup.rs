@@ -30,11 +30,11 @@ impl Install {
         Self { root, exe, profile }
     }
 
-    fn check(&self, flag: &str, expected: i32) {
+    fn check(&self, args: &[&str], expected: i32) {
         // Set only the child's environment. No driver.exe, game or profile is present.
         let windows = PathBuf::from(env::var_os("SystemRoot").unwrap());
         let mut cmd = Command::new(&self.exe);
-        cmd.arg(flag)
+        cmd.args(args)
             .current_dir(&self.root)
             .stdin(Stdio::null())
             .env_clear()
@@ -62,14 +62,14 @@ impl Install {
             if Instant::now() >= timeout {
                 let _ = child.kill();
                 let _ = child.wait();
-                panic!("Timeout for {flag}");
+                panic!("Timeout for {args:?}");
             }
             thread::sleep(Duration::from_millis(50));
         };
-        assert_eq!(status.code(), Some(expected), "{flag} returned {status}");
+        assert_eq!(status.code(), Some(expected), "{args:?} returned {status}");
         assert!(
             fs::read_dir(&self.profile).unwrap().next().is_none(),
-            "{flag} wrote profile data"
+            "{args:?} wrote profile data"
         );
         let mut entries: Vec<_> = fs::read_dir(&self.root)
             .unwrap()
@@ -79,7 +79,7 @@ impl Install {
         assert_eq!(
             entries,
             [&self.profile, &self.exe].map(PathBuf::clone),
-            "{flag}"
+            "{args:?}"
         );
     }
 }
@@ -99,8 +99,25 @@ impl Drop for Install {
 )]
 fn both_offline_entry_points_work_without_the_live_engine() {
     let launcher = Install::new(env!("CARGO_BIN_EXE_assetto-corsa-competizione-server-bots"));
-    launcher.check("--self-test", 1);
-    launcher.check("--offline-self-test", 0);
+    launcher.check(&["--self-test"], 1);
+    launcher.check(&["--offline-self-test"], 0);
     let standalone = Install::new(env!("CARGO_BIN_EXE_offline-race"));
-    standalone.check("--self-test", 0);
+    standalone.check(&["--self-test"], 0);
+}
+
+#[test]
+fn both_offline_entry_points_validate_map_arguments() {
+    let launcher = Install::new(env!("CARGO_BIN_EXE_assetto-corsa-competizione-server-bots"));
+    let standalone = Install::new(env!("CARGO_BIN_EXE_offline-race"));
+    launcher.check(&["--offline", "--map"], 2);
+    standalone.check(&["--map"], 2);
+    for (app, test) in [
+        (&launcher, "--offline-self-test"),
+        (&standalone, "--self-test"),
+    ] {
+        app.check(&[test, "--map", "missing map.JSON"], 1);
+        app.check(&[test, "--map", "track.csv"], 2);
+        app.check(&[test, "--map", "map.json", "extra"], 2);
+        app.check(&[test, "--unknown", "map.json"], 2);
+    }
 }

@@ -25,13 +25,14 @@ The road is flat and 10 m wide. The file supplies no elevation, walls, pit lanes
 
 ## Command line
 
-The separate Windows viewer can select a file at startup. Select **Start race** to read the file.
+In a source build, either Windows app can select a file at startup. Use one of the two commands below. Select **Start race** to read the file.
 
 ```powershell
+& ".\Server Bots.exe" --offline --map ".\tracks\example.json"
 .\offline-race.exe --map ".\tracks\example.json"
 ```
 
-To check a complete race without opening a window, use the following command in PowerShell. Exit code 0 indicates a successful test. Code 1 indicates a failed test. Code 2 indicates an argument error.
+To check a complete race without opening a window, run the command below in PowerShell. For the desktop app, use `".\Server Bots.exe"` and replace `--self-test` with `--offline-self-test`. Exit code 0 indicates a successful test. Code 1 indicates a failed test. Code 2 indicates an argument error.
 
 ```powershell
 $p = Start-Process -FilePath .\offline-race.exe -ArgumentList '--self-test --map ".\tracks\example.json"' -WindowStyle Hidden -Wait -PassThru
