@@ -95,6 +95,25 @@ fn compare_the_marker_and_green_in_the_same_clock_projection() {
 }
 
 #[test]
+fn keep_the_tighter_interval_after_a_precise_signal() {
+    let start = u32::MAX - 3071;
+    let coarse = [4294964224., 4294965248., 4294967296.];
+    let precise = [-3072., -2048., -100., -50., 10000., 20000.];
+    let changed = [-3072., -2048., -300., -50., 10000., 20000.];
+    let rows = run(&[
+        race(start, &coarse).to_string(),
+        signal(&precise),
+        advance(400),
+        signal(&changed),
+        signal(&precise),
+    ]);
+    for (i, row) in rows.iter().enumerate() {
+        assert_eq!(row["ok"], i != 3, "reply {i}: {row}");
+    }
+    assert_eq!(rows[4]["tick"], 400);
+}
+
+#[test]
 fn a_coarse_green_message_cannot_widen_the_original_marker_tolerance() {
     let start = u32::MAX - 3071;
     let rows = run(&[

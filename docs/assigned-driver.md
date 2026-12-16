@@ -84,12 +84,12 @@ Read `crossings` in every successful reply. A batch can contain several crossing
 Use `Worker::timing()` to read accepted records and totals. The driver keeps these records in memory. It does not send them to a server.
 
 - For `Worker::from_server`, supply green, flag and end in the same message. The collector starts when the driver accepts the message. The caller cannot change this window.
-- For `Worker::new` or `Worker::with_formation`, call `collect_timing(flag_ms, end_ms)` before the first step. Use milliseconds from entry. These limits apply to the collector. They do not stop the field.
+- For `Worker::new` or `Worker::with_formation`, call `collect_timing(flag_ms, end_ms)` before the first step. Use milliseconds from entry. The local collector can accept a lap that starts after the flag and finishes before `end_ms`. These limits do not stop the field.
 - Read `frames()` after each successful advance. Each frame identifies the local entry and the sector. The first crossing of the start line has no sector. Each of the next two sectors gives a 14-byte record. The third sector gives a 29-byte record that includes the completed lap.
 - Use `stats(entry)` for totals. Supply both the race number and the current slot. A replacement car starts with zero totals.
 - A successful assignment or signal clears the last batch. A rejected command leaves it available.
 
-The measurement count includes laps that the writer cannot accept. A race with a finish window supplies only scored laps to this collector. The accepted count can include invalid laps. Compare eligible lap times to find the best lap. The JSON field replies do not include these records.
+The measurement count includes laps that the writer cannot accept. A server race with a finish window supplies only scored laps to this collector. The accepted count can include invalid laps. Compare eligible lap times to find the best lap. The JSON field replies do not include these records.
 
 ## Run on Linux
 
@@ -219,7 +219,9 @@ Each marker is zero for an unknown time or one followed by a 32-bit floating poi
 
 Supply the countdown start and release first. The next times are the formation marker, green, flag and end. Leave the seventh marker empty. The driver accepts two, three, four or six consecutive times. You can supply all six in the first message. If you need a finish window, send both limits with green.
 
-The first release time stays fixed. Each update must keep the same session index and previous time intervals. The driver allows for rounding and a common clock shift. Allow at least one second from release to green. Give green within one hour of entry. Until then the cars stay in formation after release. A late green applies on the next step. The driver rejects a new finish window if the flag time has passed.
+The first release time stays fixed. Each update must keep the same session index and previous time intervals. The driver allows for rounding and a common clock shift. Each interval must agree with all earlier readings within their precision.
+
+Allow at least one second from release to green. Give green within one hour of entry. Until then the cars stay in formation after release. A late green applies on the next step. The driver rejects a new finish window if the flag time has passed.
 
 Try this example on Mixed.
 

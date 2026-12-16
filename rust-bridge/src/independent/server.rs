@@ -32,7 +32,8 @@ const MAX_READING: f64 = (1_u64 << 32) as f64 * 1.5;
 #[derive(Clone, Copy)]
 struct Interval {
     ms: f64,
-    tolerance: f64,
+    minimum: f64,
+    maximum: f64,
 }
 
 fn interval(a: f64, b: f64) -> Interval {
@@ -41,13 +42,16 @@ fn interval(a: f64, b: f64) -> Interval {
         f64::from(x.next_up() - x) * 0.5
     };
     let delta = a - b;
+    let ms = if delta.abs() < 2147483648. {
+        delta
+    } else {
+        relative(a, b)
+    };
+    let tolerance = half_unit(a) + half_unit(b);
     Interval {
-        ms: if delta.abs() < 2147483648. {
-            delta
-        } else {
-            relative(a, b)
-        },
-        tolerance: half_unit(a) + half_unit(b),
+        ms,
+        minimum: ms - tolerance,
+        maximum: ms + tolerance,
     }
 }
 
@@ -91,13 +95,14 @@ fn read_clock(
         for (i, bound) in clock.bounds[..n].iter_mut().enumerate() {
             let current = intervals[i];
             if old.present & (1 << i) != 0 {
-                // Keep the original interval. Moving the time to the
-                // first clock can change its precision as an f32.
-                let first = race.intervals[i];
-                if (current.ms - first.ms).abs() > current.tolerance + first.tolerance {
+                // Each reading restricts the possible interval. A later
+                // coarse reading must not undo a precise measurement.
+                let prior = race.intervals[i];
+                intervals[i].minimum = current.minimum.max(prior.minimum);
+                intervals[i].maximum = current.maximum.min(prior.maximum);
+                if intervals[i].minimum > intervals[i].maximum {
                     return Err("A known race interval changed.".into());
                 }
-                intervals[i] = first;
                 if i == 2 && old.present & GREEN == 0 && clock.present & GREEN != 0 {
                     // Take the formation marker and the first green from
                     // the same message. At rollover the previous marker
