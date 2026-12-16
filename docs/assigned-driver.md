@@ -153,9 +153,34 @@ Send one UTF-8 JSON object per line to standard input. Include the line ending i
 
 - Use a positive integer for `epoch`. Increase it for each new session. Use the current value for all other commands.
 - Start or replace a field with 1 to 24 cars. Read the results before removing a car. A new occupant of the same box starts at rest with no laps.
-- Use a JSON object for each car. Give each car a different `number` from 1 to 999 and a different `slot` from 1 to 24. The driver keeps the input order.
+- Give each local car a different `number` from 1 to 999. Supply the `slot` from 1 to 24 for each car, or use the [complete order](#use-the-complete-order). The driver keeps the input order of the local cars.
 - Give times as whole milliseconds from session entry. Use 0 to 3,600,000 for `releaseMs`. For a race, set `greenMs` at least 1,000 ms later and at most 3,600,000 ms from entry.
 - Use the optional `startMs` on `grid` or `pits` to set the initial clock reading. Its range is 0 to 4,294,967,295. The default is zero. The clock returns to zero after 4,294,967,296 ms.
+
+## Use the complete order
+
+Build the current source to use this option. Preview 9 accepts explicit slots only.
+
+Use the order from your local controller for `grid`, `pits` or `assign`. The first position is slot 1. Include the other cars in the order. Use `null` for each vacant position. For example, send this line to `driver --field`.
+
+```jsonl
+{"op":"grid","epoch":1,"releaseMs":3000,"greenMs":7000,"cars":{"order":[41,9,null,4],"local":[{"carId":4,"number":720},{"carId":41,"number":6}]}}
+```
+
+| Slot | Controller ID | Result |
+| --- | --- | --- |
+| 1 | 41 | Car 6 starts here. |
+| 2 | 9 | Another controller operates this car. |
+| 3 | — | The slot is empty. |
+| 4 | 4 | Car 720 starts here. |
+
+The reply lists car 720 first and car 6 second. It follows `local`. Timing reports use the race number and slot. The driver does not move car 9. Supply its [observations](#observe-other-cars) separately.
+
+- Use 1 to 24 positions. Each ID must be a different integer from 0 to 65535. Zero is a valid ID.
+- Include each local ID once in `order` and once in `local`. Omit `slot` from `local`. Give the complete new order for a correction before release.
+- The order applies to one assignment. It does not reserve external pit boxes. For a later `join`, use the current box number from the controller in `car.slot`.
+
+In Rust, call `assigned_entries(&order, &local)` with a slice of `Option<u16>` and a slice of `LocalCar`. Use `None` for a vacant position. Give the result to `Worker::new` or `Worker::assign`.
 
 ## Set a session finish
 

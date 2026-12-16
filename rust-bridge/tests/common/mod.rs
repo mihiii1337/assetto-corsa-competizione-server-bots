@@ -7,8 +7,13 @@ use std::{
 };
 
 pub fn run(commands: &[String]) -> Vec<Value> {
+    run_with(commands, &[])
+}
+
+pub fn run_with(commands: &[String], options: &[&str]) -> Vec<Value> {
     let mut child = Command::new(env!("CARGO_BIN_EXE_driver"))
         .arg("--field")
+        .args(options)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .spawn()

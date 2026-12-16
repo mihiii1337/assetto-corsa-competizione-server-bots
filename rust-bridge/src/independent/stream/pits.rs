@@ -1,15 +1,10 @@
 //! Load a local pit layout before the first field command.
-use super::object;
+use super::Named;
 use serde::Deserialize;
 use server_bots_sim::race::{PitLayout, PitRoute};
 use std::io::{self, Read};
 
 const LIMIT: u64 = 8 * 1024 * 1024;
-
-// Require objects for the layout and its boxes. Only the points use pairs.
-#[derive(Deserialize)]
-#[serde(bound(deserialize = "T: Deserialize<'de>"))]
-struct Named<T>(#[serde(deserialize_with = "object")] T);
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]

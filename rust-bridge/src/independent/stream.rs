@@ -3,8 +3,8 @@
 mod pits;
 
 use super::{
-    closing::Closing, motion::Sampler, Entry, MotionFrame, Observation, Pits, Session, Traffic,
-    Worker,
+    assigned_entries, closing::Closing, motion::Sampler, Entry, LocalCar, MotionFrame, Observation,
+    Pits, Session, Traffic, Worker,
 };
 use serde::{
     de::{value::MapAccessDeserializer, MapAccess, Visitor},
@@ -40,8 +40,8 @@ struct Reply<'a> {
 // A derived struct also accepts a positional array. Require field names
 // for assignments, observations and their clock.
 fn object<'de, D: Deserializer<'de>, T: Deserialize<'de>>(input: D) -> Result<T, D::Error> {
-    struct Named<T>(std::marker::PhantomData<T>);
-    impl<'de, T: Deserialize<'de>> Visitor<'de> for Named<T> {
+    struct Object<T>(std::marker::PhantomData<T>);
+    impl<'de, T: Deserialize<'de>> Visitor<'de> for Object<T> {
         type Value = T;
 
         fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -52,7 +52,37 @@ fn object<'de, D: Deserializer<'de>, T: Deserialize<'de>>(input: D) -> Result<T,
             T::deserialize(MapAccessDeserializer::new(map))
         }
     }
-    input.deserialize_map(Named(std::marker::PhantomData))
+    input.deserialize_map(Object(std::marker::PhantomData))
+}
+
+#[derive(Deserialize)]
+#[serde(bound(deserialize = "T: Deserialize<'de>"))]
+struct Named<T>(#[serde(deserialize_with = "object")] T);
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Order {
+    order: Vec<Option<u16>>,
+    local: Vec<Named<LocalCar>>,
+}
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum Cars {
+    Slots(Vec<Entry>),
+    FromOrder(Named<Order>),
+}
+
+impl Cars {
+    fn entries(self) -> Result<Vec<Entry>, String> {
+        match self {
+            Self::Slots(entries) => Ok(entries),
+            Self::FromOrder(Named(input)) => {
+                let local: Vec<_> = input.local.into_iter().map(|car| car.0).collect();
+                assigned_entries(&input.order, &local)
+            }
+        }
+    }
 }
 
 impl<'de> Deserialize<'de> for Entry {
@@ -131,7 +161,7 @@ fn limit<'de, D: Deserializer<'de>>(input: D) -> Result<Option<u32>, D::Error> {
 enum Command {
     Grid {
         epoch: u64,
-        cars: Vec<Entry>,
+        cars: Cars,
         #[serde(default)]
         start_ms: u32,
         release_ms: u32,
@@ -144,7 +174,7 @@ enum Command {
     Pits {
         session: String,
         epoch: u64,
-        cars: Vec<Entry>,
+        cars: Cars,
         #[serde(default)]
         start_ms: u32,
         release_ms: u32,
@@ -155,7 +185,7 @@ enum Command {
     },
     Assign {
         epoch: u64,
-        cars: Vec<Entry>,
+        cars: Cars,
     },
     Join {
         epoch: u64,
@@ -293,7 +323,14 @@ fn handle<'a, 'b>(
             end_ms,
         } => {
             let closing = Closing::new(green_ms, flag_ms, end_ms, true)?;
-            let mut worker = Worker::new(course, cars, epoch, start_ms, release_ms, green_ms)?;
+            let mut worker = Worker::new(
+                course,
+                cars.entries()?,
+                epoch,
+                start_ms,
+                release_ms,
+                green_ms,
+            )?;
             worker.session.closing = closing;
             if let Some(ticks) = reports.motion {
                 worker.sample_motion(ticks)?;
@@ -313,7 +350,7 @@ fn handle<'a, 'b>(
                 return Err("Use practice or qualifying for a pit session.".into());
             }
             let closing = Closing::new(release_ms, flag_ms, end_ms, false)?;
-            let mut worker = Pits::new(course, cars, epoch, start_ms, release_ms)?;
+            let mut worker = Pits::new(course, cars.entries()?, epoch, start_ms, release_ms)?;
             worker.session.closing = closing;
             if let Some(ticks) = reports.motion {
                 worker.session.sampler = Some(Sampler::new(ticks, course.green_y_m())?);
@@ -321,8 +358,8 @@ fn handle<'a, 'b>(
             *field = Some(Active::Pits(session, Box::new(worker)));
         }
         Command::Assign { epoch, cars } => match field.as_mut().ok_or(NEED_SESSION)? {
-            Active::Race(w) => w.assign(epoch, cars)?,
-            Active::Pits(_, w) => w.assign(epoch, cars)?,
+            Active::Race(w) => w.assign(epoch, cars.entries()?)?,
+            Active::Pits(_, w) => w.assign(epoch, cars.entries()?)?,
         },
         Command::Join { epoch, car } => {
             field
