@@ -88,10 +88,10 @@ No Python, Rust toolchain or package manager is needed.
 Use a private LAN test server. The driver declines other circuits and endpoints
 outside loopback and private IPv4 networks. Use only on a server you manage.
 
-Track coverage: 1/25 layouts verified on a server. Misano is supported.
-The Nürburgring GP option has passed local tests only.
-The driving and short rolling start checks used ACCD. Validation against the
-official Assetto Corsa Competizione Dedicated Server is pending.
+Private ACCD tests covered 2 of 25 layouts. Misano is supported.
+Nürburgring GP is experimental. Five cars used separate pit boxes, set
+valid qualifying times and completed a short rolling start on a local server.
+The official Assetto Corsa Competizione Dedicated Server still needs tests.
 
 PACKAGE LAYOUT
 
