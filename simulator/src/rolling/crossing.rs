@@ -121,7 +121,8 @@ impl RollingField {
             let other = traffic[report.index];
             let lane = &self.lanes[pos.lane];
             let progress = lane.distance(pos.s);
-            let (sin, cos) = lane.line.heading(progress).sin_cos();
+            let heading = lane.line.heading(progress);
+            let (sin, cos) = heading.sin_cos();
             let dx = body.center[0] - other.center[0];
             let dy = body.center[1] - other.center[1];
             let side = if pos.lane == 0 { -1. } else { 1. };
@@ -157,19 +158,38 @@ impl RollingField {
                 // our lane centre. Multiply by the positive closing speed
                 // to compare distances without division.
                 let gain = speed - forward;
-                let reaches_tail =
-                    |margin: f64| gain * across < (length - ahead - margin) * closing;
                 // When the cars run at almost the same speed, keep the
                 // normal controls for a car that only passes the tail.
                 // A brake or a return from a steering correction can
                 // bring the tail into its path. Reserve 0.75 m for this
                 // motion. A car falling back quickly can still need room.
-                let near_tail =
-                    ahead >= body.half_length && gain <= 0.6 * closing && !reaches_tail(0.75);
+                let near_tail = ahead >= body.half_length
+                    && gain <= 0.6 * closing
+                    && gain * across >= (length - ahead - 0.75) * closing;
+                // A short change of the steering target can swing our
+                // tail back towards the nose of a car behind us. Check
+                // the lead at normal row spacing before we start to move.
+                let initial_lead = ahead - gain * (2. * OFFSET_M - across) / closing;
+                let passes_behind = || {
+                    // At first possible side contact, project the distance
+                    // between the centres onto the other car's forward
+                    // axis. Include the angle of both rectangular bodies.
+                    let angle = other.yaw - heading;
+                    let sin = angle.sin().abs();
+                    let cos = angle.cos().abs();
+                    let side_at =
+                        body.half_width + other.half_width * cos + other.half_length * sin;
+                    let front = other.half_length + body.half_length * cos + body.half_width * sin;
+                    let ahead_at = ahead + (across - side_at) * gain / closing;
+                    // Keep the normal controls for a close pass within
+                    // 0.30 m of the tail if the distance is increasing.
+                    gain * cos > closing * sin && ahead_at * cos + side_at * sin >= front - 0.30
+                };
                 let crossing = closing > 0.65
                     && forward > 10.
                     && (-1.0..STOP_GAP_M - 0.5).contains(&ahead)
                     && !near_tail
+                    && !(initial_lead > 1.55 && passes_behind())
                     && (1.0..2. * OFFSET_M - 0.01).contains(&across);
                 let room = if crossing {
                     self.lateral_space(i, traffic, Clearance::Straight)
@@ -197,12 +217,13 @@ impl RollingField {
                     // speeds the other car can still reach our tail.
                     // If there is space on the outside, the last row
                     // can keep moving when the other car will pass
-                    // behind it. A rear row can limit this gain.
+                    // behind it. Check 0.7 m before the lane centre.
+                    // A rear row can limit this gain.
                     crossings[i].brake = ahead < length
                         && (ahead <= 1.55 || gain < 0.6 * closing)
                         && (pos.row_m < last
                             || (room == 0. && forward > LANE_SPEED)
-                            || reaches_tail(0.))
+                            || gain * (across - 0.7) < (length - ahead) * closing)
                         && !clear(ahead, across + allowance);
                 }
             }

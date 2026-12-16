@@ -578,6 +578,33 @@ fn keep_the_tail_clear_when_a_car_passes_close_behind() {
 }
 
 #[test]
+fn hold_the_lane_when_a_bend_or_an_outside_car_can_interrupt_a_close_pass() {
+    let course = ClosedCourse::mixed().unwrap();
+    // At 179 m the first bend will enter the 62 m window. At 90 m
+    // a third car approaches from behind on the outside instead.
+    for (station, outside) in [(179., None), (90., Some((67.5, 2.4, 27.)))] {
+        for slot in [1, 2] {
+            for interval in [1, 40] {
+                for lead in [-1.92, -1.91] {
+                    let mut field = AssignedField::new(&course, &[slot]).unwrap();
+                    let run = timed_reports(
+                        &mut field,
+                        slot,
+                        station,
+                        (lead, 0.5, 18., 0.7),
+                        false,
+                        (interval, None),
+                        outside,
+                    );
+                    assert!(run.brakes.is_empty());
+                    assert_eq!(run.peak, 0., "{station} m, slot {slot}, {interval}, {lead}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn keep_the_outside_clear_if_another_car_can_catch_us_during_braking() {
     let course = ClosedCourse::mixed().unwrap();
     for slot in [1, 2] {
