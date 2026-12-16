@@ -9,7 +9,7 @@ mod updates;
 
 use super::{
     assigned_entries, closing::Closing, motion::Sampler, Entry, LocalCar, MotionFrame, Observation,
-    Pits, Session, Traffic, Worker,
+    Pits, Session, TimingCollector, Traffic, Worker,
 };
 use serde::{
     de::{value::MapAccessDeserializer, MapAccess, Visitor},
@@ -29,7 +29,13 @@ const NEED_SESSION: &str = "Start a pit session or set the grid first.";
 #[derive(Clone, Copy, Default)]
 struct Reports {
     lines: bool,
+    timing_frames: bool,
     motion: Option<u32>,
+}
+
+fn timing_window(flag: Option<u32>, end: Option<u32>) -> Result<(u32, u32), String> {
+    flag.zip(end)
+        .ok_or_else(|| "Set flagMs and endMs to use --timing-frames.".into())
 }
 
 // Serialize the sample slice directly. A one-second command can contain
@@ -274,7 +280,7 @@ impl<'a> Active<'a> {
         }
     }
 
-    fn reply(&self, report_lines: bool) -> Reply<'_> {
+    fn reply(&self, reports: Reports) -> Reply<'_> {
         let session = self.session();
         let (name, phase, tick, samples) = match self {
             Self::Race(w) => {
@@ -322,8 +328,17 @@ impl<'a> Active<'a> {
             "ok":true, "session":name, "epoch":session.epoch, "tick":tick, "phase":phase,
             "stampMs":session.stamp_ms(tick), "cars":cars, "laps":session.finishes
         });
-        if report_lines {
+        if reports.lines {
             reply["crossings"] = json!(session.crossings);
+        }
+        if reports.timing_frames {
+            let frames = session
+                .timing
+                .as_ref()
+                .map_or(&[][..], TimingCollector::frames);
+            reply["timingFrames"] = Value::Array(frames.iter().map(|f| json!({
+                "number":f.entry.number, "slot":f.entry.slot, "sector":f.sector, "bytes":f.bytes()
+            })).collect());
         }
         if let Some(closing) = &session.closing {
             if let Some(phase) = closing.phase(tick) {
@@ -359,6 +374,17 @@ fn handle<'a, 'b>(
         return Err("Send a JSON object for each command.".into());
     }
     let command: Command = serde_json::from_slice(line).map_err(|_| "Invalid field command.")?;
+    // A confirmed green without a finish window cannot acquire one later.
+    // Reject it before a signal can change the field. Earlier partial
+    // schedules can still supply the window when they confirm green.
+    if let Command::Race { schedule, .. } | Command::Signal { schedule, .. } = &command {
+        if reports.timing_frames
+            && crate::schedule::Schedule::decode(schedule)
+                .is_some_and(|clock| clock.present == 0b1111)
+        {
+            return Err("Supply the flag and end times with green to use --timing-frames.".into());
+        }
+    }
     match command {
         Command::Grid { epoch, .. } | Command::Pits { epoch, .. } | Command::Race { epoch, .. }
             if field.as_ref().is_some_and(|w| w.session().epoch >= epoch) =>
@@ -416,6 +442,10 @@ fn handle<'a, 'b>(
                 formation_m,
             )?;
             worker.session.closing = closing;
+            if reports.timing_frames {
+                let (flag, end) = timing_window(flag_ms, end_ms)?;
+                worker.collect_timing(flag, end)?;
+            }
             if let Some(ticks) = reports.motion {
                 worker.sample_motion(ticks)?;
             }
@@ -436,6 +466,18 @@ fn handle<'a, 'b>(
             let closing = Closing::new(release_ms, flag_ms, end_ms, false)?;
             let mut worker = Pits::new(course, cars.entries()?, epoch, start_ms, release_ms)?;
             worker.session.closing = closing;
+            if reports.timing_frames {
+                let (flag, end) = timing_window(flag_ms, end_ms)?;
+                let kind = if session == "practice" { 0 } else { 4 };
+                worker.session.timing = Some(TimingCollector::new(
+                    start_ms,
+                    kind,
+                    release_ms,
+                    flag,
+                    end,
+                    &worker.session.entries,
+                )?);
+            }
             if let Some(ticks) = reports.motion {
                 worker.session.sampler = Some(Sampler::new(ticks, course.green_y_m())?);
             }
@@ -476,7 +518,7 @@ fn handle<'a, 'b>(
                 (traffic, None) => traffic,
             };
             active.advance(epoch, ticks, snapshot.as_ref())?;
-            let mut reply = active.reply(reports.lines);
+            let mut reply = active.reply(reports);
             if let Some(destinations) = destinations {
                 reply.updates = Some(updates::encode(
                     course,
@@ -495,7 +537,7 @@ fn handle<'a, 'b>(
         }
     }
     let active = field.as_ref().ok_or(NEED_SESSION)?;
-    Ok(Response::Once(active.reply(reports.lines)))
+    Ok(Response::Once(active.reply(reports)))
 }
 
 fn write_line(output: &mut impl Write, value: &impl serde::Serialize) -> io::Result<()> {
@@ -533,7 +575,7 @@ fn serve(
         match result {
             Ok(Response::Once(reply)) => write_line(&mut output, &reply)?,
             Ok(Response::Drive { active, ticks }) => {
-                drive::run(active, ticks, reports.lines, &mut output)?;
+                drive::run(active, ticks, reports, &mut output)?;
             }
             Err(error) => write_line(&mut output, &json!({"ok":false,"error":error}))?,
         }
@@ -561,7 +603,7 @@ fn course(args: &[OsString]) -> io::Result<(ClosedCourse, Reports)> {
     let usage = || {
         io::Error::new(
             io::ErrorKind::InvalidInput,
-            "Use driver --field [positions.csv crossing_m | --map track.json] [--pits path.json] [--timing default | --timing start_m first_m second_m] [--motion ticks] [--short-green fraction].",
+            "Use driver --field [positions.csv crossing_m | --map track.json] [--pits path.json] [--timing default | --timing start_m first_m second_m] [--timing-frames] [--motion ticks] [--short-green fraction].",
         )
     };
     let metres = |s: &OsString| {
@@ -571,7 +613,12 @@ fn course(args: &[OsString]) -> io::Result<(ClosedCourse, Reports)> {
             .ok_or_else(usage)
     };
     let option = |s: &OsString| {
-        s == "--pits" || s == "--timing" || s == "--motion" || s == "--map" || s == "--short-green"
+        s == "--pits"
+            || s == "--timing"
+            || s == "--motion"
+            || s == "--map"
+            || s == "--short-green"
+            || s == "--timing-frames"
     };
     let (mut source, mut rest) = match args {
         [path, crossing, tail @ ..] if !option(path) && !path.is_empty() => {
@@ -581,11 +628,16 @@ fn course(args: &[OsString]) -> io::Result<(ClosedCourse, Reports)> {
     };
     let mut layout = None;
     let mut report_lines = false;
+    let mut timing_frames = false;
     let mut motion = None;
     let mut gates = None;
     let mut short_green = None;
     while !rest.is_empty() {
         rest = match rest {
+            [flag, tail @ ..] if flag == "--timing-frames" && !timing_frames => {
+                timing_frames = true;
+                tail
+            }
             [flag, path, tail @ ..]
                 if flag == "--map" && source.is_none() && !option(path) && !path.is_empty() =>
             {
@@ -654,6 +706,7 @@ fn course(args: &[OsString]) -> io::Result<(ClosedCourse, Reports)> {
         course,
         Reports {
             lines: report_lines,
+            timing_frames,
             motion,
         },
     ))
@@ -677,6 +730,8 @@ mod tests {
     fn reject_incomplete_or_repeated_field_arguments_before_opening_a_file() {
         for args in [
             &["--motion"][..],
+            &["--timing-frames", "--timing-frames"],
+            &["--map", "--timing-frames"],
             &["--short-green"],
             &["--short-green", "NaN"],
             &["--short-green", "-0.1"],

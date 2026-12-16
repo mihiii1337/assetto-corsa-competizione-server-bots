@@ -47,6 +47,34 @@ fn advance(ticks: u32) -> String {
 }
 
 #[test]
+fn the_timing_window_can_arrive_with_green_but_cannot_be_missing_at_green() {
+    let partial = |times: usize| {
+        let mut raw = schedule();
+        raw.splice(2 + 5 * times..32, vec![0; 6 - times]);
+        raw
+    };
+    let mut start = race(1);
+    start["schedule"] = json!(partial(4));
+    let mut pending = race(1);
+    pending["schedule"] = json!(partial(3));
+    let signal = |s: Vec<u8>| json!({"op":"signal","epoch":1,"schedule":s}).to_string();
+    let mut commands = vec![
+        start.to_string(),
+        pending.to_string(),
+        signal(partial(4)),
+        signal(schedule()),
+    ];
+    commands.extend(vec![advance(400); 93]);
+    let replies = common::run_with(&commands, &["--timing-frames"]);
+    for (i, r) in replies.iter().enumerate() {
+        assert_eq!(r["ok"], i != 0 && i != 2, "{r}");
+    }
+    assert!(replies.iter().any(|r| r["timingFrames"]
+        .as_array()
+        .is_some_and(|frames| frames.iter().any(|f| f["sector"] == 3))));
+}
+
+#[test]
 fn short_green_preserves_the_station_origin_and_the_reassigned_rows() {
     let commands = [race(1).to_string(), regrid(1, &grid(&[41, 4, 260]))];
     let replies = common::run_with(&commands, &["--short-green", "0"]);
