@@ -161,7 +161,7 @@ impl<'a> Active<'a> {
         }
     }
 
-    fn reply(&self) -> Value {
+    fn reply(&self, report_lines: bool) -> Value {
         let session = self.session();
         let (name, phase, tick, samples) = match self {
             Self::Race(w) => {
@@ -199,15 +199,20 @@ impl<'a> Active<'a> {
                 report
             })
             .collect();
-        json!({
+        let mut reply = json!({
             "ok":true, "session":name, "epoch":session.epoch, "tick":tick, "phase":phase,
             "stampMs":session.stamp_ms(tick), "cars":cars, "laps":session.finishes
-        })
+        });
+        if report_lines {
+            reply["crossings"] = json!(session.crossings);
+        }
+        reply
     }
 }
 
 fn handle<'a>(
     course: &'a ClosedCourse,
+    report_lines: bool,
     field: &mut Option<Active<'a>>,
     line: &[u8],
 ) -> Result<Value, String> {
@@ -273,10 +278,15 @@ fn handle<'a>(
             Active::Pits(_, w) => w.advance_with_traffic(epoch, ticks, traffic.as_ref())?,
         },
     }
-    Ok(field.as_ref().ok_or(NEED_SESSION)?.reply())
+    Ok(field.as_ref().ok_or(NEED_SESSION)?.reply(report_lines))
 }
 
-fn serve(course: &ClosedCourse, mut input: impl BufRead, mut output: impl Write) -> io::Result<()> {
+fn serve(
+    course: &ClosedCourse,
+    report_lines: bool,
+    mut input: impl BufRead,
+    mut output: impl Write,
+) -> io::Result<()> {
     let mut field = None;
     let mut buf = Vec::new();
     loop {
@@ -295,7 +305,7 @@ fn serve(course: &ClosedCourse, mut input: impl BufRead, mut output: impl Write)
             }
             Err("A command can contain at most 8192 bytes including its line ending.".into())
         } else {
-            handle(course, &mut field, &buf)
+            handle(course, report_lines, &mut field, &buf)
         };
         let reply = result.unwrap_or_else(|error| json!({"ok":false,"error":error}));
         serde_json::to_writer(&mut output, &reply)?;
@@ -304,7 +314,7 @@ fn serve(course: &ClosedCourse, mut input: impl BufRead, mut output: impl Write)
     }
 }
 
-fn recording(path: &OsStr, crossing: f64) -> io::Result<ClosedCourse> {
+fn recording(path: &OsStr, crossing: f64, gates: Option<[f64; 3]>) -> io::Result<ClosedCourse> {
     const LIMIT: u64 = 24 * 1024 * 1024;
     let mut csv = String::new();
     File::open(path)?.take(LIMIT + 1).read_to_string(&mut csv)?;
@@ -314,46 +324,75 @@ fn recording(path: &OsStr, crossing: f64) -> io::Result<ClosedCourse> {
         ));
     }
     let points = trajectory::positions(&csv).map_err(io::Error::other)?;
-    ClosedCourse::from_recording(&points, crossing).map_err(io::Error::other)
+    ClosedCourse::from_recording_with_timing(&points, crossing, gates).map_err(io::Error::other)
 }
 
-fn course(args: &[OsString]) -> io::Result<ClosedCourse> {
+fn course(args: &[OsString]) -> io::Result<(ClosedCourse, bool)> {
     let usage = || {
         io::Error::new(
             io::ErrorKind::InvalidInput,
-            "Use driver --field [positions.csv crossing_m] [--pits path.json].",
+            "Use driver --field [positions.csv crossing_m] [--pits path.json] [--timing default | --timing start_m first_m second_m].",
         )
     };
-    let (source, layout) = match args {
-        [source @ .., flag, path] if flag == "--pits" && path != "--pits" && !path.is_empty() => {
-            (source, Some(path))
-        }
-        _ => (args, None),
+    let metres = |s: &OsString| {
+        s.to_str()
+            .and_then(|s| s.parse::<f64>().ok())
+            .filter(|s| s.is_finite() && *s >= 10.)
+            .ok_or_else(usage)
     };
-    let course = match source {
-        [] => ClosedCourse::mixed().map_err(io::Error::other)?,
-        [path, crossing] if path != "--pits" => {
-            let crossing = crossing
-                .to_str()
-                .and_then(|s| s.parse::<f64>().ok())
-                .filter(|s| s.is_finite() && *s >= 10.)
-                .ok_or_else(usage)?;
-            recording(path, crossing)?
+    let option = |s: &OsString| s == "--pits" || s == "--timing";
+    let (source, mut rest) = match args {
+        [path, crossing, tail @ ..] if !option(path) && !path.is_empty() => {
+            (Some((path, metres(crossing)?)), tail)
         }
-        _ => return Err(usage()),
+        _ => (None, args),
     };
-    match layout {
-        Some(path) => {
-            let layout = pits::read(File::open(path)?)?;
-            course.with_pit_layout(layout).map_err(io::Error::other)
-        }
-        None => Ok(course),
+    let mut layout = None;
+    let mut report_lines = false;
+    let mut gates = None;
+    while !rest.is_empty() {
+        rest = match rest {
+            [flag, path, tail @ ..]
+                if flag == "--pits" && layout.is_none() && !option(path) && !path.is_empty() =>
+            {
+                layout = Some(path);
+                tail
+            }
+            [flag, name, tail @ ..] if flag == "--timing" && !report_lines && name == "default" => {
+                report_lines = true;
+                tail
+            }
+            [flag, a, b, c, tail @ ..] if flag == "--timing" && !report_lines => {
+                report_lines = true;
+                gates = Some([metres(a)?, metres(b)?, metres(c)?]);
+                tail
+            }
+            _ => return Err(usage()),
+        };
     }
+    let mut course = match (source, gates) {
+        (Some((path, crossing)), gates) => recording(path, crossing, gates)?,
+        (None, Some(lines)) => ClosedCourse::mixed()
+            .and_then(|c| c.with_timing(lines))
+            .map_err(io::Error::other)?,
+        (None, None) => ClosedCourse::mixed().map_err(io::Error::other)?,
+    };
+    if let Some(path) = layout {
+        course = course
+            .with_pit_layout(pits::read(File::open(path)?)?)
+            .map_err(io::Error::other)?;
+    }
+    Ok((course, report_lines))
 }
 
 pub fn run() -> io::Result<()> {
-    let course = course(&std::env::args_os().skip(2).collect::<Vec<_>>())?;
-    serve(&course, io::stdin().lock(), io::stdout().lock())
+    let (course, report_lines) = course(&std::env::args_os().skip(2).collect::<Vec<_>>())?;
+    serve(
+        &course,
+        report_lines,
+        io::stdin().lock(),
+        io::stdout().lock(),
+    )
 }
 
 #[cfg(test)]
@@ -374,6 +413,15 @@ mod tests {
             &["positions.csv", "inf", "--pits", "a.json"],
             &["positions.csv", "100", "--pits"],
             &["positions.csv", "100", "--pits", "a.json", "extra"],
+            &["--timing"],
+            &["--timing", "100", "200"],
+            &["--timing", "100", "NaN", "400"],
+            &["--timing", "default", "--timing", "100", "200", "400"],
+            &["--timing", "100", "200", "400", "--timing", "default"],
+            &["--pits", "--timing", "default"],
+            &[
+                "--timing", "default", "--pits", "a.json", "--pits", "b.json",
+            ],
         ] {
             let input: Vec<_> = args.iter().map(OsString::from).collect();
             assert!(
@@ -389,7 +437,13 @@ mod tests {
         input.extend_from_slice(b"\n\xff\n");
         input.extend_from_slice(br#"{"op":"grid","epoch":1,"cars":[{"number":33,"slot":24}],"releaseMs":500,"greenMs":3000}"#);
         let mut out = Vec::new();
-        serve(&ClosedCourse::mixed().unwrap(), input.as_slice(), &mut out).unwrap();
+        serve(
+            &ClosedCourse::mixed().unwrap(),
+            false,
+            input.as_slice(),
+            &mut out,
+        )
+        .unwrap();
         let results: Vec<Value> = out
             .lines()
             .map(|line| serde_json::from_str(&line.unwrap()).unwrap())

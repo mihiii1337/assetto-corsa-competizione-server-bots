@@ -6,7 +6,7 @@ use crate::{
     motion::Sample,
     road::Surface,
     rolling::{PassingField, Phase, TrafficStep},
-    timing::{Lap, LapClock},
+    timing::{Crossing, Lap, LapClock},
 };
 
 /// One car at the end of the last complete step, or on the initial grid.
@@ -25,6 +25,8 @@ pub struct AssignedCar {
     pub elevation_m: f64,
     /// Rise per horizontal metre. Positive is uphill.
     pub grade: f64,
+    /// A start or sector crossing only on the tick that records it.
+    pub crossing: Option<Crossing>,
     /// A complete lap only on the tick that ends it.
     pub lap: Option<Lap>,
     pub best: Option<Lap>,
@@ -239,6 +241,7 @@ impl<'a> AssignedField<'a> {
                 station_m,
                 elevation_m,
                 grade,
+                crossing: clock.crossing(),
                 lap,
                 best: clock.best(),
                 completed: clock.completed(),

@@ -8,12 +8,13 @@ use server_bots_sim::{
     dynamics::HZ,
     race::{AssignedCar, AssignedField, ClosedCourse, PracticeField},
     rolling::Phase,
-    timing::Lap,
+    timing::{Crossing, Invalidation, Lap},
 };
 use std::io;
 
 #[cfg(test)]
 mod checks;
+mod lines;
 mod stream;
 mod traffic;
 
@@ -51,6 +52,40 @@ impl Finish {
     }
 }
 
+/// One line crossing on the session clock. Sector 0 starts the first lap.
+/// Sector 3 finishes a lap and starts the next one at the same instant.
+#[derive(Clone, Copy, Debug, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct LineReport {
+    pub number: u16,
+    pub slot: u8,
+    pub sector: u8,
+    pub start_ms: u64,
+    pub time_ms: u64,
+    /// The caller's wrapping clock. Use time_ms to compare reports.
+    pub stamp_ms: u32,
+    pub splits_ms: [u64; 3],
+    pub valid: bool,
+    #[serde(serialize_with = "lines::write_reason")]
+    pub invalid: Option<Invalidation>,
+}
+
+impl LineReport {
+    fn new(number: u16, origin: u32, c: Crossing) -> Self {
+        Self {
+            number,
+            slot: c.slot,
+            sector: c.sector,
+            start_ms: c.start_ms,
+            time_ms: c.time_ms,
+            stamp_ms: origin.wrapping_add(c.time_ms as u32),
+            splits_ms: c.splits_ms,
+            valid: c.invalid.is_none(),
+            invalid: c.invalid,
+        }
+    }
+}
+
 fn check_entry(entries: &[Entry], entry: Entry) -> Result<(), String> {
     if !(1..=999).contains(&entry.number) || entries.iter().any(|e| e.number == entry.number) {
         return Err("Use a different number from 1 to 999 for each car.".into());
@@ -80,6 +115,8 @@ struct Session {
     epoch: u64,
     finishes: Vec<Finish>,
     pending: Vec<Finish>,
+    crossings: Vec<LineReport>,
+    pending_crossings: Vec<LineReport>,
     failed: bool,
     expect_traffic: bool,
 }
@@ -92,6 +129,8 @@ impl Session {
             epoch,
             finishes: Vec::with_capacity(24),
             pending: Vec::with_capacity(24),
+            crossings: Vec::new(),
+            pending_crossings: Vec::new(),
             failed: false,
             expect_traffic: false,
         }
@@ -131,12 +170,17 @@ impl Session {
         };
         self.expect_traffic = !bodies.is_empty();
         self.pending.clear();
+        self.pending_crossings.clear();
         Ok(bodies)
     }
 
     fn record(&mut self, step: Result<&[AssignedCar], String>) -> Result<(), String> {
         let cars = step.inspect_err(|_| self.failed = true)?;
         for (entry, car) in self.entries.iter().zip(cars) {
+            if let Some(crossing) = car.crossing {
+                self.pending_crossings
+                    .push(LineReport::new(entry.number, self.start_ms, crossing));
+            }
             if let Some(lap) = car.lap {
                 self.pending.push(Finish::new(entry.number, lap));
             }
@@ -146,6 +190,12 @@ impl Session {
 
     fn publish(&mut self) {
         std::mem::swap(&mut self.finishes, &mut self.pending);
+        std::mem::swap(&mut self.crossings, &mut self.pending_crossings);
+    }
+
+    fn clear_reports(&mut self) {
+        self.finishes.clear();
+        self.crossings.clear();
     }
 }
 
@@ -243,6 +293,11 @@ impl<'a> Worker<'a> {
         &self.session.finishes
     }
 
+    /// All start and sector reports from the last successful batch.
+    pub fn crossings(&self) -> &[LineReport] {
+        &self.session.crossings
+    }
+
     /// Replace the full grid before release. Never reset the session clock.
     pub fn assign(&mut self, epoch: u64, entries: Vec<Entry>) -> Result<(), String> {
         self.session.check(epoch)?;
@@ -252,7 +307,7 @@ impl<'a> Worker<'a> {
         self.field = AssignedField::new_at(self.course, &slots(&entries)?, self.tick())?;
         set_formation(&mut self.field, self.session.start_ms, &self.schedule);
         self.session.entries = entries;
-        self.session.finishes.clear();
+        self.session.clear_reports();
         Ok(())
     }
 
@@ -368,7 +423,7 @@ impl<'a> Pits<'a> {
         }
         self.field = PracticeField::new_at(self.course, &slots(&entries)?, tick)?;
         self.session.entries = entries;
-        self.session.finishes.clear();
+        self.session.clear_reports();
         Ok(())
     }
 
@@ -377,7 +432,7 @@ impl<'a> Pits<'a> {
         check_entry(&self.session.entries, entry)?;
         self.field.join(entry.slot)?;
         self.session.entries.push(entry);
-        self.session.finishes.clear();
+        self.session.clear_reports();
         Ok(())
     }
 
@@ -390,7 +445,7 @@ impl<'a> Pits<'a> {
             .ok_or("Unknown car number.")?;
         self.field.remove(entries[i].slot)?;
         entries.remove(i);
-        self.session.finishes.clear();
+        self.session.clear_reports();
         Ok(())
     }
 
@@ -416,7 +471,10 @@ impl<'a> Pits<'a> {
 
 /// Exercise an assigned slot without pole or any game components.
 pub fn self_test() -> io::Result<()> {
-    let course = ClosedCourse::mixed().map_err(io::Error::other)?;
+    let course = ClosedCourse::mixed()
+        .and_then(|c| c.with_timing([300., 800., 1415.]))
+        .map_err(io::Error::other)?;
+    let origin = u32::MAX - 45_000;
     let mut field = Worker::new(
         &course,
         vec![Entry {
@@ -424,13 +482,15 @@ pub fn self_test() -> io::Result<()> {
             slot: 24,
         }],
         1,
-        u32::MAX - 500,
+        origin,
         1000,
         15000,
     )
     .map_err(io::Error::other)?;
-    for second in 1..=16 {
+    let mut reports = Vec::new();
+    for second in 1..=150 {
         field.advance(1, HZ).map_err(io::Error::other)?;
+        reports.extend_from_slice(field.crossings());
         let (number, car) = field
             .cars()
             .next()
@@ -444,6 +504,9 @@ pub fn self_test() -> io::Result<()> {
         {
             return Err(io::Error::other("Field self-test failed."));
         }
+        if let [lap] = field.finishes() {
+            return lines::check_lap(origin, &reports, lap);
+        }
     }
-    Ok(())
+    Err(io::Error::other("No timed lap in the field self-test."))
 }
