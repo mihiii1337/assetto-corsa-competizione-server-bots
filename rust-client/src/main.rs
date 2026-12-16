@@ -37,6 +37,49 @@ fn lap_detail(car: &serde_json::Value) -> Option<String> {
     Some(format!("{reason}{gap} at {:.1}%", fraction * 100.))
 }
 
+fn roster(ui: &mut egui::Ui, state: &serde_json::Value, nums: &[serde_json::Value]) {
+    egui::Grid::new("roster")
+        .striped(true)
+        .min_col_width(66.)
+        .max_col_width(180.)
+        .show(ui, |ui| {
+            for h in [
+                "Car",
+                "Last lap",
+                "Validity",
+                "Laps",
+                "Reason and lap position",
+            ] {
+                ui.strong(h);
+            }
+            ui.end_row();
+            for n in nums {
+                let car = &state["lapTimingDiagnostics"]["cars"][n.to_string()];
+                let display = &state["displayNumberByRaceNumber"][n.to_string()];
+                ui.label(if display.is_number() && display != n {
+                    format!("#{display} (local #{n})")
+                } else {
+                    format!("#{n}")
+                });
+                ui.monospace(
+                    car["lastMeasuredLap"]["lapMs"]
+                        .as_i64()
+                        .map(session::lap_time)
+                        .unwrap_or_else(|| "—".into()),
+                );
+                ui.label(car["lastMeasuredVerdict"][0].as_str().unwrap_or("Pending"));
+                ui.label(
+                    car["completeMeasuredLaps"]
+                        .as_u64()
+                        .unwrap_or(0)
+                        .to_string(),
+                );
+                ui.label(lap_detail(car).as_deref().unwrap_or("—"));
+                ui.end_row();
+            }
+        });
+}
+
 fn data_dir() -> io::Result<PathBuf> {
     env::var_os("LOCALAPPDATA")
         .map(|p| PathBuf::from(p).join("ACCD Bot Client"))
@@ -648,45 +691,7 @@ impl Garage {
         }
         let nums = self.state["raceNumbers"].as_array();
         if busy && nums.is_some_and(|a| !a.is_empty()) {
-            egui::Grid::new("roster")
-                .striped(true)
-                .min_col_width(98.)
-                .show(ui, |ui| {
-                    for h in [
-                        "Car",
-                        "Last lap",
-                        "Validity",
-                        "Laps",
-                        "Reason and lap position",
-                    ] {
-                        ui.strong(h);
-                    }
-                    ui.end_row();
-                    for n in nums.unwrap() {
-                        let car = &self.state["lapTimingDiagnostics"]["cars"][n.to_string()];
-                        let display = &self.state["displayNumberByRaceNumber"][n.to_string()];
-                        ui.label(if display.is_number() && display != n {
-                            format!("#{display} (local #{n})")
-                        } else {
-                            format!("#{n}")
-                        });
-                        ui.monospace(
-                            car["lastMeasuredLap"]["lapMs"]
-                                .as_i64()
-                                .map(session::lap_time)
-                                .unwrap_or_else(|| "—".into()),
-                        );
-                        ui.label(car["lastMeasuredVerdict"][0].as_str().unwrap_or("Pending"));
-                        ui.label(
-                            car["completeMeasuredLaps"]
-                                .as_u64()
-                                .unwrap_or(0)
-                                .to_string(),
-                        );
-                        ui.label(lap_detail(car).as_deref().unwrap_or("—"));
-                        ui.end_row();
-                    }
-                });
+            roster(ui, &self.state, nums.unwrap());
         } else {
             frame(Color32::WHITE,14).stroke(Stroke::new(1.0_f32,LINE)).show(ui,|ui|{
             ui.set_min_width(ui.available_width());caption(ui,if busy{"Waiting for the first driver update…"}else{"Connected bots and their lap times appear here when a session is running."});});
@@ -905,6 +910,45 @@ mod tests {
         assert_eq!(lap_detail(&car), None);
         car["lastMeasuredLap"]["issue"] = json!(null);
         assert_eq!(lap_detail(&car), None);
+    }
+
+    #[test]
+    fn the_full_lap_reason_fits_a_narrow_driver_list() {
+        let ctx = egui::Context::default();
+        let state = serde_json::json!({
+            "displayNumberByRaceNumber":{"999":998},
+            "lapTimingDiagnostics":{"cars":{"999":{
+                "lastMeasuredLap":{"lapMs":123456,"issue":{
+                    "reason":"Fewer than two loaded tyres","trackFraction":0.999
+                }},
+                "lastMeasuredVerdict":["Non-best"],
+                "completeMeasuredLaps":3
+            }}}
+        });
+        // Leave room for the sidebar, margins and scrollbar at minimum width.
+        let mut checked = false;
+        for _ in 0..3 {
+            let output = ctx.run(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(Pos2::ZERO, Vec2::new(556., 240.))),
+                    ..Default::default()
+                },
+                |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| {
+                        roster(ui, &state, &[serde_json::json!(999)]);
+                    });
+                },
+            );
+            checked = false;
+            for clipped in output.shapes {
+                if let egui::Shape::Text(t) = clipped.shape {
+                    let rect = egui::Rect::from_min_size(t.pos, t.galley.size());
+                    assert!(clipped.clip_rect.expand(1.).contains_rect(rect), "{rect:?}");
+                    checked |= t.galley.text() == "Fewer than two loaded tyres at 99.9%";
+                }
+            }
+        }
+        assert!(checked);
     }
 
     #[test]
