@@ -21,12 +21,19 @@ const BRAKE_PREVIEW_M: f64 = 4.0;
 const STOP_GAP_M: f64 = 6.0;
 const GAP_RESPONSE_S: f64 = 0.8;
 const FOLLOW_TIME_S: f64 = 0.12;
+const CROSSING_TIME_S: f64 = 1.5;
+const EXIT_PREVIEW_S: f64 = 3.;
+
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) struct RowPartner {
+    pub index: usize,
+    pub holds_speed: bool,
+}
 
 #[derive(Clone, Copy, PartialEq)]
 enum TrafficSource {
     Local,
-    // Index in this observation batch of the car in the same grid row.
-    ObservedFormation(Option<usize>),
+    ObservedFormation(Option<RowPartner>, f64),
     ObservedDrive,
     LaneChange,
 }
@@ -94,7 +101,8 @@ impl CircuitLine {
         car: &Vehicle,
         progress_m: f64,
         traffic: &[Body],
-        partner: Option<usize>,
+        partner: Option<RowPartner>,
+        estimate: f64,
     ) -> f64 {
         if traffic.is_empty() {
             return f64::INFINITY;
@@ -108,7 +116,7 @@ impl CircuitLine {
             progress_m,
             i,
             traffic.iter().copied(),
-            TrafficSource::ObservedFormation(partner),
+            TrafficSource::ObservedFormation(partner, estimate),
         )
     }
 }
@@ -180,7 +188,15 @@ impl Route {
             }
             if let Some(s) = ahead {
                 let gap = s - progress;
-                if gap <= 0. {
+                let partner = match source {
+                    TrafficSource::ObservedFormation(Some(p), rate) if p.index == index => {
+                        Some((p, rate))
+                    }
+                    _ => None,
+                };
+                let crossing = partner.is_some_and(|(p, _)| p.holds_speed)
+                    && self.crossing_at_exit(body, other, progress, state.speed_mps);
+                if gap <= 0. && !crossing {
                     continue;
                 }
                 let heading = self.heading(s);
@@ -204,7 +220,7 @@ impl Route {
                     margin
                 };
                 let outside = nearest_sq > (width + margin).powi(2);
-                let close_in_formation = matches!(source, TrafficSource::ObservedFormation(_))
+                let close_in_formation = matches!(source, TrafficSource::ObservedFormation(..))
                     && gap < STOP_GAP_M
                     && nearest_sq < (2. * crate::formation::OFFSET_M + 1.).powi(2);
                 if outside || close_in_formation {
@@ -234,7 +250,7 @@ impl Route {
                     // Allow 25% of the lateral gap for uncertainty.
                     let toward = -other.yaw_rate * side;
                     let horizon = if along < state.speed_mps {
-                        (gap / (state.speed_mps - along)).min(1.)
+                        (gap / (state.speed_mps - along)).clamp(0., 1.)
                     } else {
                         1.
                     };
@@ -246,20 +262,32 @@ impl Route {
                                     > 0.75 * entry))
                         && self.turns_toward(s, heading, side, along);
                     if outside && !turning_in {
+                        let rate = if close_in_formation && toward <= 0. {
+                            forecast_rate(body, other, offset, partner.map_or(0., |(_, rate)| rate))
+                        } else {
+                            other.yaw_rate.abs()
+                        };
+                        // Allow an extra second to slow down when a
+                        // known partner points and moves across the lane.
+                        let preview = if crossing
+                            && toward >= 0.
+                            && (self.heading(s + STOP_GAP_M) - heading).cos() > 0.01_f64.cos()
+                        {
+                            EXIT_PREVIEW_S
+                        } else {
+                            2.
+                        };
                         if entry <= 0.
                             || closing <= 0.
-                            || entry > 2. * closing
-                            || entry * other.yaw_rate.abs() > 0.15 * closing
+                            || entry > preview * closing
+                            || entry * rate > 0.15 * closing
                         {
                             continue;
                         }
                         // At the exit of a bend the tangent can point
                         // across our lane even if the road turns away.
                         // Check the full path up to the predicted entry.
-                        if source == TrafficSource::ObservedFormation(Some(index))
-                            && gap < body.half_length
-                            && entry > closing
-                        {
+                        if partner.is_some() && gap < body.half_length && entry > closing {
                             let end = s + along * (entry / closing);
                             if side * (self.heading(end) - heading).sin() < -0.15_f64.sin()
                                 && self.clear_of_partner(body, other, s, end, side)
@@ -309,6 +337,15 @@ impl Route {
             }
         }
         target
+    }
+
+    // At a bend exit the inside car can run wide as the lanes straighten.
+    // Use a fixed length behind us. Braking must not shorten this check.
+    fn crossing_at_exit(&self, car: Body, other: Body, progress: f64, speed: f64) -> bool {
+        let heading = self.heading(progress);
+        let previous = self.heading(progress - EXIT_PREVIEW_S * TARGET_KMH / 3.6);
+        crossing_beside(car, other, heading, previous)
+            && (self.heading(progress + CROSSING_TIME_S * speed) - heading).cos() > 0.05_f64.cos()
     }
 
     // At the end of a straight, look for a turn toward the adjacent
@@ -375,7 +412,7 @@ impl Route {
         // Formation steering looks at most 8.4 m ahead. Reserve less
         // than the free space between lanes, even at a slow pace.
         // Otherwise each column can wait for the other one to move.
-        let (preview, limit) = if matches!(source, TrafficSource::ObservedFormation(_)) {
+        let (preview, limit) = if matches!(source, TrafficSource::ObservedFormation(..)) {
             (8., 0.5 * body.half_width)
         } else {
             (16., 0.5 * body.half_length)
@@ -854,9 +891,121 @@ impl Driver {
     }
 }
 
+// Limit the shared prediction to the next 0.15 rad of the turn. Only
+// use a faster estimate while the partner stays at the expected lane
+// spacing, points away and turns at least as fast within 0.02 rad/s.
+fn forecast_rate(car: Body, other: Body, offset: f64, estimate: f64) -> f64 {
+    if offset * estimate > 0.
+        && (offset.abs() - 2. * crate::formation::OFFSET_M).abs() < 0.1
+        && (other.yaw - car.yaw).sin() * estimate >= 0.
+        && estimate.abs() + 0.02 >= car.yaw_rate.abs()
+    {
+        estimate.abs().max(other.yaw_rate.abs())
+    } else {
+        other.yaw_rate.abs()
+    }
+}
+
+// A row partner can move across our lane as its centre falls behind.
+// Continue the brake checks while its nose is still alongside and it
+// points and moves towards our lane.
+fn crossing_beside(car: Body, other: Body, heading: f64, previous: f64) -> bool {
+    let (sin, cos) = heading.sin_cos();
+    let dx = other.center[0] - car.center[0];
+    let dy = other.center[1] - car.center[1];
+    let offset = dy * cos - dx * sin;
+    let side = offset.signum();
+    let closing = side * (other.velocity[0] * sin - other.velocity[1] * cos);
+    let lead = dx * cos + dy * sin;
+    let forward = other.velocity[0] * cos + other.velocity[1] * sin;
+    if lead <= -other.half_length
+        || closing <= 0.3
+        || side * (heading - previous).sin() <= 0.05
+        || forward < LANE_SPEED
+    {
+        return false;
+    }
+    if side * (other.yaw - heading).sin() >= -0.01 || side * (other.yaw - car.yaw).sin() >= -0.01 {
+        return false;
+    }
+    // Project the separation from the point where the centres pass.
+    // If the other car is already behind, use the actual gap. Do not
+    // brake longer if its nose will drop back past our centre.
+    let gain =
+        (car.velocity[0] - other.velocity[0]) * cos + (car.velocity[1] - other.velocity[1]) * sin;
+    lead.min(0.) - CROSSING_TIME_S * gain > -other.half_length
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const PARTNER: Option<RowPartner> = Some(RowPartner {
+        index: 0,
+        holds_speed: true,
+    });
+
+    #[test]
+    fn check_the_inside_partner_only_at_the_exit_of_a_bend() {
+        let mut car = Vehicle::rolling(18.6, 3).unwrap();
+        car.place(0., 0., 0.);
+        for side in [1., -1.] {
+            let route =
+                |offset| CircuitLine::new(&[[-80., offset], [-12., 0.], [120., 0.]]).unwrap();
+            let exit = route(side * 10.);
+            let check = |line: &CircuitLine, x, speed, forward| {
+                let other = Body {
+                    center: [x, side * 3.42],
+                    velocity: [forward, -side * speed],
+                    yaw: -side * 0.03,
+                    ..car.body()
+                };
+                line.traffic_limit(&car, line.length_m() - 120., &[other], PARTNER, 0.)
+            };
+            let limit = |x, speed| check(&exit, x, speed, 18.);
+            assert!(check(&route(0.), -0.2, 0.5, 18.).is_infinite());
+            assert!(check(&route(-side * 10.), -0.2, 0.5, 18.).is_infinite());
+            assert!(check(&exit, -0.2, 0.5, 15.).is_infinite());
+            assert!(limit(0.001, 0.5) < 10.);
+            assert!(limit(-0.001, 0.5) < 10.);
+            assert!(limit(-0.2, 0.5) < 10.);
+            // At 0.35 m/s it takes more than two seconds to cross
+            // the gap to the lane. The driver can already see the risk.
+            assert!(limit(0.1, 0.35) < 10.);
+            assert!(limit(-0.2, -0.5).is_infinite());
+            // At a gain of 0.6 m/s the nose drops back 0.9 m in 1.5 s.
+            assert!(limit(-1.49, 0.5) < 10.);
+            assert!(limit(-1.51, 0.5).is_infinite());
+            assert!(limit(-3., 0.5).is_infinite());
+        }
+    }
+
+    #[test]
+    fn keep_the_measured_limit_for_the_driver_at_risk() {
+        let line = CircuitLine::new(&[[-25., 0.], [120., 0.]]).unwrap();
+        let mut car = Vehicle::rolling(19., 3).unwrap();
+        car.place(0., 0., 0.);
+        for side in [1., -1.] {
+            let other = Body {
+                center: [0.4, side * 3.5],
+                velocity: [18., -side * 0.6],
+                yaw: side * 0.002,
+                yaw_rate: side * 0.02,
+                ..car.body()
+            };
+            let limit = |o, partner, rate| line.traffic_limit(&car, 25., &[o], partner, rate);
+            let measured = limit(other, PARTNER, 0.);
+            assert!(measured < 10.);
+            assert!(limit(other, PARTNER, side * 0.2).is_infinite());
+            assert_eq!(limit(other, None, side * 0.2), measured);
+            assert_eq!(limit(other, PARTNER, -side * 0.2), measured);
+            let across = Body {
+                yaw: -side * 0.03,
+                ..other
+            };
+            assert!(limit(across, PARTNER, side * 0.2) < 10.);
+        }
+    }
 
     #[test]
     fn a_second_turn_must_not_hide_an_earlier_lane_crossing() {
@@ -880,7 +1029,7 @@ mod tests {
                     [108., side * (bend - 8.)],
                 ])
                 .unwrap();
-                line.traffic_limit(&car, 25., &[other], Some(0))
+                line.traffic_limit(&car, 25., &[other], PARTNER, 0.)
             };
             assert!(limit(2.) < 10.);
             assert!(limit(-3.).is_infinite());

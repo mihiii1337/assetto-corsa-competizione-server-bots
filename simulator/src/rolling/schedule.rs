@@ -1,7 +1,8 @@
 //! Share the formation pace with drivers in other controllers. Use only
-//! the grid geometry, the caller's clock and the current observations.
+//! the grid geometry, the caller's clock and the observed motion.
 use super::{Body, Circuit, Lane, Sample, ROW_M, TARGET_KMH};
 use crate::{
+    driver::RowPartner,
     dynamics::{State, HZ},
     field::MAX_CARS,
     guidance::project_near,
@@ -14,6 +15,35 @@ const ROW_TOLERANCE_M: f64 = 2.;
 struct Partner {
     number: u16,
     slot: usize, // zero-based
+    recent_speed: Option<f64>,
+    missing_steps: u32,
+}
+
+impl Partner {
+    // Do not act on an absent car. Keep only the speed reference for up
+    // to 10 ms so that we can compare it with the next measured speed.
+    fn miss_step(&mut self) {
+        self.missing_steps = self.missing_steps.saturating_add(1);
+        if self.missing_steps > HZ / 100 {
+            self.recent_speed = None;
+        }
+    }
+
+    // The local driver's braking can hide a decrease in relative speed.
+    // Track the other car by number. Use speed magnitude so a turn alone
+    // does not look like braking. Allow 0.05 m/s of measurement noise
+    // and let the reference fall by 0.5 m/s per second.
+    fn holds_speed(&mut self, speed: f64) -> bool {
+        let missing = std::mem::take(&mut self.missing_steps);
+        let previous = self.recent_speed.replace(speed);
+        let Some(previous) = previous else {
+            return false;
+        };
+        let dt = (1. + f64::from(missing)) / f64::from(HZ);
+        let reference = speed.max(previous - 0.5 * dt);
+        self.recent_speed = Some(reference);
+        speed + 0.05 >= reference
+    }
 }
 
 pub(super) struct Schedule {
@@ -22,7 +52,7 @@ pub(super) struct Schedule {
     signal_m: f64,
     local: [bool; MAX_CARS],
     partners: Vec<Partner>,
-    observed: [Option<usize>; MAX_CARS],
+    observed: [Option<RowPartner>; MAX_CARS],
     active: [bool; MAX_CARS],
     reserve: Vec<f64>,
     segments: [Vec<Segment>; 2],
@@ -95,7 +125,12 @@ impl Schedule {
                     && (car.yaw - lane.line.heading(d)).cos() > 0.98
                     && !self.partners.iter().any(|p| p.number == number)
                 {
-                    self.partners.push(Partner { number, slot });
+                    self.partners.push(Partner {
+                        number,
+                        slot,
+                        recent_speed: None,
+                        missing_steps: 0,
+                    });
                     break;
                 }
             }
@@ -114,11 +149,13 @@ impl Schedule {
         let mut active = self.local;
         let mut reference = local;
         let mut pace = SPEED;
-        for partner in &self.partners {
+        for partner in &mut self.partners {
             let Some(j) = numbers.iter().position(|&n| n == partner.number) else {
+                partner.miss_step();
                 continue;
             };
             let car = traffic[j];
+            let holds_speed = partner.holds_speed(car.velocity[0].hypot(car.velocity[1]));
             let row = (partner.slot / 2) as f64 * ROW_M;
             let lane = &lanes[partner.slot % 2];
             let state = State {
@@ -140,7 +177,10 @@ impl Schedule {
                 continue;
             }
             active[partner.slot] = true;
-            self.observed[partner.slot] = Some(j);
+            self.observed[partner.slot] = Some(RowPartner {
+                index: j,
+                holds_speed,
+            });
             // Do not slow down to stay beside a car on a straight.
             // In a bend, correct for different lane lengths. A report
             // can be up to 0.1 s old. Its velocity must fit a tangent
@@ -170,7 +210,7 @@ impl Schedule {
         (reference, pace)
     }
 
-    pub(super) fn row_partner(&self, slot: u8) -> Option<usize> {
+    pub(super) fn row_partner(&self, slot: u8) -> Option<RowPartner> {
         // Adjacent zero-based slots share a row. The low bit is the lane.
         self.observed[usize::from(slot - 1) ^ 1]
     }
@@ -220,5 +260,38 @@ impl Schedule {
             pace = pace.min(early_distance / (early_distance / SPEED + extra_time));
         }
         pace.max(8.)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn compare_the_speed_of_the_same_car_after_a_short_gap() {
+        let mut car = Partner {
+            number: 10,
+            slot: 0,
+            recent_speed: None,
+            missing_steps: 0,
+        };
+        assert!(!car.holds_speed(18.));
+        assert!(car.holds_speed(17.98));
+        for _ in 0..HZ / 100 {
+            car.miss_step();
+        }
+        assert!(car.holds_speed(18.));
+        car.miss_step();
+        assert!(!car.holds_speed(17.8));
+        assert!(!car.holds_speed(17.8));
+        for _ in 0..HZ {
+            car.holds_speed(17.8);
+        }
+        assert!(car.holds_speed(17.8));
+        for _ in 0..=HZ / 100 {
+            car.miss_step();
+        }
+        assert!(!car.holds_speed(17.8));
+        assert!(car.holds_speed(17.8));
     }
 }

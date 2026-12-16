@@ -119,7 +119,7 @@ impl<'a> AssignedField<'a> {
         phase: Phase,
         traffic: &[Body],
     ) -> Result<&[AssignedCar], String> {
-        self.advance(phase, traffic, &[])
+        self.advance(phase, traffic, &[], &[])
     }
 
     /// Supply one stable race number per observed body. This allows
@@ -131,6 +131,27 @@ impl<'a> AssignedField<'a> {
         traffic: &[Body],
         numbers: &[u16],
     ) -> Result<&[AssignedCar], String> {
+        self.step_with_turn_estimates(phase, traffic, numbers, &[])
+    }
+
+    /// Supply a turn estimate in rad/s for each observation during
+    /// formation. Use zero for an unknown rate or an empty slice for
+    /// no estimates. Only the shared pace can use these estimates.
+    /// The driver at risk still brakes from the measured motion.
+    pub fn step_with_turn_estimates(
+        &mut self,
+        phase: Phase,
+        traffic: &[Body],
+        numbers: &[u16],
+        rates: &[f64],
+    ) -> Result<&[AssignedCar], String> {
+        if !rates.is_empty()
+            && (rates.len() != traffic.len()
+                || phase != Phase::Formation
+                || rates.iter().any(|rate| !(-1.0..=1.0).contains(rate)))
+        {
+            return Err("Supply one rate from -1 to 1 rad/s per car during formation.".into());
+        }
         if numbers.len() != traffic.len()
             || numbers.len() > crate::field::MAX_CARS
             || numbers
@@ -140,7 +161,7 @@ impl<'a> AssignedField<'a> {
         {
             return Err("Supply one unique number from 1 to 999 for each observed car.".into());
         }
-        self.advance(phase, traffic, numbers)
+        self.advance(phase, traffic, numbers, rates)
     }
 
     fn advance(
@@ -148,6 +169,7 @@ impl<'a> AssignedField<'a> {
         phase: Phase,
         traffic: &[Body],
         numbers: &[u16],
+        rates: &[f64],
     ) -> Result<&[AssignedCar], String> {
         if self.stopped {
             return Err("the assigned field has stopped".into());
@@ -155,7 +177,7 @@ impl<'a> AssignedField<'a> {
         crate::traffic::validate_observations(traffic)?;
         // PassingField checks the transition before it moves any car.
         // It stops on a physics error and allows a retry on a phase error.
-        self.field.step_numbered(phase, traffic, numbers)?;
+        self.field.step_numbered(phase, traffic, numbers, rates)?;
         self.stopped = true;
         self.publish(phase)?;
         self.stopped = false;
