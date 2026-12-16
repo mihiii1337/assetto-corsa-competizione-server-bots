@@ -674,6 +674,22 @@ fn release_the_brake_when_the_other_car_slows_and_falls_behind() {
 }
 
 #[test]
+fn hold_the_lane_while_the_other_car_crosses_in_front() {
+    let course = ClosedCourse::mixed().unwrap();
+    for slot in [1, 2] {
+        for (change, interval) in [
+            ((1., 0.5, 15.5, 1.4), 40),
+            ((0.85, 0.5, 15.5, 1.4), 1),
+            ((1.2, 0.75, 14., 1.4), 40),
+        ] {
+            let mut field = AssignedField::new(&course, &[slot]).unwrap();
+            let run = run_reports(&mut field, slot, 90., change, false, interval);
+            assert_eq!(run.peak, 0., "slot {slot}, {change:?}, {interval}");
+        }
+    }
+}
+
+#[test]
 fn keep_braking_while_the_front_driver_is_still_behind_its_partner() {
     let course = ClosedCourse::mixed().unwrap();
     for slot in [1, 2] {

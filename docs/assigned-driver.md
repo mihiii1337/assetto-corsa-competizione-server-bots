@@ -140,7 +140,7 @@ On a straight, the driver can move its steering target up to 0.74 m away from th
 
 The driver estimates the distance between the cars along the road when their sides can first touch. It uses the angle of the other car to check if its nose can reach the rear of the local car. A bend or a third car can force an early return to the lane. For a close pass behind, the driver can keep the usual controls to prevent this return.
 
-To start a steering correction, the driver requires more than 0.7 m of space between the sides at the lane centre. During braking it must also gain more than 2.5 m for each metre of lateral travel of the other car. It checks the outside space at each step. If another car blocks the move, the driver must meet the start conditions again after that car passes.
+The driver waits until the centres draw level before it starts to steer away from the other car. It requires more than 0.7 m of space between the sides at the lane centre. During braking it must also gain more than 2.5 m for each metre of lateral travel of the other car. It checks the outside space at each step. If another car blocks the move, the driver must meet the start conditions again after that car passes.
 
 If the other car can cross in front, the driver can apply the brakes. When a rear row sets the pace, a driver on the brake must draw level before it can move ahead of that row. In the last row, the driver checks the expected distance when the other car is 0.7 m from the lane centre.
 

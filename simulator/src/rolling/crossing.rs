@@ -197,7 +197,10 @@ impl RollingField {
                 // During braking, require a gain of more than 2.5 m
                 // for each metre the other car moves towards us.
                 let braking = self.commands[i].brake > 0.;
-                let can_start = across > width + 0.7
+                // Moving before the centres draw level can release
+                // the brake while the other car still crosses in front.
+                let can_start = ahead >= 0.
+                    && across > width + 0.7
                     && initial_lead >= -1.
                     && (!braking || gain > 2.5 * closing);
                 // An outside car can block the move. When it passes,
