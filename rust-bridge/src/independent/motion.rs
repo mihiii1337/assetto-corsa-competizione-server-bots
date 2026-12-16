@@ -136,6 +136,14 @@ impl Worker<'_> {
     /// Record motion at positive multiples of the interval. Switching
     /// intervals clears the old samples and keeps the session clock.
     pub fn sample_motion(&mut self, interval_ticks: u32) -> Result<(), String> {
+        if self
+            .session
+            .sampler
+            .as_ref()
+            .is_some_and(|s| s.interval == u64::from(interval_ticks))
+        {
+            return Ok(());
+        }
         self.session.sampler = Some(Sampler::new(interval_ticks, self.course.green_y_m())?);
         Ok(())
     }

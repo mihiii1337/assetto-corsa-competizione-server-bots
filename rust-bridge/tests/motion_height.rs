@@ -95,6 +95,9 @@ fn assignment_and_interval_changes_keep_the_wrapping_clock() {
         (before.cars[0].observation.number, before.cars[0].slot),
         (45, 5)
     );
+    worker.sample_motion(3).unwrap();
+    assert_eq!(worker.motion().len(), 1);
+    assert_eq!(worker.motion()[0].tick, 9);
     for invalid in [0, HZ + 1] {
         assert!(worker.sample_motion(invalid).is_err());
         assert_eq!(worker.motion()[0].tick, 9);
