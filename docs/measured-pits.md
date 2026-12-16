@@ -60,7 +60,7 @@ If you already have a list of positions, use `driver --field --map track-racelin
 - Keep the lane within one lap. For a recording, keep the selected length and extension together within 8000 m.
 - Use a horizontal distance of 0.1 to 6 m between lane points. The maximum grade is 20 percent.
 - Keep the lane at least 8 m from the circuit centre up to the yield point. Keep the turn out of each box clear of the circuit and the other boxes.
-- Set each box 3.5 to 10 m from the lane. Its nearest point on the lane must be at least 0.5 m from the start and at least 18 m before the end of the speed limit.
+- Set each box 3.5 to 12 m from the lane. The turn into the lane must fit in 18 m. Its nearest point on the lane must be at least 0.5 m from the start and at least 18 m before the end of the speed limit.
 - End the lane within 1.5 m of the circuit line and within 0.5 m of its height. The driver corrects small position differences over the last 15 m. Check the final direction and spacing after this correction.
 
 The checks cannot verify the position of every barrier. Test each box and the merge with traffic before you use a new layout.

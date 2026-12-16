@@ -44,7 +44,7 @@ fn layout() -> Value {
     json!({"lane":lane,"boxes":boxes(),"limitEnd":50,"yieldAt":75,"speedLimitKmh":50})
 }
 
-fn verify(args: &[&str]) {
+fn verify(args: &[&str], box_offset: f64) {
     let mut cmd=vec![
         json!({"op":"pits","session":"qualifying","epoch":1,"releaseMs":2000,"cars":[{"number":5,"slot":19}]}).to_string(),
         json!({"op":"join","epoch":1,"car":{"number":71,"slot":2}}).to_string(),
@@ -62,7 +62,7 @@ fn verify(args: &[&str]) {
     assert_eq!(rows[2]["ok"], false);
     assert!(rows[3..].iter().all(|r| r["ok"] == true));
     for (i, (slot, s)) in [(19, -80.), (2, -45.)].into_iter().enumerate() {
-        let [x, y, z] = point(s, 18.);
+        let [x, y, z] = point(s, box_offset);
         let start = &rows[3]["motion"][0]["cars"][i];
         assert_eq!(start["slot"], slot);
         for (k, val) in [("xM", x), ("yM", y), ("zM", z)] {
@@ -88,7 +88,23 @@ fn verify(args: &[&str]) {
 #[test]
 fn start_in_measured_boxes_and_join_the_track() {
     let f = Input::new("lane.json", &layout().to_string());
-    verify(&["--pit-lane", f.path(), "--motion", "400"]);
+    verify(&["--pit-lane", f.path(), "--motion", "400"], 18.);
+}
+
+#[test]
+fn use_the_full_box_offset_on_a_wide_pit_lane() {
+    let mut data = layout();
+    for (i, station) in [-80., -45.].into_iter().enumerate() {
+        data["boxes"][i]["position"] = json!(point(station, 24.));
+    }
+    let file = Input::new("wide.json", &data.to_string());
+    let args = ["--pit-lane", file.path(), "--motion", "400"];
+    verify(&args, 24.);
+    for offset in [15.499, 24.001] {
+        data["boxes"][0]["position"] = json!(point(-80., offset));
+        fs::write(&file.0, data.to_string()).unwrap();
+        reject(&args);
+    }
 }
 
 #[test]
@@ -101,7 +117,10 @@ fn generate_the_lane_from_a_drive_that_starts_after_one_box() {
     let drive = Input::new("drive.csv", &data);
     let marks = json!({"boxes":boxes(),"startTick":0,"limitEndTick":700,"yieldTick":1200,"joinTick":2500,"extendBackM":30,"speedLimitKmh":50});
     let file = Input::new("marks.json", &marks.to_string());
-    verify(&["--pit-drive", drive.path(), file.path(), "--motion", "400"]);
+    verify(
+        &["--pit-drive", drive.path(), file.path(), "--motion", "400"],
+        18.,
+    );
     for (key, value) in [
         ("yieldTick", 700),
         ("joinTick", 2501),

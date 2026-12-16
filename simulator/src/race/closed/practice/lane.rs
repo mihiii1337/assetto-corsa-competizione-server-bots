@@ -79,7 +79,10 @@ impl Lane {
         let foot = self.position(at);
         let width = distance(box_pos, foot);
         let merge = at + 12.;
-        if !(3.5..=10.).contains(&width) || at < 0.5 || limit - merge < 6. {
+        if !(3.5 - LENGTH_TOLERANCE_M..=12. + LENGTH_TOLERANCE_M).contains(&width)
+            || at < 0.5
+            || limit - merge < 6.
+        {
             return Err(
                 "Check the box offset and the lane length before the speed limit ends.".into(),
             );
