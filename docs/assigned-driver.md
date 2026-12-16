@@ -136,6 +136,14 @@ The first step uses the measured position, velocity, heading and turn rate. For 
 
 For a longer command, the driver can use the estimated rate to calculate the heading after the first step. The estimate expires at the next report or at green, whichever comes first. At green, the driver calculates the heading from the original report and the elapsed time. An empty list clears the previous report.
 
+At a bend entry, the driver checks the inside car in the same row before it releases the brake. The centre of the inside car can fall behind while its nose is still alongside.
+
+The cars must be closer together across the road than the two columns on the grid. On the straight before the bend, the inside car must move towards the outside lane at 0.9 m/s or more. When the road starts to turn, the driver can also check slower movements. It uses the direction of the approach to check that the inside car also moves across the road.
+
+If the inside car is slower than the outside car and travels at less than 16.5 m/s along the road, it can still cross behind the outside car. In this case the driver requires at least 0.9 m/s of movement across the direction of the approach.
+
+The driver compares the two paths at intervals of 0.1 s for up to 1.5 s. It follows its own lane at the current speed for this calculation. It uses the measured velocity and heading of the inside car. If the nose can still reach the rear of the outside car when the sides meet, the driver can keep the brake on. This check cannot start a new brake command.
+
 At a bend exit, the driver can check up to three seconds ahead if the inside car in its row moves across the lane. The inside car must travel at least 16.5 m/s along the road. The driver checks the speed of that car separately. If the inside car slows down, the usual brake checks apply.
 
 If a report is missing, the driver does not act on the missing car. It keeps the speed reference for up to 10 ms of missing steps. The next report must include the same car number for the comparison.

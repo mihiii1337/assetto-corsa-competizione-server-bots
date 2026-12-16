@@ -250,6 +250,47 @@ fn check_partner(station: f64, lead: f64, ramp: f64, speed: f64, drift: f64, ste
 }
 
 #[test]
+fn keep_the_brake_on_until_the_inside_car_clears_the_bend_entry() {
+    let left = ClosedCourse::mixed().unwrap();
+    let points = left
+        .outline()
+        .iter()
+        .map(|[x, y]| [*x, -*y])
+        .collect::<Vec<_>>();
+    let right = ClosedCourse::new(&points, [100., 800., 1415.]).unwrap();
+    for (course, outside) in [(&left, 2), (&right, 1)] {
+        for slot in [1, 2] {
+            // Lead, time to change speed, final speed, inward speed.
+            // The first three examples caused contact in issue 38.
+            for (change, first, duration) in [
+                ((-0.2, 2., 15., 0.2), Some(291), 400..=520),
+                ((0., 2., 15., 0.2), Some(287), 400..=520),
+                ((0.2, 0.25, 15., 1.5), Some(0), 400..=520),
+                ((-0.2, 0.5, 15., 0.2), None, 0..=0),
+                ((0., 0.5, 15., 0.2), None, 0..=0),
+                ((0.2, 0.25, 13., 1.5), Some(0), 1..=20),
+                ((0.2, 0.5, 15., 1.5), Some(0), 400..=520),
+                ((0.8, 0.25, 15., 1.5), Some(0), 400..=520),
+            ] {
+                let result = run_partner(course, slot, 246., change, false);
+                assert_eq!(
+                    result.peak, 0.,
+                    "outside {outside}, slot {slot}, {change:?}"
+                );
+                if slot == outside {
+                    assert_eq!(result.first, first, "slot {slot}, {change:?}");
+                    assert!(
+                        duration.contains(&result.ticks),
+                        "slot {slot}, {change:?}, brake ticks {}",
+                        result.ticks
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn limit_existing_overlap_when_the_other_car_slows() {
     // These inputs still produce contact on main. Keep the limits from
     // 9490faf, rounded up to the next millimetre. See issue 38.
@@ -258,9 +299,6 @@ fn limit_existing_overlap_when_the_other_car_slows() {
         (90., 0., 1., 15., 1.5, 0.249),
         (90., -0.8, 1., 17.8, 1.5, 1.253),
         (90., 0., 1., 17.8, 1.5, 1.654),
-        (246., -0.2, 2., 15., 0.2, 1.569),
-        (246., 0., 2., 15., 0.2, 1.694),
-        (246., 0.2, 0.25, 15., 1.5, 0.823),
     ] {
         let peak = partner_overlap(station, lead, ramp, speed, drift, false);
         assert!(
@@ -279,7 +317,27 @@ fn partner_overlap(
     steady: bool,
 ) -> f64 {
     let course = ClosedCourse::mixed().unwrap();
-    let mut field = AssignedField::new(&course, &[2]).unwrap();
+    run_partner(&course, 2, station, (lead, ramp, speed, drift), steady).peak
+}
+
+#[derive(Default)]
+struct CrossingResult {
+    peak: f64,
+    first: Option<u32>,
+    ticks: u32,
+}
+
+fn run_partner(
+    course: &ClosedCourse,
+    slot: u8,
+    station: f64,
+    change: (f64, f64, f64, f64),
+    steady: bool,
+) -> CrossingResult {
+    let (lead, ramp, speed, drift) = change;
+    let side = if slot == 2 { 1. } else { -1. };
+    let drift = side * drift;
+    let mut field = AssignedField::new(course, &[slot]).unwrap();
     field.schedule_formation(0, 106_800 * u64::from(HZ) / 1000);
     let grid = field.cars()[0].motion;
     let partner =
@@ -316,14 +374,14 @@ fn partner_overlap(
             let mut body = partner(
                 car.motion,
                 car.station_m * (lead / station),
-                3.5,
+                side * 3.5,
                 forward,
                 0.,
             );
             body.yaw_rate = car.state.yaw_rate_rps;
             body
         } else {
-            partner(grid, car.station_m * gain, 3.5, forward, 0.)
+            partner(grid, car.station_m * gain, side * 3.5, forward, 0.)
         };
         field
             .step_with_numbered_traffic(Phase::Formation, &[other], &[100])
@@ -344,19 +402,23 @@ fn partner_overlap(
         let x = start + initial * time + (speed - initial) * elapsed;
         let forward = initial + (speed - initial) * fraction;
         let across = -drift * fraction;
-        let mut body = partner(origin, x, 3.5 - drift * elapsed, forward, across);
+        let mut body = partner(origin, x, side * 3.5 - drift * elapsed, forward, across);
         if time < ramp {
             body.yaw_rate = -drift * initial / (ramp * (forward * forward + across * across));
         }
         body
     };
-    let mut peak = 0_f64;
+    let mut result = CrossingResult::default();
     for tick in 0..8 * HZ {
         let local = field
             .step_with_numbered_traffic(Phase::Formation, &[at(tick)], &[100])
             .unwrap()[0];
         if tick == 0 && steady {
             assert!(local.controls.brake > 0.);
+        }
+        if local.controls.brake > 0. {
+            result.first.get_or_insert(tick);
+            result.ticks += 1;
         }
         let mut body = Body {
             center: local.motion.center,
@@ -366,8 +428,8 @@ fn partner_overlap(
             ..Vehicle::default().body()
         };
         if let Some(hit) = resolve(&mut body, &mut at(tick + 1)).unwrap() {
-            peak = peak.max(hit.penetration);
+            result.peak = result.peak.max(hit.penetration);
         }
     }
-    peak
+    result
 }
