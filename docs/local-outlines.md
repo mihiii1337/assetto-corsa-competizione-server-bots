@@ -19,9 +19,11 @@ You can use the [RaceIQ track folder](https://github.com/SpeedHQ/RaceIQ/tree/36a
 
 Use **Local CSV** only for a 400 Hz position recording. Use **Track map** for a racing line. Each input file must use UTF-8 and must not exceed 8 MiB.
 
-## Input
+## Input limits and JSON format
 
-Supply one complete lap in the direction of travel. Use a UTF-8 JSON object. The `points` array contains pairs of horizontal coordinates `[x, z]` in metres. Use the same origin for all points. The optional `timingFromFirstPoint` key selects local timing lines. The reader ignores other keys.
+Supply one complete lap in the direction of travel. Use the same origin for all points. The limits below apply to both map formats.
+
+For a JSON outline, use a UTF-8 JSON object. The `points` array contains pairs of horizontal coordinates `[x, z]` in metres. The optional `timingFromFirstPoint` key selects local timing lines. The reader ignores other keys.
 
 - Give 32 to 100,000 points. Keep the file at or below 8 MiB.
 - Keep both coordinates between −1,000,000 and 1,000,000 m.

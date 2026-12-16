@@ -33,7 +33,7 @@ A change of circuit clears the current race.
 | **Local CSV** | Select **Choose CSV**. Open a [400 Hz position file](simulator/README.md#run-a-race-on-a-closed-circuit). Enter the distance in metres to a point on a straight that the recording crosses twice. Select **Start race**. |
 | **Track map** (source build) | Select **Choose map**. Open a [JSON outline or a racing line](docs/local-outlines.md). Select a circuit from the list. Then select **Start race**. |
 
-The local file supplies the road shape. The simulator sets its own green signal and timing lines. The cars use their own controls. The limits for CSV are 24 MiB and 400,000 positions. The limits for JSON are 8 MiB and 100,000 points. Use UTF-8 for both. The viewer keeps the file selection in memory only.
+The local file supplies the road shape. The simulator sets the green signal. A map can supply sector positions. The cars use their own controls. For a 400 Hz recording, the limits are 24 MiB and 400,000 positions. For a JSON outline or a CSV racing line, the limits are 8 MiB and 100,000 points. Use UTF-8 for all files. The viewer keeps the file selection in memory only.
 
 - Select a car on the map or in the standings to see its speed and controls. **Grade** shows the slope in percent. A positive value means uphill. Height is relative to the green signal.
 - Press **Space** to pause or resume. Select **1×**, **4×** or **16×** to change playback speed.
