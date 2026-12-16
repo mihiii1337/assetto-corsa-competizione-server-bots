@@ -21,6 +21,7 @@ const BRAKE_PREVIEW_M: f64 = 4.0;
 const STOP_GAP_M: f64 = 6.0;
 const GAP_RESPONSE_S: f64 = 0.8;
 const FOLLOW_TIME_S: f64 = 0.12;
+const CROSSING_TIME_S: f64 = 1.5;
 
 #[derive(Clone, Copy, PartialEq)]
 enum TrafficSource {
@@ -187,8 +188,9 @@ impl Route {
                 };
                 let crossing = partner.is_some()
                     && crossing_beside(body, other, self.heading(progress))
-                    && (self.heading(progress + 1.5 * state.speed_mps) - self.heading(progress))
-                        .cos()
+                    && (self.heading(progress + CROSSING_TIME_S * state.speed_mps)
+                        - self.heading(progress))
+                    .cos()
                         > 0.05_f64.cos();
                 if gap <= 0. && !crossing {
                     continue;
@@ -905,25 +907,15 @@ fn crossing_beside(car: Body, other: Body, heading: f64) -> bool {
     if lead <= -other.half_length || closing <= 0.3 {
         return false;
     }
-    let (s, c) = (other.yaw - heading).sin_cos();
-    if side * s >= -0.01 || side * (other.yaw - car.yaw).sin() >= -0.01 {
+    if side * (other.yaw - heading).sin() >= -0.01 || side * (other.yaw - car.yaw).sin() >= -0.01 {
         return false;
     }
-    // On the straight, compare the time to clear the other car's
-    // nose with the time to close the lateral gap. If we pull ahead
-    // fast enough, extra braking can keep us in the other car's path.
+    // Project the separation from the point where the centres pass.
+    // If the other car is already behind, use the actual gap. Do not
+    // brake longer if its nose will drop back past our centre.
     let gain =
         (car.velocity[0] - other.velocity[0]) * cos + (car.velocity[1] - other.velocity[1]) * sin;
-    if gain > 2. {
-        let lateral = offset.abs()
-            - car.half_width
-            - other.half_width * c.abs()
-            - other.half_length * s.abs();
-        let along =
-            lead + car.half_length + other.half_length * c.abs() + other.half_width * s.abs();
-        return lateral * gain <= closing * along;
-    }
-    true
+    lead.min(0.) - CROSSING_TIME_S * gain > -other.half_length
 }
 
 #[cfg(test)]
@@ -952,6 +944,9 @@ mod tests {
             // the gap to the lane. The driver can already see the risk.
             assert!(limit(0.1, 0.35) < 10.);
             assert!(limit(-0.2, -0.5).is_infinite());
+            // At a gain of 0.6 m/s the nose drops back 0.9 m in 1.5 s.
+            assert!(limit(-1.49, 0.5) < 10.);
+            assert!(limit(-1.51, 0.5).is_infinite());
             assert!(limit(-3., 0.5).is_infinite());
         }
     }
