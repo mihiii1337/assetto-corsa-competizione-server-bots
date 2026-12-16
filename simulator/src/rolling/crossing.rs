@@ -182,15 +182,18 @@ impl RollingField {
                         body.half_width + other.half_width * cos + other.half_length * sin;
                     let front = other.half_length + body.half_length * cos + body.half_width * sin;
                     let ahead_at = ahead + (across - side_at) * gain / closing;
-                    // Keep the normal controls for a close pass within
-                    // 0.30 m of the tail if the distance is increasing.
-                    gain * cos > closing * sin && ahead_at * cos + side_at * sin >= front - 0.30
+                    // A small change of speed can move the projected nose
+                    // past the tail. Keep the usual controls for a close
+                    // pass if the distance is increasing. Allow more
+                    // movement when the other car already started behind.
+                    let margin = if initial_lead > 1.55 { 0.30 } else { 0.06 };
+                    gain * cos > closing * sin && ahead_at * cos + side_at * sin >= front - margin
                 };
                 let crossing = closing > 0.65
                     && forward > 10.
                     && (-1.0..STOP_GAP_M - 0.5).contains(&ahead)
                     && !near_tail
-                    && !(initial_lead > 1.55 && passes_behind())
+                    && !passes_behind()
                     && (1.0..2. * OFFSET_M - 0.01).contains(&across);
                 // A late steering input can move the tail into the path
                 // of the other car. Start with 0.7 m of side clearance.

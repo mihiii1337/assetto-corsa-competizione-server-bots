@@ -585,13 +585,13 @@ fn hold_the_lane_when_a_bend_or_an_outside_car_can_interrupt_a_close_pass() {
     for (station, outside) in [(179., None), (90., Some((67.5, 2.4, 27.)))] {
         for slot in [1, 2] {
             for interval in [1, 40] {
-                for lead in [-1.92, -1.91] {
+                for (lead, speed) in [(-1.92, 18.), (-1.91, 18.), (-1.04, 17.55)] {
                     let mut field = AssignedField::new(&course, &[slot]).unwrap();
                     let run = timed_reports(
                         &mut field,
                         slot,
                         station,
-                        (lead, 0.5, 18., 0.7),
+                        (lead, 0.5, speed, 0.7),
                         false,
                         (interval, None),
                         outside,
