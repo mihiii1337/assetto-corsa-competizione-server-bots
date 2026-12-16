@@ -24,6 +24,93 @@ fn bytes(packet: &Value) -> Vec<u8> {
 }
 
 #[test]
+fn report_the_pit_exit_once_for_each_local_car() {
+    let start = json!({"op":"pits","session":"practice","epoch":1,"releaseMs":0,
+        "cars":[{"number":720,"slot":3},{"number":6,"slot":1}]})
+    .to_string();
+    let mut commands = vec![start];
+    commands.extend(vec![advance(400).to_string(); 60]);
+    let replies = run_with(&commands, &["--motion", "400", "--location-frames"]);
+    let mut previous = [0, 0];
+    let mut counts = [0, 0];
+    for r in &replies[1..] {
+        assert_eq!(r["ok"], true);
+        let mut expected = vec![];
+        for (i, c) in r["cars"].as_array().unwrap().iter().enumerate() {
+            let code = if c["stage"] == "pit" { 2 } else { 1 };
+            if previous[i] != code {
+                counts[i] += 1;
+                previous[i] = code;
+                expected.push(
+                    json!({"number":c["number"],"slot":c["slot"],"bytes":[4,0,50,1,1-i,code]}),
+                );
+            }
+        }
+        assert_eq!(r["locationFrames"], json!(expected));
+    }
+    assert_eq!(counts, [2, 2]);
+    assert_eq!(previous, [1, 1]);
+}
+
+#[test]
+fn repeat_the_location_only_for_a_new_assignment() {
+    let start = json!({"op":"pits","session":"qualifying","epoch":1,"releaseMs":0,
+        "cars":[{"number":720,"slot":3},{"number":6,"slot":1}]});
+    let mut second = start.clone();
+    second["epoch"] = json!(2);
+    let mut moved = advance(1);
+    moved["updates"][1]["carId"] = json!(521);
+    let mut bad = moved.clone();
+    bad["ticks"] = json!(0);
+    let mut end = advance(1);
+    end["epoch"] = json!(2);
+    let replies = run_with(
+        &[
+            start.to_string(),
+            advance(1).to_string(),
+            advance(1).to_string(),
+            bad.to_string(),
+            moved.to_string(),
+            json!({"op":"leave","epoch":1,"number":6}).to_string(),
+            json!({"op":"join","epoch":1,"car":{"number":6,"slot":1}}).to_string(),
+            moved.to_string(),
+            second.to_string(),
+            end.to_string(),
+        ],
+        &["--motion", "400", "--location-frames"],
+    );
+    assert_eq!(replies[1]["updates"], json!([]));
+    assert_eq!(replies[1]["locationFrames"].as_array().unwrap().len(), 2);
+    assert_eq!(replies[2]["locationFrames"], json!([]));
+    assert_eq!(replies[3]["ok"], false);
+    assert_eq!(
+        replies[4]["locationFrames"],
+        json!([{"number":720,"slot":3,"bytes":[4,0,50,9,2,2]}])
+    );
+    assert_eq!(
+        replies[7]["locationFrames"],
+        json!([{"number":6,"slot":1,"bytes":[4,0,50,1,0,2]}])
+    );
+    assert_eq!(replies[9]["locationFrames"], replies[1]["locationFrames"]);
+}
+
+#[test]
+fn track_locations_need_the_option_and_the_car_assignments() {
+    let commands = [grid(), advance(1).to_string()];
+    let default = run_with(&commands, &["--motion", "12"]);
+    assert!(default[1].get("locationFrames").is_none());
+    let replies = run_with(&commands, &["--motion", "12", "--location-frames"]);
+    assert!(replies[0].get("locationFrames").is_none());
+    assert_eq!(
+        replies[1]["locationFrames"],
+        json!([
+            {"number":720,"slot":3,"bytes":[4,0,50,1,1,1]},
+            {"number":6,"slot":1,"bytes":[4,0,50,1,0,1]}
+        ])
+    );
+}
+
+#[test]
 fn match_assignments_and_clock_at_each_sample_even_across_rollover() {
     let replies = run_with(
         &[
