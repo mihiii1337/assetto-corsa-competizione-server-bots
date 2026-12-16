@@ -628,6 +628,65 @@ fn do_not_start_a_late_steering_move_during_a_slow_crossing_or_braking() {
 }
 
 #[test]
+fn do_not_start_steering_after_the_outside_car_passes_too_late() {
+    let course = ClosedCourse::mixed().unwrap();
+    for slot in [1, 2] {
+        for (change, outside) in [
+            ((-0.5, 1., 15.57, 1.2), (5., 3., 27.)),
+            ((0., 1., 15.9, 1.), (7., 3., 27.)),
+        ] {
+            for interval in [1, 40] {
+                let mut field = AssignedField::new(&course, &[slot]).unwrap();
+                let run = timed_reports(
+                    &mut field,
+                    slot,
+                    90.,
+                    change,
+                    false,
+                    (interval, None),
+                    Some(outside),
+                );
+                assert_eq!(run.peak, 0., "slot {slot}, {change:?}, {interval}");
+            }
+        }
+    }
+}
+
+#[test]
+fn release_the_brake_when_the_other_car_slows_and_falls_behind() {
+    let course = ClosedCourse::mixed().unwrap();
+    for slot in [1, 2] {
+        for change in [(2.4, 1.25, 9.4, 1.), (0.95, 1.5, 9., 1.8)] {
+            for interval in [1, 8, 40] {
+                let mut field = AssignedField::new(&course, &[slot]).unwrap();
+                let run = run_reports(&mut field, slot, 90., change, false, interval);
+                assert!(!run.brakes.is_empty());
+                assert_eq!(run.peak, 0., "slot {slot}, {change:?}, {interval}");
+            }
+        }
+        // Here the other car passes in front. The speed drops below
+        // 16.5 m/s after the crossing has already requested the brake.
+        let mut field = AssignedField::new(&course, &[slot]).unwrap();
+        let run = run_reports(&mut field, slot, 90., (0.7, 0.5, 16., 1.5), false, 40);
+        assert!(run.brakes.last().is_some_and(|&step| step > 500));
+        assert_eq!(run.peak, 0., "slot {slot}");
+    }
+}
+
+#[test]
+fn keep_braking_while_the_front_driver_is_still_behind_its_partner() {
+    let course = ClosedCourse::mixed().unwrap();
+    for slot in [1, 2] {
+        for interval in [1, 8] {
+            let mut field = AssignedField::new(&course, &[slot, 3, 4]).unwrap();
+            let change = (0.8, 1.25, 11., 1.6);
+            let run = run_reports(&mut field, slot, 90., change, false, interval);
+            assert_eq!(run.peak, 0., "slot {slot}, interval {interval}");
+        }
+    }
+}
+
+#[test]
 fn keep_the_outside_clear_if_another_car_can_catch_us_during_braking() {
     let course = ClosedCourse::mixed().unwrap();
     for slot in [1, 2] {

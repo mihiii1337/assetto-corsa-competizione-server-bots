@@ -196,19 +196,21 @@ impl RollingField {
                 // of the other car. Start with 0.7 m of side clearance.
                 // During braking, require a gain of more than 2.5 m
                 // for each metre the other car moves towards us.
+                let braking = self.commands[i].brake > 0.;
                 let can_start = across > width + 0.7
                     && initial_lead >= -1.
-                    && (self.commands[i].brake == 0. || gain > 2.5 * closing);
-                crossings[i].shift_allowed = crossing && (pos.shift_allowed || can_start);
-                // The first decision never reserves space on the outside.
-                // Check the other cars again on each step.
-                let room = if crossings[i].shift_allowed {
+                    && (!braking || gain > 2.5 * closing);
+                // An outside car can block the move. When it passes,
+                // apply the start checks again before moving the tail.
+                let space = if crossing {
                     self.lateral_space(i, traffic, Clearance::Straight)
                 } else {
                     0.
                 };
-                if crossing && across < 2. * OFFSET_M - 0.1 {
-                    crossings[i].shift = room;
+                let can_shift = space != 0. && (pos.shift_allowed || can_start);
+                crossings[i].shift_allowed = can_shift;
+                if can_shift && across < 2. * OFFSET_M - 0.1 {
+                    crossings[i].shift = space;
                 }
                 // Reserve part of the shift for steering delay. The actual
                 // separation already includes any completed movement.
@@ -218,10 +220,18 @@ impl RollingField {
                     let time = (room - width).max(0.) / closing;
                     ahead + (speed - forward) * time >= length
                 };
-                // Release the front row only if the car is at most half
-                // a metre behind and can clear the crossing car.
-                pass = lead >= -0.5 && lateral > 0.5 && clear(lead, lateral + remaining);
+                // A driver already on the brake must draw level before
+                // we can release it from the pace of the rear row.
+                pass = (lead >= 0. || (!braking && lead >= -0.5))
+                    && lateral > 0.5
+                    && clear(lead, lateral + remaining);
                 if crossing {
+                    // With a free path, let the usual brake control finish
+                    // its stop or release as the other car falls behind.
+                    // Do not start a second brake request at low speed.
+                    // A rear row or a blocked outside limits that choice.
+                    let constrained = pos.row_m < last || space == 0.;
+                    let yield_now = constrained || pos.yielding || forward > LANE_SPEED;
                     // End this brake request when the tail is clear.
                     // Keep a lead above 1.55 m unless we gain less than
                     // 0.6 m per metre of side travel. At almost equal
@@ -230,10 +240,11 @@ impl RollingField {
                     // can keep moving when the other car will pass
                     // behind it. Check 0.7 m before the lane centre.
                     // A rear row can limit this gain.
-                    crossings[i].brake = ahead < length
+                    crossings[i].brake = yield_now
+                        && ahead < length
                         && (ahead <= 1.55 || gain < 0.6 * closing)
                         && (pos.row_m < last
-                            || (room == 0. && forward > LANE_SPEED)
+                            || (!can_shift && forward > LANE_SPEED)
                             || gain * (across - 0.7) < (length - ahead) * closing)
                         && !clear(ahead, across + allowance);
                 }

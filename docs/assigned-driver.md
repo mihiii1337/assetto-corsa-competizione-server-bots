@@ -140,9 +140,11 @@ On a straight, the driver can move its steering target up to 0.74 m away from th
 
 The driver estimates the distance between the cars along the road when their sides can first touch. It uses the angle of the other car to check if its nose can reach the rear of the local car. A bend or a third car can force an early return to the lane. For a close pass behind, the driver can keep the usual controls to prevent this return.
 
-To start a steering correction, the driver requires more than 0.7 m of space between the sides at the lane centre. During braking it must also gain more than 2.5 m for each metre of lateral travel of the other car. It checks the outside space at each step. A missing report ends the correction.
+To start a steering correction, the driver requires more than 0.7 m of space between the sides at the lane centre. During braking it must also gain more than 2.5 m for each metre of lateral travel of the other car. It checks the outside space at each step. If another car blocks the move, the driver must meet the start conditions again after that car passes.
 
-If the other car can cross in front, the driver can apply the brakes. A driver in the last row can release the brake when the other car falls behind quickly. This driver also checks the expected distance when the other car is 0.7 m from the lane centre.
+If the other car can cross in front, the driver can apply the brakes. When a rear row sets the pace, a driver on the brake must draw level before it can move ahead of that row. In the last row, the driver checks the expected distance when the other car is 0.7 m from the lane centre.
+
+With space on the outside and no row behind, the driver can let a slower car pass behind it. In this case, the crossing can start a new brake request only if the other car travels faster than 16.5 m/s. The driver checks an active request until the crossing ends. A missing report cancels the request and the steering correction.
 
 At a bend entry, the centre of the inside car can fall behind while its nose is still alongside. The outside driver checks for a gradual turn towards its lane. It measures the movement across the straight approach to exclude the effect of the bend. If there is room to match speeds, the driver can include the movement of the nose in its prediction. This can start braking earlier.
 

@@ -181,6 +181,8 @@ struct Position {
     row_m: f64,
     // The current crossing began with enough room to steer.
     shift_allowed: bool,
+    // The straight crossing requested the brake on the previous step.
+    yielding: bool,
     // Local centre-line distance in the stored geometry.
     s: f64,
     // Shift count includes formation and is independent of the lap clock.
@@ -248,6 +250,7 @@ impl RollingField {
                 s,
                 shifts: 0,
                 shift_allowed: false,
+                yielding: false,
             });
         }
         let (field, motion) = start_grid(road, slots, cars)?;
@@ -460,9 +463,10 @@ impl RollingField {
         let mut limits = [f64::INFINITY; crate::field::MAX_CARS];
         let mut crossings = [Crossing::default(); crate::field::MAX_CARS];
         let mut front = self.crossing_rows(traffic, &mut crossings);
-        // A missing report or the end of a crossing clears permission.
+        // A missing report or the end of a crossing clears both decisions.
         for (pos, crossing) in self.positions.iter_mut().zip(&crossings) {
             pos.shift_allowed = crossing.shift_allowed;
+            pos.yielding = crossing.brake;
         }
         let mut approach = pace;
         for (i, (pos, car)) in self.positions.iter().zip(self.field.cars()).enumerate() {
