@@ -119,7 +119,32 @@ Use `Worker::timing()` to read accepted records and totals. The driver keeps the
 - Use `stats(entry)` for totals. Supply both the race number and the current slot. A replacement car starts with zero totals.
 - A successful assignment or signal clears the last batch. A rejected command leaves it available.
 
-The measurement count includes laps that the writer cannot accept. A server race with a finish window supplies only scored laps to this collector. The accepted count can include invalid laps. Compare eligible lap times to find the best lap. The JSON field replies do not include these records.
+The measurement count includes laps that the writer cannot accept. A server race with a finish window supplies only scored laps to this collector. The accepted count can include invalid laps. Compare eligible lap times to find the best lap.
+
+### Read timing records from the standalone driver
+
+Add `--timing-frames` to `driver --field`. For `grid` and `pits`, set both `flagMs` and `endMs`. For `race`, supply the flag and end times in the schedule that first gives green. Earlier schedules can omit green. If you omit the option, the replies have no `timingFrames` key.
+
+For example, run a practice session on Mixed and show the records for one car.
+
+```powershell
+& {
+    '{"op":"pits","epoch":1,"session":"practice","releaseMs":0,"flagMs":175000,"endMs":190000,"cars":[{"number":720,"slot":2}]}'
+    1..190 | ForEach-Object { '{"op":"advance","epoch":1,"ticks":400}' }
+} | & $driver --field --timing-frames | ForEach-Object {
+    $reply = $_ | ConvertFrom-Json
+    if (!$reply.ok) { throw $reply.error }
+    $reply.timingFrames
+}
+```
+
+Each successful reply contains a `timingFrames` array. Read each array once. An empty array means there are no new records. A rejected command gives an error without records. Each reply to `drive` covers only the steps in that reply.
+
+- Use `number` and `slot` to identify the car. Keep each car's records in order.
+- For `sector` 1 or 2, `bytes` contains one 14-byte sector record. For sector 3, it contains the 14-byte sector record and the 15-byte lap record. Each record already includes its length.
+- The first crossing that starts a lap has no completed sector. Add `--timing default` to read the separate `crossings` array, including the start and the validity of each crossing.
+
+The driver writes the records to standard output. It does not open a connection. A record does not confirm that a server accepted or saved a lap. Use an isolated test server. A server in the public lobby can report bot laps to public services.
 
 ## Run on Linux
 

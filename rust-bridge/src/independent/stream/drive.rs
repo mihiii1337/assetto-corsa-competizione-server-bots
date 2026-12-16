@@ -1,6 +1,6 @@
 //! Pace a bounded command against one monotonic clock. Each reply contains
 //! exactly the reports that a manual advance of the same length would give.
-use super::{write_line, Active, HZ};
+use super::{write_line, Active, Reports, HZ};
 use serde_json::json;
 use std::{
     io::{self, Write},
@@ -34,11 +34,11 @@ pub(super) fn validate(active: &Active<'_>, epoch: u64, ticks: u32) -> Result<u3
 pub(super) fn run(
     active: &mut Active<'_>,
     ticks: u32,
-    lines: bool,
+    reports: Reports,
     output: &mut impl Write,
 ) -> io::Result<()> {
     let start = Instant::now();
-    stream(active, ticks, lines, output, |deadline| {
+    stream(active, ticks, reports, output, |deadline| {
         if let Some(delay) = deadline.checked_sub(start.elapsed()) {
             thread::sleep(delay);
         }
@@ -48,7 +48,7 @@ pub(super) fn run(
 fn stream(
     active: &mut Active<'_>,
     ticks: u32,
-    lines: bool,
+    reports: Reports,
     output: &mut impl Write,
     mut wait_until: impl FnMut(Duration),
 ) -> io::Result<()> {
@@ -62,7 +62,7 @@ fn stream(
             return write_line(output, &json!({"ok":false,"error":error,"driveEnd":true}));
         }
         done += steps;
-        let mut reply = active.reply(lines);
+        let mut reply = active.reply(reports);
         reply.fields["driveEnd"] = (done == ticks).into();
         let deadline = Duration::from_secs(u64::from(done)) / HZ;
         wait_until(deadline);
@@ -89,6 +89,7 @@ mod tests {
         ];
         let mut worker = Worker::new(course, cars, 1, u32::MAX - 44_999, 3000, 7000).unwrap();
         worker.sample_motion(17).unwrap();
+        worker.collect_timing(100_000, 110_000).unwrap();
         // Drive across clock wrap, both lap finishes and unaligned samples.
         for _ in 0..35 {
             worker.advance(1, 400).unwrap();
@@ -103,10 +104,19 @@ mod tests {
         let ticks = validate(&active, 1, 24_000).unwrap();
         let mut deadlines = Vec::new();
         let mut output = Vec::new();
-        stream(&mut active, ticks, true, &mut output, |t| deadlines.push(t)).unwrap();
+        let reports = Reports {
+            lines: true,
+            timing_frames: true,
+            ..Reports::default()
+        };
+        stream(&mut active, ticks, reports, &mut output, |t| {
+            deadlines.push(t)
+        })
+        .unwrap();
         assert_eq!(deadlines.len(), 2000);
         let mut reference = grid(&course);
         let mut laps = 0;
+        let mut lap_frames = 0;
         let mut crossings = 0;
         let mut replies = output.lines();
         for (index, deadline) in deadlines.into_iter().enumerate() {
@@ -117,12 +127,22 @@ mod tests {
                 Some(json!(index == 1999))
             );
             reference.advance(1, 12, None).unwrap();
-            assert_eq!(reply, serde_json::to_value(reference.reply(true)).unwrap());
+            assert_eq!(
+                reply,
+                serde_json::to_value(reference.reply(reports)).unwrap()
+            );
             laps += reply["laps"].as_array().unwrap().len();
+            lap_frames += reply["timingFrames"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|frame| frame["sector"] == 3)
+                .count();
             crossings += reply["crossings"].as_array().unwrap().len();
         }
         assert!(replies.next().is_none());
         assert_eq!(laps, 2);
+        assert_eq!(lap_frames, laps);
         assert!(crossings > laps);
     }
 
@@ -141,9 +161,12 @@ mod tests {
         let course = ClosedCourse::mixed().unwrap();
         let mut active = grid(&course);
         let mut deadlines = Vec::new();
-        let error = stream(&mut active, 25, false, &mut Closed, |t| deadlines.push(t)).unwrap_err();
+        let error = stream(&mut active, 25, Reports::default(), &mut Closed, |t| {
+            deadlines.push(t)
+        })
+        .unwrap_err();
         assert_eq!(error.kind(), io::ErrorKind::BrokenPipe);
         assert_eq!(deadlines, [Duration::from_millis(30)]);
-        assert_eq!(active.reply(false).fields["tick"], 14_012);
+        assert_eq!(active.reply(Reports::default()).fields["tick"], 14_012);
     }
 }
