@@ -893,6 +893,29 @@ fn release_the_brake_when_the_outside_car_clears_the_lane() {
 }
 
 #[test]
+fn finish_steering_when_the_passing_car_leaves_the_report() {
+    let course = ClosedCourse::mixed().unwrap();
+    for slot in [1, 2] {
+        // The car passes the 6 m mark at step 148. Omit it from
+        // the next full report after the driver starts to steer.
+        for (interval, until) in [(1, 149), (8, 152), (40, 160)] {
+            let mut field = AssignedField::new(&course, &[slot, 3, 4]).unwrap();
+            let run = reports_until(
+                &mut field,
+                slot,
+                90.,
+                (-0.315, 0.736, 9.189, 2.45),
+                false,
+                (interval, None),
+                Some(((3.693, 2.463, 44.782), until)),
+            );
+            assert_eq!(run.peak, 0., "slot {slot}, interval {interval}");
+            assert!(!run.brakes.iter().any(|t| (148..=296).contains(t)));
+        }
+    }
+}
+
+#[test]
 fn keep_a_row_gap_during_a_close_pass_from_behind() {
     let course = ClosedCourse::mixed().unwrap();
     for slot in [1, 2] {
@@ -998,8 +1021,28 @@ fn timed_reports(
     station: f64,
     change: Change,
     steady: bool,
-    (interval, phase): (u32, Option<u32>),
+    timing: (u32, Option<u32>),
     outside: Option<(f64, f64, f64)>,
+) -> CrossingResult {
+    reports_until(
+        field,
+        slot,
+        station,
+        change,
+        steady,
+        timing,
+        outside.map(|car| (car, u32::MAX)),
+    )
+}
+
+fn reports_until(
+    field: &mut AssignedField<'_>,
+    slot: u8,
+    station: f64,
+    change: Change,
+    steady: bool,
+    (interval, phase): (u32, Option<u32>),
+    outside: Option<((f64, f64, f64), u32)>,
 ) -> CrossingResult {
     let (lead, ramp, speed, drift) = change;
     let side = if slot.is_multiple_of(2) { 1. } else { -1. };
@@ -1098,7 +1141,7 @@ fn timed_reports(
     // A third car can approach on the outside as our row partner
     // moves towards us. Keep its velocity constant between reports.
     let third = |tick: u32| {
-        outside.map(|(behind, lateral, speed)| {
+        outside.map(|((behind, lateral, speed), _)| {
             let x = start - lead - behind + speed * f64::from(tick) / f64::from(HZ);
             partner(origin, x, -side * lateral, speed, 0.)
         })
@@ -1119,16 +1162,19 @@ fn timed_reports(
         }
         // With a phase offset, alternate the order of the two reports.
         // Keep the same order for all projections until the next report.
-        if fresh && phase.is_some() && outside.is_some() {
+        // Keep the actual outside car in the contact checks after
+        // it leaves the list of reported cars.
+        let show_outside = outside.is_some_and(|(_, until)| tick < until);
+        if fresh && phase.is_some() && show_outside {
             reversed = !reversed;
         }
         let mut cars = [report, third(tick).unwrap_or(report)];
         let mut numbers = [100, 200];
-        if reversed {
+        if reversed && show_outside {
             cars.reverse();
             numbers.reverse();
         }
-        let n = if outside.is_some() { 2 } else { 1 };
+        let n = if show_outside { 2 } else { 1 };
         let numbers = &numbers[..n];
         let cars = if fresh {
             field.step_with_numbered_traffic(Phase::Formation, &cars[..n], numbers)

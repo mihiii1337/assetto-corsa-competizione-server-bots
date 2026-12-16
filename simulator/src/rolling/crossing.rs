@@ -379,7 +379,10 @@ impl RollingField {
                 // second brake request active. Check the gap again when
                 // the same car clears us. Allow half a second to steer
                 // and 0.30 m for a change of heading at both ends.
-                if !only_partner && straight && crossing {
+                // Once we start to steer, the passing car can go out
+                // of range. Keep checking the same row partner and
+                // the available space until the crossing ends.
+                if straight && crossing {
                     if space == 0. {
                         // Track the nearest car, independent of report order.
                         if let Some(car) = outside_cars()
