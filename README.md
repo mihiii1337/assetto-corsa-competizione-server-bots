@@ -18,7 +18,7 @@ A Windows desktop app by [mihiii1337](https://github.com/mihiii1337) for adding 
 Extract each package into a separate folder. Keep the desktop app and its `engine` folder together. The app needs Windows x64, DirectX 12 and the Microsoft Visual C++ v14 x64 runtime. The Linux driver needs x86-64, glibc 2.35 or later and `libgcc_s.so.1`. All three offline tests work without a game installation or a server.
 
 > [!IMPORTANT]
-> **Live sessions require an existing Misano profile and a matching local scene cache.** The preview cannot generate them on a fresh installation. Neither the ZIP nor the source includes game data. See [issue #5](https://github.com/mihiii1337/assetto-corsa-competizione-server-bots/issues/5) for first-run setup progress.
+> **Live sessions require a prepared profile and a matching local scene cache.** Preview 9 needs Misano. A source build also accepts an experimental [Nürburgring GP profile](docs/gp-profile.md). The app cannot generate these files on a fresh installation. Neither the ZIP nor the source includes game data. See [issue #5](https://github.com/mihiii1337/assetto-corsa-competizione-server-bots/issues/5) for first-run setup progress.
 
 ## Offline race
 
@@ -82,18 +82,19 @@ The Windows package includes its native runtime. No Python installation or Rust 
 
 **Offline race · 25/25 layouts tested with local outlines.** [Build the current source and supply the JSON files](docs/local-outlines.md). Preview 9 has no JSON selector. These tests use flat roads and local timing lines. Track files are not included.
 
-**Live sessions · 1/25 tracks supported** in the Windows preview. The total counts circuit layouts in the tested installation, including DLC.
+**Server sessions · 1/25 layouts in Preview 9.** The current source also has experimental support for Nürburgring GP. Both layouts need local profiles. The total includes DLC.
 
 | Track | Tested on |
 | --- | --- |
 | Misano World Circuit Marco Simoncelli | ACCD · qualifying, changes to the driver roster and short rolling starts |
+| Nürburgring GP (experimental source build) | Private ACCD test with five cars. The server assigned separate pit boxes, saved five valid qualifying laps and set the grid in qualifying order. All five cars completed a short rolling start. |
 
 Compatibility with the official Assetto Corsa Competizione Dedicated Server is a goal. Testing so far has used ACCD.
 
 ## Run a session
 
 1. Extract the whole ZIP. Keep the `engine` folder next to `Server Bots.exe`.
-2. Launch **Server Bots.exe** and open **Setup & files**. Select `AC2-Win64-Shipping.exe` and your prepared Misano profile folder.
+2. Launch **Server Bots.exe** and open **Setup & files**. Select `AC2-Win64-Shipping.exe`. In a source build, select the circuit. Select the corresponding profile folder.
 3. Select **Check profile**. This checks the local files without joining the server.
 4. In **Session garage**, enter the server IPv4 address and game ports. The defaults are TCP 9232 and UDP 9231. Enter the driver join password only if the server requires one.
 5. Choose 1–24 bots within the available slots and press **Start bots**. Use **Add driver** or **Remove driver** to adjust the field. **Stop session** disconnects the bots and leaves the game server running.

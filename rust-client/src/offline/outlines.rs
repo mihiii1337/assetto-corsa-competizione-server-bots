@@ -36,6 +36,15 @@ impl Outlines {
                         .is_some_and(|s| s.eq_ignore_ascii_case("json"))
                     && entry.file_type().is_ok_and(|kind| kind.is_file())
                 {
+                    // A command line can use different uppercase letters
+                    // for the selected file on a case-insensitive volume.
+                    if name.eq_ignore_ascii_case(selected)
+                        && fs::canonicalize(path).is_ok_and(|chosen| {
+                            fs::canonicalize(entry.path()).is_ok_and(|sibling| sibling == chosen)
+                        })
+                    {
+                        continue;
+                    }
                     names.push(name);
                 }
             }
@@ -84,4 +93,22 @@ impl Outlines {
             });
         before != self.selected
     }
+}
+
+#[test]
+fn an_alternate_spelling_of_one_file_does_not_add_a_second_choice() {
+    let root = std::env::temp_dir().join(format!("outline-case-{}", std::process::id()));
+    fs::create_dir(&root).unwrap();
+    let file = root.join("Example.json");
+    let other = root.join("example.JSON");
+    fs::write(&file, b"{}").unwrap();
+    let mut menu = Outlines::default();
+    let same_file = other.is_file();
+    if !same_file {
+        fs::write(&other, b"{}").unwrap();
+    }
+    menu.choose(&other);
+    assert_eq!(menu.names.len(), if same_file { 1 } else { 2 });
+    assert_eq!(menu.path().unwrap(), other);
+    fs::remove_dir_all(root).unwrap();
 }

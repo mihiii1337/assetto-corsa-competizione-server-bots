@@ -1,5 +1,5 @@
 Assetto Corsa Competizione Server Bots
-Windows x64 | 0.1.0-preview.9 | mihiii1337
+Windows x64 | Source build | mihiii1337
 
 WARNING - PUBLIC LOBBY
 
@@ -19,6 +19,7 @@ All 24 cars drive one formation lap and two timed laps.
 Oval starts automatically. Select Pass to follow car 23 on the oval.
 Select Mixed for a 2.03 km circuit with left and right turns.
 Select Local CSV to use a 400 Hz position file from your PC.
+Select Local JSON and Choose JSON to use a flat outline. Select Start race.
 Changing the circuit clears the previous race.
 
 For Local CSV, select Choose CSV. Enter the horizontal distance in metres
@@ -43,11 +44,11 @@ Keep the driver in this app's engine folder in place.
 
 The command engine\driver.exe --field also accepts a grid and clock from
 a local program. For the input and output formats, see the driver guide.
-https://github.com/mihiii1337/assetto-corsa-competizione-server-bots/blob/v0.1.0-preview.9/docs/assigned-driver.md
+https://github.com/mihiii1337/assetto-corsa-competizione-server-bots/blob/main/docs/assigned-driver.md
 
 LIVE SESSIONS
 
-Live sessions need an existing Misano profile and matching local scene cache.
+Live sessions need a prepared profile and matching local scene cache.
 A fresh game installation alone cannot produce them yet. See issue #5.
 
 FIRST LIVE SESSION
@@ -56,9 +57,10 @@ FIRST LIVE SESSION
 2. Open Setup & files. Select AC2-Win64-Shipping.exe from your licensed
    installation of Assetto Corsa Competizione. The default Steam path is
    detected when present. The tested game version is 1.10.4.
-3. Select your local Misano profile folder containing drivers.private.json,
-   the checkpoint and flying folders, and race-start. Keep the matching
-   misano.private.json.gz in that folder or under scene-cache below.
+3. Select the circuit and the profile folder containing drivers.private.json.
+   Keep the matching cache in that folder. Misano can also use scene-cache.
+   The experimental Nürburgring GP profile needs its own measurements,
+   a pit index, a manifest and a local nurburgring.private.json.gz.
    Choose Check profile to verify the installation and cache without joining.
 4. Open Session garage, enter the private server IPv4 address and its game
    ports (defaults: TCP 9232, UDP 9231). Enter the driver join password for
@@ -80,15 +82,16 @@ network motion encoding code from AC2-Win64-Shipping.exe in your separately
 installed, licensed copy of the game. This package includes no game files.
 
 The GUI requires DirectX 12. Driving uses Windows Hypervisor Platform and a
-matching local game installation, Misano checkpoints, grid and cached scene.
+matching local game installation, checkpoints, grid and cached scene.
 The application does not create these files on a clean PC.
 No Python, Rust toolchain or package manager is needed.
 Use a private LAN test server. The driver declines other circuits and endpoints
 outside loopback and private IPv4 networks. Use only on a server you manage.
 
-Track coverage: 1/25 layouts. Misano is the supported circuit.
-The driving and short rolling start checks used ACCD. Validation against the
-official Assetto Corsa Competizione Dedicated Server is pending.
+Private ACCD tests covered 2 of 25 layouts. Misano is supported.
+Nürburgring GP is experimental. Five cars used separate pit boxes, set
+valid qualifying times and completed a short rolling start on a local server.
+The official Assetto Corsa Competizione Dedicated Server still needs tests.
 
 PACKAGE LAYOUT
 

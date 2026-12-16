@@ -23,7 +23,7 @@ pub(super) struct Disk {
     handle: Option<thread::JoinHandle<io::Result<()>>>,
 }
 impl Disk {
-    pub fn start() -> io::Result<Self> {
+    pub fn start(circuit: Circuit) -> io::Result<Self> {
         let (tx, rx) = sync_channel(32);
         let input = Arc::new(Mutex::new(Input::default()));
         let shared = input.clone();
@@ -34,7 +34,7 @@ impl Disk {
                 loop {
                     match rx.recv_timeout(Duration::from_millis(40)) {
                         Ok(Output::State(v)) => write("original-ai-state.json", v)?,
-                        Ok(Output::Snapshot(v)) => status(v)?,
+                        Ok(Output::Snapshot(v)) => status(Some(circuit), v)?,
                         Ok(Output::Trace(rows)) => {
                             let mut out = io::BufWriter::new(
                                 fs::OpenOptions::new()

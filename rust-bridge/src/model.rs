@@ -466,12 +466,7 @@ pub(crate) fn operating_state(record: &serde_json::Value) -> Result<serde_json::
     }
     Ok(serde_json::Value::Object(state))
 }
-pub(crate) fn apply_record(
-    vm: *mut c_void,
-    heap: &mut Heap,
-    params: u64,
-    record: &serde_json::Value,
-) -> Result<()> {
+fn record_parameters(record: &serde_json::Value) -> Result<CarParameters> {
     let state = operating_state(record)?;
     let compound = &record["compoundAero"];
     let input = serde_json::json!({
@@ -482,12 +477,27 @@ pub(crate) fn apply_record(
         "suspension":state["suspensionMounts"],"brakeScale":compound["carFields"]["0xb8"],"brakeDistribution":state["brakeDistribution"],
         "brakes":record["brakes"],"steering":state["steeringMechanics"]["fields"],"drive":state["driveMechanics"]["carFields"]
     });
+    serde_json::from_value(input).map_err(|_| INVALID)
+}
+
+#[cfg(test)]
+pub(crate) fn check_parameters(record: &serde_json::Value) -> Result<()> {
+    record_parameters(record).map(drop)
+}
+
+pub(crate) fn apply_record(
+    vm: *mut c_void,
+    heap: &mut Heap,
+    params: u64,
+    record: &serde_json::Value,
+) -> Result<()> {
+    let parameters = record_parameters(record)?;
     Parameters {
         g: Guest::new(vm, crate::installation::GAME)?,
         heap,
         base: params,
     }
-    .car(serde_json::from_value(input).map_err(|_| INVALID)?)
+    .car(parameters)
 }
 /// # Safety
 /// The original car parameter block and allocator belong to the same guest. Input

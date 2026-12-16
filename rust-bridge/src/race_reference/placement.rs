@@ -210,7 +210,7 @@ pub unsafe extern "C" fn bridge_grid_frames(
             return Err(INVALID);
         }
         let path = |p, len| PathBuf::from(OsString::from_wide(slice::from_raw_parts(p, len)));
-        let reference = Reference::open(&path(directory, n), "misano")?;
+        let reference = Reference::open(&path(directory, n), crate::track::Circuit::Misano.name())?;
         let measured = reference.road_frames(&path(cache, k))?;
         frames.copy_from_slice(measured.as_slice().first_chunk::<25>().ok_or(INVALID)?);
         Ok(())

@@ -12,6 +12,38 @@ use std::{
     time::UNIX_EPOCH,
 };
 
+// Keep this check in sync with the build the bridge can load.
+const SUPPORTED_GAME_HASH: &str =
+    "2b2679c269ad710f61ac5c0fe84439799f770c79535378bc98983268c1f937e0";
+
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Track {
+    #[default]
+    Misano,
+    Nurburgring,
+}
+
+impl Track {
+    pub fn id(self) -> &'static str {
+        match self {
+            Self::Misano => "misano",
+            Self::Nurburgring => "nurburgring",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Misano => "Misano",
+            Self::Nurburgring => "Nürburgring GP",
+        }
+    }
+
+    pub fn cache(self) -> String {
+        format!("{}.private.json.gz", self.id())
+    }
+}
+
 fn bad(msg: impl Into<String>) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, msg.into())
 }
@@ -34,11 +66,11 @@ fn json(path: &Path) -> io::Result<Value> {
 }
 fn rows<'a>(v: &'a Value, k: &str) -> io::Result<&'a Vec<Value>> {
     v[k].as_array()
-        .ok_or_else(|| bad(format!("Missing {k} in Misano checkpoint")))
+        .ok_or_else(|| bad(format!("Missing {k} in the checkpoint")))
 }
 fn num(v: &Value, k: &str) -> io::Result<u64> {
     v[k].as_u64()
-        .ok_or_else(|| bad(format!("Invalid {k} in Misano profile")))
+        .ok_or_else(|| bad(format!("Invalid {k} in the profile")))
 }
 fn time(v: &Value, k: &str) -> io::Result<f64> {
     v[k].as_f64()
@@ -64,7 +96,15 @@ fn physics_file(dir: &Path) -> io::Result<PathBuf> {
             dir.display()
         )));
     }
-    Ok(hits.remove(0))
+    let path = hits.remove(0);
+    let number = path
+        .file_name()
+        .and_then(|s| s.to_str())
+        .and_then(|name| name.strip_suffix("P.json"));
+    if !number.is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit())) {
+        return Err(bad("Use a numbered physics checkpoint."));
+    }
+    Ok(path)
 }
 fn sibling(path: &Path, kind: char) -> PathBuf {
     let name = path
@@ -79,7 +119,7 @@ fn sibling(path: &Path, kind: char) -> PathBuf {
 
 #[derive(Serialize)]
 pub struct Profile {
-    pub track: &'static str,
+    pub track: Track,
     pub directory: PathBuf,
     pub baseline: PathBuf,
     pub rolling: PathBuf,
@@ -95,13 +135,44 @@ struct Checkpoint {
     candidates: BTreeMap<u64, u64>,
     departures: BTreeMap<(u64, u64), f64>,
 }
-fn checkpoint(dir: &Path) -> io::Result<Checkpoint> {
+fn check_header(path: &Path, track: Track, session: &str) -> io::Result<()> {
+    let head = json(&sibling(path, 'H'))?;
+    if head["trackName"] != track.id() || head["sessionType"] != session {
+        return Err(bad(format!("Expected a {} {session} save.", track.label())));
+    }
+    Ok(())
+}
+
+// The grid reader selects the only H file, then takes its matching P and R files.
+fn grid_reference(dir: &Path, track: Track) -> io::Result<PathBuf> {
+    let mut grid = None;
+    for entry in fs::read_dir(dir.join("race-start/grid-reference"))? {
+        let path = entry?.path();
+        if let Some(prefix) = path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .and_then(|n| n.strip_suffix("H.json"))
+        {
+            if grid
+                .replace(path.with_file_name(format!("{prefix}P.json")))
+                .is_some()
+            {
+                return Err(bad("Use one race grid header."));
+            }
+        }
+    }
+    let grid = grid.ok_or_else(|| bad("Missing race grid header."))?;
+    check_header(&grid, track, "Race")?;
+    if !grid.is_file() || !sibling(&grid, 'R').is_file() {
+        return Err(bad("Missing race grid checkpoint files."));
+    }
+    Ok(grid)
+}
+
+fn checkpoint(dir: &Path, track: Track) -> io::Result<Checkpoint> {
     let path = physics_file(&dir.join("checkpoint"))?;
     let race_path = sibling(&path, 'R');
-    let head = json(&sibling(&path, 'H'))?;
-    if head["trackName"] != "misano" || head["sessionType"] != "Qualifying" {
-        return Err(bad("Expected a Misano qualifying save"));
-    }
+    check_header(&path, track, "Qualifying")?;
     let physical = data(&path)?;
     let race_bytes = data(&race_path)?;
     let sample = data(&dir.join("drivers.private.json"))?;
@@ -128,7 +199,7 @@ fn checkpoint(dir: &Path) -> io::Result<Checkpoint> {
     let phy = game_json(&physical)?;
     let driver_doc: Value = serde_json::from_slice(&sample)?;
     if driver_doc["session"] != "Qualifying"
-        || driver_doc["track"] != "misano"
+        || driver_doc["track"] != track.id()
         || driver_doc["checkpoint"] != race_name
     {
         return Err(bad(
@@ -213,7 +284,7 @@ fn checkpoint(dir: &Path) -> io::Result<Checkpoint> {
         }
     }
     if entrants.len() != 24 || departures.len() != 24 || candidates.is_empty() {
-        return Err(bad("Incomplete Misano qualifying field"));
+        return Err(bad("Incomplete qualifying field"));
     }
     Ok(Checkpoint {
         path,
@@ -224,30 +295,37 @@ fn checkpoint(dir: &Path) -> io::Result<Checkpoint> {
     })
 }
 
-#[derive(Deserialize, Serialize, PartialEq)]
+#[derive(Clone, Deserialize, Serialize, PartialEq)]
 struct Identity {
     version: u8,
-    track: String,
+    track: Track,
     install: PathBuf,
     build: String,
     line: String,
     packages: Vec<(String, u64, i64)>,
     checkpoints: Vec<String>,
 }
-fn identity(game: &Path, hashes: Vec<String>) -> io::Result<(Identity, usize)> {
+impl Identity {
+    fn supported(&self) -> bool {
+        self.build == SUPPORTED_GAME_HASH
+            && !self.packages.is_empty()
+            && self.checkpoints.len() == 4
+    }
+}
+fn identity(game: &Path, track: Track, hashes: Vec<String>) -> io::Result<(Identity, usize)> {
     let content = game
         .ancestors()
         .nth(3)
         .ok_or_else(|| bad("Invalid game path"))?
         .join("Content");
-    let line = data(&content.join("Cache/misano/fastlane.ai"))?;
+    let line = data(&content.join("Cache").join(track.id()).join("fastlane.ai"))?;
     if line.len() < 16 {
-        return Err(bad("Incomplete installed Misano racing line"));
+        return Err(bad("Incomplete installed racing line"));
     }
     let version = u32::from_le_bytes(line[..4].try_into().unwrap());
     let nodes = u32::from_le_bytes(line[4..8].try_into().unwrap()) as usize;
     if version != 8 || !(11..=12000).contains(&nodes) {
-        return Err(bad("Unsupported installed Misano racing line"));
+        return Err(bad("Unsupported installed racing line"));
     }
     let mut packages = vec![];
     for entry in fs::read_dir(content.join("Paks"))? {
@@ -271,18 +349,19 @@ fn identity(game: &Path, hashes: Vec<String>) -> io::Result<(Identity, usize)> {
         ));
     }
     packages.sort_by_cached_key(|row| row.0.to_lowercase());
-    Ok((
-        Identity {
-            version: 1,
-            track: "misano".into(),
-            install: fs::canonicalize(game)?,
-            build: file_hash(game)?,
-            line: hash(&line),
-            packages,
-            checkpoints: hashes,
-        },
-        nodes,
-    ))
+    let key = Identity {
+        version: 1,
+        track,
+        install: fs::canonicalize(game)?,
+        build: file_hash(game)?,
+        line: hash(&line),
+        packages,
+        checkpoints: hashes,
+    };
+    if !key.supported() {
+        return Err(bad("Unsupported game build or missing game packages."));
+    }
+    Ok((key, nodes))
 }
 
 #[cfg(test)]
@@ -291,6 +370,105 @@ mod tests {
     use flate2::{write::GzEncoder, Compression};
     use serde_json::json;
     use std::{io::Write, time::SystemTime};
+
+    #[test]
+    fn profile_check_requires_the_same_build_as_the_bridge() {
+        let bridge = include_str!("../../rust-bridge/src/installation.rs");
+        let build = bridge
+            .split_once("const GAME_HASH: &str =")
+            .unwrap()
+            .1
+            .split('"')
+            .nth(1)
+            .unwrap();
+        assert_eq!(SUPPORTED_GAME_HASH, build);
+    }
+
+    #[test]
+    fn reject_non_numeric_and_ambiguous_saves() {
+        let dir = std::env::temp_dir().join(format!("profile-checkpoints-{}", std::process::id()));
+        fs::create_dir(&dir).unwrap();
+        for name in ["P.json", "sampleP.json", "5xP.json"] {
+            fs::write(dir.join(name), b"{}").unwrap();
+            assert!(physics_file(&dir).is_err());
+            fs::remove_file(dir.join(name)).unwrap();
+        }
+        fs::write(dir.join("1P.json"), b"{}").unwrap();
+        assert_eq!(physics_file(&dir).unwrap(), dir.join("1P.json"));
+        fs::write(dir.join("2P.json"), b"{}").unwrap();
+        assert!(physics_file(&dir).is_err());
+        fs::remove_file(dir.join("1P.json")).unwrap();
+        fs::remove_file(dir.join("2P.json")).unwrap();
+        fs::remove_dir(dir).unwrap();
+    }
+
+    #[test]
+    fn qualifying_numbers_must_be_unique_and_fit_the_driver_message() {
+        let mut cars: Vec<_> = (1..=24).map(|n| (n, 6, 0.)).collect();
+        assert!(roster(&cars).is_ok());
+        cars[0].0 = 999;
+        assert!(roster(&cars).is_ok());
+        for invalid in [(2, 8, 0.), (1000, 6, 0.), (65536, 6, 0.), (1, 256, 0.)] {
+            cars[0] = invalid;
+            assert!(roster(&cars).is_err());
+        }
+    }
+
+    #[test]
+    #[ignore = "requires both local profile folders and the Misano cache"]
+    fn both_cached_rosters_match_their_checkpoints_without_loading_a_game() {
+        let path = |key| PathBuf::from(std::env::var_os(key).unwrap());
+        let gp = path("ACC_BOT_GP_PROFILE");
+        for (track, dir, scene) in [
+            (
+                Track::Misano,
+                path("ACC_BOT_TEST_MISANO_PROFILE"),
+                path("ACC_BOT_TEST_MISANO_SCENE"),
+            ),
+            (
+                Track::Nurburgring,
+                gp.clone(),
+                gp.join(Track::Nurburgring.cache()),
+            ),
+        ] {
+            let (p, hashes) = references(&dir, track).unwrap();
+            let cached = Cache::read(&scene).unwrap();
+            let want = SceneKey {
+                identity: Identity {
+                    track,
+                    checkpoints: hashes,
+                    ..cached.identity.clone()
+                },
+                nodes: cached.scene.lane.nodes.0,
+                drivers: roster(&p.departures).unwrap(),
+            };
+            assert!(want.matches_data(cached));
+        }
+    }
+
+    #[test]
+    #[ignore = "requires a prepared local Nürburgring GP profile"]
+    fn gp_references_are_bound_to_the_selected_track_and_its_own_session_start() {
+        let folder = PathBuf::from(std::env::var_os("ACC_BOT_GP_PROFILE").unwrap());
+        let (profile, hashes) = references(&folder, Track::Nurburgring).unwrap();
+        assert_eq!(profile.departures.len(), 24);
+        assert_eq!(hashes.len(), 4);
+        assert_eq!(
+            serde_json::to_value(&profile).unwrap()["track"],
+            "nurburgring"
+        );
+        assert!(profile.directory.is_absolute());
+        assert!(profile
+            .baseline
+            .starts_with(profile.directory.join("checkpoint")));
+        assert!(profile
+            .rolling
+            .starts_with(profile.directory.join("flying/checkpoint")));
+        assert!(profile
+            .early
+            .starts_with(profile.directory.join("session-start/checkpoint")));
+        assert!(references(&folder, Track::Misano).is_err());
+    }
 
     #[test]
     fn accepts_game_save_encodings_and_rejects_incomplete_utf16() {
@@ -326,30 +504,84 @@ mod tests {
                 .as_nanos()
         ));
         let install = fs::canonicalize(std::env::current_exe().unwrap()).unwrap();
-        let identity = json!({"version":1,"track":"misano","install":install,"build":"game","line":"line",
-            "packages":[],"checkpoints":["base","flying"]});
-        let want: Identity = serde_json::from_value(identity.clone()).unwrap();
-        let mut record = json!({"identity":identity,"scene":{"lane":{"nodes":[1,2],"metadataU32":[[1],[2]],"cacheSHA256":"line"},
+        let identity = json!({"version":1,"track":"misano","install":install,"build":SUPPORTED_GAME_HASH,"line":"line",
+            "packages":[["game.pak",23,100]],"checkpoints":["bp","br","fp","fr"]});
+        let mut want = SceneKey {
+            identity: serde_json::from_value(identity.clone()).unwrap(),
+            nodes: 11,
+            drivers: (1..=24).map(|n| (100 + n, 6)).collect(),
+        };
+        let models: BTreeMap<_, _> = (1..=24)
+            .map(|i| (i, json!({"carId":i,"carModel":6,"raceNumber":100+i})))
+            .collect();
+        let mut record = json!({"identity":identity,"scene":{"lane":{"nodes":vec![0;11],"metadataU32":vec![[0];11],"cacheSHA256":"line","flag78":0},
             "routes":{"pit":1},"merge":[1],"pit_grid":[1],"surfaces":[1],"environment":{"temp":1},"brakes":[1],
-            "models":{"1":{"carId":1}}}});
+            "models":models}});
         let save = |v: &Value| {
             let mut gzip = GzEncoder::new(Vec::new(), Compression::fast());
             gzip.write_all(&serde_json::to_vec(v).unwrap()).unwrap();
             fs::write(&path, gzip.finish().unwrap()).unwrap();
         };
         save(&record);
-        assert!(matches_cache(&path, &want, 2));
-        assert!(!matches_cache(&path, &want, 1));
+        assert!(want.matches(&path));
+        want.identity.track = Track::Nurburgring;
+        assert!(!want.matches(&path));
+        record["identity"]["track"] = json!(want.identity.track);
+        save(&record);
+        assert!(want.matches(&path));
+        want.identity.track = Track::Misano;
+        assert!(!want.matches(&path));
+        record["identity"]["track"] = json!(want.identity.track);
+        save(&record);
+        want.nodes += 1;
+        assert!(!want.matches(&path));
+        want.nodes -= 1;
         let bytes = fs::read(&path).unwrap();
         fs::write(&path, &bytes[..bytes.len() - 4]).unwrap();
-        assert!(!matches_cache(&path, &want, 2));
-        record["scene"]["models"]["1"]["carId"] = json!(2);
-        save(&record);
-        assert!(!matches_cache(&path, &want, 2));
-        record["scene"]["models"]["1"]["carId"] = json!(1);
-        record["identity"]["build"] = json!("changed");
-        save(&record);
-        assert!(!matches_cache(&path, &want, 2));
+        assert!(!want.matches(&path));
+        for (field, value) in [
+            ("/scene/models/1/carId", json!(2)),
+            ("/scene/models/1/raceNumber", json!(102)),
+            ("/scene/models/1/carModel", json!(8)),
+            ("/scene/models/1/raceNumber", json!(65536)),
+            ("/scene/models/1/carModel", json!(256)),
+            ("/scene/brakes", json!([0])),
+            ("/scene/lane/flag78", json!(2)),
+            ("/identity/build", json!("changed")),
+        ] {
+            let mut invalid = record.clone();
+            *invalid.pointer_mut(field).unwrap() = value;
+            save(&invalid);
+            assert!(!want.matches(&path), "Accepted {field}");
+        }
+        let mut missing = record.clone();
+        for id in [0, 25] {
+            let mut invalid = record.clone();
+            let models = invalid["scene"]["models"].as_object_mut().unwrap();
+            let mut model = models.remove("24").unwrap();
+            model["carId"] = json!(id);
+            models.insert(id.to_string(), model);
+            save(&invalid);
+            assert!(!want.matches(&path), "Accepted simulation ID {id}");
+        }
+        missing["scene"]["models"]
+            .as_object_mut()
+            .unwrap()
+            .remove("24");
+        save(&missing);
+        assert!(!want.matches(&path));
+        // Even a matching identity must use a supported installation.
+        for (key, value) in [
+            ("build", json!("unsupported")),
+            ("packages", json!([])),
+            ("checkpoints", json!(["bp", "br"])),
+        ] {
+            let mut invalid = record.clone();
+            invalid["identity"][key] = value;
+            want.identity = serde_json::from_value(invalid["identity"].clone()).unwrap();
+            save(&invalid);
+            assert!(!want.matches(&path), "Accepted {key}");
+        }
         fs::remove_file(path).unwrap();
     }
 }
@@ -390,11 +622,14 @@ struct Lane {
     metadata: Items,
     #[serde(rename = "cacheSHA256")]
     hash: String,
+    flag78: u8,
 }
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct Model {
-    #[serde(rename = "carId")]
-    id: u64,
+    car_id: i32,
+    race_number: u16,
+    car_model: u8,
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -405,64 +640,88 @@ struct Scene {
     pit_grid: Items,
     surfaces: Items,
     environment: Items,
-    brakes: Items,
-    models: BTreeMap<u64, Model>,
+    brakes: Vec<f32>,
+    models: BTreeMap<i32, Model>,
 }
 #[derive(Deserialize)]
 struct Cache {
     identity: Identity,
     scene: Scene,
 }
-fn matches_cache(path: &Path, want: &Identity, nodes: usize) -> bool {
-    let load = || -> io::Result<bool> {
-        let mut cached: Cache = serde_json::from_reader(BufReader::new(MultiGzDecoder::new(
-            BufReader::new(File::open(path)?),
-        )))?;
-        cached.identity.install = fs::canonicalize(&cached.identity.install)?;
-        let c = cached.scene;
-        Ok(&cached.identity == want
-            && c.lane.hash == want.line
-            && c.lane.nodes.0 == nodes
-            && c.lane.metadata.0 == nodes
-            && [
-                c.routes,
-                c.merge,
-                c.pit_grid,
-                c.surfaces,
-                c.environment,
-                c.brakes,
-            ]
-            .iter()
-            .all(|x| x.0 > 0)
-            && !c.models.is_empty()
-            && c.models.iter().all(|(id, m)| *id == m.id))
-    };
-    load().unwrap_or(false)
+impl Cache {
+    fn read(path: &Path) -> io::Result<Self> {
+        let reader = MultiGzDecoder::new(BufReader::new(File::open(path)?));
+        Ok(serde_json::from_reader(BufReader::new(reader))?)
+    }
 }
-pub fn directory(runtime: &Path) -> PathBuf {
+fn roster(departures: &[(u64, u64, f64)]) -> io::Result<BTreeMap<u16, u8>> {
+    let mut drivers = BTreeMap::new();
+    for &(number, model, _) in departures {
+        if number > 999 {
+            return Err(bad("Use a race number from 0 to 999."));
+        }
+        let number = number as u16;
+        let model = u8::try_from(model).map_err(|_| bad("Invalid car model."))?;
+        if drivers.insert(number, model).is_some() {
+            return Err(bad("Duplicate race number in the qualifying field."));
+        }
+    }
+    if drivers.len() != 24 {
+        return Err(bad("Expected 24 qualifying drivers."));
+    }
+    Ok(drivers)
+}
+pub fn directory(runtime: &Path, track: Track) -> PathBuf {
     if runtime.join("checkpoint").is_dir() {
         runtime.to_owned()
     } else {
-        runtime.join("stock-mesh-local/tracks/misano")
+        runtime.join("stock-mesh-local/tracks").join(track.id())
     }
 }
 #[derive(Serialize)]
 pub struct SceneKey {
     identity: Identity,
     nodes: usize,
+    drivers: BTreeMap<u16, u8>,
 }
 impl SceneKey {
     pub fn matches(&self, path: &Path) -> bool {
-        matches_cache(path, &self.identity, self.nodes)
+        self.check(path).unwrap_or(false)
+    }
+    fn check(&self, path: &Path) -> io::Result<bool> {
+        let mut cached = Cache::read(path)?;
+        cached.identity.install = fs::canonicalize(&cached.identity.install)?;
+        Ok(self.matches_data(cached))
+    }
+    fn matches_data(&self, cached: Cache) -> bool {
+        let c = cached.scene;
+        let mut drivers = self.drivers.clone();
+        cached.identity == self.identity
+            && cached.identity.supported()
+            && c.lane.hash == self.identity.line
+            && c.lane.nodes.0 == self.nodes
+            && c.lane.metadata.0 == self.nodes
+            && c.lane.flag78 <= 1
+            && [c.routes, c.merge, c.pit_grid, c.surfaces, c.environment]
+                .iter()
+                .all(|x| x.0 > 0)
+            && (1..=65536).contains(&c.brakes.len())
+            && c.brakes.iter().all(|n| n.is_finite() && *n > 0.)
+            && c.models.len() == 24
+            && c.models.iter().all(|(&id, m)| {
+                (1..=24).contains(&id)
+                    && id == m.car_id
+                    && drivers.remove(&m.race_number) == Some(m.car_model)
+            })
     }
 }
-pub fn prepare(runtime: &Path, game: &Path) -> io::Result<(Profile, SceneKey)> {
-    let dir = directory(runtime);
-    let base = checkpoint(&dir)?;
-    let flying = checkpoint(&dir.join("flying"))?;
+fn references(runtime: &Path, track: Track) -> io::Result<(Profile, Vec<String>)> {
+    let dir = directory(&std::path::absolute(runtime)?, track);
+    let base = checkpoint(&dir, track)?;
+    let flying = checkpoint(&dir.join("flying"), track)?;
     if base.entrants != flying.entrants || base.departures != flying.departures {
         return Err(bad(
-            "Misano checkpoints disagree on the roster or pit departure order",
+            "Checkpoints disagree on the roster or pit departure order",
         ));
     }
     let (&id, &slot) = flying
@@ -472,14 +731,18 @@ pub fn prepare(runtime: &Path, game: &Path) -> io::Result<(Profile, SceneKey)> {
             base.departures[&flying.entrants[a]].total_cmp(&base.departures[&flying.entrants[b]])
         })
         .unwrap();
-    let (key, nodes) = identity(game, base.hashes.into_iter().chain(flying.hashes).collect())?;
+    let grid = grid_reference(&dir, track)?;
+    let early = match track {
+        Track::Misano => base.path.clone(),
+        Track::Nurburgring => gp::verify(&dir, &base.path, &flying.path, &grid)?,
+    };
     Ok((
         Profile {
-            track: "misano",
+            track,
             directory: dir,
-            baseline: base.path.clone(),
+            baseline: base.path,
             rolling: flying.path,
-            early: base.path,
+            early,
             car_id: id,
             model_slot: slot,
             departures: base
@@ -488,9 +751,22 @@ pub fn prepare(runtime: &Path, game: &Path) -> io::Result<(Profile, SceneKey)> {
                 .map(|((n, m), d)| (n, m, d))
                 .collect(),
         },
+        base.hashes.into_iter().chain(flying.hashes).collect(),
+    ))
+}
+
+mod gp;
+
+pub fn prepare(runtime: &Path, game: &Path, track: Track) -> io::Result<(Profile, SceneKey)> {
+    let (profile, hashes) = references(runtime, track)?;
+    let drivers = roster(&profile.departures)?;
+    let (key, nodes) = identity(game, track, hashes)?;
+    Ok((
+        profile,
         SceneKey {
             identity: key,
             nodes,
+            drivers,
         },
     ))
 }

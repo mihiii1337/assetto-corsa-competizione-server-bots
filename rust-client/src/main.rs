@@ -4,6 +4,7 @@ mod profile;
 mod session;
 
 use eframe::egui::{self, Align, Color32, FontId, Layout, Pos2, RichText, Stroke, Vec2};
+use profile::Track;
 use serde::{Deserialize, Serialize};
 use session::{Settings, Worker};
 use std::{
@@ -21,7 +22,7 @@ const MINT: Color32 = Color32::from_rgb(113, 239, 186);
 const GREEN: Color32 = Color32::from_rgb(20, 97, 74);
 const ALERT: Color32 = Color32::from_rgb(148, 60, 28);
 const TITLE: &str = "Assetto Corsa Competizione Server Bots";
-const VERSION: &str = "0.1.0-preview.9";
+const VERSION: &str = "0.1.0-dev";
 
 fn data_dir() -> io::Result<PathBuf> {
     env::var_os("LOCALAPPDATA")
@@ -36,7 +37,10 @@ struct Preferences {
     udp: String,
     count: u8,
     game: String,
+    track: Track,
+    // Keep the original settings key for existing Misano installations.
     runtime: String,
+    nurburgring_runtime: String,
     trace_bmw: bool,
 }
 impl Default for Preferences {
@@ -50,17 +54,46 @@ impl Default for Preferences {
             udp: "9231".into(),
             count: 1,
             game: game.to_string_lossy().into(),
+            track: Track::default(),
             runtime: String::new(),
+            nurburgring_runtime: String::new(),
             trace_bmw: false,
         }
     }
 }
-fn load_config() -> io::Result<Preferences> {
-    match fs::read(data_dir()?.join("settings.json")) {
-        Ok(bytes) => serde_json::from_slice(&bytes).map_err(io::Error::other),
-        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(Preferences::default()),
-        Err(e) => Err(e),
+impl Preferences {
+    fn folder(&self) -> &str {
+        match self.track {
+            Track::Misano => &self.runtime,
+            Track::Nurburgring => &self.nurburgring_runtime,
+        }
     }
+    fn folder_mut(&mut self) -> &mut String {
+        match self.track {
+            Track::Misano => &mut self.runtime,
+            Track::Nurburgring => &mut self.nurburgring_runtime,
+        }
+    }
+}
+fn load_config() -> io::Result<Preferences> {
+    load_from(&data_dir()?)
+}
+
+fn load_from(folder: &Path) -> io::Result<Preferences> {
+    let mut prefs: Preferences = match fs::read(folder.join("settings.json")) {
+        Ok(bytes) => serde_json::from_slice(&bytes).map_err(io::Error::other)?,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Preferences::default(),
+        Err(e) => return Err(e),
+    };
+    if prefs.nurburgring_runtime.is_empty() {
+        let gp = folder.join("profiles").join(Track::Nurburgring.id());
+        if gp.join("provenance.private.json").is_file()
+            && gp.join(Track::Nurburgring.cache()).is_file()
+        {
+            prefs.nurburgring_runtime = gp.to_string_lossy().into_owned();
+        }
+    }
+    Ok(prefs)
 }
 fn save_config(p: &Preferences) -> io::Result<()> {
     let dir = data_dir()?;
@@ -81,8 +114,8 @@ fn game_ready(p: &Preferences) -> bool {
             .is_some_and(|n| n.eq_ignore_ascii_case("AC2-Win64-Shipping.exe"))
 }
 fn runtime_ready(p: &Preferences) -> bool {
-    !p.runtime.is_empty()
-        && profile::directory(Path::new(&p.runtime))
+    !p.folder().is_empty()
+        && profile::directory(Path::new(p.folder()), p.track)
             .join("drivers.private.json")
             .is_file()
 }
@@ -94,6 +127,23 @@ fn frame(fill: Color32, pad: i8) -> egui::Frame {
 }
 fn title(ui: &mut egui::Ui, s: &str) {
     ui.label(RichText::new(s).size(22.).strong().color(INK));
+}
+fn profile_selector(ui: &mut egui::Ui, heading: &str, track: &mut Track, idle: bool) {
+    ui.horizontal(|ui| {
+        title(ui, heading);
+        ui.add_space((ui.available_width() - 230.).max(0.));
+        caption(ui, "Circuit");
+        ui.add_enabled_ui(idle, |ui| {
+            egui::ComboBox::from_id_salt("garage-track")
+                .width(170.)
+                .selected_text(track.label())
+                .show_ui(ui, |ui| {
+                    for choice in [Track::Misano, Track::Nurburgring] {
+                        ui.selectable_value(track, choice, choice.label());
+                    }
+                });
+        });
+    });
 }
 fn caption(ui: &mut egui::Ui, s: &str) {
     ui.label(RichText::new(s).size(13.).color(MUTED));
@@ -211,7 +261,10 @@ impl Garage {
         if !game_ready(&self.prefs) || !runtime_ready(&self.prefs) {
             self.page = Page::Setup;
             self.feedback(
-                "Select the installed game and the Misano profile, then check the profile.",
+                format!(
+                    "Select the installed game and the {} profile, then check the profile.",
+                    self.prefs.track.label()
+                ),
                 true,
             );
             return;
@@ -235,15 +288,15 @@ impl Garage {
                     .parse()
                     .map_err(|_| io::Error::other("Enter a UDP port from 1 to 65535."))?,
                 count: p.count,
-                track: "misano".into(),
+                track: p.track,
                 game: p.game.clone().into(),
-                runtime: p.runtime.clone().into(),
+                runtime: p.folder().into(),
                 password: if check {
                     String::new()
                 } else {
                     self.password.clone()
                 },
-                trace_misano_bmw: p.trace_bmw,
+                trace_misano_bmw: p.track == Track::Misano && p.trace_bmw,
                 check_profile_only: check,
             })
         })();
@@ -258,9 +311,9 @@ impl Garage {
                 self.checking = check;
                 self.feedback(
                     if check {
-                        "Checking the installed Misano profile…"
+                        format!("Checking the {} profile…", self.prefs.track.label())
                     } else {
-                        "Starting bots…"
+                        "Starting bots…".to_owned()
                     },
                     false,
                 )
@@ -290,11 +343,11 @@ impl Garage {
                 } else if s.success() {
                     self.feedback(
                         if check && self.state["phase"] == "profile-ready" {
-                            "Misano profile check passed."
+                            format!("{} profile check passed.", self.prefs.track.label())
                         } else if check {
-                            "Profile check stopped."
+                            "Profile check stopped.".to_owned()
                         } else {
-                            "Session stopped."
+                            "Session stopped.".to_owned()
                         },
                         false,
                     )
@@ -436,17 +489,29 @@ impl Garage {
         p.text(
             origin + Vec2::new(21., 36.),
             egui::Align2::LEFT_TOP,
-            "Misano",
+            self.prefs.track.label(),
             FontId::proportional(31.),
             Color32::WHITE,
         );
         p.text(
             origin + Vec2::new(22., 80.),
             egui::Align2::LEFT_TOP,
-            "World Circuit Marco Simoncelli   /   Italy",
+            match self.prefs.track {
+                Track::Misano => "World Circuit Marco Simoncelli   /   Italy",
+                Track::Nurburgring => "Grand Prix circuit   /   Germany",
+            },
             FontId::proportional(14.),
             Color32::from_rgb(203, 219, 212),
         );
+    }
+    fn profile_heading(&mut self, ui: &mut egui::Ui, heading: &str) {
+        let previous = self.prefs.track;
+        profile_selector(ui, heading, &mut self.prefs.track, self.worker.is_none());
+        if self.prefs.track != previous {
+            self.state = serde_json::Value::Null;
+            self.last_run = None;
+            self.feedback("", false);
+        }
     }
     fn session(&mut self, ui: &mut egui::Ui) {
         self.hero(ui);
@@ -456,7 +521,7 @@ impl Garage {
             .stroke(Stroke::new(1.0_f32, LINE))
             .show(ui, |ui| {
                 ui.set_min_width(ui.available_width());
-                title(ui, "Server connection");
+                self.profile_heading(ui, "Server connection");
                 ui.label(
                     RichText::new("Do not run bots on servers registered with the public lobby.")
                         .size(14.)
@@ -613,7 +678,7 @@ impl Garage {
             .stroke(Stroke::new(1.0_f32, LINE))
             .show(ui, |ui| {
                 ui.set_min_width(ui.available_width());
-                title(ui, "Game & track data");
+                self.profile_heading(ui, "Game & track data");
                 ui.add_enabled_ui(!busy, |ui| {
                     caption(ui, "Licensed game installation · AC2-Win64-Shipping.exe");
                     ui.horizontal(|ui| {
@@ -630,23 +695,33 @@ impl Garage {
                     });
                     caption(
                         ui,
-                        "Misano profile · folder containing drivers.private.json",
+                        &format!(
+                            "{} profile · folder containing drivers.private.json",
+                            self.prefs.track.label()
+                        ),
                     );
                     ui.horizontal(|ui| {
                         let w = (ui.available_width() - 110.).max(100.);
                         ui.add(
-                            egui::TextEdit::singleline(&mut self.prefs.runtime).desired_width(w),
+                            egui::TextEdit::singleline(self.prefs.folder_mut()).desired_width(w),
                         );
                         if smallbtn(ui, "Choose folder") {
                             if let Some(p) = rfd::FileDialog::new().pick_folder() {
-                                self.prefs.runtime = p.display().to_string();
+                                *self.prefs.folder_mut() = p.display().to_string();
                             }
                         }
                     });
-                    ui.checkbox(
-                        &mut self.prefs.trace_bmw,
-                        "Record BMW #28 corner diagnostics",
-                    );
+                    if self.prefs.track == Track::Misano {
+                        ui.checkbox(
+                            &mut self.prefs.trace_bmw,
+                            "Record BMW #28 corner diagnostics",
+                        );
+                    } else {
+                        caption(
+                            ui,
+                            "Keep nurburgring.private.json.gz in the selected profile folder.",
+                        );
+                    }
                     ui.horizontal(|ui| {
                         if primary(ui, "Check profile") {
                             self.launch(true)
@@ -675,7 +750,7 @@ impl Garage {
             self.open_dir(data_dir())
         }
         ui.add_space(8.);
-        caption(ui,"Choose your local Misano data folder. The matching scene cache can also be kept there.");
+        caption(ui, "Each circuit has its own local profile folder.");
     }
 }
 impl eframe::App for Garage {
@@ -799,6 +874,102 @@ fn main() -> eframe::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn select_a_circuit_only_when_the_session_is_idle() {
+        let ctx = egui::Context::default();
+        let draw = |track: &mut Track, idle, events| {
+            ctx.run(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(Pos2::ZERO, Vec2::new(520., 240.))),
+                    events,
+                    ..Default::default()
+                },
+                |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| {
+                        profile_selector(ui, "Server connection", track, idle);
+                    });
+                },
+            )
+        };
+        let find = |output: &egui::FullOutput, label: &str| {
+            output.shapes.iter().find_map(|shape| match &shape.shape {
+                egui::Shape::Text(t) if t.galley.text() == label => {
+                    let rect = egui::Rect::from_min_size(t.pos, t.galley.size());
+                    assert!(shape.clip_rect.expand(1.).contains_rect(rect));
+                    Some(rect)
+                }
+                _ => None,
+            })
+        };
+        let click = |track: &mut Track, idle, label| {
+            let pos = find(&draw(track, idle, vec![]), label).unwrap().center();
+            for pressed in [true, false] {
+                draw(
+                    track,
+                    idle,
+                    vec![
+                        egui::Event::PointerMoved(pos),
+                        egui::Event::PointerButton {
+                            pos,
+                            button: egui::PointerButton::Primary,
+                            pressed,
+                            modifiers: egui::Modifiers::NONE,
+                        },
+                    ],
+                );
+            }
+        };
+        let mut track = Track::default();
+        click(&mut track, false, "Misano");
+        assert!(find(&draw(&mut track, false, vec![]), "Nürburgring GP").is_none());
+        click(&mut track, true, "Misano");
+        draw(&mut track, true, vec![]);
+        click(&mut track, true, "Nürburgring GP");
+        assert_eq!(track, Track::Nurburgring);
+        let output = draw(&mut track, true, vec![]);
+        let label = find(&output, "Circuit").unwrap();
+        assert!(find(&output, "Server connection").unwrap().right() < label.left());
+        let choice = find(&output, "Nürburgring GP").unwrap();
+        assert!(label.right() < choice.left(), "{label:?} {choice:?}");
+    }
+
+    #[test]
+    fn suggest_a_local_profile_only_if_the_user_has_no_gp_directory() {
+        let root = std::env::temp_dir().join(format!("gp-preferences-{}", std::process::id()));
+        fs::create_dir(&root).unwrap();
+        let gp = root.join("profiles/nurburgring");
+        fs::create_dir_all(&gp).unwrap();
+        fs::write(gp.join("provenance.private.json"), b"{}").unwrap();
+        assert!(load_from(&root).unwrap().nurburgring_runtime.is_empty());
+        fs::write(gp.join(Track::Nurburgring.cache()), b"").unwrap();
+        let p = load_from(&root).unwrap();
+        assert_eq!(p.track, Track::Misano);
+        assert_eq!(Path::new(&p.nurburgring_runtime), gp);
+        fs::write(
+            root.join("settings.json"),
+            br#"{"nurburgring_runtime":"selected"}"#,
+        )
+        .unwrap();
+        assert_eq!(load_from(&root).unwrap().nurburgring_runtime, "selected");
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn changing_tracks_preserves_the_existing_misano_profile() {
+        let mut p: Preferences = serde_json::from_str(r#"{"runtime":"existing"}"#).unwrap();
+        assert_eq!(p.track, Track::Misano);
+        assert_eq!(p.folder(), "existing");
+        p.track = Track::Nurburgring;
+        assert!(p.folder().is_empty());
+        *p.folder_mut() = "gp".into();
+        let saved = serde_json::to_value(&p).unwrap();
+        assert_eq!(saved["track"], "nurburgring");
+        let mut restored: Preferences = serde_json::from_value(saved).unwrap();
+        assert_eq!(restored.folder(), "gp");
+        restored.track = Track::Misano;
+        assert_eq!(restored.folder(), "existing");
+    }
 
     #[test]
     fn preferences_round_trip_without_credentials() {

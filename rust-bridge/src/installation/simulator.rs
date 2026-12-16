@@ -2,6 +2,7 @@
 //! the installed files cannot be loaded or a factory fails partway through.
 use super::cpp::services::{bridge_cpp_close, bridge_cpp_open, CppRuntime};
 use super::*;
+use crate::track::Circuit;
 use crate::{heap::*, pages::*, platform::*};
 use std::{ffi::c_void, ptr};
 mod adapters;
@@ -25,6 +26,7 @@ pub struct Simulator {
     cpp: *mut CppRuntime,
     engine: u64,
     track: u64,
+    circuit: Circuit,
     game: PathBuf,
     #[cfg(test)]
     services: Vec<String>,
@@ -52,6 +54,10 @@ pub struct Simulator {
 }
 impl Simulator {
     pub(super) fn open(path: &Path) -> Result<Box<Self>> {
+        // The original C entry point has no circuit argument.
+        Self::for_circuit(path, Circuit::Misano)
+    }
+    fn for_circuit(path: &Path, circuit: Circuit) -> Result<Box<Self>> {
         let mut vm = ptr::null_mut();
         unsafe {
             check(uc_open(4, 8, &mut vm))?;
@@ -64,6 +70,7 @@ impl Simulator {
             cpp: ptr::null_mut(),
             engine: 0,
             track: 0,
+            circuit,
             game: path.to_owned(),
             #[cfg(test)]
             services: Vec::new(),
@@ -155,7 +162,7 @@ impl Simulator {
             &mut s.events,
         ))?;
         s.track = builder.allocate(0x160)?;
-        builder.track(s.track, s.engine, "misano")?;
+        builder.track(s.track, s.engine, s.circuit.name())?;
         Ok(s)
     }
     #[cfg(test)]
@@ -173,6 +180,9 @@ impl Simulator {
         format!("{pc:x} ({service:?}), stack {stack:x?}")
     }
     pub(super) fn scene(&mut self, cache: &Path) -> Result<()> {
+        self.scene_for_profile(cache, None)
+    }
+    fn scene_for_profile(&mut self, cache: &Path, expected: Option<&[String; 4]>) -> Result<()> {
         if self.loaded {
             return Err(INVALID);
         }
@@ -180,8 +190,9 @@ impl Simulator {
         // by the caller; retrying the same world could duplicate colliders.
         self.loaded = true;
         let mut b = crate::world::WorldBuilder::new(self.g.vm, GAME, self.heap)?;
+        let scene = crate::track::scene::read(cache, self.circuit, expected)?;
         self.models =
-            crate::track::scene::restore(&mut b, &self.game, cache, self.engine, self.track)?;
+            crate::track::scene::restore(&mut b, &self.game, scene, self.engine, self.track)?;
         self.scene_path = Some(cache.to_owned());
         Ok(())
     }
@@ -207,7 +218,7 @@ impl Simulator {
             params,
             record,
         )?;
-        let car = b.car(self.engine, params, Some(number), "misano")?;
+        let car = b.car(self.engine, params, Some(number), self.circuit.name())?;
         self.g.write(car + 0x5cd0, id)?;
         b.fit_body(car, 0, record["geometry"].clone())?;
         let operating = crate::model::operating_state(record)?;
