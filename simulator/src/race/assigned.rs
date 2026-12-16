@@ -5,7 +5,7 @@ use crate::{
     dynamics::{Controls, State},
     motion::Sample,
     road::Surface,
-    rolling::{PassingField, Phase},
+    rolling::{PassingField, Phase, TrafficStep},
     timing::{Lap, LapClock},
 };
 
@@ -119,11 +119,11 @@ impl<'a> AssignedField<'a> {
         phase: Phase,
         traffic: &[Body],
     ) -> Result<&[AssignedCar], String> {
-        self.advance(phase, traffic, &[], &[])
+        self.advance(phase, traffic, &[], TrafficStep::Measured(&[]))
     }
 
-    /// Supply one stable race number per observed body. This allows
-    /// a driver to follow a rival across snapshots during a pass.
+    /// Supply fresh measurements and one stable race number per body.
+    /// This lets a driver follow a rival across snapshots during a pass.
     /// Anonymous traffic still affects braking and lane clearance.
     pub fn step_with_numbered_traffic(
         &mut self,
@@ -134,7 +134,7 @@ impl<'a> AssignedField<'a> {
         self.step_with_turn_estimates(phase, traffic, numbers, &[])
     }
 
-    /// Supply a turn estimate in rad/s for each observation during
+    /// Supply a turn estimate in rad/s for each new measurement during
     /// formation. Use zero for an unknown rate or an empty slice for
     /// no estimates. Only the shared pace can use these estimates.
     /// The driver at risk still brakes from the measured motion.
@@ -152,6 +152,28 @@ impl<'a> AssignedField<'a> {
         {
             return Err("Supply one rate from -1 to 1 rad/s per car during formation.".into());
         }
+        self.step_numbered(phase, traffic, numbers, TrafficStep::Measured(rates))
+    }
+
+    /// Supply projected poses between two numbered traffic reports.
+    /// Use the original race numbers. A projection is not a new speed
+    /// measurement. Supply a fresh report at least every 100 ms.
+    pub fn step_with_projected_traffic(
+        &mut self,
+        phase: Phase,
+        traffic: &[Body],
+        numbers: &[u16],
+    ) -> Result<&[AssignedCar], String> {
+        self.step_numbered(phase, traffic, numbers, TrafficStep::Projected)
+    }
+
+    fn step_numbered(
+        &mut self,
+        phase: Phase,
+        traffic: &[Body],
+        numbers: &[u16],
+        step: TrafficStep<'_>,
+    ) -> Result<&[AssignedCar], String> {
         if numbers.len() != traffic.len()
             || numbers.len() > crate::field::MAX_CARS
             || numbers
@@ -161,7 +183,7 @@ impl<'a> AssignedField<'a> {
         {
             return Err("Supply one unique number from 1 to 999 for each observed car.".into());
         }
-        self.advance(phase, traffic, numbers, rates)
+        self.advance(phase, traffic, numbers, step)
     }
 
     fn advance(
@@ -169,7 +191,7 @@ impl<'a> AssignedField<'a> {
         phase: Phase,
         traffic: &[Body],
         numbers: &[u16],
-        rates: &[f64],
+        step: TrafficStep<'_>,
     ) -> Result<&[AssignedCar], String> {
         if self.stopped {
             return Err("the assigned field has stopped".into());
@@ -177,7 +199,7 @@ impl<'a> AssignedField<'a> {
         crate::traffic::validate_observations(traffic)?;
         // PassingField checks the transition before it moves any car.
         // It stops on a physics error and allows a retry on a phase error.
-        self.field.step_numbered(phase, traffic, numbers, rates)?;
+        self.field.step_numbered(phase, traffic, numbers, step)?;
         self.stopped = true;
         self.publish(phase)?;
         self.stopped = false;

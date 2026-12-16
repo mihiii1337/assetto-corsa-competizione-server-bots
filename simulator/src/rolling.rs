@@ -23,6 +23,13 @@ pub enum Phase {
     Green,
 }
 
+/// Only a new report supplies speed measurements and optional turn estimates.
+#[derive(Clone, Copy)]
+pub(crate) enum TrafficStep<'a> {
+    Measured(&'a [f64]),
+    Projected,
+}
+
 struct Lane {
     // The position is on the lane. The station s is on the centre line.
     path: Vec<Point>,
@@ -269,7 +276,7 @@ impl RollingField {
     /// A phase error changes no state. Stop on a simulation error.
     /// Keep the last complete set of motion samples for diagnosis.
     pub fn step(&mut self, phase: Phase) -> Result<(), String> {
-        self.step_with(phase, None, &[], &[], &[])
+        self.step_with(phase, None, &[], &[], TrafficStep::Measured(&[]))
     }
 
     fn step_with(
@@ -278,7 +285,7 @@ impl RollingField {
         passing: Option<&mut passing::Plan<'_>>,
         traffic: &[Body],
         numbers: &[u16],
-        rates: &[f64],
+        step: TrafficStep<'_>,
     ) -> Result<(), String> {
         if self.stopped {
             return Err("the field has stopped".into());
@@ -291,7 +298,7 @@ impl RollingField {
         {
             return Err("expected a hold, a formation and then green".into());
         }
-        let result = self.advance(phase, passing, traffic, numbers, rates);
+        let result = self.advance(phase, passing, traffic, numbers, step);
         self.stopped = result.is_err();
         result
     }
@@ -302,7 +309,7 @@ impl RollingField {
         mut passing: Option<&mut passing::Plan<'_>>,
         traffic: &[Body],
         numbers: &[u16],
-        rates: &[f64],
+        step: TrafficStep<'_>,
     ) -> Result<(), String> {
         self.repeat_circuit();
         let mut grades = [0.; crate::field::MAX_CARS];
@@ -316,7 +323,7 @@ impl RollingField {
                 brake: 1.,
                 ..Controls::default()
             }),
-            Phase::Formation => self.form_commands(&grades, traffic, numbers, rates),
+            Phase::Formation => self.form_commands(&grades, traffic, numbers, step),
             Phase::Green => {
                 if self.phase != Phase::Green {
                     for (car, pos) in cars.iter().zip(&self.positions) {
@@ -397,7 +404,13 @@ impl RollingField {
         }
     }
 
-    fn form_commands(&mut self, grades: &[f64], traffic: &[Body], numbers: &[u16], rates: &[f64]) {
+    fn form_commands(
+        &mut self,
+        grades: &[f64],
+        traffic: &[Body],
+        numbers: &[u16],
+        step: TrafficStep<'_>,
+    ) {
         const COAST_MARGIN_MPS: f64 = 0.30;
         // Convert each row to the station of its pole car. The least
         // advanced car sets the reference. A car that gets ahead slows
@@ -409,8 +422,12 @@ impl RollingField {
             .map(|pos| self.station(pos) + pos.row_m)
             .fold(f64::INFINITY, f64::min);
         if let Some(plan) = &mut self.schedule {
-            (reference, pace) = plan.limit(&self.lanes, traffic, numbers, reference);
+            (reference, pace) = plan.limit(&self.lanes, traffic, numbers, reference, step);
         }
+        let rates: &[f64] = match step {
+            TrafficStep::Measured(rates) => rates,
+            TrafficStep::Projected => &[],
+        };
         let allowance = if self.approach { 0.25 } else { 0. };
         let mut reductions = [0.; crate::field::MAX_CARS];
         let mut limits = [f64::INFINITY; crate::field::MAX_CARS];

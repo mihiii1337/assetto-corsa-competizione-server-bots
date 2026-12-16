@@ -82,6 +82,99 @@ fn compare(course: &ClosedCourse) {
 }
 
 #[test]
+fn keep_clear_of_a_braking_car_with_reports_every_10_ms() {
+    check_crossing(4);
+}
+
+#[test]
+fn keep_clear_of_a_braking_car_with_reports_every_100_ms() {
+    check_crossing(40);
+}
+
+fn check_crossing(steps: u32) {
+    use server_bots_sim::{contact::resolve, dynamics::Vehicle};
+
+    // Issue 48. Slot 1 belongs to the other controller. Slot 2 is outside.
+    let course = ClosedCourse::mixed().unwrap();
+    let entries = (2..=24)
+        .map(|slot| Entry {
+            slot,
+            number: u16::from(slot),
+        })
+        .collect();
+    let mut worker = Worker::new(&course, entries, 1, 0, 0, 106_800).unwrap();
+    let grid = worker.field.cars()[0];
+    let (sin, cos) = grid.motion.yaw_rad.sin_cos();
+    let report = |tick, x, y, forward: f64, across: f64, rate| Traffic {
+        tick,
+        cars: vec![Observation {
+            number: 1,
+            x_m: grid.motion.center[0] + x * cos - y * sin,
+            z_m: grid.motion.center[1] + x * sin + y * cos,
+            yaw_rad: grid.motion.yaw_rad + across.atan2(forward),
+            vx_mps: forward * cos - across * sin,
+            vz_mps: forward * sin + across * cos,
+            yaw_rate_rps: rate,
+        }],
+    };
+
+    // Report every step until the inside car has a lead of 0.2 m.
+    let gain = 1. + 0.2 / 246.;
+    let front = loop {
+        assert!(worker.tick() < u64::from(30 * HZ));
+        let front = worker.field.cars()[0];
+        if front.station_m >= 246. {
+            break front;
+        }
+        let x = (front.station_m - grid.station_m) * gain;
+        let traffic = report(worker.tick(), x, 3.5, front.motion.speed_mps * gain, 0., 0.);
+        worker.advance_with_traffic(1, 1, Some(&traffic)).unwrap();
+    };
+
+    // The inside car slows to 13 m/s in 0.25 s and crosses behind slot 2.
+    // Check the actual path at report boundaries, separate from the estimate.
+    let start = worker.tick();
+    let speed = front.motion.speed_mps;
+    let at = |tick| {
+        let t = (tick - start) as f64 / f64::from(HZ);
+        let fraction = (t / 0.25).min(1.);
+        let elapsed = fraction * (t - 0.125 * fraction);
+        let x = front.station_m - grid.station_m + 0.2 + speed * t + (13. - speed) * elapsed;
+        let forward = speed + (13. - speed) * fraction;
+        let across = -1.5 * fraction;
+        let rate = if t < 0.25 {
+            -6. * speed / (forward * forward + across * across)
+        } else {
+            0.
+        };
+        report(tick, x, 3.5 - 1.5 * elapsed, forward, across, rate)
+    };
+    let mut traffic = at(start);
+    for _ in 0..3 * HZ / steps {
+        worker
+            .advance_with_traffic(1, steps, Some(&traffic))
+            .unwrap();
+        traffic = at(worker.tick());
+        let mut other = traffic
+            .prepare(worker.tick(), steps, &worker.session.entries)
+            .unwrap()[0];
+        let car = worker.field.cars()[0];
+        let mut local = Body {
+            center: car.motion.center,
+            velocity: car.velocity_mps,
+            yaw: car.motion.yaw_rad,
+            yaw_rate: car.state.yaw_rate_rps,
+            ..Vehicle::default().body()
+        };
+        assert!(
+            resolve(&mut local, &mut other).unwrap().is_none(),
+            "contact after {} steps",
+            worker.tick() - start
+        );
+    }
+}
+
+#[test]
 fn a_roster_change_after_a_finish_keeps_the_result_once() {
     let course = ClosedCourse::mixed().unwrap();
     let car = Entry { number: 6, slot: 3 };

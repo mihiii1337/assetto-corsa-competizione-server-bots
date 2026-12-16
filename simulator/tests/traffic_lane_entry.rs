@@ -390,7 +390,34 @@ fn keep_the_last_row_clear_without_a_driver_behind_it() {
     }
 }
 
+// Issue 48. Check the actual positions at 400 Hz, even when the
+// external driver only sends a position every 10 to 100 ms.
+#[test]
+fn keep_the_grid_clear_between_reports_when_the_other_car_brakes() {
+    for (course, outside) in bend_entries() {
+        let inside = 3 - outside;
+        for (slot, steps) in [
+            (outside, 4),
+            (inside, 8),
+            (inside + 10, 16),
+            (outside + 10, 40),
+        ] {
+            check_grid_reports(&course, slot, CROSSING, 25., steps);
+        }
+    }
+}
+
 fn check_grid(course: &ClosedCourse, slot: u8, change: Change, max_delay_m: f64) {
+    check_grid_reports(course, slot, change, max_delay_m, 1);
+}
+
+fn check_grid_reports(
+    course: &ClosedCourse,
+    slot: u8,
+    change: Change,
+    max_delay_m: f64,
+    interval: u32,
+) {
     let partner = if slot.is_multiple_of(2) {
         slot - 1
     } else {
@@ -398,8 +425,11 @@ fn check_grid(course: &ClosedCourse, slot: u8, change: Change, max_delay_m: f64)
     };
     let slots = (1..=24).filter(|&s| s != partner).collect::<Vec<_>>();
     let mut field = AssignedField::new(course, &slots).unwrap();
-    let result = run_partner(&mut field, slot, 246., change, false);
-    assert_eq!(result.peak, 0., "slot {slot}, {change:?}");
+    let result = run_reports(&mut field, slot, 246., change, false, interval);
+    assert_eq!(
+        result.peak, 0.,
+        "slot {slot}, {change:?}, interval {interval}"
+    );
     // Stop reporting the other car after eight seconds.
     check_green(course, &mut field, max_delay_m);
 }
@@ -475,6 +505,17 @@ fn run_partner(
     station: f64,
     change: Change,
     steady: bool,
+) -> CrossingResult {
+    run_reports(field, slot, station, change, steady, 1)
+}
+
+fn run_reports(
+    field: &mut AssignedField<'_>,
+    slot: u8,
+    station: f64,
+    change: Change,
+    steady: bool,
+    interval: u32,
 ) -> CrossingResult {
     let (lead, ramp, speed, drift) = change;
     let side = if slot.is_multiple_of(2) { 1. } else { -1. };
@@ -559,12 +600,21 @@ fn run_partner(
         body
     };
     let mut result = CrossingResult::default();
+    let mut report = at(0);
     for tick in 0..8 * HZ {
         // A contact between local cars fails the step. Check each local
         // car against the observed car at the end of the same step.
-        let cars = field
-            .step_with_numbered_traffic(Phase::Formation, &[at(tick)], &[100])
-            .unwrap();
+        let cars = if tick.is_multiple_of(interval) {
+            report = at(tick);
+            field.step_with_numbered_traffic(Phase::Formation, &[report], &[100])
+        } else {
+            let dt = 1. / f64::from(HZ);
+            report.center[0] += report.velocity[0] * dt;
+            report.center[1] += report.velocity[1] * dt;
+            report.yaw += report.yaw_rate * dt;
+            field.step_with_projected_traffic(Phase::Formation, &[report], &[100])
+        }
+        .unwrap();
         let local = cars[index];
         if tick == 0 && steady {
             assert!(local.controls.brake > 0.);
