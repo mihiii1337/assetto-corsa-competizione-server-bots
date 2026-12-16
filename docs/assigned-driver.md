@@ -171,8 +171,11 @@ Send one UTF-8 JSON object per line to standard input. Include the line ending i
 | Command | Required data | Effect |
 | --- | --- | --- |
 | `grid` | `epoch`, `cars`, `releaseMs`, `greenMs` | Start a new grid at tick zero. Clear all previous lap times. |
+| [`race`](#use-a-server-grid-and-clock) | `epoch`, `startMs`, `local`, `grid`, `schedule` | Start at tick zero with a server grid and clock. |
+| `regrid` | `epoch`, `grid` | Change the order of a server grid before release. |
+| `signal` | `epoch`, `schedule` | Add times to the current server race. Keep the cars in place. |
 | `pits` | `epoch`, `session`, `cars`, `releaseMs` | Start `practice` or `qualifying` at tick zero. Clear all previous lap times. |
-| `assign` | `epoch`, `cars` | Replace the complete list before release. Keep the current clock. |
+| `assign` | `epoch`, `cars` | Replace the complete list for `grid` or `pits` before release. Keep the current clock. |
 | `join` | `epoch`, `car` | Add one car in an available box during practice or qualifying. |
 | `leave` | `epoch`, `number` | Remove one car during practice or qualifying. The clock can run with no cars. |
 | `advance` | `epoch`, `ticks` | Run 1 to 400 steps of 2.5 ms each. Return the last state and all lap events in the batch. |
@@ -181,9 +184,42 @@ Send one UTF-8 JSON object per line to standard input. Include the line ending i
 - Use a positive integer for `epoch`. Increase it for each new session. Use the current value for all other commands.
 - Start or replace a field with 1 to 24 cars. Read the results before removing a car. A new occupant of the same box starts at rest with no laps.
 - Give each local car a different `number` from 1 to 999. Give each car a different `slot` from 1 to 24, or use the [complete order](#use-the-complete-order). The driver keeps the input order of the local cars.
-- Give times as whole milliseconds from session entry. Use 0 to 3,600,000 for `releaseMs`. For a race, set `greenMs` at least 1,000 ms later and at most 3,600,000 ms from entry.
+- For `grid` and `pits`, give times as whole milliseconds from session entry. Use 0 to 3,600,000 for `releaseMs`. For a race, set `greenMs` at least 1,000 ms later and at most 3,600,000 ms from entry.
 - Use the optional `startMs` on `grid` or `pits` to set the initial clock reading. Its range is 0 to 4,294,967,295. The default is zero. The clock returns to zero after 4,294,967,296 ms.
-- To [start before the green signal](#start-before-the-green-signal), give `formationM` on `grid` only.
+- To [start before the green signal](#start-before-the-green-signal), give `formationM` on `grid` or `race`.
+
+## Use a server grid and clock
+
+Use the standalone driver from the current source. The local controller supplies the data. The driver opens no network connection.
+
+1. Set `startMs` to the client's 32-bit clock at entry. Use the same clock for all messages. Start before release or at release.
+2. Give the server car ID and race number for each local car in `local`. Use each ID only once.
+3. Supply each complete message as an array of bytes. Include the type byte. Omit the transport length.
+4. Use `regrid` to change slots before release. Supply all rows again. Keep the same local cars.
+5. Use `signal` when the server adds times. Send short batches of steps between signals. The driver finishes each batch before it reads the next command.
+
+| Field | Message | Data |
+| --- | --- | --- |
+| `grid` | 63 (0x3f) | Row count and 1 to 24 rows of 8 bytes each. Each row starts with a 16-bit car ID. All rows count, including those of other cars. |
+| `schedule` | 40 (0x28) | Session index, seven time markers and 23 bytes of session data. Byte 19 of these 23 bytes must be 10 for a race. |
+
+Each marker is zero for an unknown time or one followed by a 32-bit floating point time in milliseconds. The messages use little-endian byte order.
+
+Supply the countdown start and release first. The next times are the formation marker, green, flag and end. Leave the seventh marker empty. The driver accepts two, three, four or six consecutive times. You can supply all six in the first message. If you need a finish window, send both limits with green.
+
+The first release time stays fixed. Each update must keep the same session index and previous time intervals. The driver allows for rounding and a common clock shift. Allow at least one second from release to green. Give green within one hour of entry. Until then the cars stay in formation after release. A late green applies on the next step. The driver rejects a new finish window if the flag time has passed.
+
+Try this example on Mixed.
+
+```jsonl
+{"op":"race","epoch":1,"startMs":0,"formationM":150,"local":[{"carId":41,"number":6}],"grid":[63,2,5,0,0,0,0,0,0,0,41,0,0,0,0,0,0,0],"schedule":[40,7,1,0,0,0,0,1,0,0,122,68,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,10,0,0,0,0]}
+{"op":"regrid","epoch":1,"grid":[63,2,41,0,0,0,0,0,0,0,5,0,0,0,0,0,0,0]}
+{"op":"advance","epoch":1,"ticks":400}
+{"op":"advance","epoch":1,"ticks":1}
+{"op":"signal","epoch":1,"schedule":[40,7,1,0,0,0,0,1,0,0,122,68,1,0,128,59,69,1,0,148,24,70,1,0,140,185,71,1,0,156,224,71,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,10,0,0,0,0]}
+```
+
+Car 6 starts in slot 2. The second command moves it to slot 1 before release. At tick 400 the car is still on hold. At tick 401 it starts formation. The last command gives the green time of 9,765 ms. It leaves the clock at tick 401. The first green step is tick 3,907.
 
 ## Read replies in real time
 
@@ -435,7 +471,7 @@ Each car has a number, slot, position, speed, heading, wheel angles, engine spee
 
 In a race, only laps after green count. A car has a `completed` count and a `bestMs` value. This value is null until the first valid lap. Each lap event includes the number, slot, three sector times, elapsed time and validity. The `finishMs` value is the time from session entry. It includes the hold and does not wrap.
 
-An invalid command returns `ok: false` and an error message. It leaves the clock and cars unchanged. A simulation error stops the current session. Send `grid` or `pits` with a higher epoch to start again.
+An invalid command returns `ok: false` and an error message. It leaves the clock and cars unchanged. A simulation error stops the current session. Send `grid`, `race` or `pits` with a higher epoch to start again.
 
 ## Run more laps
 

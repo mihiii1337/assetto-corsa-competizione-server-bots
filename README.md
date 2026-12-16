@@ -59,6 +59,8 @@ The standalone driver can [observe cars from a second controller](docs/assigned-
 
 In a build from the current source, use [motion samples](docs/assigned-driver.md#read-motion-between-commands) to read positions and controls between commands. Use the `traffic` object to exchange observations between two local drivers. Preview 9 does not include this option.
 
+The current source also accepts [race grid and start messages](docs/assigned-driver.md#use-a-server-grid-and-clock) from a local controller. You can test a grid change and a late green signal offline. The standalone driver does not connect to a server.
+
 ## Project independence and game dependency
 
 Server Bots is developed independently of ACCD and Assetto Corsa Competizione. Neither the ACCD project nor Kunos Simulazioni is affiliated with or endorses Server Bots.

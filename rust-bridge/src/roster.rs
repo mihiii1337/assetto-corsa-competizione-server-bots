@@ -1,11 +1,9 @@
 //! Ordinary server welcome and spawn records. Only display and assignment
 //! fields are retained. All other sections are consumed within the input frame.
+pub(crate) use crate::grid::grid;
 use crate::{Result, INVALID};
 use serde::Serialize;
-use std::{
-    collections::{BTreeMap, BTreeSet},
-    slice,
-};
+use std::{collections::BTreeMap, slice};
 
 pub(crate) struct Reader<'a>(pub(crate) &'a [u8]);
 impl<'a> Reader<'a> {
@@ -173,38 +171,6 @@ pub(crate) struct Welcome {
     pub(crate) track: String,
     pub(crate) spawns: BTreeMap<u16, Spawn>,
     pub(crate) consumed: usize,
-}
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-pub(crate) struct GridSlot {
-    pub(crate) slot: u16,
-    pub(crate) car_id: u16,
-    pub(crate) driver: u8,
-    pub(crate) qualifying_ms: u32,
-    pub(crate) status: u8,
-}
-pub(crate) fn grid(payload: &[u8]) -> Result<Vec<GridSlot>> {
-    let mut reader = Reader(payload);
-    let count = reader.u8()?;
-    if reader.0.len() != usize::from(count) * 8 {
-        return Err(INVALID);
-    }
-    let mut cars = BTreeSet::new();
-    let mut rows = Vec::with_capacity(count.into());
-    for slot in 1..=u16::from(count) {
-        let car_id = reader.u16()?;
-        if !cars.insert(car_id) {
-            return Err(INVALID);
-        }
-        rows.push(GridSlot {
-            slot,
-            car_id,
-            driver: reader.u8()?,
-            qualifying_ms: reader.u32()?,
-            status: reader.u8()?,
-        });
-    }
-    Ok(rows)
 }
 impl Welcome {
     pub(crate) fn read(packet: &[u8]) -> Result<Self> {

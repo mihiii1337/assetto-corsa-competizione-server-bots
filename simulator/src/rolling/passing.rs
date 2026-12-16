@@ -94,17 +94,33 @@ impl<'a> PassingField<'a> {
     pub(crate) fn approach_signal(&mut self) {
         self.field.approach = true;
     }
-    pub(crate) fn schedule_green(&mut self, green_tick: Option<u64>, short_m: Option<f64>) {
-        self.field.schedule = green_tick.zip(self.field.circuit).map(|(tick, circuit)| {
-            super::schedule::Schedule::new(
-                tick,
-                circuit,
-                self.field.samples(),
-                &self.field.lanes,
-                short_m,
-            )
-        });
+
+    pub(crate) fn track_formation(&mut self, short_m: Option<f64>, green: Option<u64>) {
+        self.field.schedule = self
+            .field
+            .circuit
+            .filter(|_| self.field.samples().len() < crate::field::MAX_CARS)
+            .map(|circuit| {
+                super::schedule::Schedule::new(
+                    green,
+                    circuit,
+                    self.field.samples(),
+                    &self.field.lanes,
+                    short_m,
+                )
+            });
     }
+
+    pub(crate) fn clear_formation(&mut self) {
+        self.field.schedule = None;
+    }
+
+    pub(crate) fn update_green(&mut self, green: Option<u64>) {
+        if let Some(plan) = &mut self.field.schedule {
+            plan.green = green;
+        }
+    }
+
     pub(crate) fn set_grid_tick(&mut self, tick: u64) -> Result<(), String> {
         self.field.motion.set_grid_tick(tick)
     }

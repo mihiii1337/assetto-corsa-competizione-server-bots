@@ -1,4 +1,5 @@
 //! Driver entry points and shared session timing.
+mod grid;
 pub mod independent;
 mod schedule;
 
