@@ -1,5 +1,8 @@
 //! Select a test circuit. Only a request to start a local race reads a file.
-use super::{button, text, BG, DIM, MINT, PANEL, RAIL, RED, TEXT};
+#[path = "../../../track_outline.rs"]
+mod track_outline;
+
+use super::{button, outlines::Outlines, text, BG, DIM, MINT, PANEL, RAIL, RED, TEXT};
 use eframe::egui::{self, pos2, vec2, Align2, Rect, Ui};
 use server_bots_sim::{race::ClosedCourse, trajectory};
 use std::{
@@ -18,6 +21,7 @@ pub(super) enum Circuit {
     Oval,
     Mixed,
     Local,
+    Json,
 }
 
 impl Circuit {
@@ -26,6 +30,7 @@ impl Circuit {
             Self::Oval => "Oval",
             Self::Mixed => "Mixed",
             Self::Local => "Local CSV",
+            Self::Json => "Local JSON",
         }
     }
 
@@ -34,6 +39,7 @@ impl Circuit {
             Self::Oval => "Oval circuit",
             Self::Mixed => "Mixed circuit",
             Self::Local => "Use a local circuit",
+            Self::Json => "Use a track outline",
         }
     }
 }
@@ -47,6 +53,7 @@ pub(super) enum Action {
 pub(super) struct LocalFile {
     pub(super) path: Option<PathBuf>,
     pub(super) crossing: String,
+    pub(super) outlines: Outlines,
     job: Option<Import>,
 }
 
@@ -60,6 +67,7 @@ impl Default for LocalFile {
         Self {
             path: None,
             crossing: "640".into(),
+            outlines: Outlines::default(),
             job: None,
         }
     }
@@ -75,10 +83,17 @@ fn check(cancel: &AtomicBool) -> Result<(), String> {
     Ok(())
 }
 
-fn read_course(path: &Path, crossing: f64, cancel: &AtomicBool) -> Result<ClosedCourse, String> {
+fn read_course(
+    path: &Path,
+    crossing: Option<f64>,
+    cancel: &AtomicBool,
+) -> Result<ClosedCourse, String> {
     check(cancel)?;
-    let file = File::open(path).map_err(|_| "Cannot open the file. Select a position CSV file.")?;
-    read_positions(file, crossing, cancel)
+    let file = File::open(path).map_err(|_| "Cannot open the file. Select another file.")?;
+    match crossing {
+        Some(distance) => read_positions(file, distance, cancel),
+        None => track_outline::read(file, None),
+    }
 }
 
 fn read_positions(
@@ -148,16 +163,28 @@ fn reject_unreadable_or_oversize_recordings_before_route_extraction() {
 }
 
 impl LocalFile {
-    pub(super) fn load(&mut self) -> Result<(), String> {
-        let path = self.path.clone().ok_or("Select a CSV file first.")?;
-        let crossing = self
-            .crossing
+    fn crossing_distance(&self) -> Result<f64, String> {
+        self.crossing
             .trim()
             .replace(',', ".")
             .parse::<f64>()
             .ok()
             .filter(|v| (10.0..=100_000.).contains(v))
-            .ok_or("Enter a crossing distance between 10 and 100,000 m.")?;
+            .ok_or_else(|| "Enter a crossing distance between 10 and 100,000 m.".into())
+    }
+
+    pub(super) fn load(&mut self, circuit: Circuit) -> Result<(), String> {
+        let (path, crossing) = match circuit {
+            Circuit::Json => (
+                self.outlines.path().ok_or("Select a JSON file first.")?,
+                None,
+            ),
+            Circuit::Local => (
+                self.path.clone().ok_or("Select a CSV file first.")?,
+                Some(self.crossing_distance()?),
+            ),
+            _ => return Err("Select a local circuit.".into()),
+        };
         self.cancel();
         let cancel = Arc::new(AtomicBool::new(false));
         let flag = Arc::clone(&cancel);
@@ -174,8 +201,8 @@ impl LocalFile {
     }
 
     pub(super) fn cancel(&mut self) {
-        // Do not block the viewer on an OS read. Stop between chunks
-        // and processing stages. Discard any late result.
+        // Do not block the viewer on an OS read. The CSV reader checks
+        // the flag between chunks. Discard any late result from either reader.
         if let Some(job) = self.job.take() {
             job.cancel.store(true, Ordering::Relaxed);
         }
@@ -194,26 +221,30 @@ impl LocalFile {
         )
     }
 
-    pub(super) fn show(&mut self, ui: &mut Ui, area: Rect, error: Option<&str>) -> Action {
+    pub(super) fn show(
+        &mut self,
+        ui: &mut Ui,
+        area: Rect,
+        circuit: Circuit,
+        error: Option<&str>,
+    ) -> Action {
+        let json = circuit == Circuit::Json;
         let center = area.center() - vec2(0., 12.);
         let panel = Rect::from_center_size(center, vec2(area.width().min(580.), 350.));
         let p = ui.painter_at(panel);
         p.rect_filled(panel, 12, PANEL);
         let inner = panel.shrink(24.);
         let at = |dy: f32| inner.left_top() + vec2(0., dy);
-        text(
-            &p,
-            at(10.),
-            Align2::LEFT_CENTER,
-            Circuit::Local.title(),
-            22.,
-            TEXT,
-        );
+        text(&p, at(10.), Align2::LEFT_CENTER, circuit.title(), 22., TEXT);
         text(
             &p,
             at(42.),
             Align2::LEFT_CENTER,
-            "Use a 400 Hz position file. The cars drive the route at their own speed.",
+            if json {
+                "Use one lap in metres. Put the points in the direction of travel."
+            } else {
+                "Use a 400 Hz position file. The cars drive the route at their own speed."
+            },
             14.,
             DIM,
         );
@@ -221,80 +252,135 @@ impl LocalFile {
             &p,
             at(65.),
             Align2::LEFT_CENTER,
-            "tick,x_m,y_m,z_m",
+            if json {
+                "The points array must contain [x, z] pairs."
+            } else {
+                "tick,x_m,y_m,z_m"
+            },
             14.,
             MINT,
         );
         let mut result = Action::None;
         let choose = Rect::from_min_size(at(91.), vec2(118., 34.));
         p.rect_filled(choose.expand(1.), 6, RAIL);
-        if button(ui, choose, "Choose CSV", false, true) {
+        let (label, filter, extension) = if json {
+            ("Choose JSON", "Track outline", "json")
+        } else {
+            ("Choose CSV", "Position CSV", "csv")
+        };
+        if button(ui, choose, label, false, true) {
             if let Some(path) = rfd::FileDialog::new()
-                .add_filter("Position CSV", &["csv"])
+                .add_filter(filter, &[extension])
                 .pick_file()
             {
-                self.path = Some(path);
+                if json {
+                    self.outlines.choose(&path);
+                } else {
+                    self.path = Some(path);
+                }
                 result = Action::Edit;
             }
         }
-        let file = self
-            .path
-            .as_ref()
-            .and_then(|p| p.file_name())
-            .and_then(|s| s.to_str())
-            .unwrap_or("No file selected");
         let name_rect = Rect::from_min_max(
             choose.right_top() + vec2(12., 0.),
             pos2(inner.right(), choose.bottom()),
         );
-        ui.put(
-            name_rect,
-            egui::Label::new(egui::RichText::new(file).size(14.).color(TEXT)).truncate(),
-        );
-        text(
-            &p,
-            at(161.),
-            Align2::LEFT_CENTER,
-            "First crossing (m)",
-            14.,
-            TEXT,
-        );
-        let mut edit = ui.new_child(egui::UiBuilder::new().max_rect(Rect::from_min_size(
-            at(145.) + vec2(140., 0.),
-            vec2(104., 32.),
-        )));
-        edit.visuals_mut().override_text_color = Some(TEXT);
-        edit.visuals_mut().extreme_bg_color = BG;
-        let input = edit.add(
-            egui::TextEdit::singleline(&mut self.crossing)
-                .desired_width(86.)
-                .char_limit(16)
-                .margin(egui::Margin::symmetric(8, 7))
-                .text_color(TEXT),
-        );
-        if input.changed() {
-            result = Action::Edit;
+        let ready = if json {
+            !self.outlines.is_empty()
+        } else {
+            self.path.is_some()
+        };
+        if json && ready {
+            if self.outlines.menu(ui, name_rect) {
+                result = Action::Edit;
+            }
+        } else {
+            let file = self
+                .path
+                .as_ref()
+                .filter(|_| !json)
+                .and_then(|p| p.file_name())
+                .and_then(|s| s.to_str())
+                .unwrap_or("No file selected");
+            ui.put(
+                name_rect,
+                egui::Label::new(egui::RichText::new(file).size(14.).color(TEXT)).truncate(),
+            );
         }
-        text(
-            &p,
-            at(196.),
-            Align2::LEFT_CENTER,
-            "Enter the distance to a point on a straight that you cross twice.",
-            14.,
-            DIM,
-        );
+        let mut enter = false;
+        if json {
+            text(
+                &p,
+                at(161.),
+                Align2::LEFT_CENTER,
+                "Switch tracks",
+                14.,
+                TEXT,
+            );
+            text(
+                &p,
+                at(186.),
+                Align2::LEFT_CENTER,
+                "The list shows JSON files in the same folder.",
+                14.,
+                DIM,
+            );
+            text(
+                &p,
+                at(207.),
+                Align2::LEFT_CENTER,
+                "During a race, use the list beside the speed controls to start a new race.",
+                14.,
+                DIM,
+            );
+        } else {
+            text(
+                &p,
+                at(161.),
+                Align2::LEFT_CENTER,
+                "First crossing (m)",
+                14.,
+                TEXT,
+            );
+            let mut edit = ui.new_child(egui::UiBuilder::new().max_rect(Rect::from_min_size(
+                at(145.) + vec2(140., 0.),
+                vec2(104., 32.),
+            )));
+            edit.visuals_mut().override_text_color = Some(TEXT);
+            edit.visuals_mut().extreme_bg_color = BG;
+            let input = edit.add(
+                egui::TextEdit::singleline(&mut self.crossing)
+                    .desired_width(86.)
+                    .char_limit(16)
+                    .margin(egui::Margin::symmetric(8, 7))
+                    .text_color(TEXT),
+            );
+            if input.changed() {
+                result = Action::Edit;
+            }
+            enter = input.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+            text(
+                &p,
+                at(196.),
+                Align2::LEFT_CENTER,
+                "Enter the distance to a point on a straight that you cross twice.",
+                14.,
+                DIM,
+            );
+        }
         let note = Rect::from_min_size(at(220.), vec2(inner.width(), 42.));
         let mut child = ui.new_child(egui::UiBuilder::new().max_rect(note));
         child.set_clip_rect(note);
         child.colored_label(
             if error.is_some() { RED } else { DIM },
-            error.unwrap_or("Include 10 m before the first crossing and 10 m after the second."),
+            error.unwrap_or(if json {
+                ""
+            } else {
+                "Include 10 m before the first crossing and 10 m after the second."
+            }),
         );
         let start = Rect::from_min_size(inner.right_bottom() - vec2(130., 36.), vec2(130., 36.));
-        let ready = self.path.is_some();
-        if button(ui, start, "Start race", true, ready)
-            || ready && input.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter))
-        {
+        if button(ui, start, "Start race", true, ready) || ready && enter {
             result = Action::Load;
         }
         text(

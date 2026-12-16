@@ -1,5 +1,7 @@
 # Runtime dependencies and offline checks
 
+The Windows offline viewer and standalone driver can read a [local JSON outline](local-outlines.md) with the [same Rust reader](../track_outline.rs). The reader generates a flat circuit in memory. The live driver needs a separate profile.
+
 The Windows preview launches `engine/driver.exe` to run a shared simulation for the connected cars. Here, **host** means the Rust application and its worker. **Game** means routines or data from the user's installed copy of Assetto Corsa Competizione. The checks below are criteria for replacing each dependency. They do not imply that a replacement has passed.
 
 ## Offline race

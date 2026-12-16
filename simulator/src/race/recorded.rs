@@ -65,7 +65,7 @@ fn check_overlap(route: &Route, start: f64, end: f64) -> Result<(), String> {
     Ok(())
 }
 
-/// Return one closed lap of 500 m to 20 km. Set `start_m` on a straight.
+/// Return one closed lap of 500 m to 30 km. Set `start_m` on a straight.
 /// Include 10 m before the first crossing and 10 m after the next one.
 /// At 1 m intervals, both paths must stay within 2 m of each other and
 /// within 30 degrees of the initial heading. The first point sets green.
@@ -83,7 +83,7 @@ pub(super) fn lap_from_route(route: &Route, start_m: f64) -> Result<RecordedLap,
     let end = next_crossing(route, start_m)?;
     let length = end - start_m;
     if !LAP_LENGTH_M.contains(&length) {
-        return Err("expected a lap of 500 m to 20 km".into());
+        return Err("expected a lap of 500 m to 30 km".into());
     }
     // The sum of short segments can lose a fraction of a micrometre.
     if end + blend > route.length_m() + 1e-6 {
@@ -182,8 +182,11 @@ mod tests {
     }
 
     #[test]
-    fn rejects_short_and_long_laps() {
-        for span in [50., 5000.] {
+    fn accepts_thirty_kilometres_and_rejects_laps_outside_the_range() {
+        // The perimeter is four times the half length plus two 100 m ends.
+        let lap = lap_from_route(&rectangle(7450., &[[20., 0.]]), 20.).unwrap();
+        assert_eq!(lap.length_m, 30_000.);
+        for span in [50., 7450.5] {
             assert!(lap_from_route(&rectangle(span, &[[20., 0.]]), 20.).is_err());
         }
     }

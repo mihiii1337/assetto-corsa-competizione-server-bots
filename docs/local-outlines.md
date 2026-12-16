@@ -1,0 +1,56 @@
+# Drive on a local track outline
+
+Build the [Windows viewer](../BUILDING.md#build-the-offline-race) or the [standalone driver](../BUILDING.md#build-the-standalone-driver) from this source. Preview 9 cannot open JSON outlines.
+
+1. Put one JSON file for each layout in a local folder.
+2. In **Offline race**, select **Local JSON** and **Choose JSON**.
+3. Open a file and select **Start race**. The viewer runs a formation lap and two timed laps with 24 cars.
+4. During setup, select a file and then **Start race**. During playback, select a different file in the list to start a new race immediately.
+
+The menu shows JSON files in alphabetical order. The viewer checks up to 4,096 folder entries. It always includes the file that you selected. **Choose JSON** lets you open a file from a different folder. The viewer does not save your selection.
+
+## Input
+
+Supply one complete lap in the direction of travel. Use a UTF-8 JSON object. The `points` array contains pairs of horizontal coordinates `[x, z]` in metres. Use the same origin for all points. Other keys have no effect.
+
+- Give 32 to 100,000 points. Keep the file at or below 8 MiB.
+- Keep both coordinates between −1,000,000 and 1,000,000 m.
+- Keep each gap at or below 25 m. This includes the gap from the last point to the first. You can repeat the first point at the end.
+- Use a lap of 500 m to 30 km. The lap must stay within these limits after smoothing.
+- Include a straight section for the grid. Check that each timing line crosses the road only once.
+
+The reader samples the path at approximately 1 m intervals. Two moving averages smooth the path across the join. The reader selects the 330 m section with the longest straight line between its ends. It puts the green signal 270 m into this section. The default timing line is 100 m after green. The sector lines are at one third and two thirds of the lap distance from green.
+
+The road is flat and 10 m wide. The file supplies no elevation, walls, pit lanes, grid coordinates or official timing lines. Use [a CSV recording](../simulator/README.md#run-a-race-on-a-closed-circuit) to include elevation. For the standalone driver you can supply a [pit layout](assigned-driver.md#supply-a-pit-layout) and [timing distances](assigned-driver.md#read-sector-times-during-a-lap).
+
+## Command line
+
+The separate Windows viewer can select a file at startup. Select **Start race** to read the file.
+
+```powershell
+.\offline-race.exe --map ".\tracks\example.json"
+```
+
+To check a complete race without opening a window, use the following command in PowerShell. Exit code 0 indicates a successful test. Code 1 indicates a failed test. Code 2 indicates an argument error.
+
+```powershell
+$p = Start-Process -FilePath .\offline-race.exe -ArgumentList '--self-test --map ".\tracks\example.json"' -WindowStyle Hidden -Wait -PassThru
+$p.ExitCode
+```
+
+For the [two-car example](assigned-driver.md#drive-two-cars), replace `--field` with `--field --map "tracks/example.json"`. The standalone driver reads one file per process. Send commands on standard input. The timing distances start at the generated green signal. Do not use a CSV file and a JSON map in the same command.
+
+## Local test coverage
+
+A local test used 25 separate outlines. For each layout the test checked all 24 cars in the last 100 m of formation. Each car stayed between 69.8 and 70 km/h. All 24 cars completed two valid laps on each layout. These results apply to the offline simulator. They do not verify an in-game start, pit exit or lap time.
+
+| A–H | I–L | M–N | O–S | S–Z |
+| --- | --- | --- | --- | --- |
+| Barcelona | Imola | Misano | Oulton Park | Spa-Francorchamps |
+| Brands Hatch | Indianapolis | Monza | Paul Ricard | Suzuka |
+| Circuit of the Americas | Kyalami | Mount Panorama | Red Bull Ring | Valencia |
+| Donington Park | Laguna Seca | Nürburgring GP | Silverstone | Watkins Glen |
+| Hungaroring | | Nürburgring 24h | Snetterton | Zandvoort |
+| | | | | Zolder |
+
+No track files are included. Keep your input files outside the repository. The source tests use synthetic tracks.

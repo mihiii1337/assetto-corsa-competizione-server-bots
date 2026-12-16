@@ -2,6 +2,8 @@
 //! several ticks per message without losing lap events inside the batch.
 mod drive;
 mod pits;
+#[path = "../../../track_outline.rs"]
+mod track_outline;
 
 use super::{
     assigned_entries, closing::Closing, motion::Sampler, Entry, LocalCar, MotionFrame, Observation,
@@ -522,10 +524,14 @@ fn recording(path: &OsStr, crossing: f64, gates: Option<[f64; 3]>) -> io::Result
 }
 
 fn course(args: &[OsString]) -> io::Result<(ClosedCourse, Reports)> {
+    enum Source<'a> {
+        Recording(&'a OsStr, f64),
+        Map(&'a OsStr),
+    }
     let usage = || {
         io::Error::new(
             io::ErrorKind::InvalidInput,
-            "Use driver --field [positions.csv crossing_m] [--pits path.json] [--timing default | --timing start_m first_m second_m] [--motion ticks].",
+            "Use driver --field [positions.csv crossing_m | --map track.json] [--pits path.json] [--timing default | --timing start_m first_m second_m] [--motion ticks].",
         )
     };
     let metres = |s: &OsString| {
@@ -534,10 +540,10 @@ fn course(args: &[OsString]) -> io::Result<(ClosedCourse, Reports)> {
             .filter(|s| s.is_finite() && *s >= 10.)
             .ok_or_else(usage)
     };
-    let option = |s: &OsString| s == "--pits" || s == "--timing" || s == "--motion";
-    let (source, mut rest) = match args {
+    let option = |s: &OsString| s == "--pits" || s == "--timing" || s == "--motion" || s == "--map";
+    let (mut source, mut rest) = match args {
         [path, crossing, tail @ ..] if !option(path) && !path.is_empty() => {
-            (Some((path, metres(crossing)?)), tail)
+            (Some(Source::Recording(path, metres(crossing)?)), tail)
         }
         _ => (None, args),
     };
@@ -547,6 +553,12 @@ fn course(args: &[OsString]) -> io::Result<(ClosedCourse, Reports)> {
     let mut gates = None;
     while !rest.is_empty() {
         rest = match rest {
+            [flag, path, tail @ ..]
+                if flag == "--map" && source.is_none() && !option(path) && !path.is_empty() =>
+            {
+                source = Some(Source::Map(path));
+                tail
+            }
             [flag, interval, tail @ ..] if flag == "--motion" && motion.is_none() => {
                 let ticks = interval
                     .to_str()
@@ -575,7 +587,10 @@ fn course(args: &[OsString]) -> io::Result<(ClosedCourse, Reports)> {
         };
     }
     let mut course = match (source, gates) {
-        (Some((path, crossing)), gates) => recording(path, crossing, gates)?,
+        (Some(Source::Recording(path, crossing)), gates) => recording(path, crossing, gates)?,
+        (Some(Source::Map(path)), gates) => {
+            track_outline::read(File::open(path)?, gates).map_err(io::Error::other)?
+        }
         (None, Some(lines)) => ClosedCourse::mixed()
             .and_then(|c| c.with_timing(lines))
             .map_err(io::Error::other)?,
@@ -613,6 +628,12 @@ mod tests {
     fn reject_incomplete_or_repeated_field_arguments_before_opening_a_file() {
         for args in [
             &["--motion"][..],
+            &["--map"],
+            &["--map", ""],
+            &["--map", "--motion", "1"],
+            &["--map", "a.json", "--map", "b.json"],
+            &["positions.csv", "600", "--map", "a.json"],
+            &["--map", "a.json", "positions.csv", "600"],
             &["--motion", "0"],
             &["--motion", "-1"],
             &["--motion", "401"],
