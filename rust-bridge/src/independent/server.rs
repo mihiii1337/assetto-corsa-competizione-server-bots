@@ -70,6 +70,13 @@ fn read_clock(
         return Err("Race time outside the clock range.".into());
     }
     let mut intervals = raw.map(|v| interval(v, release));
+    // Validate this projection before using any previously accepted
+    // times. Rounding tolerance must never hide a reversed interval.
+    if intervals[..n].windows(2).any(|w| w[0].ms > w[1].ms)
+        || (n == 6 && (intervals[3].ms >= intervals[4].ms || intervals[4].ms >= intervals[5].ms))
+    {
+        return Err("Check the order of the incoming race times.".into());
+    }
     if let Some(race) = previous {
         let old = race.clock;
         if old.index != clock.index
@@ -87,8 +94,15 @@ fn read_clock(
                 if (current.ms - first.ms).abs() > current.tolerance + first.tolerance {
                     return Err("A known race interval changed.".into());
                 }
-                intervals[i] = first;
-                *bound = old.bounds[i];
+                if i == 2 && old.present & GREEN == 0 && clock.present & GREEN != 0 {
+                    // Take the formation marker and the first green from
+                    // the same message. At rollover the previous marker
+                    // can round past green. Both phases use formation.
+                    *bound = old.bounds[1] + current.ms;
+                } else {
+                    intervals[i] = first;
+                    *bound = old.bounds[i];
+                }
             } else {
                 *bound = old.bounds[1] + current.ms;
             }

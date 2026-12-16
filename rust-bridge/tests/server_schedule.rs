@@ -73,6 +73,41 @@ fn release_and_green_keep_fractions_across_clock_wrap() {
 }
 
 #[test]
+fn compare_the_marker_and_green_in_the_same_clock_projection() {
+    // Before rollover, the last formation marker rounds up to 2^32.
+    // After rollover its precise time is 50 ms before green.
+    let start = u32::MAX - 3071;
+    let full = [-3072., -2048., -100., -50., 10000., 20000.];
+    let rows = run(&[
+        race(start, &[4294964224., 4294965248., 4294967296.]).to_string(),
+        advance(400),
+        advance(400),
+        advance(400),
+        advance(29),
+        signal(&full),
+        signal(&full),
+        advance(1),
+    ]);
+    assert_eq!(rows[4]["phase"], "formation");
+    assert_eq!(rows[5]["ok"], true);
+    assert_eq!(rows[6]["ok"], true);
+    assert_eq!(rows[7]["phase"], "green");
+}
+
+#[test]
+fn never_use_a_previous_marker_to_repair_a_reversed_message() {
+    let t = 1_073_741_824_f32;
+    let rows = run(&[
+        race(t as u32, &[t, t, t + 2048.]).to_string(),
+        signal(&[t, t, t + 2176., t + 2048.]),
+        signal(&[t, t, t + 2048., t + 4096.]),
+    ]);
+    assert_eq!(rows[0]["ok"], true);
+    assert_eq!(rows[1]["ok"], false);
+    assert_eq!(rows[2]["ok"], true);
+}
+
+#[test]
 fn a_clock_shift_keeps_the_precision_of_the_original_marker() {
     // The first formation marker is just above 2048. Its spacing as
     // an f32 is twice that of the corrected marker below 2048.

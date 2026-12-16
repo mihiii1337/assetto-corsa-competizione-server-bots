@@ -354,6 +354,8 @@ impl<'a> Worker<'a> {
         }
     }
 
+    /// Read the simulated state. A car can continue to drive after its
+    /// finish. Use `finishes()` after each advance to count scored laps.
     pub fn cars(&self) -> impl ExactSizeIterator<Item = (u16, &AssignedCar)> {
         self.session
             .entries
