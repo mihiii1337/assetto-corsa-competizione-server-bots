@@ -55,12 +55,12 @@ Run these commands from the repository root. Keep the output in a separate folde
 ```powershell
 cargo build --manifest-path .\rust-bridge\Cargo.toml --no-default-features --locked --release --bin driver --target-dir .\target\field
 & .\target\field\release\driver.exe --self-test
-cargo test --manifest-path .\rust-bridge\Cargo.toml --no-default-features --locked --profile release-test --lib --test assigned_driver --target-dir .\target\field
+cargo test --manifest-path .\rust-bridge\Cargo.toml --no-default-features --locked --profile release-test --all-targets --target-dir .\target\field
 ```
 
 The self-test returns exit code 0 on success. Use the [two-car example](docs/assigned-driver.md#drive-two-cars) to check the output. The `release-test` profile uses the same panic behavior for the test program and the driver.
 
-Preview 8 includes separate offline drivers for Windows and Linux x64. The Windows standalone release links the C runtime into the executable. To build that version in a new PowerShell session, set `$env:RUSTFLAGS = '-C target-feature=+crt-static'` and add `--target x86_64-pc-windows-msvc` to the build command. The executable is then in `target/field/x86_64-pc-windows-msvc/release/`. See the [Linux build steps](docs/assigned-driver.md#run-on-linux) for the Linux version.
+Preview 9 includes separate offline drivers for Windows and Linux x64. The Windows standalone release links the C runtime into the executable. To build that version in a new PowerShell session, set `$env:RUSTFLAGS = '-C target-feature=+crt-static'` and add `--target x86_64-pc-windows-msvc` to the build command. The executable is then in `target/field/x86_64-pc-windows-msvc/release/`. See the [Linux build steps](docs/assigned-driver.md#run-on-linux) for the Linux version.
 
 Keep the default features and compiler flags for the Windows desktop package. Its live driver still needs the native library. The desktop driver also accepts `--field`. Keep it in the `engine` folder.
 

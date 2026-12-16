@@ -23,7 +23,7 @@ To use your own road shape, replace `--field` with `--field .\positions.csv 640`
 
 ## Read sector times during a lap
 
-Add `--timing default` to keep the circuit lines and get a report at each crossing. On Mixed, these lines are at 100, 800 and 1415 metres. Omit the option to keep the original reply format.
+Add `--timing default` to keep the circuit lines and get a report at each crossing. On Mixed, these lines are at 100, 800 and 1415 metres. Without this option the reply has no `crossings` list.
 
 To move the lines, give three distances in metres along the circuit from the green signal. Use this order.
 
@@ -67,7 +67,7 @@ The second reply shows tick 400 and phase `formation`. This check only runs the 
 
 ## Start in the pits
 
-Build the current source for this test. Preview 8 accepts race grids only. Run the following commands in PowerShell 7 from the repository root. Use the same driver path as in the two-car example.
+For a source build, run these commands from the repository root in PowerShell 7. For the Windows download, open PowerShell 7 in the extracted folder. Replace the path in the first line with `.\driver.exe`.
 
 ```powershell
 $driver = '.\target\field\release\driver.exe'
@@ -99,7 +99,7 @@ The car reports `stage` during practice and qualifying.
 | --- | --- |
 | `pit` | The car waits in its box or drives along the lane. The pit speed limit is 60 km/h. |
 | `outLap` | The car has passed the speed limit line. It checks returning traffic and can slow down before the paths meet. |
-| `timed` | After joining the circuit, the car has crossed the timing line in the forward direction. The next complete lap can set a best time. |
+| `timed` | After joining the circuit, the car has crossed the timing line in the forward direction. A valid lap can set a best time only if it meets the [session limits](#set-a-session-finish). |
 
 The default exit route ends 135 m after the green signal on Mixed. It crosses the timing line at 100 m during the merge. This crossing cannot start a timed lap. The car must first return to the line on the circuit.
 
@@ -193,7 +193,7 @@ Omit both limits to run without a time limit. The driver then omits `results` an
 
 ## Observe other cars
 
-Use a fresh build of the standalone driver. A local controller can send the motion of up to 24 other cars with each `advance` command. These cars have no slot in this driver. Only the local cars get controls, contact forces and lap results.
+A local controller can send the motion of up to 24 other cars with each `advance` command. These cars have no slot in this driver. Only the local cars get controls, contact forces and lap results.
 
 Run `driver --field` on Mixed. Send one line at a time.
 
