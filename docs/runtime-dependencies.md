@@ -28,6 +28,8 @@ The [sector reports](assigned-driver.md#read-sector-times-during-a-lap) use the 
 
 The [session limits](assigned-driver.md#set-a-session-finish) use the local clock. The [finish tests](../rust-bridge/tests/session_finish.rs) compare the same grid with and without a time limit. They check which cars can complete a lap after the flag. Only the local cars get results. The driver cannot select a winner from cars on another controller.
 
+The [motion samples](assigned-driver.md#read-motion-between-commands) use the same 400 Hz steps as the vehicle model. The [command tests](../rust-bridge/tests/motion_reports.rs) compare intermediate poses and controls with a separate driver. The [height tests](../rust-bridge/tests/motion_height.rs) use a sloped circuit. Two Rust controllers can exchange observations directly. This interface does not encode game packets or connect to a server.
+
 ## Windows preview
 
 | Boundary and source | Host responsibility and remaining dependency | Offline acceptance check |

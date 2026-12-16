@@ -2,13 +2,16 @@
 //! several ticks per message without losing lap events inside the batch.
 mod pits;
 
-use super::{closing::Closing, Entry, Observation, Pits, Session, Traffic, Worker};
+use super::{
+    closing::Closing, motion::Sampler, Entry, MotionFrame, Observation, Pits, Session, Traffic,
+    Worker,
+};
 use serde::{
     de::{value::MapAccessDeserializer, MapAccess, Visitor},
     Deserialize, Deserializer,
 };
 use serde_json::{json, Value};
-use server_bots_sim::{race::ClosedCourse, rolling::Phase, trajectory};
+use server_bots_sim::{dynamics::HZ, race::ClosedCourse, rolling::Phase, trajectory};
 use std::{
     ffi::{OsStr, OsString},
     fs::File,
@@ -17,6 +20,22 @@ use std::{
 
 const LINE_BYTES: u64 = 8192;
 const NEED_SESSION: &str = "Start a pit session or set the grid first.";
+
+#[derive(Clone, Copy, Default)]
+struct Reports {
+    lines: bool,
+    motion: Option<u32>,
+}
+
+// Serialize the sample slice directly. A one-second command can contain
+// 9,600 car samples. Avoid building a JSON tree for each one.
+#[derive(serde::Serialize)]
+struct Reply<'a> {
+    #[serde(flatten)]
+    fields: Value,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    motion: Option<&'a [MotionFrame]>,
+}
 
 // A derived struct also accepts a positional array. Require field names
 // for assignments, observations and their clock.
@@ -174,7 +193,7 @@ impl<'a> Active<'a> {
         }
     }
 
-    fn reply(&self, report_lines: bool) -> Value {
+    fn reply(&self, report_lines: bool) -> Reply<'_> {
         let session = self.session();
         let (name, phase, tick, samples) = match self {
             Self::Race(w) => {
@@ -231,16 +250,27 @@ impl<'a> Active<'a> {
             }
             reply["results"] = json!(closing.results(tick, &session.entries));
         }
-        reply
+        if session.sampler.is_some() {
+            let cars = session
+                .entries
+                .iter()
+                .zip(samples)
+                .map(|(e, car)| (e.number, car));
+            reply["traffic"] = json!(Traffic::from_cars(tick, cars));
+        }
+        Reply {
+            fields: reply,
+            motion: session.sampler.as_ref().map(Sampler::frames),
+        }
     }
 }
 
-fn handle<'a>(
+fn handle<'a, 'b>(
     course: &'a ClosedCourse,
-    report_lines: bool,
-    field: &mut Option<Active<'a>>,
+    reports: Reports,
+    field: &'b mut Option<Active<'a>>,
     line: &[u8],
-) -> Result<Value, String> {
+) -> Result<Reply<'b>, String> {
     // An internally tagged enum also accepts positional arrays. Check
     // the outer JSON type before the decoder can interpret the command.
     if line.trim_ascii_start().first() != Some(&b'{') {
@@ -265,6 +295,9 @@ fn handle<'a>(
             let closing = Closing::new(green_ms, flag_ms, end_ms, true)?;
             let mut worker = Worker::new(course, cars, epoch, start_ms, release_ms, green_ms)?;
             worker.session.closing = closing;
+            if let Some(ticks) = reports.motion {
+                worker.sample_motion(ticks)?;
+            }
             *field = Some(Active::Race(Box::new(worker)));
         }
         Command::Pits {
@@ -282,6 +315,9 @@ fn handle<'a>(
             let closing = Closing::new(release_ms, flag_ms, end_ms, false)?;
             let mut worker = Pits::new(course, cars, epoch, start_ms, release_ms)?;
             worker.session.closing = closing;
+            if let Some(ticks) = reports.motion {
+                worker.session.sampler = Some(Sampler::new(ticks, course.green_y_m())?);
+            }
             *field = Some(Active::Pits(session, Box::new(worker)));
         }
         Command::Assign { epoch, cars } => match field.as_mut().ok_or(NEED_SESSION)? {
@@ -311,12 +347,12 @@ fn handle<'a>(
             Active::Pits(_, w) => w.advance_with_traffic(epoch, ticks, traffic.as_ref())?,
         },
     }
-    Ok(field.as_ref().ok_or(NEED_SESSION)?.reply(report_lines))
+    Ok(field.as_ref().ok_or(NEED_SESSION)?.reply(reports.lines))
 }
 
 fn serve(
     course: &ClosedCourse,
-    report_lines: bool,
+    reports: Reports,
     mut input: impl BufRead,
     mut output: impl Write,
 ) -> io::Result<()> {
@@ -338,10 +374,12 @@ fn serve(
             }
             Err("A command can contain at most 8192 bytes including its line ending.".into())
         } else {
-            handle(course, report_lines, &mut field, &buf)
+            handle(course, reports, &mut field, &buf)
         };
-        let reply = result.unwrap_or_else(|error| json!({"ok":false,"error":error}));
-        serde_json::to_writer(&mut output, &reply)?;
+        match result {
+            Ok(reply) => serde_json::to_writer(&mut output, &reply)?,
+            Err(error) => serde_json::to_writer(&mut output, &json!({"ok":false,"error":error}))?,
+        }
         output.write_all(b"\n")?;
         output.flush()?;
     }
@@ -360,11 +398,11 @@ fn recording(path: &OsStr, crossing: f64, gates: Option<[f64; 3]>) -> io::Result
     ClosedCourse::from_recording_with_timing(&points, crossing, gates).map_err(io::Error::other)
 }
 
-fn course(args: &[OsString]) -> io::Result<(ClosedCourse, bool)> {
+fn course(args: &[OsString]) -> io::Result<(ClosedCourse, Reports)> {
     let usage = || {
         io::Error::new(
             io::ErrorKind::InvalidInput,
-            "Use driver --field [positions.csv crossing_m] [--pits path.json] [--timing default | --timing start_m first_m second_m].",
+            "Use driver --field [positions.csv crossing_m] [--pits path.json] [--timing default | --timing start_m first_m second_m] [--motion ticks].",
         )
     };
     let metres = |s: &OsString| {
@@ -373,7 +411,7 @@ fn course(args: &[OsString]) -> io::Result<(ClosedCourse, bool)> {
             .filter(|s| s.is_finite() && *s >= 10.)
             .ok_or_else(usage)
     };
-    let option = |s: &OsString| s == "--pits" || s == "--timing";
+    let option = |s: &OsString| s == "--pits" || s == "--timing" || s == "--motion";
     let (source, mut rest) = match args {
         [path, crossing, tail @ ..] if !option(path) && !path.is_empty() => {
             (Some((path, metres(crossing)?)), tail)
@@ -382,9 +420,19 @@ fn course(args: &[OsString]) -> io::Result<(ClosedCourse, bool)> {
     };
     let mut layout = None;
     let mut report_lines = false;
+    let mut motion = None;
     let mut gates = None;
     while !rest.is_empty() {
         rest = match rest {
+            [flag, interval, tail @ ..] if flag == "--motion" && motion.is_none() => {
+                let ticks = interval
+                    .to_str()
+                    .and_then(|v| v.parse::<u32>().ok())
+                    .filter(|n| (1..=HZ).contains(n))
+                    .ok_or_else(usage)?;
+                motion = Some(ticks);
+                tail
+            }
             [flag, path, tail @ ..]
                 if flag == "--pits" && layout.is_none() && !option(path) && !path.is_empty() =>
             {
@@ -415,16 +463,22 @@ fn course(args: &[OsString]) -> io::Result<(ClosedCourse, bool)> {
             .with_pit_layout(pits::read(File::open(path)?)?)
             .map_err(io::Error::other)?;
     }
-    Ok((course, report_lines))
+    Ok((
+        course,
+        Reports {
+            lines: report_lines,
+            motion,
+        },
+    ))
 }
 
 pub fn run() -> io::Result<()> {
-    let (course, report_lines) = course(&std::env::args_os().skip(2).collect::<Vec<_>>())?;
+    let (course, reports) = course(&std::env::args_os().skip(2).collect::<Vec<_>>())?;
     serve(
         &course,
-        report_lines,
+        reports,
         io::stdin().lock(),
-        io::stdout().lock(),
+        io::BufWriter::new(io::stdout().lock()),
     )
 }
 
@@ -435,6 +489,13 @@ mod tests {
     #[test]
     fn reject_incomplete_or_repeated_field_arguments_before_opening_a_file() {
         for args in [
+            &["--motion"][..],
+            &["--motion", "0"],
+            &["--motion", "-1"],
+            &["--motion", "401"],
+            &["--motion", "1.5"],
+            &["--motion", "1", "--motion", "4"],
+            &["--pits", "--motion", "1"],
             &["--pits"][..],
             &["--pits", ""],
             &["--pits", "--pits"],
@@ -472,7 +533,7 @@ mod tests {
         let mut out = Vec::new();
         serve(
             &ClosedCourse::mixed().unwrap(),
-            false,
+            Reports::default(),
             input.as_slice(),
             &mut out,
         )

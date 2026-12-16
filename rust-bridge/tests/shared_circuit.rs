@@ -1,6 +1,9 @@
 //! Two independent controllers exchange the positions at the same tick.
 //! Neither can read the other driver's controls or intended line.
-use misano_bridge::independent::{Entry, Observation, Traffic, Worker};
+mod common;
+
+use misano_bridge::independent::{Entry, Worker};
+use serde_json::json;
 use server_bots_sim::{
     contact::{resolve, Body},
     dynamics::Vehicle,
@@ -8,22 +11,36 @@ use server_bots_sim::{
     rolling::Phase,
 };
 
-fn snapshot(worker: &Worker<'_>) -> Traffic {
-    Traffic {
-        tick: worker.tick(),
-        cars: worker
-            .cars()
-            .map(|(number, car)| Observation {
-                number,
-                x_m: car.motion.center[0],
-                z_m: car.motion.center[1],
-                yaw_rad: car.motion.yaw_rad,
-                vx_mps: car.velocity_mps[0],
-                vz_mps: car.velocity_mps[1],
-                yaw_rate_rps: car.state.yaw_rate_rps,
-            })
-            .collect(),
-    }
+#[test]
+fn the_field_command_accepts_a_snapshot_at_the_same_tick() {
+    let course = ClosedCourse::mixed().unwrap();
+    let mut source = Worker::new(
+        &course,
+        vec![Entry {
+            number: 720,
+            slot: 1,
+        }],
+        1,
+        0,
+        0,
+        15_000,
+    )
+    .unwrap();
+    source.advance(1, 400).unwrap();
+    let snapshot = source.snapshot();
+    let advance = json!({"op":"advance","epoch":1,"ticks":40,"traffic":snapshot}).to_string();
+    let replies = common::run(&[
+        json!({"op":"grid","epoch":1,"releaseMs":0,"greenMs":15_000,
+            "cars":[{"number":6,"slot":3}]})
+        .to_string(),
+        advance.clone(),
+        json!({"op":"advance","epoch":1,"ticks":400}).to_string(),
+        advance,
+    ]);
+    assert_eq!(replies[1]["ok"], false);
+    assert_eq!(replies[3]["ok"], true, "{}", replies[3]);
+    assert_eq!(replies[3]["tick"], 440);
+    assert_eq!(replies[3]["cars"][0]["number"], 6);
 }
 
 fn body(car: &AssignedCar) -> Body {
@@ -60,7 +77,7 @@ fn exchange(
     let mut min_gap = f64::INFINITY;
     let mut at_signal = 0;
     for _ in 0..seconds * 400 / ticks {
-        let (left, right) = (snapshot(&a), snapshot(&b));
+        let (left, right) = (a.snapshot(), b.snapshot());
         a.advance_with_traffic(1, ticks, Some(&right)).unwrap();
         b.advance_with_traffic(1, ticks, Some(&left)).unwrap();
         assert_eq!((a.tick(), a.phase()), (b.tick(), b.phase()));
@@ -246,7 +263,7 @@ fn keep_clear_when_the_inside_car_changes_direction_at_the_second_exit() {
     // seconds of the approach and for the lane change.
     const EXIT: u64 = 19_981;
     while pair.tick() < EXIT {
-        let mut report = snapshot(&pair);
+        let mut report = pair.snapshot();
         report.cars.retain(|car| car.number == 2);
         if report.tick + 3 * u64::from(HZ) >= EXIT {
             report.cars[0].yaw_rate_rps = 0.;
@@ -255,7 +272,7 @@ fn keep_clear_when_the_inside_car_changes_direction_at_the_second_exit() {
         pair.advance(1, 1).unwrap();
     }
     assert_eq!(outside.phase(), Phase::Formation);
-    let mut report = snapshot(&pair);
+    let mut report = pair.snapshot();
     report.cars.retain(|car| car.number == 2);
     let initial = report.cars[0].yaw_rate_rps;
     report.cars[0].yaw_rate_rps = 0.;

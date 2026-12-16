@@ -1,15 +1,24 @@
 //! Tilt the same synthetic oval about its short axis. The input has
 //! no controls, speed targets or lap times.
-use server_bots_sim::{dynamics::HZ, race::ClosedCourse, test_course::course_with_laps};
+use server_bots_sim::{
+    dynamics::HZ,
+    race::{AssignedField, ClosedCourse},
+    rolling::Phase,
+    test_course::course_with_laps,
+};
 
 fn tilted(gradient: f64) -> ClosedCourse {
+    tilted_at(gradient, 100.)
+}
+
+fn tilted_at(gradient: f64, base_y_m: f64) -> ClosedCourse {
     let mut recording = Vec::new();
     for pair in course_with_laps(1., 1).windows(2) {
         let [x, z] = pair[0];
         for tick in 0..5 {
             let t = f64::from(tick) / 5.;
             let x = x + t * (pair[1][0] - x);
-            recording.push([x, 100. + gradient * x, z + t * (pair[1][1] - z)]);
+            recording.push([x, base_y_m + gradient * x, z + t * (pair[1][1] - z)]);
         }
     }
     ClosedCourse::from_recording(&recording, 140.).unwrap()
@@ -17,6 +26,32 @@ fn tilted(gradient: f64) -> ClosedCourse {
 
 fn slots() -> [u8; 24] {
     std::array::from_fn(|i| (i + 1) as u8)
+}
+
+#[test]
+fn a_vertical_shift_changes_only_the_absolute_height_across_green() {
+    assert_eq!(ClosedCourse::mixed().unwrap().green_y_m(), 0.);
+    let course = tilted(0.04);
+    let shifted = tilted_at(0.04, -25.);
+    let expected = 100. + 0.04 * course.outline()[0][0];
+    assert!((course.green_y_m() - expected).abs() < 1e-6);
+    assert!((shifted.green_y_m() - course.green_y_m() + 125.).abs() < 1e-9);
+
+    // Slot 3 starts one row behind green. Drive across the lap boundary.
+    let mut a = AssignedField::new(&course, &[3]).unwrap();
+    let mut b = AssignedField::new(&shifted, &[3]).unwrap();
+    assert!(a.cars()[0].station_m < 0.);
+    for _ in 0..4 * HZ {
+        let car = &a.step(Phase::Formation).unwrap()[0];
+        let other = &b.step(Phase::Formation).unwrap()[0];
+        assert!((car.grade - other.grade).abs() < 1e-9);
+        assert!((car.elevation_m - other.elevation_m).abs() < 1e-9);
+        assert!((car.motion.speed_mps - other.motion.speed_mps).abs() < 1e-9);
+        for (x, y) in car.motion.center.into_iter().zip(other.motion.center) {
+            assert!((x - y).abs() < 1e-9);
+        }
+    }
+    assert!(a.cars()[0].station_m > 0.);
 }
 
 #[test]

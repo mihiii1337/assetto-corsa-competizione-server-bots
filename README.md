@@ -55,6 +55,8 @@ Use [a local pit layout](docs/assigned-driver.md#supply-a-pit-layout) to set the
 
 The standalone driver can [observe cars from a second controller](docs/assigned-driver.md#observe-other-cars). The local drivers check for traffic before leaving the pits, during formation and on the circuit. [Some lane changes can still cause overlap](https://github.com/mihiii1337/assetto-corsa-competizione-server-bots/issues/51). Only the local cars get results.
 
+In a build from the current source, use [motion samples](docs/assigned-driver.md#read-motion-between-commands) to read positions and controls between commands. Use the `traffic` object to exchange observations between two local drivers. Preview 9 does not include this option.
+
 ## Project independence and game dependency
 
 Server Bots is developed independently of ACCD and Assetto Corsa Competizione. Neither the ACCD project nor Kunos Simulazioni is affiliated with or endorses Server Bots.

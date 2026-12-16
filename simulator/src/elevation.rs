@@ -18,6 +18,7 @@ struct Station {
 
 #[derive(Clone, Debug)]
 pub(crate) struct Elevation {
+    pub(crate) green_y_m: f64,
     stations: Vec<Station>,
 }
 
@@ -109,7 +110,7 @@ impl Elevation {
         }
         let mut lap = heights(points, start_m, length_m, n)?;
         lap.rotate_left(rotation);
-        let zero = smooth(&lap, 0);
+        let green_y_m = smooth(&lap, 0);
         let mut stations = vec![Station::default(); n + 1];
         for (i, pair) in outline.windows(2).enumerate() {
             // The overlap can change the horizontal distance between samples.
@@ -117,7 +118,7 @@ impl Elevation {
             if !run.is_finite() || run < 1e-6 {
                 return Err("invalid horizontal step in the elevation profile".into());
             }
-            let height_m = smooth(&lap, (i + 1) % n) - zero;
+            let height_m = smooth(&lap, (i + 1) % n) - green_y_m;
             let grade = (height_m - stations[i].height_m) / run;
             if grade.abs() > MAX_GRADE + 1e-9 {
                 return Err("road grade exceeds 20%".into());
@@ -132,7 +133,10 @@ impl Elevation {
         }
         stations[0].grade += stations[n].grade;
         stations[n].grade = stations[0].grade;
-        Ok(Self { stations })
+        Ok(Self {
+            green_y_m,
+            stations,
+        })
     }
 
     /// Return height relative to green in metres and rise per horizontal
@@ -233,6 +237,7 @@ mod tests {
     fn suppresses_short_vertical_oscillations() {
         let points = recording(|s| 0.05 * (std::f64::consts::PI * s).cos());
         let profile = Elevation::from_recording(&points, 10., 600., 75, &outline()).unwrap();
+        assert!(profile.green_y_m.abs() < 0.001);
         for d in 0..600 {
             let (y, grade) = profile.sample(f64::from(d));
             assert!(y.abs() < 0.001 && grade.abs() < 0.001);
