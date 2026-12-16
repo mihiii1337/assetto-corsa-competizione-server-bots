@@ -334,6 +334,10 @@ The driver can then release the crossing brake and steer away from the other car
 
 With a row behind, a second brake input can put the local car in the path of a car that passes on the outside. The driver compares the time to restore the usual 6 m gap with the time until the outside car draws level. For a close pass 1 to 2 s after the correction starts, the driver can temporarily request a 9 m gap. The speed limits still apply.
 
+If the other car moves slowly across the lane, the driver can request up to 2.4 m of extra space. It checks that the road stays straight at the point where the local car can fit between the two observed cars. The extra space applies only during a close pass on the outside.
+
+Each local car also checks the nearest local car ahead in its column on the grid. At the usual 9 m distance between centres, the speed target permits a closing speed of 5 m/s. At 6 m, the target is at most the speed of the car ahead. Both cars in a row use the lower of their two limits. The check continues if a report omits an observed car. It cannot prevent all contact with observed cars.
+
 Under full braking, the driver can also steer away to let the other car cross in front. This check applies only if there is one observed car and it is in the same row. The driver must have at least 0.5 s of side clearance, including space for the nose. This movement does not give the driver permission to release the brake.
 
 If the other car is already ahead, the driver can start this correction only during a request to give way. The other car must travel faster than 10 m/s and slower than 16.5 m/s along the road. The gap must be constant or increase more slowly than the other car moves across the road. This prevents an unnecessary steering input when the other car pulls away quickly.

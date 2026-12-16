@@ -5,7 +5,7 @@ mod passing;
 mod schedule;
 use crate::{
     contact::Body,
-    driver::{CircuitLine, Driver, YIELD_SPEED},
+    driver::{CircuitLine, Driver, STOP_GAP_M, YIELD_SPEED},
     dynamics::Controls,
     field::Field,
     formation::{Formation, Start, OFFSET_M, ROW_M, TARGET_KMH},
@@ -179,6 +179,8 @@ impl Lane {
 struct Position {
     lane: usize,
     row_m: f64,
+    // Index of the nearest local car ahead in this column on the grid.
+    leader: Option<usize>,
     // The current crossing began with enough room to steer.
     shift_allowed: bool,
     // The last step used the separate correction under full braking.
@@ -251,6 +253,12 @@ impl RollingField {
             positions.push(Position {
                 lane,
                 row_m,
+                leader: slots
+                    .iter()
+                    .enumerate()
+                    .filter(|&(_, &s)| s < slot && s % 2 == slot % 2)
+                    .max_by_key(|&(_, &s)| s)
+                    .map(|(i, _)| i),
                 s,
                 shifts: 0,
                 shift_allowed: false,
@@ -480,7 +488,20 @@ impl RollingField {
             pos.bend_pass = crossing.bend_pass.filter(|_| crossing.brake);
         }
         let mut approach = pace;
+        let row = |i: usize| usize::from((self.motion.current()[i].slot - 1) / 2);
+        let mut row_limits = [f64::INFINITY; crate::field::MAX_CARS.div_ceil(2)];
         for (i, (pos, car)) in self.positions.iter().zip(self.field.cars()).enumerate() {
+            // The front row can brake faster than the shared pace falls.
+            // At 9 m between centres, allow up to 5 m/s of closing
+            // speed. At 6 m, the follower must match the car ahead.
+            // Apply the lower limit to both cars to keep the row together.
+            if let Some(j) = pos.leader {
+                const RESPONSE_S: f64 = 0.6;
+                let gap = self.station(&self.positions[j]) - self.station(pos);
+                let speed = self.field.cars()[j].state().speed_mps;
+                let limit = speed + (gap - STOP_GAP_M) / RESPONSE_S;
+                row_limits[row(i)] = row_limits[row(i)].min(limit);
+            }
             let lane = &self.lanes[pos.lane];
             let ahead = (self.station(pos) + pos.row_m - reference - allowance).max(0.);
             reductions[i] = 3.0 * ahead;
@@ -565,7 +586,7 @@ impl RollingField {
             if let Some(rows) = &front {
                 target = target.max(rows.target(pos.row_m, reductions[i], approach));
             }
-            let error = target.max(0.).min(limits[i]) - state.speed_mps;
+            let error = target.min(row_limits[row(i)]).max(0.).min(limits[i]) - state.speed_mps;
             // Compensate for the grade with the pedals. On a 20% descent,
             // start to brake 0.02 m/s below the cap. Coasting alone can
             // still accelerate the car. Keep the original check at 70 km/h.

@@ -1136,6 +1136,73 @@ fn keep_a_row_gap_during_a_close_pass_from_behind() {
 }
 
 #[test]
+fn leave_space_for_a_slow_crossing_until_the_outside_car_is_clear() {
+    let course = ClosedCourse::mixed().unwrap();
+    for slot in [1, 2] {
+        for interval in [1, 8, 40] {
+            // Supply the rear row first. Slot order must follow the grid.
+            let mut field = AssignedField::new(&course, &[4, 3, slot]).unwrap();
+            let run = timed_reports(
+                &mut field,
+                slot,
+                149.23862,
+                (-0.59706, 0.86563, 12.64241, 0.96504),
+                false,
+                (interval, None),
+                Some((13.08573, 2.12483, 24.04743)),
+            );
+            assert_eq!(run.peak, 0., "slot {slot}, interval {interval}");
+            assert!(!run.brakes.is_empty());
+        }
+    }
+}
+
+#[test]
+fn limit_the_whole_rear_row_when_the_leader_brakes() {
+    let course = ClosedCourse::mixed().unwrap();
+    for slot in [1, 2] {
+        // The crossing is too slow for the extra front gap. Check the
+        // distance between local cars independently of observed traffic.
+        for slots in [[slot, 3, 4], [4, 3, slot]] {
+            let mut field = AssignedField::new(&course, &slots).unwrap();
+            let run = timed_reports(
+                &mut field,
+                slot,
+                92.22929,
+                (-0.507436, 0.696992, 14.970757, 0.515882),
+                false,
+                (1, None),
+                Some((16.085931, 2.101508, 22.117068)),
+            );
+            assert!(
+                (4.8..9.).contains(&run.min_follow_m),
+                "gap {}",
+                run.min_follow_m
+            );
+            assert!(run.max_split_m < 0.01, "row split {}", run.max_split_m);
+        }
+    }
+}
+
+#[test]
+fn keep_the_normal_gap_if_the_outside_pass_extends_into_a_bend() {
+    let course = ClosedCourse::mixed().unwrap();
+    for slot in [1, 2] {
+        let mut field = AssignedField::new(&course, &[slot, 3, 4]).unwrap();
+        let run = timed_reports(
+            &mut field,
+            slot,
+            162.25404,
+            (0.153409, 1.027181, 11.864327, 0.949307),
+            false,
+            (40, Some(5)),
+            Some((51.36711, 2.478378, 36.648808)),
+        );
+        assert_eq!(run.peak, 0.);
+    }
+}
+
+#[test]
 fn keep_the_outside_clear_if_another_car_can_catch_us_during_braking() {
     let course = ClosedCourse::mixed().unwrap();
     for slot in [1, 2] {
@@ -1182,6 +1249,8 @@ fn partner_overlap(
 #[derive(Default)]
 struct CrossingResult {
     peak: f64,
+    min_follow_m: f64,
+    max_split_m: f64,
     brakes: Vec<u32>,
     contact_ticks: u32,
     hit_outside: bool,
@@ -1280,6 +1349,13 @@ fn simulate_reports(
         .position(|c| c.motion.slot == slot)
         .unwrap();
     let grid = field.cars()[index];
+    let find_slot = |n| field.cars().iter().position(|c| c.motion.slot == n);
+    let follower = find_slot(slot + 2);
+    let beside = find_slot(if slot.is_multiple_of(2) {
+        slot + 1
+    } else {
+        slot + 3
+    });
     let partner =
         |origin: server_bots_sim::motion::Sample, x: f64, y: f64, forward: f64, across: f64| {
             let (sin, cos) = origin.yaw_rad.sin_cos();
@@ -1397,6 +1473,7 @@ fn simulate_reports(
         })
     };
     let mut result = CrossingResult {
+        min_follow_m: f64::INFINITY,
         min_speed: car.motion.speed_mps,
         ..CrossingResult::default()
     };
@@ -1440,6 +1517,13 @@ fn simulate_reports(
         }
         .unwrap();
         let local = cars[index];
+        if let Some(j) = follower {
+            let station = cars[j].station_m;
+            result.min_follow_m = result.min_follow_m.min(local.station_m - station);
+            if let Some(k) = beside {
+                result.max_split_m = result.max_split_m.max((cars[k].station_m - station).abs());
+            }
+        }
         if tick == 0 && steady {
             assert!(local.controls.brake > 0.);
         }
