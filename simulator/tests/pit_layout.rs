@@ -88,6 +88,23 @@ fn reject_invalid_routes_even_for_boxes_that_are_not_assigned() {
 }
 
 #[test]
+fn accept_decimal_stations_at_the_slope_limit_on_both_sides() {
+    for side in [1., -1.] {
+        let mut pits = layout(side);
+        pits.boxes[2].points.insert(1, [-88.9, side * 15.9]);
+        ClosedCourse::mixed()
+            .unwrap()
+            .with_pit_layout(pits.clone())
+            .unwrap();
+        pits.boxes[2].points[1][1] = side * 15.89999;
+        assert!(ClosedCourse::mixed()
+            .unwrap()
+            .with_pit_layout(pits)
+            .is_err());
+    }
+}
+
+#[test]
 fn reject_a_blocked_queue_and_an_exit_that_the_car_cannot_drive() {
     let mut pits = layout(1.);
     pits.boxes.truncate(2);

@@ -2,6 +2,10 @@
 use super::{CircuitLine, ClosedCourse, Exit, PracticeField, Route, HZ, MAX_CARS, PREVIEW_M};
 use crate::pit::{Assignment, PitField};
 
+// Subtraction of decimal stations can round an exact 0.1 m segment
+// down by a few trillionths of a metre. Compare both lengths alike.
+const LENGTH_TOLERANCE_M: f64 = 1e-9;
+
 /// One departure path. Give [station, offset] in metres. The station is
 /// the signed distance along the circuit from the green signal. Positive
 /// offsets are to the left. The first point is the centre of the box.
@@ -221,10 +225,10 @@ impl PreparedPits {
             let [a, left] = pair[0];
             let [b, right] = pair[1];
             let span = b - a;
-            if !(span >= 0.1 - 1e-9
+            if !(span >= 0.1 - LENGTH_TOLERANCE_M
                 && b <= self.join_m
                 && (0.0..=100.).contains(&(side * left))
-                && (right - left).abs() <= span)
+                && (right - left).abs() <= span + LENGTH_TOLERANCE_M)
             {
                 return Err("expected increasing stations and finite offsets on one side".into());
             }

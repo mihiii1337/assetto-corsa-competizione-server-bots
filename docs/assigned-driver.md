@@ -76,6 +76,7 @@ The default exit route ends 135 m after the green signal on Mixed. It crosses th
 Use `--pits` to replace the default boxes in practice and qualifying. The [Mixed example](../rust-bridge/examples/mixed-pits.json) supplies three boxes on the left. Run this check in PowerShell.
 
 ```powershell
+$driver = '.\target\field\release\driver.exe'
 $layout = '.\rust-bridge\examples\mixed-pits.json'
 $command = '{"op":"pits","session":"practice","epoch":1,"releaseMs":0,"cars":[{"number":76,"slot":24},{"number":6,"slot":2}]}'
 $frame = $command | & $driver --field --pits $layout | ConvertFrom-Json
