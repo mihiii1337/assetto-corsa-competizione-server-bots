@@ -116,6 +116,21 @@ impl OutsideCar {
         let level_s = -self.gap / (self.speed - PACE);
         (1.0..=2.).contains(&(level_s - restore_s))
     }
+
+    // Allow two seconds to draw level and 1.5 s to gain a stop gap.
+    fn crossing_clearance(&self, lead: f64, forward: f64) -> Option<f64> {
+        if self.margin >= 0.5
+            || self.speed <= PACE + STOP_GAP_M / 1.5
+            || self.gap <= -2. * (self.speed - PACE)
+            || self.gap >= STOP_GAP_M
+        {
+            return None;
+        }
+        // Find the midpoint when the two observed cars are two stop
+        // gaps apart. This point stays fixed as the local car brakes.
+        let time = (2. * STOP_GAP_M - lead - self.gap) / (self.speed - forward);
+        (time > 0.).then_some(STOP_GAP_M - lead + forward * time)
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -701,23 +716,38 @@ impl RollingField {
                     .iter()
                     .any(|p| p.row_m == pos.row_m + ROW_M && p.lane != pos.lane);
 
-            // A close pass can require a second brake input while the
-            // row behind us slows down. In this case leave a full row
-            // between us and the crossing car. Compare both times at
-            // the formation speed limit, even after we start to brake.
-            let close_pass = !only_partner
+            // Compare the distance gained along the road with the time
+            // for the other car to move half a car width across it.
+            // Use the formation speed limit even after we start to brake.
+            let mut gap = STOP_GAP_M;
+            let gain_at_limit = PACE - forward;
+            if !only_partner
                 && clear
                 && closing > 0.3
                 && other.yaw_rate == 0.
-                && forward < PACE
-                && closing * STOP_GAP_M >= (PACE - forward) * body.half_width
-                && (speed > LANE_SPEED || lead > STOP_GAP_M + body.half_length)
+                && gain_at_limit > 0.
                 && lane.straight(progress, sin, cos)
-                && outside_cars().any(|v| {
-                    let restore_s = (STOP_GAP_M - lead) / (PACE - forward) - RESPONSE_S;
-                    v.passes_during_correction(restore_s)
-                });
-            let gap = if close_pass { ROW_M } else { STOP_GAP_M };
+            {
+                if closing * STOP_GAP_M < gain_at_limit * body.half_width {
+                    // A slow crossing can continue after the outside car
+                    // draws level. Allow for the distance the crossing
+                    // car travels during the response, up to half a car.
+                    const MIN_CROSSING_SPEED_MPS: f64 = 11.;
+                    if forward > MIN_CROSSING_SPEED_MPS
+                        && closing > MIN_CLOSING_MPS
+                        && outside_cars()
+                            .filter_map(|v| v.crossing_clearance(lead, forward))
+                            .any(|distance| lane.straight(progress + distance, sin, cos))
+                    {
+                        gap += body.half_length.min(forward * RESPONSE_S);
+                    }
+                } else if speed > LANE_SPEED || lead > STOP_GAP_M + body.half_length {
+                    let restore_s = (STOP_GAP_M - lead) / gain_at_limit - RESPONSE_S;
+                    if outside_cars().any(|v| v.passes_during_correction(restore_s)) {
+                        gap = ROW_M;
+                    }
+                }
+            }
             let request = forward + (gap - lead) / RESPONSE_S;
             if (clear || early || pass) && request > 0. {
                 front = Some(FrontRows {
