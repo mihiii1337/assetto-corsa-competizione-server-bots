@@ -1,7 +1,7 @@
 //! Start a complete field on a closed line. A separate signal
 //! marks the end of formation. The timing gates measure all three sectors.
 mod practice;
-pub use practice::{PitLayout, PitRoute, PracticeField};
+pub use practice::{PitLane, PitLayout, PitRoute, PracticeField};
 
 use super::{display, Frame, Layout, Race, Row};
 use crate::{
@@ -190,7 +190,11 @@ impl ClosedCourse {
 
     /// Estimate height from a complete pass along a map with one vertex
     /// per metre. Keep all horizontal coordinates and timing lines.
+    /// Set the height before you install a measured pit lane.
     pub fn with_recorded_heights(mut self, positions: &[[f64; 3]]) -> Result<Self, String> {
+        if self.pits.as_ref().is_some_and(|p| p.has_measured_heights()) {
+            return Err("Set the circuit height before you install a measured pit lane.".into());
+        }
         self.elevation = Some(Elevation::align(positions, self.outline())?);
         Ok(self)
     }

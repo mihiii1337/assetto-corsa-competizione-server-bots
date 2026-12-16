@@ -1,5 +1,6 @@
 //! Practice and qualifying use the circuit's pit layout when available.
 //! The caller assigns the box. Only the controller changes at the join.
+mod lane;
 mod layout;
 use super::ClosedCourse;
 use crate::{
@@ -13,6 +14,7 @@ use crate::{
     road::Surface,
     timing::LapClock,
 };
+pub use lane::PitLane;
 pub(super) use layout::PreparedPits;
 pub use layout::{PitLayout, PitRoute};
 
@@ -32,6 +34,8 @@ const YIELD_M: f64 = 47.;
 struct Exit {
     // [distance along the route, station from the green signal].
     samples: Vec<[f64; 2]>,
+    // Heights relative to green at the same samples on a measured lane.
+    heights: Option<Vec<f64>>,
     merge: Option<layout::Merge>,
 }
 
@@ -71,6 +75,7 @@ impl Exit {
         Ok((
             Self {
                 samples,
+                heights: None,
                 merge: None,
             },
             route,
@@ -85,6 +90,23 @@ impl Exit {
         let [start, a] = self.samples[i - 1];
         let [end, b] = self.samples[i];
         a + (b - a) * ((progress - start) / (end - start))
+    }
+
+    fn profile(&self, course: &ClosedCourse, station: f64) -> (f64, f64) {
+        let Some(y) = &self.heights else {
+            return course.profile_at(station);
+        };
+        let j = self
+            .samples
+            .partition_point(|p| p[1] < station)
+            .clamp(1, y.len() - 1);
+        let [d0, s0] = self.samples[j - 1];
+        let [d1, s1] = self.samples[j];
+        let rise = y[j] - y[j - 1];
+        (
+            y[j - 1] + rise * (station - s0) / (s1 - s0),
+            rise / (d1 - d0),
+        )
     }
 }
 
@@ -172,7 +194,7 @@ impl<'a> PracticeField<'a> {
             None => Exit::build(&self.line, self.course, slot)?,
         };
         let station_m = exit.samples[0][1];
-        let (elevation_m, grade) = self.course.profile_at(station_m);
+        let (elevation_m, grade) = exit.profile(self.course, station_m);
         let index = self.cars.len();
         self.field.append(Assignment {
             slot,
@@ -498,7 +520,10 @@ impl<'a> PracticeField<'a> {
             } else {
                 None
             };
-            let (elevation_m, grade) = self.course.profile_at(station_m);
+            let (elevation_m, grade) = match &run.exit {
+                Some(exit) => exit.profile(self.course, station_m),
+                None => self.course.profile_at(station_m),
+            };
             self.next.push(AssignedCar {
                 motion,
                 velocity_mps: self.field.cars()[i].body().velocity,

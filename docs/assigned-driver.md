@@ -198,6 +198,8 @@ The default exit route ends 135 m after the green signal on Mixed. It crosses th
 
 ## Supply a pit layout
 
+If you have measured box positions, use [a recorded exit or a list of lane points](measured-pits.md). These two options let the pit lane have its own height and direction. Select only one of `--pit-drive`, `--pit-lane` and `--pits`.
+
 Use `--pits` to replace the default boxes in practice and qualifying. The [Mixed example](../rust-bridge/examples/mixed-pits.json) supplies three boxes on the left. Run this check in PowerShell.
 
 ```powershell
@@ -210,7 +212,7 @@ $frame.cars | Select-Object number, slot, stationM, stage
 
 Car 76 starts at −89 m. Car 6 starts at −12.3 m. Both cars report `pit`. Use box 7 for a later arrival. A request for box 1 fails and leaves the session unchanged. The race grid still accepts positions 1 to 24.
 
-For a recorded circuit, use `driver --field positions.csv 640 --pits pits.json`. Select the crossing for your recording. Supply a layout for that circuit. The origin is the green signal on the local circuit. The simulator uses the circuit slope. It has no separate pit heights or walls.
+For a recorded circuit, use `driver --field positions.csv 640 --pits pits.json`. Select the crossing for your recording. Supply a layout for that circuit. The origin is the green signal on the local circuit. With `--pits`, the simulator uses the circuit slope. This format has no separate pit heights or walls.
 
 Use a UTF-8 JSON file without a byte order mark. The maximum file size is 8 MiB. Supply the four fields below. Use each field name once.
 
@@ -411,7 +413,7 @@ $frames[-1].traffic | ConvertTo-Json -Depth 4
 The first advance gives tick 12. The second gives ticks 24 and 36. The traffic report gives tick 40. The interval starts at tick zero in each new session. A change of slots keeps the clock.
 
 - `motion` lists the samples in time order. Each sample gives `epoch`, `tick`, `stampMs` and the local `cars` in assignment order. A command that advances no steps returns an empty list. A sample can contain zero cars if all drivers left practice or qualifying.
-- Each car has the same position, speed, wheel angles, engine speed and controls as the main reply at that tick. The sample also gives `yM`. This is the filtered height at the green signal plus `heightM`. The model uses the circuit profile in the pit lane. On Mixed, both heights are zero. Read lap times and pit stages from the main reply.
+- Each car has the same position, speed, wheel angles, engine speed and controls as the main reply at that tick. The sample also gives `yM`. This is the filtered height at the green signal plus `heightM`. With `--pit-drive` or `--pit-lane`, the model uses the measured pit height until the car joins the circuit. Otherwise, it uses the circuit profile. Read lap times and pit stages from the main reply.
 - `traffic` gives the local car numbers, poses and velocities at the **last tick** of the reply. To exchange observations, use the same circuit, coordinate system and session clock in both controllers. Check the epoch and tick before each exchange. Copy the other controller's `traffic` object into your next `advance` command. Follow the [limits for observed cars](#observe-other-cars).
 
 At interval 1, one reply can contain 9,600 car samples. Read a complete reply before you send the next command. For a smaller reply, increase the interval or request fewer steps. The 8,192-byte limit applies to commands only.

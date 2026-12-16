@@ -4,7 +4,7 @@ use crate::pit::{Assignment, PitField};
 
 // Decimal station differences and interpolated offsets can round
 // down by a few trillionths of a metre at an inclusive limit.
-const LENGTH_TOLERANCE_M: f64 = 1e-9;
+pub(super) const LENGTH_TOLERANCE_M: f64 = 1e-9;
 
 /// One departure path. Give [station, offset] in metres. The station is
 /// the signed distance along the circuit from the green signal. Positive
@@ -49,10 +49,41 @@ pub(in crate::race::closed) struct PreparedPits {
     pub(super) limit_end_m: f64,
     pub(super) yield_m: f64,
     pub(super) join_m: f64,
-    routes: Vec<(u8, Exit, Route)>,
+    pub(super) routes: Vec<(u8, Exit, Route)>,
 }
 
 impl PreparedPits {
+    pub(in crate::race::closed) fn has_measured_heights(&self) -> bool {
+        self.routes
+            .iter()
+            .any(|(_, exit, _)| exit.heights.is_some())
+    }
+
+    pub(super) fn check_clearance(&self) -> Result<(), String> {
+        let join_m = self.join_m;
+        let mut field = PitField::empty(vec![], 0)?;
+        for (slot, _, route) in &self.routes {
+            field.append(Assignment {
+                slot: *slot,
+                route: route.clone(),
+                stalled: false,
+            })?;
+        }
+        field.check_release_order()?;
+        // A driver can stop beyond the initial reservation and block a
+        // parked car. Check the full lane even for an unassigned box.
+        for (slot, exit, route) in &self.routes {
+            let join = exit.samples.partition_point(|&[_, s]| s < join_m);
+            let distance = exit.samples[join][0];
+            for (other, _, parked) in &self.routes {
+                if slot != other && !route.lane_clear_of_box(parked, distance) {
+                    return Err(format!("path from pit box {slot} crosses pit box {other}"));
+                }
+            }
+        }
+        Ok(())
+    }
+
     pub(super) fn exit(&self, slot: u8) -> Result<(Exit, Route), String> {
         self.routes
             .iter()
@@ -72,7 +103,7 @@ impl ClosedCourse {
     /// Apply the pit speed limit to all boxes, including the trial runs.
     /// Use 50 or 60 km/h. The default layout uses 60 km/h.
     pub fn with_pit_layout_and_limit(
-        mut self,
+        self,
         layout: PitLayout,
         speed_limit_kmh: f64,
     ) -> Result<Self, String> {
@@ -103,7 +134,6 @@ impl ClosedCourse {
             join_m,
             routes: Vec::new(),
         };
-        let mut field = PitField::empty(vec![], 0)?;
         let line = CircuitLine::new(&self.centre)?;
         for PitRoute { slot, points } in &boxes {
             let slot = *slot;
@@ -115,26 +145,15 @@ impl ClosedCourse {
             let (exit, route) = pits
                 .build(&line, &self, points)
                 .map_err(|e| format!("pit box {slot}: {e}"))?;
-            field.append(Assignment {
-                slot,
-                route: route.clone(),
-                stalled: false,
-            })?;
             pits.routes.push((slot, exit, route));
         }
-        field.check_release_order()?;
-        // A driver can stop beyond the initial reservation and block a
-        // parked car. Check the full lane even for an unassigned box.
-        for (slot, exit, route) in &pits.routes {
-            let join = exit.samples.partition_point(|&[_, s]| s < join_m);
-            let distance = exit.samples[join][0];
-            for (other, _, parked) in &pits.routes {
-                if slot != other && !route.lane_clear_of_box(parked, distance) {
-                    return Err(format!("path from pit box {slot} crosses pit box {other}"));
-                }
-            }
-        }
+        pits.check_clearance()?;
         pits.check_shared_lane(&boxes)?;
+        self.check_pit_routes(pits)
+    }
+
+    pub(super) fn check_pit_routes(mut self, pits: PreparedPits) -> Result<Self, String> {
+        let (join_m, yield_m) = (pits.join_m, pits.yield_m);
         let slots: Vec<_> = pits.routes.iter().map(|r| r.0).collect();
         self.pits = Some(pits);
         // Use the same driver, slope and steering as the actual session.
@@ -162,6 +181,10 @@ impl ClosedCourse {
 
 impl PracticeField<'_> {
     fn trial_exit(&mut self, yield_m: f64, join_m: f64) -> Result<Merge, String> {
+        let world_lane = self.runs[0]
+            .exit
+            .as_ref()
+            .is_some_and(|exit| exit.heights.is_some());
         let mut start = None;
         let mut overlap = None;
         for tick in 1..=120 * HZ {
@@ -174,9 +197,14 @@ impl PracticeField<'_> {
             // Local traffic stays on the centre line. Other observations
             // can use the full width of the circuit.
             if overlap.is_none() {
-                let [x, y] = self.line.point(self.course.pole_m + self.course.lap_m + s);
                 let [a, b] = car.motion.center;
-                if (a - x).hypot(b - y) <= 3.5 {
+                let close = if world_lane {
+                    self.course.road.near_centre([a, b], 3.5)
+                } else {
+                    let [x, y] = self.line.point(self.course.pole_m + self.course.lap_m + s);
+                    (a - x).hypot(b - y) <= 3.5
+                };
+                if close {
                     overlap = Some(s);
                 }
             }
@@ -311,6 +339,7 @@ impl PreparedPits {
         Ok((
             Exit {
                 samples,
+                heights: None,
                 merge: None,
             },
             route,
