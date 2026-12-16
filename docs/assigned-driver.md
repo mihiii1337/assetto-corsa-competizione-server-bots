@@ -365,6 +365,8 @@ The example uses synthetic IDs. Expect ticks 12, 24 and 36. Expect sequence byte
 4. Read `updates` in tick order. At each tick, the driver uses local assignment order. Each object contains `tick`, `number` and `bytes`. The timestamp uses the receiver clock of the local field. The driver discards fractional milliseconds.
 5. Supply the list again for the next command. If you omit the list, the reply has no `updates` field. The `drive` command does not accept this list.
 
+If the last local car leaves practice or qualifying, omit `updates` until a car joins. An empty list is invalid.
+
 The message includes the type byte, both IDs, the sequence byte and the time. It includes the position, orientation, velocity, controls and lap position. The lap fraction starts at the **local finish line**. Check this reference separately for each server circuit. A local timing line can differ from the server line.
 
 The driver estimates the pitch and vertical speed from the road slope. It uses the speed at each wheel centre to estimate rotation. It assumes no wheel slip. The wheel and steering scales are estimates from local observations. The model has no body roll or suspension movement. A successful read of the message does not confirm the display in the game.
