@@ -95,6 +95,55 @@ fn compare_the_marker_and_green_in_the_same_clock_projection() {
 }
 
 #[test]
+fn a_coarse_release_cannot_hide_a_changed_green_to_flag_interval() {
+    let start = u32::MAX - 3071;
+    let first = [4294964224., 4294965248., 100., 1000., 5000., 10000.];
+    let mut bad = first;
+    bad[4] += 200.;
+    let rows = run(&[
+        race(start, &first).to_string(),
+        signal(&bad),
+        signal(&[-3072., -2048., 100., 1000., 5000., 10000.]),
+    ]);
+    for (i, row) in rows.iter().enumerate() {
+        assert_eq!(row["ok"], i != 1, "reply {i}: {row}");
+    }
+}
+
+#[test]
+fn keep_the_tighter_interval_after_a_precise_signal() {
+    let start = u32::MAX - 3071;
+    let coarse = [4294964224., 4294965248., 4294967296.];
+    let precise = [-3072., -2048., -100., -50., 10000., 20000.];
+    let changed = [-3072., -2048., -300., -50., 10000., 20000.];
+    let rows = run(&[
+        race(start, &coarse).to_string(),
+        signal(&precise),
+        advance(400),
+        signal(&changed),
+        signal(&precise),
+    ]);
+    for (i, row) in rows.iter().enumerate() {
+        assert_eq!(row["ok"], i != 3, "reply {i}: {row}");
+    }
+    assert_eq!(rows[4]["tick"], 400);
+}
+
+#[test]
+fn a_coarse_green_message_cannot_widen_the_original_marker_tolerance() {
+    let start = u32::MAX - 3071;
+    let rows = run(&[
+        race(start, &[-3072., -2048., -100.]).to_string(),
+        signal(&[4294964224., 4294965248., 4294967296., 4294967808.]),
+        signal(&[-3072., -2048., 200., 512.]),
+        signal(&[-3072., -2048., -100., 512.]),
+    ]);
+    for (i, row) in rows.iter().enumerate() {
+        assert_eq!(row["ok"], i != 2, "reply {i}: {row}");
+    }
+}
+
+#[test]
 fn never_use_a_previous_marker_to_repair_a_reversed_message() {
     let t = 1_073_741_824_f32;
     let rows = run(&[
@@ -248,6 +297,42 @@ fn invalid_signals_do_not_change_a_pending_start() {
     let clean = run(&commands);
     assert!(clean.iter().all(|row| row["ok"] == true));
     assert_eq!(replies[resume..], clean[3..]);
+}
+
+#[test]
+fn three_clock_projections_must_admit_one_common_schedule() {
+    let m = 4294967296_f32;
+    let repeat = signal(&[m - 1792., m - 256., 2080.]);
+    let replies = run(&[
+        race(u32::MAX - 3839, &[m - 3840., m - 2304., m - 256.]).to_string(),
+        repeat.clone(),
+        // Each pair overlaps, but 1664 + 2208 exceeds the 3840 ms limit.
+        signal(&[
+            m - 512.,
+            m + 1536.,
+            m + 3584.,
+            m + 5120.,
+            m + 8192.,
+            m + 12288.,
+        ]),
+        repeat,
+        advance(1),
+    ]);
+    for (i, row) in replies.iter().enumerate() {
+        assert_eq!(row["ok"], i != 2, "{i}: {row}");
+    }
+    assert_eq!(replies[4]["tick"], 1);
+}
+
+#[test]
+fn a_long_countdown_to_finish_interval_can_cross_half_the_clock_range() {
+    // The finish time moves up by one f32 step after a 65 ms correction.
+    // Both projections put the finish less than half a cycle after release.
+    let replies = run(&[
+        race(0, &[-100., 0., 1000., 2000., 3000., 2147483520.]).to_string(),
+        signal(&[-35., 65., 1065., 2065., 3065., 2147483648.]),
+    ]);
+    assert!(replies.iter().all(|r| r["ok"] == true), "{replies:?}");
 }
 
 #[test]

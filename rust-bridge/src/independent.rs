@@ -21,11 +21,14 @@ mod motion;
 mod order;
 mod server;
 mod stream;
+mod timing;
 mod traffic;
 
+pub use crate::submission::Times as TimingStats;
 pub use motion::{MotionCar, MotionFrame};
 pub use order::{assigned_entries, LocalCar};
 pub use stream::run;
+pub use timing::{TimingCollector, TimingFrame};
 pub use traffic::{Observation, Traffic};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -135,6 +138,7 @@ struct Session {
     expect_traffic: bool,
     closing: Option<closing::Closing>,
     sampler: Option<motion::Sampler>,
+    timing: Option<TimingCollector>,
 }
 
 impl Session {
@@ -151,6 +155,7 @@ impl Session {
             expect_traffic: false,
             closing: None,
             sampler: None,
+            timing: None,
         }
     }
 
@@ -231,9 +236,15 @@ impl Session {
         }
         std::mem::swap(&mut self.finishes, &mut self.pending);
         std::mem::swap(&mut self.crossings, &mut self.pending_crossings);
+        if let Some(timing) = &mut self.timing {
+            timing.publish(&self.crossings);
+        }
     }
 
     fn clear_reports(&mut self) {
+        if let Some(timing) = &mut self.timing {
+            timing.assign(&self.entries);
+        }
         if let Some(sampler) = &mut self.sampler {
             sampler.clear();
         }
@@ -603,10 +614,18 @@ pub fn self_test() -> io::Result<()> {
         15000,
     )
     .map_err(io::Error::other)?;
+    field
+        .collect_timing(150_000, 160_000)
+        .map_err(io::Error::other)?;
     let mut reports = Vec::new();
+    let mut frames = Vec::new();
     for second in 1..=150 {
         field.advance(1, HZ).map_err(io::Error::other)?;
         reports.extend_from_slice(field.crossings());
+        let timing = field
+            .timing()
+            .ok_or_else(|| io::Error::other("Missing timing collector."))?;
+        frames.extend_from_slice(timing.frames());
         let (number, car) = field
             .cars()
             .next()
@@ -621,7 +640,7 @@ pub fn self_test() -> io::Result<()> {
             return Err(io::Error::other("Field self-test failed."));
         }
         if let [lap] = field.finishes() {
-            return lines::check_lap(origin, &reports, lap);
+            return lines::check_lap(&frames, &reports, lap);
         }
     }
     Err(io::Error::other("No timed lap in the field self-test."))

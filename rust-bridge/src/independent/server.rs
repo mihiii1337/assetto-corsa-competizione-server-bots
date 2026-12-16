@@ -1,13 +1,16 @@
 //! Apply a server grid and successive race schedules to the offline field.
 //! The caller supplies complete message bodies from one clock domain.
-use super::{assigned_entries, boundary_tick, closing::Closing, Entry, LocalCar, Schedule, Worker};
+use super::{
+    assigned_entries, boundary_tick, closing::Closing, Entry, LocalCar, Schedule, Session,
+    TimingCollector, Worker,
+};
 use crate::{grid::grid, schedule::relative};
 use server_bots_sim::{formation::TARGET_KMH, race::ClosedCourse};
 
 pub(super) struct ServerRace {
     local: Vec<LocalCar>,
     clock: Schedule,
-    intervals: [Interval; 7],
+    intervals: Intervals,
 }
 
 fn entries(frame: &[u8], local: &[LocalCar]) -> Result<Vec<Entry>, String> {
@@ -26,26 +29,55 @@ const MAX_READING: f64 = (1_u64 << 32) as f64 * 1.5;
 // A projection of the same boundary can change when the server updates
 // its clock estimate. Use the original release as the time reference.
 // Each difference can have a rounding error at both ends of the interval.
-#[derive(Clone, Copy)]
-struct Interval {
-    ms: f64,
-    tolerance: f64,
+// Entry [i][j] is the upper bound on time[j] - time[i]. The reverse
+// entry supplies the negative lower bound. The schedule has at most six times.
+type Intervals = Box<[[f64; 6]; 6]>;
+
+fn difference(a: f64, b: f64) -> f64 {
+    let delta = a - b;
+    if delta.abs() < 2147483648. {
+        delta
+    } else {
+        relative(a, b)
+    }
 }
 
-fn interval(a: f64, b: f64) -> Interval {
-    let half_unit = |v: f64| {
-        let x = (v as f32).abs();
-        f64::from(x.next_up() - x) * 0.5
-    };
-    let delta = a - b;
-    Interval {
-        ms: if delta.abs() < 2147483648. {
-            delta
-        } else {
-            relative(a, b)
-        },
-        tolerance: half_unit(a) + half_unit(b),
+// A coarse release can hide a change between two precise times. Compare
+// every pair (at most 15) in prefix order, so new markers only add pairs.
+fn check_intervals(times: &[f64], previous: Option<&ServerRace>) -> Result<Intervals, String> {
+    let below = |x: f64| (x - f64::from((x as f32).next_down())) * 0.5;
+    let above = |x: f64| (f64::from((x as f32).next_up()) - x) * 0.5;
+    let mut bounds = previous.map_or_else(
+        || Box::new([[f64::INFINITY; 6]; 6]),
+        |race| race.intervals.clone(),
+    );
+    for (i, &end) in times.iter().enumerate() {
+        bounds[i][i] = 0.;
+        for (j, &start) in times[..i].iter().enumerate() {
+            // The order check uses release as its reference. The interval
+            // from countdown to finish can exceed half a clock cycle.
+            let ms = (end - start).rem_euclid((1_u64 << 32) as f64);
+            bounds[i][j] = bounds[i][j].min((below(end) + above(start) - ms).min(0.));
+            bounds[j][i] = bounds[j][i].min(ms + above(end) + below(start));
+        }
     }
+    // Check all chains of intervals. A negative cycle would require
+    // a marker to occur before itself. Save only the direct bounds so
+    // repeated messages cannot accumulate rounding errors in the sums.
+    let mut paths = *bounds;
+    for k in 0..times.len() {
+        let via = paths[k];
+        for row in paths.iter_mut().take(times.len()) {
+            let step = row[k];
+            for (value, tail) in row.iter_mut().zip(via).take(times.len()) {
+                *value = value.min(step + tail);
+            }
+        }
+    }
+    if (0..times.len()).any(|i| paths[i][i] < 0.) {
+        return Err("A known race interval changed.".into());
+    }
+    Ok(bounds)
 }
 
 fn read_clock(
@@ -53,7 +85,7 @@ fn read_clock(
     start_ms: u32,
     formation_m: Option<f64>,
     previous: Option<&ServerRace>,
-) -> Result<(Schedule, [Interval; 7]), String> {
+) -> Result<(Schedule, Intervals), String> {
     let mut clock = Schedule::decode(frame).ok_or("Invalid race schedule.")?;
     // These messages contain a countdown, an optional formation marker,
     // then green with either both closing times or neither.
@@ -69,14 +101,15 @@ fn read_clock(
     if raw[..n].iter().any(|v| !(-HOUR..=MAX_READING).contains(v)) {
         return Err("Race time outside the clock range.".into());
     }
-    let mut intervals = raw.map(|v| interval(v, release));
+    let offsets = raw.map(|v| difference(v, release));
     // Validate this projection before using any previously accepted
     // times. Rounding tolerance must never hide a reversed interval.
-    if intervals[..n].windows(2).any(|w| w[0].ms > w[1].ms)
-        || (n == 6 && (intervals[3].ms >= intervals[4].ms || intervals[4].ms >= intervals[5].ms))
+    if offsets[..n].windows(2).any(|w| w[0] > w[1])
+        || (n == 6 && (offsets[3] >= offsets[4] || offsets[4] >= offsets[5]))
     {
         return Err("Check the order of the incoming race times.".into());
     }
+    let intervals = check_intervals(&raw[..n], previous)?;
     if let Some(race) = previous {
         let old = race.clock;
         if old.index != clock.index
@@ -86,25 +119,13 @@ fn read_clock(
             return Err("The signal does not extend the active race schedule.".into());
         }
         for (i, bound) in clock.bounds[..n].iter_mut().enumerate() {
-            let current = intervals[i];
-            if old.present & (1 << i) != 0 {
-                // Keep the original interval. Moving the time to the
-                // first clock can change its precision as an f32.
-                let first = race.intervals[i];
-                if (current.ms - first.ms).abs() > current.tolerance + first.tolerance {
-                    return Err("A known race interval changed.".into());
-                }
-                if i == 2 && old.present & GREEN == 0 && clock.present & GREEN != 0 {
-                    // Take the formation marker and the first green from
-                    // the same message. At rollover the previous marker
-                    // can round past green. Both phases use formation.
-                    *bound = old.bounds[1] + current.ms;
-                } else {
-                    intervals[i] = first;
-                    *bound = old.bounds[i];
-                }
+            // At rollover the old formation marker can round past
+            // green. Read those two times from the same projection.
+            let first_green = old.present & GREEN == 0 && clock.present & GREEN != 0;
+            if old.present & (1 << i) == 0 || (i == 2 && first_green) {
+                *bound = old.bounds[1] + offsets[i];
             } else {
-                *bound = old.bounds[1] + current.ms;
+                *bound = old.bounds[i];
             }
         }
     }
@@ -146,6 +167,17 @@ fn limits(clock: Schedule, start_ms: u32) -> Result<Option<Closing>, String> {
     Closing::with_times(ms(3), ms(4), ms(5), true).map(Some)
 }
 
+impl Session {
+    // Set the timing state once, when the server first confirms green.
+    // A repeat signal must preserve all the sector and lap history.
+    fn confirm_timing(&mut self, clock: Schedule, closing: Option<Closing>) {
+        self.timing = closing
+            .as_ref()
+            .map(|_| TimingCollector::from_server(self.start_ms, clock, &self.entries));
+        self.closing = closing;
+    }
+}
+
 impl<'a> Worker<'a> {
     /// Use one race grid (0x3f) and one schedule (0x28). Include each
     /// message type. Omit the transport length. Use the client's clock.
@@ -165,7 +197,7 @@ impl<'a> Worker<'a> {
         let (clock, intervals) = read_clock(schedule, start_ms, formation_m, None)?;
         let closing = limits(clock, start_ms)?;
         let mut worker = Self::build(course, cars, epoch, start_ms, phases(clock), formation_m)?;
-        worker.session.closing = closing;
+        worker.session.confirm_timing(clock, closing);
         worker.server = Some(ServerRace {
             local,
             clock,
@@ -202,7 +234,7 @@ impl<'a> Worker<'a> {
                     boundary_tick(start, clock.bounds[3]),
                 );
             }
-            self.session.closing = closing;
+            self.session.confirm_timing(clock, closing);
         }
         self.schedule = phases(clock);
         race.clock = clock;
