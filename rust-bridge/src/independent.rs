@@ -17,10 +17,12 @@ mod checks;
 mod closing;
 mod lines;
 mod motion;
+mod order;
 mod stream;
 mod traffic;
 
 pub use motion::{MotionCar, MotionFrame};
+pub use order::{assigned_entries, LocalCar};
 pub use stream::run;
 pub use traffic::{Observation, Traffic};
 
