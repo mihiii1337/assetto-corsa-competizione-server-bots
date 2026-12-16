@@ -842,12 +842,8 @@ impl eframe::App for Garage {
 fn main() -> eframe::Result<()> {
     let mode = env::args().nth(1);
     match mode.as_deref() {
-        Some("--offline-self-test") => {
-            if offline::self_test().is_err() {
-                std::process::exit(1)
-            }
-            return Ok(());
-        }
+        Some("--offline") => return offline::run_cli(false, env::args_os().skip(2)),
+        Some("--offline-self-test") => return offline::run_cli(true, env::args_os().skip(2)),
         Some("--worker") => std::process::exit(session::run_worker().unwrap_or_else(|e| {
             eprintln!("Worker failed: {e}");
             1
@@ -863,9 +859,6 @@ fn main() -> eframe::Result<()> {
             return Ok(());
         }
         _ => {}
-    }
-    if mode.as_deref() == Some("--offline") {
-        return offline::run();
     }
     let options = native_options([990., 666.]);
     eframe::run_native(TITLE, options, Box::new(|cc| Ok(Box::new(Garage::new(cc)))))

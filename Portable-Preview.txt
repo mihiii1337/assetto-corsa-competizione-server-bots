@@ -20,6 +20,9 @@ Oval starts automatically. Select Pass to follow car 23 on the oval.
 Select Mixed for a 2.03 km circuit with left and right turns.
 Select Local CSV to use a 400 Hz position file from your PC.
 Select Local JSON and Choose JSON to use a flat outline. Select Start race.
+To select an outline at startup, run this command in PowerShell.
+& ".\Server Bots.exe" --offline --map ".\tracks\example.json"
+Use the path to your file. The ZIP contains no track files.
 Changing the circuit clears the previous race.
 
 For Local CSV, select Choose CSV. Enter the horizontal distance in metres

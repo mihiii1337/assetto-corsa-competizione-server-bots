@@ -666,6 +666,36 @@ fn standings(
     follow
 }
 
+/// Accept only the optional `--map PATH` after the mode switch.
+pub fn run_cli(
+    test: bool,
+    mut args: impl Iterator<Item = std::ffi::OsString>,
+) -> eframe::Result<()> {
+    let map = if let Some(flag) = args.next() {
+        let Some(path) = args.next().map(std::path::PathBuf::from) else {
+            std::process::exit(2);
+        };
+        if flag != "--map"
+            || args.next().is_some()
+            || !path
+                .extension()
+                .is_some_and(|s| s.eq_ignore_ascii_case("json"))
+        {
+            std::process::exit(2);
+        }
+        Some(path)
+    } else {
+        None
+    };
+    if test {
+        if map.as_deref().map_or_else(self_test, check_map).is_err() {
+            std::process::exit(1);
+        }
+        return Ok(());
+    }
+    run_with_map(map)
+}
+
 pub fn run() -> eframe::Result<()> {
     run_with_map(None)
 }
