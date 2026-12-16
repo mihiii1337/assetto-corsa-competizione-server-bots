@@ -127,6 +127,8 @@ fn wrong_or_incomplete_schedules_leave_the_field_running() {
         (7, schedule(0, &[0., 0., 1., 1., 2., 3.])),
         (7, schedule(4, &[4., 0., 0., 0., 2., 3.])),
         (7, schedule(4, &[-5000., -2000., -2000., -2000., 0., 3.])),
+        // Each reading is within half a cycle of entry. The session is longer.
+        (7, schedule(0, &[-2e9, -2e9, -2e9, -2e9, 1e8, 2e8])),
         (7, schedule(4, &[0., 0., 0., 0., 2., 1.])),
         (7, schedule(4, &[0., 0., 0., 0., 2., f32::NAN])),
         (7, schedule(4, &[0., 0., 0., 0., 2., 1e20])),

@@ -273,7 +273,9 @@ Example for qualifying with two seconds left before release
 {"op":"pitclock","epoch":2,"index":1,"startMs":1000,"cars":[{"number":720,"slot":2}],"schedule":[40,1,1,0,0,0,0,1,0,128,59,69,1,0,128,59,69,1,0,128,59,69,1,0,78,109,72,1,0,244,123,72,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,4,0,0,0,0]}
 ```
 
-The first time starts the countdown. The next three times must give the same release. Allow at most one hour for the countdown. If release is in the past, the car can leave on the first step. The last two times give the flag and the end. Enter before the flag. If the two times are equal, the session ends at the flag. The clock can return to zero. Keep all times within half a clock cycle of entry.
+The first time starts the countdown. The next three times must give the same release. Allow at most one hour for the countdown. If release is in the past, the car can leave on the first step. The last two times give the flag and the end. Enter before the flag. If the two times are equal, the session ends at the flag.
+
+The clock can return to zero. Keep each time less than half a clock cycle from entry. The interval from release to the end must not exceed 2,147,483,648 ms (half a cycle). Include the time before entry if the car joins after release.
 
 ## Use a server grid and clock
 
