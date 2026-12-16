@@ -234,6 +234,24 @@ fn a_replacement_driver_starts_with_no_results_and_can_set_a_new_time() {
 }
 
 #[test]
+fn the_last_traffic_report_does_not_require_another_sample_after_the_end() {
+    let other = json!({"number":99,"xM":900.,"zM":900.,"vxMps":0.,"vzMps":0.,"yawRad":0.});
+    let mut last = advance(40);
+    last["traffic"] = json!({"tick":0,"cars":[other]});
+    let mut too_long = last.clone();
+    too_long["ticks"] = 41.into();
+    let replies = run(&[limited(pits(), 81, 91), too_long, last, advance(1)]);
+    assert_eq!(replies[1]["ok"], false);
+    assert_eq!(replies[2]["tick"], 37);
+    assert_eq!(replies[2]["phase"], "ended");
+    assert_eq!(replies[3]["ok"], false);
+    assert!(replies[3]["error"]
+        .as_str()
+        .unwrap()
+        .contains("new session"));
+}
+
+#[test]
 fn invalid_limits_leave_the_current_session_and_clock_unchanged() {
     let mut practice = limited(pits(), 1251, 1502);
     practice["session"] = "practice".into();

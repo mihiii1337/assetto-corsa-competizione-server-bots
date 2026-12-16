@@ -164,6 +164,13 @@ impl Session {
         if !(1..=HZ).contains(&ticks) {
             return Err(format!("Request 1 to {HZ} ticks."));
         }
+        // An ended session needs a new epoch even if the previous
+        // command supplied traffic. Check the full request for traffic
+        // limits before applying a shorter final batch.
+        let steps = match &self.closing {
+            Some(limit) => limit.batch(tick, ticks)?,
+            None => ticks,
+        };
         let bodies = match snapshot {
             Some(snapshot) => snapshot.prepare(tick, ticks, &self.entries)?,
             None if self.expect_traffic => {
@@ -171,14 +178,10 @@ impl Session {
             }
             None => Vec::new(),
         };
-        let ticks = match &self.closing {
-            Some(limit) => limit.batch(tick, ticks)?,
-            None => ticks,
-        };
         self.expect_traffic = !bodies.is_empty();
         self.pending.clear();
         self.pending_crossings.clear();
-        Ok((ticks, bodies))
+        Ok((steps, bodies))
     }
 
     fn record(&mut self, step: Result<&[AssignedCar], String>) -> Result<(), String> {

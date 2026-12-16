@@ -7,13 +7,13 @@ A Windows desktop app by [mihiii1337](https://github.com/mihiii1337) for adding 
 >
 > As the operator, you are responsible for checking that registration is off before starting bots. The app does not check lobby registration or block connections based on it. On ACCD, verify that the active `cfg/configuration.json` has `"registerToLobby": 0`.
 
-**[Download Preview 8](https://github.com/mihiii1337/assetto-corsa-competizione-server-bots/releases/tag/v0.1.0-preview.8)** · [Build from source](BUILDING.md) · [Known issues](https://github.com/mihiii1337/assetto-corsa-competizione-server-bots/issues)
+**[Download Preview 9](https://github.com/mihiii1337/assetto-corsa-competizione-server-bots/releases/tag/v0.1.0-preview.9)** · [Build from source](BUILDING.md) · [Known issues](https://github.com/mihiii1337/assetto-corsa-competizione-server-bots/issues)
 
 | Test | Download | First step after extraction |
 | --- | --- | --- |
-| Watch 24 cars in the Windows app | `Server-Bots-0.1.0-preview.8-windows-x64.zip` | Open **Server Bots.exe** and select **Offline race**. |
-| Run ten timed laps on Windows | `Standalone-Driver-0.1.0-preview.8-windows-x64.zip` | Open **Run test.cmd**. The test uses Windows PowerShell. |
-| Run ten timed laps on Linux | `Standalone-Driver-0.1.0-preview.8-linux-x64.tar.gz` | Open a terminal in the extracted folder. Run `./driver --field < mixed.jsonl`. |
+| Watch 24 cars in the Windows app | `Server-Bots-0.1.0-preview.9-windows-x64.zip` | Open **Server Bots.exe** and select **Offline race**. |
+| Check a timed finish on Windows | `Standalone-Driver-0.1.0-preview.9-windows-x64.zip` | Open **Run finish.cmd**. The test uses Windows PowerShell. |
+| Check a timed finish on Linux | `Standalone-Driver-0.1.0-preview.9-linux-x64.tar.gz` | Open a terminal in the extracted folder. Run `./driver --field < finish.jsonl \| tail -n 1`. |
 
 Extract each package into a separate folder. Keep the desktop app and its `engine` folder together. The app needs Windows x64, DirectX 12 and the Microsoft Visual C++ v14 x64 runtime. The Linux driver needs x86-64, glibc 2.35 or later and `libgcc_s.so.1`. All three offline tests work without a game installation or a server.
 
@@ -45,13 +45,15 @@ Offline races do not connect to a server or send lap times to the lobby. A local
 
 The [standalone driver](docs/assigned-driver.md) accepts grid positions and start times from a local program. It returns each car's position, controls and lap times. The `--field` command can continue past two timed laps. Send more `advance` commands to keep the same cars on the circuit. This mode works offline only.
 
-The supplied test uses **Mixed**. Expect 24 cars, ten timed laps per car and 240 valid laps in total. On Linux, the driver writes 657 lines of JSON. The final reply gives the lap count and best time for each car. Read all replies for the individual lap times. You can also [build the driver from source](BUILDING.md#build-the-standalone-driver).
+The short test uses **Mixed**. Car 6 wins the race at 61.907 seconds. Car 720 sets the fastest lap and finishes second. The last reply gives the race order at tick 38,001.
 
-The current source also supports [practice, qualifying and a race in one process](docs/assigned-driver.md#start-in-the-pits). Assign pit boxes first. Supply the race grid separately. Drivers can join or leave during practice and qualifying. Build the driver from source for these commands. Preview 8 supports the race grid only.
+For the ten-lap test, open **Run ten laps.cmd** on Windows or run `./driver --field < mixed.jsonl` on Linux. Expect 24 cars and 240 valid laps. On Linux, the driver writes 657 lines of JSON. Read all replies for the individual lap times. You can also [build the driver from source](BUILDING.md#build-the-standalone-driver).
+
+For [practice, qualifying and a race in one process](docs/assigned-driver.md#start-in-the-pits), assign pit boxes first. Supply the race grid separately. Drivers can join or leave during practice and qualifying before the flag. On Windows, open **Run test.cmd** to check all three sessions. For your own tests, you can [set a time limit](docs/assigned-driver.md#set-a-session-finish) and [move the timing lines](docs/assigned-driver.md#read-sector-times-during-a-lap).
 
 Use [a local pit layout](docs/assigned-driver.md#supply-a-pit-layout) to set the box positions and exit paths for a circuit. The [example for Mixed](rust-bridge/examples/mixed-pits.json) has boxes 2, 7 and 24 on the left. Without a layout, the driver uses 24 boxes on the right.
 
-The standalone driver can [observe cars from a second controller](docs/assigned-driver.md#observe-other-cars). The local drivers check for traffic before leaving the pits, during formation and on the circuit. Use the source build for this offline test.
+The standalone driver can [observe cars from a second controller](docs/assigned-driver.md#observe-other-cars). The local drivers check for traffic before leaving the pits, during formation and on the circuit. [Some lane changes can still cause overlap](https://github.com/mihiii1337/assetto-corsa-competizione-server-bots/issues/51). Only the local cars get results.
 
 ## Project independence and game dependency
 

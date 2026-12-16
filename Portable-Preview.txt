@@ -1,5 +1,5 @@
 Assetto Corsa Competizione Server Bots
-Windows x64 | 0.1.0-preview.8 | mihiii1337
+Windows x64 | 0.1.0-preview.9 | mihiii1337
 
 WARNING - PUBLIC LOBBY
 
@@ -36,12 +36,14 @@ LONGER OFFLINE TEST
 
 The viewer stops after two timed laps. For ten laps per car, download the
 separate Standalone-Driver Windows ZIP from the same release. Extract it
-into a different folder. Open Run test.cmd and wait for 240 valid laps.
+into a different folder. Open Run ten laps.cmd and wait for 240 valid laps.
+Open Run finish.cmd to check a two-car finish. Car 6 wins the race.
+Open Run test.cmd for practice, qualifying and a race with 24 cars.
 Keep the driver in this app's engine folder in place.
 
 The command engine\driver.exe --field also accepts a grid and clock from
 a local program. For the input and output formats, see the driver guide.
-https://github.com/mihiii1337/assetto-corsa-competizione-server-bots/blob/v0.1.0-preview.8/docs/assigned-driver.md
+https://github.com/mihiii1337/assetto-corsa-competizione-server-bots/blob/v0.1.0-preview.9/docs/assigned-driver.md
 
 LIVE SESSIONS
 
