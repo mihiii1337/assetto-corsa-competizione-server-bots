@@ -21,7 +21,11 @@ pub(super) enum Circuit {
     Oval,
     Mixed,
     Local,
-    Json,
+    Map,
+}
+
+pub(super) fn is_racing_line(path: &Path) -> bool {
+    track_outline::line_name(path).is_some()
 }
 
 impl Circuit {
@@ -30,7 +34,7 @@ impl Circuit {
             Self::Oval => "Oval",
             Self::Mixed => "Mixed",
             Self::Local => "Local CSV",
-            Self::Json => "Local JSON",
+            Self::Map => "Track map",
         }
     }
 
@@ -39,7 +43,7 @@ impl Circuit {
             Self::Oval => "Oval circuit",
             Self::Mixed => "Mixed circuit",
             Self::Local => "Use a local circuit",
-            Self::Json => "Use a track outline",
+            Self::Map => "Use a track outline",
         }
     }
 }
@@ -89,10 +93,14 @@ fn read_course(
     cancel: &AtomicBool,
 ) -> Result<ClosedCourse, String> {
     check(cancel)?;
-    let file = File::open(path).map_err(|_| "Cannot open the file. Select another file.")?;
     match crossing {
-        Some(distance) => read_positions(file, distance, cancel),
-        None => track_outline::read(file, None),
+        Some(distance) => {
+            let file =
+                File::open(path).map_err(|_| "Cannot open the file. Select another file.")?;
+            read_positions(file, distance, cancel)
+        }
+        None if super::outlines::is_map(path) => track_outline::open(path, None),
+        None => Err("Select a JSON outline or a file named <track>-raceline.csv. Use Local CSV for a 400 Hz recording.".into()),
     }
 }
 
@@ -175,8 +183,8 @@ impl LocalFile {
 
     pub(super) fn load(&mut self, circuit: Circuit) -> Result<(), String> {
         let (path, crossing) = match circuit {
-            Circuit::Json => (
-                self.outlines.path().ok_or("Select a JSON file first.")?,
+            Circuit::Map => (
+                self.outlines.path().ok_or("Select a track map first.")?,
                 None,
             ),
             Circuit::Local => (
@@ -228,7 +236,7 @@ impl LocalFile {
         circuit: Circuit,
         error: Option<&str>,
     ) -> Action {
-        let json = circuit == Circuit::Json;
+        let map = circuit == Circuit::Map;
         let center = area.center() - vec2(0., 12.);
         let panel = Rect::from_center_size(center, vec2(area.width().min(580.), 350.));
         let p = ui.painter_at(panel);
@@ -240,7 +248,7 @@ impl LocalFile {
             &p,
             at(42.),
             Align2::LEFT_CENTER,
-            if json {
+            if map {
                 "Use one lap in metres. Put the points in the direction of travel."
             } else {
                 "Use a 400 Hz position file. The cars drive the route at their own speed."
@@ -252,8 +260,8 @@ impl LocalFile {
             &p,
             at(65.),
             Align2::LEFT_CENTER,
-            if json {
-                "The points array must contain [x, z] pairs."
+            if map {
+                "Select a JSON outline or an x,z file named <track>-raceline.csv."
             } else {
                 "tick,x_m,y_m,z_m"
             },
@@ -263,17 +271,17 @@ impl LocalFile {
         let mut result = Action::None;
         let choose = Rect::from_min_size(at(91.), vec2(118., 34.));
         p.rect_filled(choose.expand(1.), 6, RAIL);
-        let (label, filter, extension) = if json {
-            ("Choose JSON", "Track outline", "json")
+        let (label, filter, extensions): (_, _, &[&str]) = if map {
+            ("Choose map", "Track outline", &["json", "csv"])
         } else {
-            ("Choose CSV", "Position CSV", "csv")
+            ("Choose CSV", "Position CSV", &["csv"])
         };
         if button(ui, choose, label, false, true) {
             if let Some(path) = rfd::FileDialog::new()
-                .add_filter(filter, &[extension])
+                .add_filter(filter, extensions)
                 .pick_file()
             {
-                if json {
+                if map {
                     self.outlines.choose(&path);
                 } else {
                     self.path = Some(path);
@@ -285,12 +293,12 @@ impl LocalFile {
             choose.right_top() + vec2(12., 0.),
             pos2(inner.right(), choose.bottom()),
         );
-        let ready = if json {
+        let ready = if map {
             !self.outlines.is_empty()
         } else {
             self.path.is_some()
         };
-        if json && ready {
+        if map && ready {
             if self.outlines.menu(ui, name_rect) {
                 result = Action::Edit;
             }
@@ -298,7 +306,7 @@ impl LocalFile {
             let file = self
                 .path
                 .as_ref()
-                .filter(|_| !json)
+                .filter(|_| !map)
                 .and_then(|p| p.file_name())
                 .and_then(|s| s.to_str())
                 .unwrap_or("No file selected");
@@ -308,7 +316,7 @@ impl LocalFile {
             );
         }
         let mut enter = false;
-        if json {
+        if map {
             text(
                 &p,
                 at(161.),
@@ -321,7 +329,7 @@ impl LocalFile {
                 &p,
                 at(186.),
                 Align2::LEFT_CENTER,
-                "The list shows JSON files in the same folder.",
+                "Keep <track>-segments.json beside the racing line for sector positions.",
                 14.,
                 DIM,
             );
@@ -373,7 +381,7 @@ impl LocalFile {
         child.set_clip_rect(note);
         child.colored_label(
             if error.is_some() { RED } else { DIM },
-            error.unwrap_or(if json {
+            error.unwrap_or(if map {
                 ""
             } else {
                 "Include 10 m before the first crossing and 10 m after the second."

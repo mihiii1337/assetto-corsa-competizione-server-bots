@@ -1,6 +1,6 @@
 # Runtime dependencies and offline checks
 
-The Windows offline viewer and standalone driver can read a [local JSON outline](local-outlines.md) with the [same Rust reader](../track_outline.rs). The reader generates a flat circuit in memory. The live driver needs a separate profile.
+The Windows offline viewer and standalone driver can read [local JSON outlines and CSV racing lines](local-outlines.md) with the [same Rust reader](../track_outline.rs). The reader generates a flat circuit in memory. The live driver needs a separate profile.
 
 The Windows worker also accepts a [Nürburgring GP profile](gp-profile.md). This option requires its own cache and measured pit and grid references. The previous C interfaces keep the Misano defaults.
 

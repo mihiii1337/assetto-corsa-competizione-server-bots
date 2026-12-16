@@ -116,7 +116,7 @@ impl Dashboard {
     fn select_map(&mut self, path: &std::path::Path) {
         self.stop();
         self.focus = 1;
-        self.circuit = Circuit::Json;
+        self.circuit = Circuit::Map;
         self.local.outlines.choose(path);
     }
 
@@ -126,7 +126,7 @@ impl Dashboard {
         match self.circuit {
             Circuit::Oval => self.prepare(Ok(None)),
             Circuit::Mixed => self.prepare(ClosedCourse::mixed().map(Some)),
-            Circuit::Local | Circuit::Json => (),
+            Circuit::Local | Circuit::Map => (),
         }
     }
 
@@ -262,7 +262,7 @@ impl Dashboard {
             (Circuit::Oval, 60.),
             (Circuit::Mixed, 68.),
             (Circuit::Local, 86.),
-            (Circuit::Json, 92.),
+            (Circuit::Map, 92.),
         ] {
             let rect = Rect::from_min_size(pos2(left, y - 16.), vec2(width, 32.));
             let selected = self.circuit == circuit;
@@ -337,7 +337,7 @@ impl Dashboard {
             );
             return;
         }
-        if matches!(self.circuit, Circuit::Local | Circuit::Json) {
+        if matches!(self.circuit, Circuit::Local | Circuit::Map) {
             match self.local.show(ui, r, self.circuit, error) {
                 circuits::Action::Edit => {
                     self.setup_error = None;
@@ -490,7 +490,7 @@ impl Dashboard {
             }
         }
         let w = if small { 56. } else { 76. };
-        if self.circuit == Circuit::Json {
+        if self.circuit == Circuit::Map {
             let width = (r.right() - 3. * (w + 5.) - x - 10.).min(360.);
             let menu = Rect::from_min_size(pos2(x + 5., r.bottom() - 54.), vec2(width, 36.));
             if self.local.outlines.menu(ui, menu) {
@@ -676,12 +676,7 @@ pub fn run_cli(
         let Some(path) = args.next().map(std::path::PathBuf::from) else {
             std::process::exit(2);
         };
-        if flag != "--map"
-            || args.next().is_some()
-            || !path
-                .extension()
-                .is_some_and(|s| s.eq_ignore_ascii_case("json"))
-        {
+        if flag != "--map" || args.next().is_some() || !outlines::is_map(&path) {
             std::process::exit(2);
         }
         Some(path)

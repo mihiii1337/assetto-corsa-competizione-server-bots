@@ -634,7 +634,7 @@ fn course(args: &[OsString]) -> io::Result<(ClosedCourse, Reports)> {
     let usage = || {
         io::Error::new(
             io::ErrorKind::InvalidInput,
-            "Use driver --field [positions.csv crossing_m | --map track.json] [--pits path.json] [--timing default | --timing start_m first_m second_m] [--timing-frames] [--motion ticks [--location-frames]] [--short-green fraction].",
+            "Use driver --field [positions.csv crossing_m | --map path] [--pits path.json] [--timing default | --timing start_m first_m second_m] [--timing-frames] [--motion ticks [--location-frames]] [--short-green fraction].",
         )
     };
     let metres = |s: &OsString| {
@@ -724,7 +724,7 @@ fn course(args: &[OsString]) -> io::Result<(ClosedCourse, Reports)> {
     let mut course = match (source, gates) {
         (Some(Source::Recording(path, crossing)), gates) => recording(path, crossing, gates)?,
         (Some(Source::Map(path)), gates) => {
-            track_outline::read(File::open(path)?, gates).map_err(io::Error::other)?
+            track_outline::open(std::path::Path::new(path), gates).map_err(io::Error::other)?
         }
         (None, Some(lines)) => ClosedCourse::mixed()
             .and_then(|c| c.with_timing(lines))
