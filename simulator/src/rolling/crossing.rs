@@ -31,17 +31,19 @@ impl Crossing {
 }
 
 impl Lane {
-    // Check one stop gap behind the car and about three seconds ahead
-    // at the formation speed. Check every segment, including short bends
+    // Allow about three seconds on each side at the formation speed.
+    // A car can still cross behind us after the exit of a bend.
+    // Check every segment, including short bends
     // that end parallel to the original heading. Allow 1 cm per metre.
     fn straight(&self, s: f64, sin: f64, cos: f64) -> bool {
-        let end = s + 62.;
-        if s < STOP_GAP_M || end > self.line.length_m() {
+        const LOOK_M: f64 = 62.;
+        let end = s + LOOK_M;
+        if s < LOOK_M || end > self.line.length_m() {
             return false;
         }
         let path = self.line.path();
         let start = path
-            .partition_point(|p| p.s <= s - STOP_GAP_M)
+            .partition_point(|p| p.s <= s - LOOK_M)
             .saturating_sub(1);
         path[start..]
             .windows(2)
@@ -144,41 +146,42 @@ impl RollingField {
             {
                 let length = body.half_length + other.half_length;
                 let width = body.half_width + other.half_width;
-                // Check the outside before using the extra space in the
-                // prediction. Reserve part of the shift for steering delay.
-                let shift = self.lateral_space(i, traffic, Clearance::Straight);
-                let clear = |ahead: f64, across: f64| {
-                    let time = (across - width + shift.abs().min(0.6)).max(0.) / closing;
+                // At 0.65 m/s it takes about two seconds to close the
+                // normal gap. Keep the regular controls below this rate.
+                let [x, y] = lane.line.point(progress);
+                let dx = x - other.center[0];
+                let dy = y - other.center[1];
+                let ahead = dx * cos + dy * sin;
+                let across = side * (dx * sin - dy * cos);
+                let crossing = closing > 0.65
+                    && forward > 10.
+                    && (-1.0..STOP_GAP_M - 0.5).contains(&ahead)
+                    && (1.0..2. * OFFSET_M - 0.01).contains(&across);
+                if crossing && across < 2. * OFFSET_M - 0.1 {
+                    crossings[i].shift = self.lateral_space(i, traffic, Clearance::Straight);
+                }
+                // Reserve part of the shift for steering delay. The actual
+                // separation already includes any completed movement.
+                let allowance = crossings[i].shift.abs().min(0.6);
+                let remaining = (allowance - (lateral - across).max(0.)).max(0.);
+                let clear = |ahead: f64, room: f64| {
+                    let time = (room - width).max(0.) / closing;
                     ahead + (speed - forward) * time >= length
                 };
                 // Release the front row only if the car is at most half
                 // a metre behind and can clear the crossing car.
-                pass = lead >= -0.5 && lateral > 0.5 && clear(lead, lateral);
-                // At 0.65 m/s it takes about two seconds to close the
-                // normal gap. Keep the regular controls below this rate.
-                if closing > 0.65 && forward > 10. {
-                    let [x, y] = lane.line.point(progress);
-                    let dx = x - other.center[0];
-                    let dy = y - other.center[1];
-                    let ahead = dx * cos + dy * sin;
-                    let across = side * (dx * sin - dy * cos);
-                    if (-1.0..STOP_GAP_M - 0.5).contains(&ahead)
-                        && (1.0..2. * OFFSET_M - 0.01).contains(&across)
-                    {
-                        // Keep a lead above 1.55 m unless we gain less than
-                        // 0.6 m per metre of side travel. At almost equal
-                        // speeds the other car can still reach our tail.
-                        // The last row can release the brake if a slow car
-                        // falls behind quickly. A rear row can limit this gain.
-                        crossings[i].brake = (ahead <= 1.55 || speed - forward < 0.6 * closing)
-                            && (pos.row_m < last
-                                || forward > LANE_SPEED
-                                || speed - forward < 1.5 * closing)
-                            && !clear(ahead, across);
-                        if across < 2. * OFFSET_M - 0.1 {
-                            crossings[i].shift = shift;
-                        }
-                    }
+                pass = lead >= -0.5 && lateral > 0.5 && clear(lead, lateral + remaining);
+                if crossing {
+                    // Keep a lead above 1.55 m unless we gain less than
+                    // 0.6 m per metre of side travel. At almost equal
+                    // speeds the other car can still reach our tail.
+                    // The last row can release the brake if a slow car
+                    // falls behind quickly. A rear row can limit this gain.
+                    crossings[i].brake = (ahead <= 1.55 || speed - forward < 0.6 * closing)
+                        && (pos.row_m < last
+                            || forward > LANE_SPEED
+                            || speed - forward < 1.5 * closing)
+                        && !clear(ahead, across + allowance);
                 }
             }
             if self.positions.len() < 2 || lateral.abs() >= 2. * OFFSET_M {
@@ -245,16 +248,18 @@ mod tests {
 
     #[test]
     fn check_the_full_straight() {
-        let line = CircuitLine::new(&[[0., 0.], [120., 0.]]).unwrap();
+        let line = CircuitLine::new(&[[0., 0.], [200., 0.]]).unwrap();
         let lane = Lane::new(&line, 0.).unwrap();
-        assert!(lane.straight(30., 0., 1.));
-        assert!(!lane.straight(2., 0., 1.));
+        assert!(lane.straight(80., 0., 1.));
         assert!(!lane.straight(60., 0., 1.));
-        // This bend ends before the middle of the preview.
+        assert!(!lane.straight(140., 0., 1.));
+        // The short bend can be ahead of the car or behind it.
         let curve =
-            CircuitLine::new(&[[0., 0.], [44., 0.], [46., 0.4], [48., 0.], [120., 0.]]).unwrap();
+            CircuitLine::new(&[[0., 0.], [84., 0.], [86., 0.4], [88., 0.], [240., 0.]]).unwrap();
         let lane = Lane::new(&curve, 0.).unwrap();
-        assert!(!lane.straight(30., 0., 1.));
+        assert!(!lane.straight(70., 0., 1.));
+        assert!(!lane.straight(105., 0., 1.));
+        assert!(lane.straight(160., 0., 1.));
     }
 
     #[test]

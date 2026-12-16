@@ -136,7 +136,7 @@ The first step uses the measured position, velocity, heading and turn rate. For 
 
 For a longer command, the driver can use the estimated rate to calculate the heading after the first step. The estimate expires at the next report or at green, whichever comes first. At green, the driver calculates the heading from the original report and the elapsed time. An empty list clears the previous report.
 
-On a straight, the driver can move its steering target up to 0.74 m away from the other car in its row. It checks the lane for bends over the next 62 m. It also checks for local and observed cars on the outside. A car alongside or a car that approaches from behind can prevent the move.
+On a straight, the driver can move its steering target up to 0.74 m away from the other car in its row. It checks the lane for bends up to 62 m ahead and 62 m behind. It also checks for local and observed cars on the outside. A car alongside or a car that approaches from behind can prevent the move.
 
 The driver estimates the distance between the cars along the road when their sides can first touch. If the other car can pass behind, the driver can keep its speed. If the other car can cross in front, the driver can apply the brakes. A driver in the last row can release the brake when the other car falls behind quickly.
 

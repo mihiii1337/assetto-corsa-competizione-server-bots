@@ -212,3 +212,82 @@ fn full_grid() {
         40,
     );
 }
+
+#[test]
+fn keep_clear_when_the_inside_car_changes_direction_at_the_second_exit() {
+    use server_bots_sim::dynamics::HZ;
+    use std::f64::consts::PI;
+
+    // Two right turns of radius 45 m. The line is 230 m past the second exit.
+    let arc = |x: f64, sign: f64| {
+        (0..180).map(move |i| {
+            let (sin, cos) = (PI * f64::from(i) / 180.).sin_cos();
+            [x + sign * 45. * sin, -45. * (1. - sign * cos)]
+        })
+    };
+    let points: Vec<_> = (0..180)
+        .map(|x| [f64::from(x), 0.])
+        .chain(arc(180., 1.))
+        .chain((-229..=180).rev().map(|x| [f64::from(x), -90.]))
+        .chain(arc(-230., -1.))
+        .chain((-230..=0).map(|x| [f64::from(x), 0.]))
+        .collect();
+    let course = ClosedCourse::new(&points, [100., 350., 750.]).unwrap();
+    let worker = |slots: [u8; 2]| {
+        let entries = slots.map(|slot| Entry {
+            slot,
+            number: u16::from(slot),
+        });
+        Worker::new(&course, entries.into(), 1, 0, 3000, 61_870).unwrap()
+    };
+    let mut pair = worker([1, 2]);
+    let mut outside = worker([1, 7]);
+    // Report the inside car only. Omit the yaw rate for the last three
+    // seconds of the approach and for the lane change.
+    const EXIT: u64 = 19_981;
+    while pair.tick() < EXIT {
+        let mut report = snapshot(&pair);
+        report.cars.retain(|car| car.number == 2);
+        if report.tick + 3 * u64::from(HZ) >= EXIT {
+            report.cars[0].yaw_rate_rps = 0.;
+        }
+        outside.advance_with_traffic(1, 1, Some(&report)).unwrap();
+        pair.advance(1, 1).unwrap();
+    }
+    assert_eq!(outside.phase(), Phase::Formation);
+    let mut report = snapshot(&pair);
+    report.cars.retain(|car| car.number == 2);
+    let initial = report.cars[0].yaw_rate_rps;
+    report.cars[0].yaw_rate_rps = 0.;
+    // Change to a left turn over 0.4 s at constant speed.
+    let rate = |i| initial + (0.15 - initial) * (f64::from(i) / 160.).min(1.);
+    let dt = 1. / f64::from(HZ);
+    let mut first_brake = None;
+    for step in 1..=1400 {
+        outside.advance_with_traffic(1, 1, Some(&report)).unwrap();
+        report.tick += 1;
+        let car = &mut report.cars[0];
+        let angle = (rate(step - 1) + rate(step)) * 0.5 * dt;
+        let (sin, cos) = angle.sin_cos();
+        let vx = car.vx_mps * cos - car.vz_mps * sin;
+        let vz = car.vx_mps * sin + car.vz_mps * cos;
+        car.x_m += (vx + car.vx_mps) * 0.5 * dt;
+        car.z_m += (vz + car.vz_mps) * 0.5 * dt;
+        car.yaw_rad += angle;
+        car.vx_mps = vx;
+        car.vz_mps = vz;
+        for (number, local) in outside.cars() {
+            if number == 1 && local.controls.brake > 0. {
+                first_brake.get_or_insert(step);
+            }
+            let mut other = Vehicle::default().body();
+            other.center = [car.x_m, car.z_m];
+            other.yaw = car.yaw_rad;
+            assert!(
+                resolve(&mut body(local), &mut other).unwrap().is_none(),
+                "step {step}, car {number}"
+            );
+        }
+    }
+    assert!(first_brake.is_some_and(|tick| tick <= 160));
+}
