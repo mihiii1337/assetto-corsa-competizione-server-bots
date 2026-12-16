@@ -227,12 +227,24 @@ fn local_csv_uses_a_new_grid_and_can_recover_after_invalid_input() {
 }
 
 #[test]
-fn switch_local_json_tracks_without_a_crossing_distance() {
+fn switch_local_maps_without_a_crossing_distance() {
     use std::fs;
     let folder = std::env::temp_dir().join(format!("offline-outlines-{}", std::process::id()));
     fs::create_dir(&folder).unwrap();
     fs::create_dir(folder.join("folder.json")).unwrap();
     fs::write(folder.join("skip.csv"), "").unwrap();
+    let csv = "Centre-RACELINE.csv";
+    let sectors = "Centre-segments.json";
+    let mut rows = String::from("x,z\n");
+    for [x, z] in server_bots_sim::mixed_course::mixed_loop() {
+        rows.push_str(&format!("{x},{z}\n"));
+    }
+    fs::write(folder.join(csv), rows).unwrap();
+    fs::write(
+        folder.join(sectors),
+        r#"{"sectors":{"s1End":0.26,"s2End":0.71}}"#,
+    )
+    .unwrap();
     fs::write(folder.join("bad.json"), "{}").unwrap();
     let long_name = format!("alpha-{}.json", "long-track-".repeat(8));
     for (name, scale) in [(long_name.as_str(), 1.), ("West.JSON", 1.5)] {
@@ -241,15 +253,15 @@ fn switch_local_json_tracks_without_a_crossing_distance() {
             *x *= scale;
             *z *= scale;
         }
-        let data = serde_json::json!({"points": points});
+        let data = serde_json::json!({"points": points, "timingFromFirstPoint":[0.26,0.71]});
         fs::write(folder.join(name), data.to_string()).unwrap();
     }
     for embedded in [true, false] {
         let mut view = Dashboard::default();
         let screen = Screen::new(embedded);
         screen.ctx.set_visuals(egui::Visuals::light());
-        screen.click(&mut view, "Local JSON");
-        assert!(screen.label(&mut view, "Choose JSON").is_some());
+        screen.click(&mut view, "Track map");
+        assert!(screen.label(&mut view, "Choose map").is_some());
         assert!(screen.label(&mut view, "First crossing (m)").is_none());
         view.local.crossing = "invalid".into();
         view.select_map(&folder.join("bad.json"));
@@ -260,6 +272,8 @@ fn switch_local_json_tracks_without_a_crossing_distance() {
         let last = screen.label(&mut view, "West.JSON").unwrap();
         assert!(first.bottom() < last.top());
         assert!(screen.label(&mut view, "skip.csv").is_none());
+        assert!(screen.label(&mut view, sectors).is_none());
+        assert!(screen.label(&mut view, csv).is_some());
         assert!(screen.label(&mut view, "folder.json").is_none());
         screen.click(&mut view, &long_name);
         assert!(!view.local.busy() && !view.player.active());
@@ -280,6 +294,12 @@ fn switch_local_json_tracks_without_a_crossing_distance() {
 
         screen.click(&mut view, "West.JSON");
         screen.draw(&mut view, vec![]);
+        screen.click(&mut view, csv);
+        wait_for_input(&mut view, &screen);
+        at_grid(&mut view);
+        assert_eq!(view.player.limit_ticks(), limit);
+        screen.click(&mut view, csv);
+        screen.draw(&mut view, vec![]);
         screen.click(&mut view, "bad.json");
         wait_for_input(&mut view, &screen);
         assert!(view.route.is_none() && !view.player.active());
@@ -287,7 +307,7 @@ fn switch_local_json_tracks_without_a_crossing_distance() {
         assert!(!error.contains("offline-outlines"));
         screen.click(&mut view, "Local CSV");
         assert!(screen.label(&mut view, "No file selected").is_some());
-        screen.click(&mut view, "Local JSON");
+        screen.click(&mut view, "Track map");
         assert!(screen.label(&mut view, "bad.json").is_some());
         assert!(!view.local.busy() && view.setup_error.is_none());
     }

@@ -31,9 +31,9 @@ A change of circuit clears the current race.
 | **Oval** | The first race starts here. Watch car 23 pass car 21. |
 | **Mixed** | Select this tab to start a race on a 2.03 km circuit with left and right turns. All cars have the same speed limits. |
 | **Local CSV** | Select **Choose CSV**. Open a [400 Hz position file](simulator/README.md#run-a-race-on-a-closed-circuit). Enter the distance in metres to a point on a straight that the recording crosses twice. Select **Start race**. |
-| **Local JSON** (source build) | Select **Choose JSON**. Open a [local outline](docs/local-outlines.md). Select a file from the list and then **Start race**. |
+| **Track map** (source build) | Select **Choose map**. Open a [JSON outline or a racing line](docs/local-outlines.md). Select a circuit from the list. Then select **Start race**. |
 
-The local file supplies the road shape. The simulator sets its own green signal and timing lines. The cars use their own controls. The limits for CSV are 24 MiB and 400,000 positions. The limits for JSON are 8 MiB and 100,000 points. Use UTF-8 for both. The viewer keeps the file selection in memory only.
+The local file supplies the road shape. The simulator sets the green signal. A map can supply sector positions. The cars use their own controls. For a 400 Hz recording, the limits are 24 MiB and 400,000 positions. For a JSON outline or a CSV racing line, the limits are 8 MiB and 100,000 points. Use UTF-8 for all files. The viewer keeps the file selection in memory only.
 
 - Select a car on the map or in the standings to see its speed and controls. **Grade** shows the slope in percent. A positive value means uphill. Height is relative to the green signal.
 - Press **Space** to pause or resume. Select **1×**, **4×** or **16×** to change playback speed.
@@ -80,7 +80,7 @@ The Windows package includes its native runtime. No Python installation or Rust 
 
 ## Supported tracks
 
-**Offline race · 25/25 layouts tested with local outlines.** [Build the current source and supply the JSON files](docs/local-outlines.md). Preview 9 has no JSON selector. These tests use flat roads and local timing lines. Track files are not included.
+**Offline race · 25/25 layouts tested with local outlines.** [Build the current source and select a local map](docs/local-outlines.md). You can use a racing line in CSV format without conversion to JSON. Preview 9 has no map selector. These tests use flat roads and local timing lines. Track files are not included.
 
 **Server sessions · 1/25 layouts in Preview 9.** The current source also has experimental support for Nürburgring GP. Both layouts need local profiles. The total includes DLC.
 

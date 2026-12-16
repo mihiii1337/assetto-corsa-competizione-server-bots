@@ -1,17 +1,29 @@
 # Drive on a local track outline
 
-Build the [Windows viewer](../BUILDING.md#build-the-offline-race) or the [standalone driver](../BUILDING.md#build-the-standalone-driver) from this source. Preview 9 cannot open JSON outlines.
+Build the [Windows viewer](../BUILDING.md#build-the-offline-race) or the [standalone driver](../BUILDING.md#build-the-standalone-driver) from this source. Preview 9 cannot open track maps.
 
-1. Put one JSON file for each layout in a local folder.
-2. In **Offline race**, select **Local JSON** and **Choose JSON**.
+1. Put your JSON outlines or CSV racing lines in a local folder.
+2. In **Offline race**, select **Track map** and **Choose map**.
 3. Open a file and select **Start race**. The viewer runs a formation lap and two timed laps with 24 cars.
 4. During setup, select a file and then **Start race**. During playback, select a different file in the list to start a new race immediately.
 
-The menu shows JSON files in alphabetical order. The viewer checks up to 4,096 folder entries. It always includes the file that you selected. **Choose JSON** lets you open a file from a different folder. The viewer does not save your selection.
+The menu lists maps in alphabetical order. The viewer checks up to 4,096 folder entries. It skips other CSV files and files with the suffix `-segments.json`. It always includes the file that you selected. **Choose map** lets you open a file from a different folder. The viewer does not save your selection.
 
-## Input
+## Use a racing line without conversion
 
-Supply one complete lap in the direction of travel. Use a UTF-8 JSON object. The `points` array contains pairs of horizontal coordinates `[x, z]` in metres. Use the same origin for all points. The optional `timingFromFirstPoint` key selects local timing lines. The reader ignores other keys.
+You can use the [RaceIQ track folder](https://github.com/SpeedHQ/RaceIQ/tree/36a48078628d322c71d3f67674c43171a2329a3a/shared/data/tracks/acc) as local input. The app reads files on your computer. It does not download or change them. Keep the source information and the [license](https://github.com/SpeedHQ/RaceIQ/blob/36a48078628d322c71d3f67674c43171a2329a3a/LICENSE) with the data.
+
+1. Select a file with a name such as `misano-raceline.csv`. Keep the suffix `-raceline.csv`. Use the header `x,z` and one pair of coordinates per line. Use commas between values and a point for decimals.
+2. To use sector positions, put `misano-segments.json` in the same folder. Use the same prefix and the suffix `-segments.json`. The reader uses `sectors.s1End` and `sectors.s2End` as fractions from the first point.
+3. If the file or the `sectors` key is absent, the reader sets local timing lines. This applies to `nordschleife-raceline.csv` in the linked version. If the sector data is incomplete or invalid, correct the file before you start.
+
+Use **Local CSV** only for a 400 Hz position recording. Use **Track map** for a racing line. Each input file must use UTF-8 and must not exceed 8 MiB.
+
+## Input limits and JSON format
+
+Supply one complete lap in the direction of travel. Use the same origin for all points. The limits below apply to both map formats.
+
+For a JSON outline, use a UTF-8 JSON object. The `points` array contains pairs of horizontal coordinates `[x, z]` in metres. The optional `timingFromFirstPoint` key selects local timing lines. The reader ignores other keys.
 
 - Give 32 to 100,000 points. Keep the file at or below 8 MiB.
 - Keep both coordinates between −1,000,000 and 1,000,000 m.
@@ -33,11 +45,12 @@ Use `--timing default` for line reports in the standalone driver. The driver rej
 
 ## Command line
 
-In a source build, either Windows app can select a file at startup. Use one of the two commands below. Select **Start race** to read the file.
+In a source build, either Windows app can select a file at startup. Use one of the commands below. Select **Start race** to read the file.
 
 ```powershell
 & ".\Server Bots.exe" --offline --map ".\tracks\example.json"
 .\offline-race.exe --map ".\tracks\example.json"
+.\offline-race.exe --map ".\tracks\misano-raceline.csv"
 ```
 
 To check a complete race without opening a window, run the command below in PowerShell. For the desktop app, use `".\Server Bots.exe"` and replace `--self-test` with `--offline-self-test`. Exit code 0 indicates a successful test. Code 1 indicates a failed test. Code 2 indicates an argument error.
@@ -47,7 +60,7 @@ $p = Start-Process -FilePath .\offline-race.exe -ArgumentList '--self-test --map
 $p.ExitCode
 ```
 
-For the [two-car example](assigned-driver.md#drive-two-cars), replace `--field` with `--field --map "tracks/example.json"`. The standalone driver reads one file per process. Send commands on standard input. The timing distances start at the generated green signal. Do not use a CSV file and a JSON map in the same command.
+For the [two-car example](assigned-driver.md#drive-two-cars), replace `--field` with `--field --map "tracks/example.json"` or `--field --map "tracks/misano-raceline.csv"`. The standalone driver reads one map per process. Send commands on standard input. The timing distances start at the generated green signal. Do not combine explicit timing distances with sector fractions. Do not use a 400 Hz recording and a map in the same command.
 
 ## Local test coverage
 

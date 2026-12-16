@@ -1,7 +1,88 @@
 //! Construct a local, flat test circuit from one ordered lap in metres.
 use serde::Deserialize;
 use server_bots_sim::{driver::CircuitLine, race::ClosedCourse};
-use std::io::Read;
+use std::{
+    fs::File,
+    io::{ErrorKind, Read},
+    path::Path,
+};
+
+const LIMIT: u64 = 8 * 1024 * 1024;
+const LINE_SUFFIX: &str = "-raceline.csv";
+
+pub(super) fn line_name(path: &Path) -> Option<&str> {
+    let name = path.file_name()?.to_str()?;
+    let (prefix, suffix) = name.split_at_checked(name.len().checked_sub(LINE_SUFFIX.len())?)?;
+    (!prefix.is_empty() && suffix.eq_ignore_ascii_case(LINE_SUFFIX)).then_some(prefix)
+}
+
+/// Read a local map. Only a racing line can select a second file.
+pub fn open(path: &Path, gates: Option<[f64; 3]>) -> Result<ClosedCourse, String> {
+    let file = File::open(path).map_err(|_| "Cannot open the track file.")?;
+    let Some(prefix) = line_name(path) else {
+        return read(file, gates);
+    };
+    let points = line_points(file)?;
+    let timing = match File::open(path.with_file_name(format!("{prefix}-segments.json"))) {
+        Ok(file) => sector_ends(file)?,
+        Err(err) if err.kind() == ErrorKind::NotFound => None,
+        Err(_) => return Err("Cannot open the sector file.".into()),
+    };
+    prepare(Outline { points, timing }, gates)
+}
+
+fn line_points(file: impl Read) -> Result<Vec<[f64; 2]>, String> {
+    let data = text(file, "track")?;
+    let mut rows = data.trim_start_matches('\u{feff}').lines();
+    if rows.next().map(str::trim) != Some("x,z") {
+        return Err("Use x,z as the first line of the CSV file.".into());
+    }
+    let mut points = Vec::new();
+    for row in rows {
+        if points.len() == 100_000 {
+            return Err("Use at most 100,000 points.".into());
+        }
+        let error = || format!("Check x,z on line {}.", points.len() + 2);
+        let (x, z) = row.split_once(',').ok_or_else(error)?;
+        let parse = |s: &str| {
+            s.trim()
+                .parse::<f64>()
+                .ok()
+                .filter(|n| n.is_finite())
+                .ok_or_else(error)
+        };
+        points.push([parse(x)?, parse(z)?]);
+    }
+    Ok(points)
+}
+
+fn sector_ends(file: impl Read) -> Result<Option<[f64; 2]>, String> {
+    // Ignore other segment data without building a tree of the whole file.
+    // An absent sectors object selects local timing. A null object is invalid.
+    #[derive(Deserialize)]
+    struct Segments {
+        #[serde(default, deserialize_with = "ends")]
+        sectors: Option<[f64; 2]>,
+    }
+    fn ends<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<[f64; 2]>, D::Error> {
+        let fields = std::collections::BTreeMap::<String, serde_json::Value>::deserialize(d)?;
+        let get = |key| {
+            fields
+                .get(key)
+                .and_then(serde_json::Value::as_f64)
+                .ok_or_else(|| serde::de::Error::custom("Missing sector position."))
+        };
+        Ok(Some([get("s1End")?, get("s2End")?]))
+    }
+    let data = text(file, "sector")?;
+    let err = "Check sectors.s1End and sectors.s2End in the sector file.";
+    let text = data.trim_start_matches('\u{feff}').trim_start();
+    if !text.starts_with('{') {
+        return Err(err.into());
+    }
+    let document: Segments = serde_json::from_str(text).map_err(|_| err)?;
+    Ok(document.sectors)
+}
 
 #[derive(Deserialize)]
 struct Outline {
@@ -23,25 +104,35 @@ fn distance([x, z]: [f64; 2], [u, v]: [f64; 2]) -> f64 {
     (x - u).hypot(z - v)
 }
 
-/// Accept an open or closed point list. Close only a short final segment.
-pub fn read(file: impl Read, gates: Option<[f64; 3]>) -> Result<ClosedCourse, String> {
-    const LIMIT: u64 = 8 * 1024 * 1024;
+fn text(file: impl Read, kind: &str) -> Result<String, String> {
     let mut data = Vec::new();
     file.take(LIMIT + 1)
         .read_to_end(&mut data)
-        .map_err(|_| "Cannot read the track file.")?;
+        .map_err(|_| format!("Cannot read the {kind} file."))?;
     if data.len() as u64 > LIMIT {
-        return Err("Use a track file of at most 8 MiB.".into());
+        return Err(format!("Use a {kind} file of at most 8 MiB."));
     }
-    let text = std::str::from_utf8(&data).map_err(|_| "Use UTF-8 for the track file.")?;
+    String::from_utf8(data).map_err(|_| format!("Use UTF-8 for the {kind} file."))
+}
+
+/// Accept an open or closed point list. Close only a short final segment.
+pub fn read(file: impl Read, gates: Option<[f64; 3]>) -> Result<ClosedCourse, String> {
+    let text = text(file, "track")?;
     // A derived struct also accepts a positional array. A track must
     // identify its coordinates with the points key.
     if !text.trim_start().starts_with('{') {
         return Err("Use a JSON object with a points array.".into());
     }
-    let Outline { mut points, timing } = serde_json::from_str(text).map_err(|_| {
+    let outline = serde_json::from_str(&text).map_err(|_| {
         "Use [x, z] points and two sector fractions if you supply timingFromFirstPoint."
     })?;
+    prepare(outline, gates)
+}
+
+fn prepare(
+    Outline { mut points, timing }: Outline,
+    gates: Option<[f64; 3]>,
+) -> Result<ClosedCourse, String> {
     if !(32..=100_000).contains(&points.len()) || points.iter().flatten().any(|v| v.abs() > 1e6) {
         return Err("Use 32 to 100,000 points within 1,000 km of the origin.".into());
     }
@@ -94,7 +185,9 @@ pub fn read(file: impl Read, gates: Option<[f64; 3]>) -> Result<ClosedCourse, St
     lap.push(lap[0]);
     if let Some(sectors) = timing {
         if gates.is_some() {
-            return Err("Select either timingFromFirstPoint or explicit timing distances.".into());
+            return Err(
+                "Select either sector fractions in the file or explicit timing distances.".into(),
+            );
         }
         return ClosedCourse::from_sector_fractions(&lap, finish_m[rotation], sectors);
     }
@@ -109,6 +202,47 @@ mod tests {
     fn parse(points: &[[f64; 2]]) -> Result<ClosedCourse, String> {
         let data = serde_json::to_vec(&serde_json::json!({"points":points})).unwrap();
         read(&data[..], None)
+    }
+
+    #[test]
+    fn a_racing_line_has_two_finite_values_per_row() {
+        let csv = "\u{feff}x,z\r\n1.5, -2.0\r\n0,3\r\n";
+        assert_eq!(line_points(csv.as_bytes()).unwrap(), [[1.5, -2.], [0., 3.]]);
+        for row in ["1,2,3", "1,", "inf,1", "1,NaN", ",", " ", "a,b"] {
+            assert!(line_points(format!("x,z\n{row}\n").as_bytes()).is_err());
+        }
+        assert!(line_points(&b"tick,x_m,y_m,z_m\n"[..]).is_err());
+        assert!(line_points(format!("x,z\n{}", "0,1\n".repeat(100001)).as_bytes()).is_err());
+        assert_eq!(line_name(Path::new("Übung-Raceline.CSV")), Some("Übung"));
+        for name in [
+            "lap.csv",
+            "-raceline.csv",
+            "a-raceline.csv.tmp",
+            "ä12345678901",
+        ] {
+            assert_eq!(line_name(Path::new(name)), None);
+        }
+    }
+
+    #[test]
+    fn only_missing_sector_data_selects_automatic_lines() {
+        let error = sector_ends(&[0xff][..]).unwrap_err();
+        assert!(error.contains("sector file") && error.contains("UTF-8"));
+        let error = sector_ends(std::io::repeat(0)).unwrap_err();
+        assert!(error.contains("sector file") && error.contains("8 MiB"));
+        assert_eq!(sector_ends(&br#"{"segments":[]}"#[..]).unwrap(), None);
+        let valid = br#"{"sectors":{"s1End":0.33,"s2End":0.71,"source":"test"}}"#;
+        assert_eq!(sector_ends(&valid[..]).unwrap(), Some([0.33, 0.71]));
+        for data in [
+            r#"{"sectors":null}"#,
+            r#"{"sectors":{"s1End":0.26}}"#,
+            r#"{"sectors":[0.26,0.71]}"#,
+            r#"{"sectors":{"s1End":"0.3","s2End":0.71}}"#,
+            "[]",
+            "{",
+        ] {
+            assert!(sector_ends(data.as_bytes()).is_err(), "{data}");
+        }
     }
 
     #[test]

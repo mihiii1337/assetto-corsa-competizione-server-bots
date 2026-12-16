@@ -116,6 +116,8 @@ fn both_offline_entry_points_validate_map_arguments() {
         (&standalone, "--self-test"),
     ] {
         app.check(&[test, "--map", "missing map.JSON"], 1);
+        app.check(&[test, "--map", "missing-raceline.csv"], 1);
+        app.check(&[test, "--map", "-raceline.csv"], 2);
         app.check(&[test, "--map", "track.csv"], 2);
         app.check(&[test, "--map", "map.json", "extra"], 2);
         app.check(&[test, "--unknown", "map.json"], 2);

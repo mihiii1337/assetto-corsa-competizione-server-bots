@@ -19,7 +19,11 @@ All 24 cars drive one formation lap and two timed laps.
 Oval starts automatically. Select Pass to follow car 23 on the oval.
 Select Mixed for a 2.03 km circuit with left and right turns.
 Select Local CSV to use a 400 Hz position file from your PC.
-Select Local JSON and Choose JSON to use a flat outline. Select Start race.
+Select Track map and Choose map to use a flat outline. Select a JSON
+outline or an x,z file with a name such as misano-raceline.csv.
+Keep the optional misano-segments.json file in the same folder.
+Use UTF-8. For both map formats, the limits are 100,000 points and
+8 MiB per file. Select Start race.
 To select an outline at startup, run this command in PowerShell.
 & ".\Server Bots.exe" --offline --map ".\tracks\example.json"
 Use the path to your file. The ZIP contains no track files.

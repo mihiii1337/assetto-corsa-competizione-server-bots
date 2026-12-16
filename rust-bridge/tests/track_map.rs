@@ -15,6 +15,72 @@ impl Drop for Map {
 }
 
 #[test]
+fn a_racing_line_uses_its_own_sector_file_or_keeps_local_timing() {
+    use std::io::Write;
+    let path = |suffix: &str| {
+        std::env::temp_dir().join(format!("local lap {}{suffix}", std::process::id()))
+    };
+    let line = path("-raceline.csv");
+    let mut csv = File::create_new(&line).unwrap();
+    let line = Map(line);
+    let points = server_bots_sim::mixed_course::mixed_loop();
+    writeln!(csv, "x,z").unwrap();
+    for [x, z] in &points {
+        writeln!(csv, "{x},{z}").unwrap();
+    }
+    drop(csv);
+    let json_path = path(".json");
+    let json_file = File::create_new(&json_path).unwrap();
+    let outline = Map(json_path);
+    serde_json::to_writer(json_file, &json!({"points":points})).unwrap();
+    let mut commands = vec![json!({"op":"grid","epoch":1,"releaseMs":0,"greenMs":3000,
+        "cars":[{"number":6,"slot":1}]})
+    .to_string()];
+    commands.extend(vec![
+        json!({"op":"advance","epoch":1,"ticks":400})
+            .to_string();
+        180
+    ]);
+    let drive = |map: &Map| {
+        common::run_with(
+            &commands,
+            &["--map", map.0.to_str().unwrap(), "--timing", "default"],
+        )
+    };
+    let default = drive(&outline);
+    assert_eq!(drive(&line), default);
+    let segments = path("-segments.json");
+    let file = File::create_new(&segments).unwrap();
+    let sectors = Map(segments);
+    serde_json::to_writer(file, &json!({"segments":[]})).unwrap();
+    assert_eq!(drive(&line), default);
+    fs::write(&sectors.0, r#"{"sectors":{"s1End":0.26,"s2End":0.71}}"#).unwrap();
+    fs::write(
+        &outline.0,
+        json!({"points":points,"timingFromFirstPoint":[0.26,0.71]}).to_string(),
+    )
+    .unwrap();
+    let timed = drive(&line);
+    assert!(timed.iter().all(|r| r["ok"] == true));
+    assert!(timed.iter().any(|r| r["laps"][0]["valid"] == true));
+    assert!(timed != default);
+    assert_eq!(timed, drive(&outline));
+    for args in [vec!["--timing", "100", "800", "1415"], vec![]] {
+        if args.is_empty() {
+            fs::write(&sectors.0, r#"{"sectors":{"s1End":0.88,"s2End":0.71}}"#).unwrap();
+        }
+        let result = Command::new(env!("CARGO_BIN_EXE_driver"))
+            .args(["--field", "--map"])
+            .arg(&line.0)
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(!result.status.success());
+        assert!(result.stdout.is_empty());
+    }
+}
+
+#[test]
 fn a_local_outline_sets_the_grid_and_accepts_timing_and_motion() {
     let path = std::env::temp_dir().join(format!("local outline {}.json", std::process::id()));
     let file = File::create_new(&path).unwrap();

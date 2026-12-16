@@ -1,4 +1,4 @@
-//! List sibling file names only when the user selects a JSON file.
+//! List sibling file names only when the user selects a track map.
 use super::{MINT, PANEL, RAIL, TEXT};
 use eframe::egui::{self, Rect, Ui};
 use std::{
@@ -12,6 +12,12 @@ pub(super) struct Outlines {
     folder: PathBuf,
     names: Vec<OsString>,
     selected: usize,
+}
+
+pub(super) fn is_map(path: &Path) -> bool {
+    path.extension()
+        .is_some_and(|s| s.eq_ignore_ascii_case("json"))
+        || super::circuits::is_racing_line(path)
 }
 
 impl Outlines {
@@ -31,9 +37,11 @@ impl Outlines {
             for entry in entries.take(4096).flatten() {
                 let name = entry.file_name();
                 if name != selected
-                    && Path::new(&name)
-                        .extension()
-                        .is_some_and(|s| s.eq_ignore_ascii_case("json"))
+                    && is_map(Path::new(&name))
+                    && !name
+                        .to_string_lossy()
+                        .to_ascii_lowercase()
+                        .ends_with("-segments.json")
                     && entry.file_type().is_ok_and(|kind| kind.is_file())
                 {
                     // A command line can use different uppercase letters
