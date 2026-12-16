@@ -6,9 +6,15 @@ use std::io::{self, Read};
 
 const LIMIT: u64 = 8 * 1024 * 1024;
 
+fn default_speed_limit_kmh() -> f64 {
+    60.
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 struct Layout {
+    #[serde(default = "default_speed_limit_kmh")]
+    speed_limit_kmh: f64,
     limit_end_m: f64,
     yield_m: f64,
     join_m: f64,
@@ -22,7 +28,7 @@ struct Route {
     points: Vec<[f64; 2]>,
 }
 
-pub(super) fn read(input: impl Read) -> io::Result<PitLayout> {
+pub(super) fn read(input: impl Read) -> io::Result<(PitLayout, f64)> {
     let mut bytes = Vec::new();
     input.take(LIMIT + 1).read_to_end(&mut bytes)?;
     if bytes.len() as u64 > LIMIT {
@@ -37,7 +43,7 @@ pub(super) fn read(input: impl Read) -> io::Result<PitLayout> {
             format!("Invalid pit layout ({e})."),
         )
     })?;
-    Ok(PitLayout {
+    let pits = PitLayout {
         limit_end_m: layout.limit_end_m,
         yield_m: layout.yield_m,
         join_m: layout.join_m,
@@ -46,7 +52,8 @@ pub(super) fn read(input: impl Read) -> io::Result<PitLayout> {
             .into_iter()
             .map(|Named(Route { slot, points })| PitRoute { slot, points })
             .collect(),
-    })
+    };
+    Ok((pits, layout.speed_limit_kmh))
 }
 
 #[cfg(test)]
@@ -62,7 +69,8 @@ mod tests {
     fn load_a_complete_layout_at_the_byte_limit() {
         let mut bytes = LAYOUT.as_bytes().to_vec();
         bytes.resize(LIMIT as usize, b' ');
-        let layout = read(&bytes[..]).unwrap();
+        let (layout, limit) = read(&bytes[..]).unwrap();
+        assert_eq!(limit, 60.);
         assert_eq!(layout.limit_end_m, 24.75);
         assert_eq!(layout.yield_m, 80.);
         assert_eq!(layout.join_m, 185.);
@@ -77,6 +85,12 @@ mod tests {
     #[test]
     fn require_unique_names_and_numeric_pairs() {
         for (find, replace) in [
+            (r#""yieldM":80"#, r#""yieldM":80,"speedLimitKmh":null"#),
+            (r#""yieldM":80"#, r#""yieldM":80,"speedLimitKmh":"50""#),
+            (
+                r#""yieldM":80"#,
+                r#""yieldM":80,"speedLimitKmh":50,"speedLimitKmh":60"#,
+            ),
             (r#""yieldM":80"#, r#""yieldM":80,"yieldM":90"#),
             (r#""yieldM":80"#, r#""yieldM":80,"other":0"#),
             (r#""yieldM":80,"#, ""),

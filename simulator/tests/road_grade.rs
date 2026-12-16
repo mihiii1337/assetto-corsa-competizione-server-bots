@@ -2,7 +2,7 @@
 //! no controls, speed targets or lap times.
 use server_bots_sim::{
     dynamics::HZ,
-    race::{AssignedField, ClosedCourse},
+    race::{AssignedField, ClosedCourse, PitLayout, PitRoute, PracticeField},
     rolling::Phase,
     test_course::course_with_laps,
 };
@@ -26,6 +26,41 @@ fn tilted_at(gradient: f64, base_y_m: f64) -> ClosedCourse {
 
 fn slots() -> [u8; 24] {
     std::array::from_fn(|i| (i + 1) as u8)
+}
+
+#[test]
+fn stay_below_50_kmh_on_a_steep_pit_lane_then_accelerate() {
+    let mut downhill_braking = false;
+    for tilt in [0., 0.20, -0.20] {
+        let layout = PitLayout {
+            limit_end_m: 0.,
+            yield_m: 30.,
+            join_m: 110.,
+            boxes: vec![PitRoute {
+                slot: 1,
+                points: vec![[-180., 10.], [30., 10.], [100., 0.], [110., 0.]],
+            }],
+        };
+        let course = tilted(tilt).with_pit_layout_and_limit(layout, 50.).unwrap();
+        let mut field = PracticeField::new_at(&course, &[1], 0).unwrap();
+        let mut peak = 0_f64;
+        for _ in 0..30 * HZ {
+            let car = field.step(true).unwrap()[0];
+            let speed = car.motion.speed_mps * 3.6;
+            if car.station_m >= 0. {
+                if speed > 60. {
+                    break;
+                }
+                continue;
+            }
+            peak = peak.max(speed);
+            assert!(speed < 50., "grade {}, speed {speed}", car.grade);
+            downhill_braking |= car.grade < -0.195 && speed > 49.5 && car.controls.brake > 0.;
+        }
+        assert!(peak > 49., "peak {peak}");
+        assert!(field.cars()[0].motion.speed_mps * 3.6 > 60.);
+    }
+    assert!(downhill_braking);
 }
 
 #[test]

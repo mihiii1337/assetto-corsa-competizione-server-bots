@@ -37,11 +37,14 @@ fn driver() -> Command {
 #[test]
 fn reject_a_missing_file_or_an_invalid_box_before_the_first_command() {
     let mut layout: Value = serde_json::from_str(&fs::read_to_string(LAYOUT).unwrap()).unwrap();
+    layout["speedLimitKmh"] = json!(55);
+    let limit = Input::new("limit.json", &serde_json::to_vec(&layout).unwrap());
+    layout.as_object_mut().unwrap().remove("speedLimitKmh");
     layout["boxes"][2]["points"] = json!([]);
     let invalid = Input::new("invalid.json", &serde_json::to_vec(&layout).unwrap());
     let malformed = Input::new("malformed.json", b"{");
     let missing = invalid.0.with_extension("missing");
-    for path in [&invalid.0, &malformed.0, &missing] {
+    for path in [&invalid.0, &malformed.0, &missing, &limit.0] {
         let output = driver().arg("--pits").arg(path).output().unwrap();
         assert!(!output.status.success(), "accepted {path:?}");
         assert!(output.stdout.is_empty());
@@ -56,12 +59,17 @@ struct Driver {
 
 impl Driver {
     fn start(recording: Option<&Path>) -> Self {
+        Self::with_layout(recording, Path::new(LAYOUT))
+    }
+
+    fn with_layout(recording: Option<&Path>, layout: &Path) -> Self {
         let mut command = driver();
         if let Some(path) = recording {
             command.arg(path).arg("140");
         }
         let mut child = command
-            .args(["--pits", LAYOUT])
+            .arg("--pits")
+            .arg(layout)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .spawn()
@@ -96,6 +104,46 @@ impl Driver {
 fn pits(session: &str, epoch: u32, slot: u8) -> Value {
     json!({"op":"pits","session":session,"epoch":epoch,"releaseMs":2000,
         "cars":[{"number":71,"slot":slot}]})
+}
+
+#[test]
+fn use_the_configured_limit_for_assigned_boxes_and_late_arrivals() {
+    let mut layout: Value = serde_json::from_str(&fs::read_to_string(LAYOUT).unwrap()).unwrap();
+    layout["speedLimitKmh"] = json!(50);
+    let file = Input::new("50.json", &serde_json::to_vec(&layout).unwrap());
+    let mut field = Driver::with_layout(None, &file.0);
+    field.run(pits("qualifying", 1, 2));
+    field.run(json!({"op":"assign","epoch":1,"cars":[{"number":71,"slot":24}]}));
+    let mut peaks = [0_f64; 2];
+    for second in 1..=35 {
+        if second == 8 {
+            field.run(json!({"op":"join","epoch":1,"car":{"number":72,"slot":7}}));
+        }
+        let reply = field.advance(1);
+        for (index, car) in reply["cars"].as_array().unwrap().iter().enumerate() {
+            if car["stage"] == "pit" {
+                peaks[index] = peaks[index].max(car["speedKmh"].as_f64().unwrap());
+            }
+        }
+    }
+    assert!(peaks.iter().all(|v| (49.6..50.).contains(v)), "{peaks:?}");
+    field.finish();
+}
+
+#[test]
+fn setting_60_kmh_preserves_the_default_run() {
+    let mut layout: Value = serde_json::from_str(&fs::read_to_string(LAYOUT).unwrap()).unwrap();
+    layout["speedLimitKmh"] = json!(60);
+    let file = Input::new("60.json", &serde_json::to_vec(&layout).unwrap());
+    let mut default = Driver::start(None);
+    let mut explicit = Driver::with_layout(None, &file.0);
+    let command = pits("practice", 1, 24);
+    assert_eq!(default.run(command.clone()), explicit.run(command));
+    for _ in 0..20 {
+        assert_eq!(default.advance(1), explicit.advance(1));
+    }
+    default.finish();
+    explicit.finish();
 }
 
 #[test]

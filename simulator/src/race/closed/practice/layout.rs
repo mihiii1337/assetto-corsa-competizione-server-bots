@@ -45,6 +45,7 @@ pub struct PitLayout {
 }
 
 pub(in crate::race::closed) struct PreparedPits {
+    pub(super) speed_limit_kmh: f64,
     pub(super) limit_end_m: f64,
     pub(super) yield_m: f64,
     pub(super) join_m: f64,
@@ -64,7 +65,20 @@ impl PreparedPits {
 impl ClosedCourse {
     /// Check every box before the first assignment. An explicit layout
     /// replaces all default boxes, including those used by later arrivals.
-    pub fn with_pit_layout(mut self, layout: PitLayout) -> Result<Self, String> {
+    pub fn with_pit_layout(self, layout: PitLayout) -> Result<Self, String> {
+        self.with_pit_layout_and_limit(layout, 60.)
+    }
+
+    /// Apply the pit speed limit to all boxes, including the trial runs.
+    /// Use 50 or 60 km/h. The default layout uses 60 km/h.
+    pub fn with_pit_layout_and_limit(
+        mut self,
+        layout: PitLayout,
+        speed_limit_kmh: f64,
+    ) -> Result<Self, String> {
+        if !matches!(speed_limit_kmh, 50. | 60.) {
+            return Err("expected a pit speed limit of 50 or 60 km/h".into());
+        }
         let PitLayout {
             limit_end_m,
             yield_m,
@@ -83,6 +97,7 @@ impl ClosedCourse {
             );
         }
         let mut pits = PreparedPits {
+            speed_limit_kmh,
             limit_end_m,
             yield_m,
             join_m,

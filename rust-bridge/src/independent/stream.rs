@@ -597,8 +597,9 @@ fn course(args: &[OsString]) -> io::Result<(ClosedCourse, Reports)> {
         (None, None) => ClosedCourse::mixed().map_err(io::Error::other)?,
     };
     if let Some(path) = layout {
+        let (pits, limit) = pits::read(File::open(path)?)?;
         course = course
-            .with_pit_layout(pits::read(File::open(path)?)?)
+            .with_pit_layout_and_limit(pits, limit)
             .map_err(io::Error::other)?;
     }
     Ok((

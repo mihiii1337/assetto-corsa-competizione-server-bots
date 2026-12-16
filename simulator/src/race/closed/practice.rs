@@ -215,10 +215,18 @@ impl<'a> PracticeField<'a> {
     fn exit_limit(&self, car: &AssignedCar, exit: &Exit, traffic: &[Body]) -> f64 {
         let s = car.station_m;
         if let Some(pits) = &self.course.pits {
+            // The route already limits the car to 16.5 m/s in a 60 km/h
+            // lane. For 50 km/h, reduce the target by up to 0.1 m/s on
+            // descents. At a 20% grade the car can accelerate at idle.
+            let limit = if s < pits.limit_end_m && pits.speed_limit_kmh == 50. {
+                pits.speed_limit_kmh / 3.6 + 0.5 * car.grade.min(0.)
+            } else {
+                f64::INFINITY
+            };
             // Check both kinds of traffic before the paths meet. Stop
             // before the yield line. Do not stop on the racing line.
             if s < pits.limit_end_m - 2. || s >= pits.yield_m {
-                return f64::INFINITY;
+                return limit;
             }
             if self.traffic_at_exit(
                 car,
@@ -231,9 +239,12 @@ impl<'a> PracticeField<'a> {
                 .is_some_and(|plan| self.returning_at_exit(car, plan, pits.join_m))
             {
                 // Allow 0.5 m for the controller's brake response.
-                return (12. * (pits.yield_m - 0.5 - s).max(0.)).sqrt().min(16.5);
+                return (12. * (pits.yield_m - 0.5 - s).max(0.))
+                    .sqrt()
+                    .min(16.5)
+                    .min(limit);
             }
-            return f64::INFINITY;
+            return limit;
         }
         if !(0.0..74.0).contains(&s) {
             return f64::INFINITY;
