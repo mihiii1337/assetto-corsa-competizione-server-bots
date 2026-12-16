@@ -79,6 +79,14 @@ mod tests {
     }
 
     #[test]
+    fn the_json_reader_preserves_a_gap_at_the_limit() {
+        // Parse these coordinates with the same precision in both programs.
+        let data = r#"{"points":[[75.00000000000003,0],[100.00000000000003,0]]}"#;
+        let points = serde_json::from_str::<Outline>(data).unwrap().points;
+        assert_eq!(distance(points[0], points[1]), 25.);
+    }
+
+    #[test]
     fn a_short_closing_gap_gives_the_same_course_as_a_closed_loop() {
         let points = server_bots_sim::mixed_course::mixed_loop();
         let complete = parse(&points).unwrap();

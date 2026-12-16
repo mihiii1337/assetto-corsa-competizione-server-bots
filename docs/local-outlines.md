@@ -5,7 +5,7 @@ Build the [Windows viewer](../BUILDING.md#build-the-offline-race) or the [standa
 1. Put one JSON file for each layout in a local folder.
 2. In **Offline race**, select **Local JSON** and **Choose JSON**.
 3. Open a file and select **Start race**. The viewer runs a formation lap and two timed laps with 24 cars.
-4. To change the circuit, select another file in the list. Select **Start race** again.
+4. During setup, select a file and then **Start race**. During playback, select a different file in the list to start a new race immediately.
 
 The menu shows JSON files in alphabetical order. The viewer checks up to 4,096 folder entries. It always includes the file that you selected. **Choose JSON** lets you open a file from a different folder. The viewer does not save your selection.
 
