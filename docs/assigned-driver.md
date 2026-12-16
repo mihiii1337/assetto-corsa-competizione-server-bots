@@ -156,7 +156,13 @@ The driver allows 9 m between rows. It uses the progress of the cars and the spe
 
 When a car crosses behind its row partner, a driver in the next row can brake first. If the front driver also brakes to keep the rows together, the two paths can meet. The front rows can temporarily keep a higher speed. Each driver still obeys the speed limit, traffic ahead and the approach to green.
 
-The driver checks whether the other car can fall 6 m behind within one second. It can also respond earlier if a local car follows the other car directly. The driver compares consecutive speed samples for sudden braking. A missing report resets this check. The request for extra space decreases as the gap opens.
+The driver checks whether the other car can fall 6 m behind within one second. It can also respond earlier if a local car follows the other car directly. The request for extra space decreases as the gap opens.
+
+During formation, the driver can react immediately to a speed decrease of more than 0.05 m/s. A projected position does not give a new speed measurement. The driver uses the time between measurements to calculate the deceleration. Only a deceleration above 20 m/s² keeps this response active between reports.
+
+The next measurement replaces the result. The result expires after 100 ms. If a car disappears from the report, the driver clears the result immediately. This check ends at green.
+
+The bridge identifies the first step of each command automatically. If you use the Rust library directly, call `step_with_numbered_traffic` or `step_with_turn_estimates` for each new report. Use `step_with_projected_traffic` for the steps between reports. Keep the same race numbers.
 
 In a bend the driver can move its steering target 0.8 m towards the outside when a slower car crosses behind it. The driver first checks for a third car on the outside. When normal spacing returns, the cars can still be short of the line at green. They must stay below 70 km/h.
 

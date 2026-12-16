@@ -4,7 +4,7 @@ mod corridor;
 #[cfg(test)]
 mod traffic_tests;
 
-use super::{Phase, RollingField, OFFSET_M};
+use super::{Phase, RollingField, TrafficStep, OFFSET_M};
 use crate::{
     contact::Body,
     driver::{following_gap, CircuitLine, Driver},
@@ -66,7 +66,7 @@ impl<'a> PassingField<'a> {
         phase: Phase,
         traffic: &[Body],
     ) -> Result<(), String> {
-        self.step_numbered(phase, traffic, &[], &[])
+        self.step_numbered(phase, traffic, &[], TrafficStep::Measured(&[]))
     }
 
     pub(crate) fn step_numbered(
@@ -74,10 +74,10 @@ impl<'a> PassingField<'a> {
         phase: Phase,
         traffic: &[Body],
         numbers: &[u16],
-        rates: &[f64],
+        step: TrafficStep<'_>,
     ) -> Result<(), String> {
         self.field
-            .step_with(phase, Some(&mut self.plan), traffic, numbers, rates)
+            .step_with(phase, Some(&mut self.plan), traffic, numbers, step)
     }
 
     pub(crate) fn use_elevation(&mut self, profile: &'a Elevation, pole_m: f64) {

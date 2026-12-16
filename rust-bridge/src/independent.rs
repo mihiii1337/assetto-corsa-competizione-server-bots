@@ -293,12 +293,15 @@ impl<'a> Worker<'a> {
             } else {
                 &[]
             };
-            self.session.record(self.field.step_with_turn_estimates(
-                phase,
-                &observed,
-                &numbers[..observed.len()],
-                rates,
-            ))?;
+            let ids = &numbers[..observed.len()];
+            let state = if age == 0 {
+                self.field
+                    .step_with_turn_estimates(phase, &observed, ids, rates)
+            } else {
+                self.field
+                    .step_with_projected_traffic(phase, &observed, ids)
+            };
+            self.session.record(state)?;
             self.phase = phase;
             if age == 0 && ticks > 1 && phase == Phase::Formation {
                 // The first step must use the measurements unchanged.
