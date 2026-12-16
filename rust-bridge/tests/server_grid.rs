@@ -47,6 +47,37 @@ fn advance(ticks: u32) -> String {
 }
 
 #[test]
+fn updates_use_the_race_ids_after_a_change_of_grid() {
+    let advance = |id| {
+        json!({"op":"advance","epoch":1,"ticks":12,"updates":[
+            {"number":6,"carId":41,"connectionId":5,"sequence":0},
+            {"number":720,"carId":id,"connectionId":18,"sequence":1}
+        ]})
+        .to_string()
+    };
+    let replies = common::run_with(
+        &[
+            race(1).to_string(),
+            regrid(1, &grid(&[41, 4, 260])),
+            advance(4),
+            advance(260),
+        ],
+        &["--motion", "12"],
+    );
+    assert_eq!(replies[1]["ok"], true);
+    assert_eq!(replies[2]["ok"], false);
+    assert_eq!(replies[3]["tick"], 12);
+    let samples = &replies[3]["motion"][0]["cars"];
+    for (i, number, slot, id) in [(0, 720, 3, 260_u16), (1, 6, 1, 41)] {
+        let packet = &replies[3]["updates"][i];
+        assert_eq!(packet["number"], number);
+        assert_eq!(samples[i]["slot"], slot);
+        let bytes: Vec<u8> = serde_json::from_value(packet["bytes"].clone()).unwrap();
+        assert_eq!(&bytes[3..5], &id.to_le_bytes());
+    }
+}
+
+#[test]
 fn a_relay_cannot_assign_a_local_car_id_to_another_number() {
     let relay = |id: u16| {
         let mut bytes = vec![30];

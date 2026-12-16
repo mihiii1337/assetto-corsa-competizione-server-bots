@@ -345,6 +345,30 @@ At interval 1, one reply can contain 9,600 car samples. Read a complete reply be
 
 In Rust, call `Worker::sample_motion(12)` before the first advance. Use `Worker::motion()` after each successful advance. The samples remain available until the next successful advance, a new assignment, a successful `signal` or a change of interval. Use `Worker::snapshot()` for the current traffic report. It works without motion sampling.
 
+## Get outgoing motion messages
+
+Use a source build with `--motion`. Supply `updates` on an `advance` command. The driver returns one 68-byte message per local car at each sample. It does not open a connection. Use these messages for local tests.
+
+```powershell
+$replies = @(
+    '{"op":"grid","epoch":1,"releaseMs":0,"greenMs":15000,"cars":[{"number":720,"slot":1}]}'
+    '{"op":"advance","epoch":1,"ticks":36,"updates":[{"number":720,"connectionId":7,"carId":3,"sequence":254}]}'
+) | & $driver --field --motion 12 | ForEach-Object { $_ | ConvertFrom-Json }
+$replies[-1].updates | Select-Object tick, number, @{Name='Sequence'; Expression={$_.bytes[5]}}
+```
+
+The example uses synthetic IDs. Expect ticks 12, 24 and 36. Expect sequence bytes 254, 255 and 0.
+
+1. Supply one object for each local car. Use the race `number`, the assigned `connectionId` and the assigned `carId`. The two IDs are unsigned 16-bit integers. Each connection and each car must occur only once. The slot is a separate value.
+2. In a session started with `race`, keep the car IDs from the initial assignment. When you use [relay input](#read-server-motion-messages), exclude the observed IDs from `updates`.
+3. Set `sequence` to the first byte for this car in this command. The byte increases by one per sample. After 255 it returns to zero. Count the actual messages for each car before you set the next value. A short command can return an empty list. The session can end before the requested step count.
+4. Read `updates` in tick order. At each tick, the driver uses local assignment order. Each object contains `tick`, `number` and `bytes`. The timestamp uses the receiver clock of the local field. The driver discards fractional milliseconds.
+5. Supply the list again for the next command. If you omit the list, the reply has no `updates` field. The `drive` command does not accept this list.
+
+The message includes the type byte, both IDs, the sequence byte and the time. It includes the position, orientation, velocity, controls and lap position. The lap fraction starts at the **local finish line**. Check this reference separately for each server circuit. A local timing line can differ from the server line.
+
+The driver estimates the pitch and vertical speed from the road slope. It uses the speed at each wheel centre to estimate rotation. It assumes no wheel slip. The wheel and steering scales are estimates from local observations. The model has no body roll or suspension movement. A successful read of the message does not confirm the display in the game.
+
 ## Observe other cars
 
 A local controller can send the motion of up to 24 other cars with each `advance` command. These cars have no slot in this driver. Only the local cars get controls, contact forces and lap results.
