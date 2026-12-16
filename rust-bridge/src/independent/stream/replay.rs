@@ -15,6 +15,9 @@ const CONTROL: usize = 48;
 const MAX_BYTES: usize = 256 * 1024 * 1024;
 const MAX_SAMPLES: usize = 400_000;
 const MAX_TRIALS: usize = 48;
+// Search two output lengths at a time. Leave one second of margin
+// for the input intervals (at most 0.25 s) on each section boundary.
+const SEARCH_SAMPLES: usize = 2 * MAX_SAMPLES;
 type Point = [f64; 3];
 
 // All offsets below are relative to a candidate array, not the file.
@@ -78,7 +81,7 @@ fn samples(part: &[(f64, Point)]) -> Vec<Point> {
     let start = part[0].0;
     for pair in part.windows(2) {
         let [(t, a), (u, b)] = [pair[0], pair[1]];
-        while out.len() < MAX_SAMPLES {
+        while out.len() < SEARCH_SAMPLES {
             let at = start + out.len() as f64 / f64::from(HZ);
             if at > u {
                 break;
@@ -99,7 +102,7 @@ fn check(
 ) -> Result<Option<Vec<Point>>, String> {
     while part.len() > 1 {
         let t = part[0].0;
-        let window = (MAX_SAMPLES - 1) as f64 / f64::from(HZ);
+        let window = (SEARCH_SAMPLES - 1) as f64 / f64::from(HZ);
         let end = part.partition_point(|p| p.0 - t <= window);
         let distance: f64 = part[..end].windows(2).map(|p| span(p[0].1, p[1].1)).sum();
         if distance > 0.8 * course.length_m() {
@@ -108,20 +111,22 @@ fn check(
             }
             *trials += 1;
             let positions = samples(&part[..end]);
-            if let Ok(range) = course.recorded_height_span(&positions) {
-                return Ok(Some(positions[range].to_vec()));
+            let mut remaining = positions.as_slice();
+            while let Ok(range) = course.recorded_height_span(remaining) {
+                if range.len() <= MAX_SAMPLES {
+                    return Ok(Some(remaining[range].to_vec()));
+                }
+                // The pass includes a long stop. Try the next lap.
+                remaining = &remaining[range.start + MAX_SAMPLES..];
             }
         }
         if end == part.len() {
             break;
         }
-        // A lap can cross the window boundary.
-        let next = part.partition_point(|p| p.0 - t < window / 2.);
-        // Keep a full final window. A long pit stop can put a slow
-        // lap across the last boundary with less than half a window left.
-        let last = part.last().unwrap().0;
-        let tail = part.partition_point(|p| last - p.0 > window);
-        part = &part[next.min(tail)..];
+        // An entire exportable pass fits inside the overlap.
+        let stride = MAX_SAMPLES as f64 / f64::from(HZ) - 1.;
+        let next = part.partition_point(|p| p.0 - t < stride);
+        part = &part[next..];
     }
     Ok(None)
 }

@@ -128,15 +128,25 @@ fn reject_a_wrong_format_a_truncated_record_and_invalid_counts() {
 
 #[test]
 fn use_a_slow_lap_after_a_long_stop() {
-    let dir = TestDir::new("slow");
+    slow_lap("slow", 450., 1065);
+}
+
+#[test]
+fn keep_a_slow_lap_between_two_long_stops() {
+    slow_lap("long", 450., 2100);
+    slow_lap("later", 1450., 3100);
+}
+
+fn slow_lap(label: &str, start: f64, end: u32) {
+    let dir = TestDir::new(label);
     let mut data = vec![25, 0];
     let path = CircuitLine::new(&mixed_loop()).unwrap();
-    // Wait 450 seconds. Drive a 600 second lap and another 15 seconds.
-    let n = 10651u32;
+    // Drive a 600 second lap and another 15 seconds between stops.
+    let n = end * 10 + 1;
     data.extend(n.to_le_bytes());
     for i in 0..n {
         let t = f64::from(i) / 10.;
-        let s = (t - 450.).max(0.) / 600. * path.length_m();
+        let s = (t - start).clamp(0., 615.) / 600. * path.length_m();
         let [x, z] = path.point(s.rem_euclid(path.length_m()));
         for a in [x, 40., z] {
             data.extend((a as f32).to_le_bytes());
@@ -145,7 +155,7 @@ fn use_a_slow_lap_after_a_long_stop() {
         data.extend(t.to_le_bytes());
     }
     data.extend(2u32.to_le_bytes());
-    for t in [0f64, 1065.] {
+    for t in [0f64, f64::from(end)] {
         data.extend([0; 40]);
         data.extend(t.to_le_bytes());
     }

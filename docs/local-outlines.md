@@ -40,7 +40,7 @@ The output has a new tick count and three coordinates. It contains the matching 
 ### Import limits
 
 - The reader supports one replay format with a header that starts with the bytes `19 00` in hexadecimal. It checks the position records and the adjacent timestamps. Other versions can use a different format.
-- The maximum input size is 256 MiB. The reader checks up to 48 sections of almost 1,000 s each. For a long drive, consecutive sections overlap by at least half their duration. If a pass fails the grade check, the reader looks for a later pass.
+- The maximum input size is 256 MiB. The reader checks up to 48 sections of almost 2,000 s each. For a long drive, consecutive sections overlap by at least 1,000 s. A saved pass, including the overlap at the end of the lap, must fit in 400,000 samples at 400 Hz. If a pass fails the grade check, the reader looks for a later pass.
 - A replay can contain a full lap outside the permitted distance from the map. If the import fails, check the layout and try a different replay. The driver does not fill missing bends with a flat road.
 - This command does not supply a pit lane, a starting grid or a live profile. Use a separate [pit layout](measured-pits.md) for practice or qualifying.
 
