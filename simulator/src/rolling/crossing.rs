@@ -40,14 +40,17 @@ impl Lane {
     // Check every segment, including short bends
     // that end parallel to the original heading. Allow 1 cm per metre.
     fn straight(&self, s: f64, sin: f64, cos: f64) -> bool {
-        const LOOK_M: f64 = 62.;
-        let end = s + LOOK_M;
-        if s < LOOK_M || end > self.line.length_m() {
+        self.straight_for(s, sin, cos, 62.)
+    }
+
+    fn straight_for(&self, s: f64, sin: f64, cos: f64, look_m: f64) -> bool {
+        let end = s + look_m;
+        if s < look_m || end > self.line.length_m() {
             return false;
         }
         let path = self.line.path();
         let start = path
-            .partition_point(|p| p.s <= s - LOOK_M)
+            .partition_point(|p| p.s <= s - look_m)
             .saturating_sub(1);
         path[start..]
             .windows(2)
@@ -113,6 +116,10 @@ impl RollingField {
         if traffic.is_empty() {
             return None;
         }
+        // Extra braking changes when a third car catches this row.
+        // Use the longer yield only for a single observed row partner.
+        // The field still checks every car under local control.
+        let only_partner = traffic.len() == 1;
         let last = self.positions.iter().map(|p| p.row_m).fold(0., f64::max);
         let mut front: Option<FrontRows> = None;
         for (i, pos) in self.positions.iter().enumerate() {
@@ -143,11 +150,22 @@ impl RollingField {
             // brake decision use the lane centre so that a steering correction
             // cannot itself turn the brake on and off.
             let mut pass = false;
-            if closing > 0.15
+            let approaching = closing > 0.15
                 && side * other.yaw_rate <= 0.
                 && speed > 5.
-                && (-1.0..STOP_GAP_M).contains(&lead)
-                && lane.straight(progress, sin, cos)
+                && (-1.0..STOP_GAP_M).contains(&lead);
+            let straight = approaching && lane.straight(progress, sin, cos);
+            // The look-ahead can reach a bend while we are still
+            // yielding to a faster car. Continue braking if we have
+            // two seconds of straight road at the other car's speed.
+            // A new manoeuvre still needs the full 62 m on each side.
+            if straight
+                || (only_partner
+                    && approaching
+                    && pos.yielding
+                    && forward > LANE_SPEED
+                    && speed < forward
+                    && lane.straight_for(progress, sin, cos, 2. * forward))
             {
                 let length = body.half_length + other.half_length;
                 let width = body.half_width + other.half_width;
@@ -204,7 +222,8 @@ impl RollingField {
                 // stays constant even as the partner slows down. Limit
                 // the estimated swing of the nose over one second.
                 let turn = other.yaw_rate.abs() * (forward * forward + closing * closing);
-                if self.commands[i].brake == 0.
+                if straight
+                    && self.commands[i].brake == 0.
                     && ahead > 0.
                     && turn * other.half_length <= 0.30 * speed * speed
                     && behind
@@ -212,7 +231,8 @@ impl RollingField {
                 {
                     crossings[i].pass_side = -side;
                 }
-                let crossing = closing > 0.65
+                const MIN_CLOSING_MPS: f64 = 0.65;
+                let crossing = closing > MIN_CLOSING_MPS
                     && forward > 10.
                     && (-1.0..STOP_GAP_M - 0.5).contains(&ahead)
                     && !near_tail
@@ -231,7 +251,7 @@ impl RollingField {
                     && (!braking || gain > 2.5 * closing);
                 // An outside car can block the move. When it passes,
                 // apply the start checks again before moving the tail.
-                let space = if crossing {
+                let space = if crossing && straight {
                     self.lateral_space(i, traffic, Clearance::Straight)
                 } else {
                     0.
@@ -251,7 +271,8 @@ impl RollingField {
                 };
                 // A driver already on the brake must draw level before
                 // we can release it from the pace of the rear row.
-                pass = (lead >= 0. || (!braking && lead >= -0.5))
+                pass = straight
+                    && (lead >= 0. || (!braking && lead >= -0.5))
                     && lateral > 0.5
                     && clear(lead, lateral + remaining);
                 if crossing {
@@ -269,9 +290,28 @@ impl RollingField {
                     // can keep moving when the other car will pass
                     // behind it. Check 0.7 m before the lane centre.
                     // A rear row can limit this gain.
+                    // If it is too late to steer, compare our forward
+                    // gain with the speed at which the side gap closes.
+                    // Continue a yield only on straight road through the
+                    // first possible contact. Allow for rounding at the
+                    // minimum closing speed between reports.
+                    let finish_yield = || {
+                        only_partner
+                            && pos.yielding
+                            && !can_shift
+                            && across <= width + 0.7
+                            && forward > LANE_SPEED
+                            && gain <= closing
+                            && closing > MIN_CLOSING_MPS + 1e-6
+                            && lane.straight(
+                                progress + speed * (across - width).max(0.) / closing,
+                                sin,
+                                cos,
+                            )
+                    };
                     crossings[i].brake = yield_now
                         && ahead < length
-                        && (ahead <= 1.55 || gain < 0.6 * closing)
+                        && (ahead <= 1.55 || gain < 0.6 * closing || finish_yield())
                         && (pos.row_m < last
                             || (!can_shift && forward > LANE_SPEED)
                             || gain * (across - 0.7) < (length - ahead) * closing)
