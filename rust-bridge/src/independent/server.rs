@@ -10,7 +10,7 @@ use server_bots_sim::{formation::TARGET_KMH, race::ClosedCourse};
 pub(super) struct ServerRace {
     local: Vec<LocalCar>,
     clock: Schedule,
-    intervals: [Interval; 7],
+    intervals: Vec<Interval>,
 }
 
 fn entries(frame: &[u8], local: &[LocalCar]) -> Result<Vec<Entry>, String> {
@@ -31,28 +31,41 @@ const MAX_READING: f64 = (1_u64 << 32) as f64 * 1.5;
 // Each difference can have a rounding error at both ends of the interval.
 #[derive(Clone, Copy)]
 struct Interval {
-    ms: f64,
     minimum: f64,
     maximum: f64,
 }
 
-fn interval(a: f64, b: f64) -> Interval {
-    let half_unit = |v: f64| {
-        let x = (v as f32).abs();
-        f64::from(x.next_up() - x) * 0.5
-    };
+fn difference(a: f64, b: f64) -> f64 {
     let delta = a - b;
-    let ms = if delta.abs() < 2147483648. {
+    if delta.abs() < 2147483648. {
         delta
     } else {
         relative(a, b)
-    };
-    let tolerance = half_unit(a) + half_unit(b);
-    Interval {
-        ms,
-        minimum: ms - tolerance,
-        maximum: ms + tolerance,
     }
+}
+
+// A coarse release can hide a change between two precise times. Compare
+// every pair (at most 15) in prefix order, so new markers only add pairs.
+fn check_intervals(times: &[f64], previous: Option<&ServerRace>) -> Result<Vec<Interval>, String> {
+    let below = |x: f64| (x - f64::from((x as f32).next_down())) * 0.5;
+    let above = |x: f64| (f64::from((x as f32).next_up()) - x) * 0.5;
+    let mut pairs = Vec::with_capacity(times.len() * (times.len() - 1) / 2);
+    for (i, &end) in times.iter().enumerate() {
+        for &start in &times[..i] {
+            let ms = difference(end, start);
+            let mut minimum = ms - below(end) - above(start);
+            let mut maximum = ms + above(end) + below(start);
+            if let Some(old) = previous.and_then(|r| r.intervals.get(pairs.len())) {
+                minimum = minimum.max(old.minimum);
+                maximum = maximum.min(old.maximum);
+                if minimum > maximum {
+                    return Err("A known race interval changed.".into());
+                }
+            }
+            pairs.push(Interval { minimum, maximum });
+        }
+    }
+    Ok(pairs)
 }
 
 fn read_clock(
@@ -60,7 +73,7 @@ fn read_clock(
     start_ms: u32,
     formation_m: Option<f64>,
     previous: Option<&ServerRace>,
-) -> Result<(Schedule, [Interval; 7]), String> {
+) -> Result<(Schedule, Vec<Interval>), String> {
     let mut clock = Schedule::decode(frame).ok_or("Invalid race schedule.")?;
     // These messages contain a countdown, an optional formation marker,
     // then green with either both closing times or neither.
@@ -76,14 +89,15 @@ fn read_clock(
     if raw[..n].iter().any(|v| !(-HOUR..=MAX_READING).contains(v)) {
         return Err("Race time outside the clock range.".into());
     }
-    let mut intervals = raw.map(|v| interval(v, release));
+    let offsets = raw.map(|v| difference(v, release));
     // Validate this projection before using any previously accepted
     // times. Rounding tolerance must never hide a reversed interval.
-    if intervals[..n].windows(2).any(|w| w[0].ms > w[1].ms)
-        || (n == 6 && (intervals[3].ms >= intervals[4].ms || intervals[4].ms >= intervals[5].ms))
+    if offsets[..n].windows(2).any(|w| w[0] > w[1])
+        || (n == 6 && (offsets[3] >= offsets[4] || offsets[4] >= offsets[5]))
     {
         return Err("Check the order of the incoming race times.".into());
     }
+    let intervals = check_intervals(&raw[..n], previous)?;
     if let Some(race) = previous {
         let old = race.clock;
         if old.index != clock.index
@@ -93,26 +107,13 @@ fn read_clock(
             return Err("The signal does not extend the active race schedule.".into());
         }
         for (i, bound) in clock.bounds[..n].iter_mut().enumerate() {
-            let current = intervals[i];
-            if old.present & (1 << i) != 0 {
-                // Each reading restricts the possible interval. A later
-                // coarse reading must not undo a precise measurement.
-                let prior = race.intervals[i];
-                intervals[i].minimum = current.minimum.max(prior.minimum);
-                intervals[i].maximum = current.maximum.min(prior.maximum);
-                if intervals[i].minimum > intervals[i].maximum {
-                    return Err("A known race interval changed.".into());
-                }
-                if i == 2 && old.present & GREEN == 0 && clock.present & GREEN != 0 {
-                    // Take the formation marker and the first green from
-                    // the same message. At rollover the previous marker
-                    // can round past green. Both phases use formation.
-                    *bound = old.bounds[1] + current.ms;
-                } else {
-                    *bound = old.bounds[i];
-                }
+            // At rollover the old formation marker can round past
+            // green. Read those two times from the same projection.
+            let first_green = old.present & GREEN == 0 && clock.present & GREEN != 0;
+            if old.present & (1 << i) == 0 || (i == 2 && first_green) {
+                *bound = old.bounds[1] + offsets[i];
             } else {
-                *bound = old.bounds[1] + current.ms;
+                *bound = old.bounds[i];
             }
         }
     }

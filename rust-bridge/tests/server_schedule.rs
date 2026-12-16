@@ -95,6 +95,22 @@ fn compare_the_marker_and_green_in_the_same_clock_projection() {
 }
 
 #[test]
+fn a_coarse_release_cannot_hide_a_changed_green_to_flag_interval() {
+    let start = u32::MAX - 3071;
+    let first = [4294964224., 4294965248., 100., 1000., 5000., 10000.];
+    let mut bad = first;
+    bad[4] += 200.;
+    let rows = run(&[
+        race(start, &first).to_string(),
+        signal(&bad),
+        signal(&[-3072., -2048., 100., 1000., 5000., 10000.]),
+    ]);
+    for (i, row) in rows.iter().enumerate() {
+        assert_eq!(row["ok"], i != 1, "reply {i}: {row}");
+    }
+}
+
+#[test]
 fn keep_the_tighter_interval_after_a_precise_signal() {
     let start = u32::MAX - 3071;
     let coarse = [4294964224., 4294965248., 4294967296.];
