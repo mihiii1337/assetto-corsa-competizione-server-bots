@@ -47,6 +47,21 @@ fn advance(ticks: u32) -> String {
 }
 
 #[test]
+fn a_relay_cannot_assign_a_local_car_id_to_another_number() {
+    let relay = |id: u16| {
+        let mut bytes = vec![30];
+        bytes.extend(id.to_le_bytes());
+        bytes.resize(64, 0);
+        json!({"op":"advance","epoch":1,"ticks":40,"relay":{"tick":0,
+            "observed":[{"carId":id,"number":7}],"packets":[bytes]}})
+        .to_string()
+    };
+    let replies = run(&[race(1).to_string(), relay(260), relay(4)]);
+    assert_eq!(replies[1]["ok"], false);
+    assert_eq!(replies[2]["tick"], 40);
+}
+
+#[test]
 fn reordered_grid_matches_explicit_slots_through_formation_laps_and_finish() {
     // Car 4 and car 260 have the same low byte. Only car 260 is local.
     let mut ids: Vec<u16> = (0..24).collect();

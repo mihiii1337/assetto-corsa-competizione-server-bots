@@ -8,7 +8,7 @@ use crate::{grid::grid, schedule::relative};
 use server_bots_sim::{formation::TARGET_KMH, race::ClosedCourse};
 
 pub(super) struct ServerRace {
-    local: Vec<LocalCar>,
+    pub(super) local: Vec<LocalCar>,
     clock: Schedule,
     intervals: Intervals,
 }

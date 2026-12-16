@@ -2,6 +2,7 @@
 //! several ticks per message without losing lap events inside the batch.
 mod drive;
 mod pits;
+mod relay;
 #[path = "../../../track_outline.rs"]
 mod track_outline;
 
@@ -224,6 +225,8 @@ enum Command {
         ticks: u32,
         #[serde(default, deserialize_with = "snapshot")]
         traffic: Option<Traffic>,
+        #[serde(default, deserialize_with = "supplied")]
+        relay: Option<Named<relay::Relay>>,
     },
     Drive {
         epoch: u64,
@@ -454,10 +457,16 @@ fn handle<'a, 'b>(
             epoch,
             ticks,
             traffic,
-        } => field
-            .as_mut()
-            .ok_or(NEED_SESSION)?
-            .advance(epoch, ticks, traffic.as_ref())?,
+            relay,
+        } => {
+            let active = field.as_mut().ok_or(NEED_SESSION)?;
+            let snapshot = match (traffic, relay) {
+                (Some(_), Some(_)) => return Err("Supply either traffic or relay.".into()),
+                (None, Some(Named(input))) => Some(input.decode(active, ticks)?),
+                (traffic, None) => traffic,
+            };
+            active.advance(epoch, ticks, snapshot.as_ref())?;
+        }
         Command::Drive { epoch, ticks } => {
             let active = field.as_mut().ok_or(NEED_SESSION)?;
             let ticks = drive::validate(active, epoch, ticks)?;

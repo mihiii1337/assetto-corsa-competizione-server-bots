@@ -377,6 +377,36 @@ Keep the same number for each car in successive lists. You can change the order 
 
 The driver waits if it detects an oncoming car or a car below 10 m/s ahead in the passing lane. This can delay a pass even when the other car is far away. If the leader leaves during a lane change, the driver completes the change. It checks the road and all remaining cars before it returns. Only local cars get lap times. Practice and qualifying use the observations to control speed and pit release.
 
+### Read server motion messages
+
+Build the current source. A local controller can supply server motion messages to `advance`. Use `relay` in place of `traffic`. The driver does not connect to a server.
+
+1. Set `relay.tick` to the tick in the last reply. Use the same circuit, world axes and receiver clock.
+2. Set `relay.observed` to a list of 1 to 24 objects. Give each car a unique `carId` and a unique race `number`. Keep the same number for the same car. Exclude local cars. Only a session started with `race` keeps the local server IDs for this check. All sessions check the local race numbers.
+3. Put one or more byte arrays in `relay.packets`. Include the message type. Use type 30 with one 63-byte report. For type 57, include the count byte and 1 to 8 reports. Supply exactly one report per listed ID. Select the latest reports before you send the command. The driver does not retain a packet history.
+4. Check the time of each report. The server adjusts each time to the receiver clock. The age of a report plus the duration of the command must not exceed 100 ms. For example, a report that is 25 ms old permits 30 steps. A future time is invalid.
+5. To remove all observations, use `traffic` with the current tick and an empty `cars` list. If a command fails validation, correct it and try again at the same tick.
+
+The driver uses the X and Z positions and velocities. It projects each position to the start of the command at constant velocity. It adds a quarter turn to the reported heading. It uses zero for the initial turn rate. The [formation checks](#formation-with-more-than-one-controller) still apply.
+
+This example puts a stationary car at the world origin. It uses a synthetic report with ID 260 and time zero.
+
+```powershell
+$packet = [byte[]]::new(64)
+$packet[0] = 30
+$packet[1] = 4
+$packet[2] = 1
+$relay = @{
+    tick = 0
+    observed = @(@{ carId = 260; number = 987 })
+    packets = @(,$packet)
+}
+@(
+    '{"op":"grid","epoch":1,"releaseMs":0,"greenMs":15000,"cars":[{"number":720,"slot":1}]}'
+    @{ op = 'advance'; epoch = 1; ticks = 40; relay = $relay } | ConvertTo-Json -Depth 6 -Compress
+) | & $driver --field
+```
+
 ### Formation with more than one controller
 
 Give all controllers the same circuit, formation distance, release time and green time. Assign each slot to only one driver. Send the other cars' positions from the start of the formation. During the first 9 m, the driver uses the position and heading of each numbered car to identify its grid slot. For best results, start each car at the position that the grid reply gives it.
