@@ -12,13 +12,13 @@ const SPACING: f64 = 0.5;
 const MAX_LENGTH: f64 = 100_000.0;
 const BOX_SPEED: f64 = 5.5;
 pub(crate) const YIELD_SPEED: f64 = 1.;
-const LANE_SPEED: f64 = 16.5;
+pub(crate) const LANE_SPEED: f64 = 16.5;
 const CRUISE: f64 = 65.0;
 // Retain the larger stopping distance in the pit lane and behind traffic.
 const DECEL: f64 = 7.0;
 const CIRCUIT_DECEL: f64 = 9.0;
 const BRAKE_PREVIEW_M: f64 = 4.0;
-const STOP_GAP_M: f64 = 6.0;
+pub(crate) const STOP_GAP_M: f64 = 6.0;
 const GAP_RESPONSE_S: f64 = 0.8;
 const FOLLOW_TIME_S: f64 = 0.12;
 const CROSSING_TIME_S: f64 = 1.5;

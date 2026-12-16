@@ -152,7 +152,13 @@ The driver uses the relative speed to check if the nose of the inside car can st
 
 For a partial grid with one-lap timing, the outside driver can steer away during hard braking in a bend. This requires an observed car that moves across from the inside. The driver checks the outside for local and observed traffic first. It can move the steering target up to 0.90 m towards the outside of the lane. A late lane change can still cause contact.
 
-The driver allows 9 m between rows. It uses the progress of the cars and the speed limits of both lanes to keep the rows together. An observed car that stops, leaves its row or disappears from the report cannot set the formation pace.
+The driver allows 9 m between rows. It uses the progress of the cars and the speed limits of both lanes to keep the rows together. An observed car that stops, leaves its row or disappears from the report cannot set the reference position of the formation.
+
+When a car crosses behind its row partner, a driver in the next row can brake first. If the front driver also brakes to keep the rows together, the two paths can meet. The front rows can temporarily keep a higher speed. Each driver still obeys the speed limit, traffic ahead and the approach to green.
+
+The driver checks whether the other car can fall 6 m behind within one second. It can also respond earlier if a local car follows the other car directly. The driver compares consecutive speed samples for sudden braking. A missing report resets this check. The request for extra space decreases as the gap opens.
+
+In a bend the driver can move its steering target 0.8 m towards the outside when a slower car crosses behind it. The driver first checks for a third car on the outside. When normal spacing returns, the cars can still be short of the line at green. They must stay below 70 km/h.
 
 On a straight, the driver does not slow down to stay beside the other car in its row. In a bend, the two lanes have different lengths. The driver corrects the difference in progress if the other car follows its lane. It checks for obstacles and traffic in both cases. Missing or late reports can cause gaps.
 
