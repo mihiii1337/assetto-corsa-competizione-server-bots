@@ -1,7 +1,7 @@
-//! Apply a server grid and successive race schedules to the offline field.
+//! Apply server schedules and race grids to the offline field.
 //! The caller supplies complete message bodies from one clock domain.
 use super::{
-    assigned_entries, boundary_tick, closing::Closing, Entry, LocalCar, Schedule, Session,
+    assigned_entries, boundary_tick, closing::Closing, Entry, LocalCar, Pits, Schedule, Session,
     TimingCollector, Worker,
 };
 use crate::{grid::grid, schedule::relative};
@@ -25,6 +25,52 @@ const FLAG: u8 = 1 << 4;
 const HOUR: f64 = 3_600_000.;
 // A message can project a deadline past the next 32-bit rollover.
 const MAX_READING: f64 = (1_u64 << 32) as f64 * 1.5;
+
+impl<'a> Pits<'a> {
+    pub(super) fn from_server(
+        course: &'a ClosedCourse,
+        cars: Vec<Entry>,
+        epoch: u64,
+        start_ms: u32,
+        index: u8,
+        schedule: &[u8],
+    ) -> Result<(&'static str, Self), String> {
+        let clock = Schedule::decode(schedule).ok_or("Invalid pit schedule.")?;
+        let name = match clock.kind {
+            0 => "practice",
+            4 => "qualifying",
+            _ => return Err("Supply a practice or qualifying schedule.".into()),
+        };
+        if clock.index != index || clock.present != 0x3f {
+            return Err("Check the session index and supply six pit times.".into());
+        }
+        // A car can join long after release. Earlier readings can be
+        // negative on the new connection. Use the same 32-bit clock for
+        // the assignment, the reports and both deadlines.
+        let raw = clock.bounds;
+        let [hold, release, formation, open, flag, end, _] =
+            raw.map(|v| relative(v, f64::from(start_ms)));
+        if raw[..6]
+            .iter()
+            .any(|v| !(-2147483648.0..=MAX_READING).contains(v))
+            || hold > release
+            || release - hold > HOUR
+            || release > HOUR
+            || release != formation
+            || release != open
+            || open >= flag
+            || end - open > 2147483648.
+        {
+            return Err("Check the pit release and the order of the session times.".into());
+        }
+        let closing = Closing::pit_deadlines(flag, end)?;
+        let mut worker = Self::new(course, cars, epoch, start_ms, 0)?;
+        // Use the original fraction of a millisecond at the 400 Hz boundary.
+        worker.release_tick = boundary_tick(start_ms, raw[1]);
+        worker.session.confirm_timing(clock, Some(closing));
+        Ok((name, worker))
+    }
+}
 
 // A projection of the same boundary can change when the server updates
 // its clock estimate. Use the original release as the time reference.

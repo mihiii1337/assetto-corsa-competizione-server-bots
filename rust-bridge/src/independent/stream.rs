@@ -206,6 +206,13 @@ enum Command {
         #[serde(default, deserialize_with = "supplied")]
         end_ms: Option<u32>,
     },
+    PitClock {
+        epoch: u64,
+        start_ms: u32,
+        index: u8,
+        cars: Cars,
+        schedule: Vec<u8>,
+    },
     Pits {
         session: String,
         epoch: u64,
@@ -388,7 +395,10 @@ fn handle<'a, 'b>(
         }
     }
     match command {
-        Command::Grid { epoch, .. } | Command::Pits { epoch, .. } | Command::Race { epoch, .. }
+        Command::Grid { epoch, .. }
+        | Command::Pits { epoch, .. }
+        | Command::PitClock { epoch, .. }
+        | Command::Race { epoch, .. }
             if field.as_ref().is_some_and(|w| w.session().epoch >= epoch) =>
         {
             return Err("Use a higher epoch for a new session.".into());
@@ -452,6 +462,20 @@ fn handle<'a, 'b>(
                 worker.sample_motion(ticks)?;
             }
             *field = Some(Active::Race(Box::new(worker)));
+        }
+        Command::PitClock {
+            epoch,
+            start_ms,
+            index,
+            cars,
+            schedule,
+        } => {
+            let (name, mut worker) =
+                Pits::from_server(course, cars.entries()?, epoch, start_ms, index, &schedule)?;
+            if let Some(ticks) = reports.motion {
+                worker.session.sampler = Some(Sampler::new(ticks, course.green_y_m())?);
+            }
+            *field = Some(Active::Pits(name.into(), Box::new(worker)));
         }
         Command::Pits {
             session,

@@ -56,10 +56,23 @@ impl Closing {
         if !(open < flag && flag < end) {
             return Err("Set flagMs after green or pit release. Set endMs after flagMs.".into());
         }
+        Ok(Self::at(flag, end, race))
+    }
+
+    // A server can specify zero overtime. Keep the stricter requirement
+    // for the two manual commands and the race schedule.
+    pub(super) fn pit_deadlines(flag: f64, end: f64) -> Result<Self, String> {
+        if !(0. < flag && flag <= end) {
+            return Err("Enter before the flag. Check the end of the pit session.".into());
+        }
+        Ok(Self::at(flag, end, false))
+    }
+
+    fn at(flag: f64, end: f64, race: bool) -> Self {
         // Compute the first applicable tick from each original reading.
         // Only the comparisons with whole-millisecond line times need
         // the first integer millisecond at or after the boundary.
-        Ok(Self {
+        Self {
             flag_tick: tick(flag),
             end_tick: tick(end),
             flag_ms: flag.ceil() as u64,
@@ -68,7 +81,7 @@ impl Closing {
             leading_laps: 0,
             winner_ms: None,
             slots: [Score::default(); 24],
-        })
+        }
     }
 
     pub(super) fn phase(&self, now: u64) -> Option<&'static str> {
