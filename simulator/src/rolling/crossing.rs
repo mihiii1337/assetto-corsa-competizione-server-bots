@@ -1,8 +1,61 @@
 //! Keep a rear row from braking a driver into the path of a car
 //! that is crossing behind it. All distances refer to vehicle centres.
-use super::{Body, RollingField, OFFSET_M, ROW_M};
+use super::{Body, Lane, RollingField, OFFSET_M, ROW_M};
 use crate::driver::{LANE_SPEED, STOP_GAP_M};
 use crate::field::MAX_CARS;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Clearance {
+    Bend,
+    CrossingBehind,
+    Straight,
+}
+
+#[derive(Clone, Copy, Default)]
+pub(super) struct Crossing {
+    pub brake: bool,
+    pub shift: f64,
+    pub shift_allowed: bool,
+    behind: bool,
+}
+
+impl Crossing {
+    pub fn bend(self, brake: f64) -> Option<Clearance> {
+        if self.behind && brake < 0.01 {
+            Some(Clearance::CrossingBehind)
+        } else if brake >= 0.999 {
+            Some(Clearance::Bend)
+        } else {
+            None
+        }
+    }
+}
+
+impl Lane {
+    // Allow about three seconds on each side at the formation speed.
+    // A car can still cross behind us after the exit of a bend.
+    // Check every segment, including short bends
+    // that end parallel to the original heading. Allow 1 cm per metre.
+    fn straight(&self, s: f64, sin: f64, cos: f64) -> bool {
+        const LOOK_M: f64 = 62.;
+        let end = s + LOOK_M;
+        if s < LOOK_M || end > self.line.length_m() {
+            return false;
+        }
+        let path = self.line.path();
+        let start = path
+            .partition_point(|p| p.s <= s - LOOK_M)
+            .saturating_sub(1);
+        path[start..]
+            .windows(2)
+            .take_while(|p| p[0].s < end)
+            .all(|p| {
+                let dx = p[1].x - p[0].x;
+                let dy = p[1].y - p[0].y;
+                (dy * cos - dx * sin).abs() <= 0.01 * (dx * cos + dy * sin)
+            })
+    }
+}
 
 pub(super) struct FrontRows {
     last_row_m: f64,
@@ -29,13 +82,32 @@ impl FrontRows {
 }
 
 impl RollingField {
+    pub(super) fn lateral_space(&self, i: usize, traffic: &[Body], mode: Clearance) -> f64 {
+        let pos = &self.positions[i];
+        let local = self
+            .field
+            .cars()
+            .iter()
+            .enumerate()
+            .filter(|(j, _)| *j != i)
+            .map(|(_, v)| v.body());
+        self.lanes[pos.lane].clearance(
+            pos.s,
+            if pos.lane == 0 { -1. } else { 1. },
+            self.field.cars()[i].state().speed_mps,
+            traffic,
+            local,
+            mode,
+        )
+    }
+
     pub(super) fn crossing_rows(
         &self,
         traffic: &[Body],
-        steer_out: &mut [bool; MAX_CARS],
+        crossings: &mut [Crossing; MAX_CARS],
     ) -> Option<FrontRows> {
         let plan = self.schedule.as_ref()?;
-        if traffic.is_empty() || self.positions.len() < 2 {
+        if traffic.is_empty() {
             return None;
         }
         let last = self.positions.iter().map(|p| p.row_m).fold(0., f64::max);
@@ -49,7 +121,9 @@ impl RollingField {
             let body = car.body();
             let other = traffic[report.index];
             let lane = &self.lanes[pos.lane];
-            let (sin, cos) = lane.line.heading(lane.distance(pos.s)).sin_cos();
+            let progress = lane.distance(pos.s);
+            let heading = lane.line.heading(progress);
+            let (sin, cos) = heading.sin_cos();
             let dx = body.center[0] - other.center[0];
             let dy = body.center[1] - other.center[1];
             let side = if pos.lane == 0 { -1. } else { 1. };
@@ -57,13 +131,137 @@ impl RollingField {
             let lateral = side * (dx * sin - dy * cos);
             let forward = other.velocity[0] * cos + other.velocity[1] * sin;
             let closing = side * (other.velocity[0] * sin - other.velocity[1] * cos);
-            if forward <= 5. || lateral.abs() >= 2. * OFFSET_M {
+            if forward <= 5. {
+                continue;
+            }
+
+            // Ignore small lateral motion and a car that turns away.
+            // The physical gap controls the row. The steering target and
+            // brake decision use the lane centre so that a steering correction
+            // cannot itself turn the brake on and off.
+            let mut pass = false;
+            if closing > 0.15
+                && side * other.yaw_rate <= 0.
+                && speed > 5.
+                && (-1.0..STOP_GAP_M).contains(&lead)
+                && lane.straight(progress, sin, cos)
+            {
+                let length = body.half_length + other.half_length;
+                let width = body.half_width + other.half_width;
+                // At 0.65 m/s it takes about two seconds to close the
+                // normal gap. Keep the regular controls below this rate.
+                let [x, y] = lane.line.point(progress);
+                let dx = x - other.center[0];
+                let dy = y - other.center[1];
+                let ahead = dx * cos + dy * sin;
+                let across = side * (dx * sin - dy * cos);
+                // Project the lead to the time the other car reaches
+                // our lane centre. Multiply by the positive closing speed
+                // to compare distances without division.
+                let gain = speed - forward;
+                // When the cars run at almost the same speed, keep the
+                // normal controls for a car that only passes the tail.
+                // A brake or a return from a steering correction can
+                // bring the tail into its path. Reserve 0.75 m for this
+                // motion. A car falling back quickly can still need room.
+                let near_tail = ahead >= body.half_length
+                    && gain <= 0.6 * closing
+                    && gain * across >= (length - ahead - 0.75) * closing;
+                // A short change of the steering target can swing our
+                // tail back towards the nose of a car behind us. Check
+                // the lead at normal row spacing before we start to move.
+                let initial_lead = ahead - gain * (2. * OFFSET_M - across) / closing;
+                let passes_behind = || {
+                    // At first possible side contact, project the distance
+                    // between the centres onto the other car's forward
+                    // axis. Include the angle of both rectangular bodies.
+                    let angle = other.yaw - heading;
+                    let sin = angle.sin().abs();
+                    let cos = angle.cos().abs();
+                    let side_at =
+                        body.half_width + other.half_width * cos + other.half_length * sin;
+                    let front = other.half_length + body.half_length * cos + body.half_width * sin;
+                    let ahead_at = ahead + (across - side_at) * gain / closing;
+                    // A small change of speed can move the projected nose
+                    // past the tail. Keep the usual controls for a close
+                    // pass if the distance is increasing. Allow more
+                    // movement when the other car already started behind.
+                    let margin = if initial_lead > 1.55 { 0.30 } else { 0.06 };
+                    gain * cos > closing * sin && ahead_at * cos + side_at * sin >= front - margin
+                };
+                let crossing = closing > 0.65
+                    && forward > 10.
+                    && (-1.0..STOP_GAP_M - 0.5).contains(&ahead)
+                    && !near_tail
+                    && !passes_behind()
+                    && (1.0..2. * OFFSET_M - 0.01).contains(&across);
+                // A late steering input can move the tail into the path
+                // of the other car. Start with 0.7 m of side clearance.
+                // During braking, require a gain of more than 2.5 m
+                // for each metre the other car moves towards us.
+                let braking = self.commands[i].brake > 0.;
+                // Moving before the centres draw level can release
+                // the brake while the other car still crosses in front.
+                let can_start = ahead >= 0.
+                    && across > width + 0.7
+                    && initial_lead >= -1.
+                    && (!braking || gain > 2.5 * closing);
+                // An outside car can block the move. When it passes,
+                // apply the start checks again before moving the tail.
+                let space = if crossing {
+                    self.lateral_space(i, traffic, Clearance::Straight)
+                } else {
+                    0.
+                };
+                let can_shift = space != 0. && (pos.shift_allowed || can_start);
+                crossings[i].shift_allowed = can_shift;
+                if can_shift && across < 2. * OFFSET_M - 0.1 {
+                    crossings[i].shift = space;
+                }
+                // Reserve part of the shift for steering delay. The actual
+                // separation already includes any completed movement.
+                let allowance = crossings[i].shift.abs().min(0.6);
+                let remaining = (allowance - (lateral - across).max(0.)).max(0.);
+                let clear = |ahead: f64, room: f64| {
+                    let time = (room - width).max(0.) / closing;
+                    ahead + (speed - forward) * time >= length
+                };
+                // A driver already on the brake must draw level before
+                // we can release it from the pace of the rear row.
+                pass = (lead >= 0. || (!braking && lead >= -0.5))
+                    && lateral > 0.5
+                    && clear(lead, lateral + remaining);
+                if crossing {
+                    // With a free path, let the usual brake control finish
+                    // its stop or release as the other car falls behind.
+                    // Do not start a second brake request at low speed.
+                    // A rear row or a blocked outside limits that choice.
+                    let constrained = pos.row_m < last || space == 0.;
+                    let yield_now = constrained || pos.yielding || forward > LANE_SPEED;
+                    // End this brake request when the tail is clear.
+                    // Keep a lead above 1.55 m unless we gain less than
+                    // 0.6 m per metre of side travel. At almost equal
+                    // speeds the other car can still reach our tail.
+                    // If there is space on the outside, the last row
+                    // can keep moving when the other car will pass
+                    // behind it. Check 0.7 m before the lane centre.
+                    // A rear row can limit this gain.
+                    crossings[i].brake = yield_now
+                        && ahead < length
+                        && (ahead <= 1.55 || gain < 0.6 * closing)
+                        && (pos.row_m < last
+                            || (!can_shift && forward > LANE_SPEED)
+                            || gain * (across - 0.7) < (length - ahead) * closing)
+                        && !clear(ahead, across + allowance);
+                }
+            }
+            if self.positions.len() < 2 || lateral.abs() >= 2. * OFFSET_M {
                 continue;
             }
 
             // Even in the last row the tail can touch a car that turns
             // across the lane. Lane::clearance checks the outside space.
-            steer_out[i] = (1.0..STOP_GAP_M).contains(&lead)
+            crossings[i].behind = (1.0..STOP_GAP_M).contains(&lead)
                 && (0.5..2. * OFFSET_M - 0.1).contains(&lateral)
                 && closing > 0.5
                 && forward + 5. < speed
@@ -102,7 +300,7 @@ impl RollingField {
             // Let normal row correction resume as the gap opens. Request
             // only the speed needed for a stop gap 0.2 seconds from now.
             let request = forward + (STOP_GAP_M - lead) / 0.2;
-            if (clear || early) && request > 0. {
+            if (clear || early || pass) && request > 0. {
                 front = Some(FrontRows {
                     last_row_m: pos.row_m,
                     request,
@@ -111,5 +309,55 @@ impl RollingField {
             }
         }
         front
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{driver::CircuitLine, dynamics::Vehicle};
+
+    #[test]
+    fn check_the_full_straight() {
+        let line = CircuitLine::new(&[[0., 0.], [200., 0.]]).unwrap();
+        let lane = Lane::new(&line, 0.).unwrap();
+        assert!(lane.straight(80., 0., 1.));
+        assert!(!lane.straight(60., 0., 1.));
+        assert!(!lane.straight(140., 0., 1.));
+        // The short bend can be ahead of the car or behind it.
+        let curve =
+            CircuitLine::new(&[[0., 0.], [84., 0.], [86., 0.4], [88., 0.], [240., 0.]]).unwrap();
+        let lane = Lane::new(&curve, 0.).unwrap();
+        assert!(!lane.straight(70., 0., 1.));
+        assert!(!lane.straight(105., 0., 1.));
+        assert!(lane.straight(160., 0., 1.));
+    }
+
+    #[test]
+    fn outside_car_blocks_the_shift_in_either_lane() {
+        let line = CircuitLine::new(&[[0., 0.], [120., 0.]]).unwrap();
+        for side in [-1., 1.] {
+            let lane = Lane::new(&line, -side * OFFSET_M).unwrap();
+            let shift = |traffic: &[Body], local: &[Body]| {
+                lane.clearance(
+                    30.,
+                    side,
+                    18.,
+                    traffic,
+                    local.iter().copied(),
+                    Clearance::Straight,
+                )
+            };
+            assert_eq!(shift(&[], &[]), -side * 0.74);
+            for (gap, speed) in [(0., 18.), (-8., 27.)] {
+                let car = Body {
+                    center: [30. + gap, -side * (OFFSET_M + 2.4)],
+                    velocity: [speed, 0.],
+                    ..Vehicle::default().body()
+                };
+                assert_eq!(shift(&[car], &[]), 0.);
+                assert_eq!(shift(&[], &[car]), 0.);
+            }
+        }
     }
 }
