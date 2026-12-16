@@ -703,6 +703,74 @@ fn keep_braking_while_the_front_driver_is_still_behind_its_partner() {
 }
 
 #[test]
+fn keep_the_tail_clear_when_a_faster_car_passes_on_the_other_side() {
+    let course = ClosedCourse::mixed().unwrap();
+    for slot in [1, 2] {
+        for interval in [1, 8, 40] {
+            for slots in [&[slot][..], &[slot, 3, 4]] {
+                let mut field = AssignedField::new(&course, slots).unwrap();
+                let run = timed_reports(
+                    &mut field,
+                    slot,
+                    90.,
+                    (0., 1., 13., 1.5),
+                    false,
+                    (interval, None),
+                    Some((8., 2.4, 34.)),
+                );
+                assert_eq!(run.peak, 0., "slots {slots:?}, interval {interval}");
+                if slots.len() == 1 {
+                    assert!(run.brakes.is_empty());
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn brake_if_the_row_partner_can_still_reach_our_tail() {
+    let course = ClosedCourse::mixed().unwrap();
+    for (change, outside) in [
+        ((0., 1., 15., 1.9), (4., 2.4, 41.)),
+        ((-0.4, 1., 15., 1.9), (4., 2.4, 34.)),
+        ((0., 1.4, 15., 1.5), (8., 2.4, 34.)),
+        ((0.5, 1.4, 13., 1.5), (8., 2.4, 34.)),
+        ((-0.15, 1.236, 12.061, 1.894), (3.383, 2.485, 39.703)),
+    ] {
+        for interval in [1, 8, 40] {
+            let mut field = AssignedField::new(&course, &[2]).unwrap();
+            let run = timed_reports(
+                &mut field,
+                2,
+                90.,
+                change,
+                false,
+                (interval, None),
+                Some(outside),
+            );
+            assert_eq!(run.peak, 0., "{change:?}, interval {interval}");
+            assert!(!run.brakes.is_empty());
+        }
+    }
+    // In this sharper turn only the 400 Hz reference stays clear.
+    // With less frequent reports the existing contact is still open.
+    for slot in [1, 2] {
+        let mut field = AssignedField::new(&course, &[slot]).unwrap();
+        let run = timed_reports(
+            &mut field,
+            slot,
+            90.,
+            (-0.315, 0.736, 9.189, 2.45),
+            false,
+            (1, None),
+            Some((3.693, 2.463, 44.782)),
+        );
+        assert_eq!(run.peak, 0.);
+        assert!(!run.brakes.is_empty());
+    }
+}
+
+#[test]
 fn keep_the_outside_clear_if_another_car_can_catch_us_during_braking() {
     let course = ClosedCourse::mixed().unwrap();
     for slot in [1, 2] {
