@@ -112,6 +112,10 @@ impl Timing {
     }
 }
 impl Simulator {
+    pub(super) fn lap_issue(&self, id: i32, finish: Crossing) -> Option<crate::clock::LapIssue> {
+        self.timing.as_ref()?.cars.get(&id)?.0.lap_issue(finish)
+    }
+
     pub(in crate::installation) fn timing(&mut self, file: &Path) -> Result<()> {
         if self.epoch.is_none() {
             return Err(INVALID);

@@ -11,6 +11,17 @@ fn invalid(reason: u32) -> bool {
     matches!(reason, OUTSIDE | PIT)
 }
 
+/// First observation that determined the final lap result. No game identifiers.
+#[derive(Clone, Copy, Debug, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct LapIssue {
+    pub(crate) reason: &'static str,
+    pub(crate) tick: u64,
+    pub(crate) track_fraction: f64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) gap_ms: Option<f64>,
+}
+
 #[repr(C)]
 #[derive(Default, Copy, Clone)]
 pub struct Sample {
@@ -49,6 +60,40 @@ pub struct Clock {
 }
 
 impl Clock {
+    pub(crate) fn lap_issue(&self, finish: Crossing) -> Option<LapIssue> {
+        if finish.sector != 2
+            || self.completed == 0
+            || finish.stamp != self.last.stamp
+            || finish.reason != self.last.reason
+            || finish.splits != self.last.splits
+        {
+            return None;
+        }
+        // An outside or pit sample supersedes an earlier uncertain observation.
+        let first = if invalid(finish.reason) {
+            self.last_invalid
+        } else {
+            self.last_issue
+        };
+        if first.reason != finish.reason {
+            return None;
+        }
+        let reason = match first.reason {
+            MISSING => "Missing evidence",
+            3 => "Fewer than two loaded tyres",
+            OUTSIDE => "Track limits",
+            PIT => "Pit surface",
+            GAP => "Timing gap",
+            _ => return None,
+        };
+        Some(LapIssue {
+            reason,
+            tick: first.serial,
+            track_fraction: first.position,
+            gap_ms: (first.reason == GAP).then_some(first.gap_ms),
+        })
+    }
+
     pub(crate) fn new(gates: [f64; 3], length: f64) -> Option<Self> {
         (length.is_finite()
             && length > 0.
@@ -215,6 +260,61 @@ pub unsafe extern "C" fn bridge_clock_observe(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_finish_keeps_the_first_decisive_sample_and_the_next_lap_clears_it() {
+        for (early, later, label, tick) in [
+            (MISSING, 3, "Missing evidence", 12),
+            (3, MISSING, "Fewer than two loaded tyres", 12),
+            (MISSING, OUTSIDE, "Track limits", 31),
+            (3, PIT, "Pit surface", 31),
+            (PIT, OUTSIDE, "Pit surface", 12),
+            (OUTSIDE, PIT, "Track limits", 12),
+            (GAP, 3, "Timing gap", 12),
+        ] {
+            let mut clock = Clock::new([0.25, 0.75, 1.], 100.).unwrap();
+            let mut out = [Crossing::default(); 3];
+            let mut finishes = 0;
+            for i in 0..=201 {
+                let s = Sample {
+                    serial: i,
+                    time: i as f64 * 10. + if early == GAP && i >= 12 { 20. } else { 0. },
+                    position: ((i + 99) % 100) as f64 / 100.,
+                    reason: match i {
+                        12 if early != GAP => early,
+                        31 => later,
+                        _ => ELIGIBLE,
+                    },
+                    gap_ms: 0.,
+                };
+                let count = clock.observe(s, &mut out);
+                for &event in &out[..count] {
+                    if event.sector != 2 {
+                        assert!(clock.lap_issue(event).is_none());
+                        continue;
+                    }
+                    finishes += 1;
+                    if finishes == 1 {
+                        let issue = clock.lap_issue(event).unwrap();
+                        assert_eq!((issue.reason, issue.tick), (label, tick));
+                        assert_eq!(issue.track_fraction, (tick - 1) as f64 / 100.);
+                        assert_eq!(issue.gap_ms, (early == GAP).then_some(30.));
+                        assert!(clock
+                            .lap_issue(Crossing {
+                                stamp: event.stamp + 1,
+                                ..event
+                            })
+                            .is_none());
+                    } else {
+                        assert_eq!(event.reason, ELIGIBLE);
+                        assert!(clock.lap_issue(event).is_none());
+                    }
+                }
+            }
+            assert_eq!(finishes, 2);
+        }
+    }
+
     #[test]
     fn reverse_between_gates_preserves_time_and_invalidation() {
         for value in [ELIGIBLE, OUTSIDE] {

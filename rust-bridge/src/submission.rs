@@ -12,6 +12,8 @@ pub struct Times {
     pub measured: u32,
     pub last: Option<i32>,
     pub verdict: Option<&'static str>,
+    #[cfg(feature = "game")]
+    pub(crate) issue: Option<crate::clock::LapIssue>,
 }
 impl Times {
     #[cfg(any(feature = "game", test))]

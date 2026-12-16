@@ -531,7 +531,11 @@ fn run(c: Config) -> io::Result<()> {
                     p.location(location as u8)
                 }
                 for &e in &out[..count] {
+                    let before = p.times.measured;
                     p.sample(e);
+                    if p.times.measured != before {
+                        p.times.issue = w.lap_issue(p.id, e);
+                    }
                 }
             }
             if publish {
@@ -705,7 +709,11 @@ impl Report {
             visible[&k] = json!(p.display);
             let t = &p.times;
             times[&k] = json!({"laps":t.laps,"eligible":t.eligible,"sectors":t.sectors});
-            measured[&k] = json!({"lastMeasuredLap":{"lapMs":t.last},"lastMeasuredVerdict":[t.verdict],"completeMeasuredLaps":t.measured});
+            measured[&k] = json!({
+                "lastMeasuredLap":{"lapMs":t.last,"issue":t.issue},
+                "lastMeasuredVerdict":[t.verdict],
+                "completeMeasuredLaps":t.measured
+            });
             if let Some(s) = p.stopped_since.filter(|s| s.elapsed().as_secs() > 1) {
                 stationary[&k] = json!({"seconds":s.elapsed().as_secs_f64(),"position":p.last_pos});
                 if let Some(sample) = self.recovery.starters.stationary.get(&u32::from(n)) {
