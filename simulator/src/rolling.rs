@@ -214,7 +214,7 @@ pub struct RollingField {
     phase: Phase,
     // Some start straights have a small bend. Allow a few centimetres
     // of difference between rows on the approach to the signal.
-    approach: bool,
+    row_allowance_m: f64,
     stopped: bool,
 }
 
@@ -279,7 +279,7 @@ impl RollingField {
             drivers: Vec::with_capacity(slots.len()),
             commands: vec![Controls::default(); slots.len()],
             phase: Phase::Hold,
-            approach: false,
+            row_allowance_m: 0.,
             stopped: false,
         })
     }
@@ -473,7 +473,7 @@ impl RollingField {
             TrafficStep::Measured(rates) => rates,
             TrafficStep::Projected => &[],
         };
-        let allowance = if self.approach { 0.25 } else { 0. };
+        let allowance = self.row_allowance_m;
         let mut reductions = [0.; crate::field::MAX_CARS];
         let mut limits = [f64::INFINITY; crate::field::MAX_CARS];
         let mut crossings = [Crossing::default(); crate::field::MAX_CARS];

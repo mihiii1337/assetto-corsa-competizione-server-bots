@@ -120,8 +120,12 @@ impl Schedule {
         cars: &[Sample],
         lanes: &[Lane; 2],
         short_m: Option<f64>,
+        short_signal_m: f64,
     ) -> Self {
-        let signal_m = circuit.shift_at_m - circuit.lap_m;
+        let mut signal_m = circuit.shift_at_m - circuit.lap_m;
+        if short_m.is_some() {
+            signal_m += short_signal_m;
+        }
         let mut local = [false; MAX_CARS];
         for car in cars {
             local[usize::from(car.slot - 1)] = true;
@@ -377,18 +381,20 @@ mod tests {
             lap_m: LAP_M,
         };
         let own = Sample::new(3, 0, &Vehicle::default()).unwrap();
-        let mut plan = Schedule::new(None, circuit, &[own], &lanes, Some(150.));
-        let start = 140. + LAP_M - 150.;
-        let front = Body {
-            center: lanes[0].line.point(lanes[0].distance(start - 0.4)),
-            velocity: [18., 0.],
-            ..Vehicle::default().body()
-        };
-        for lap in [0., 1., 2., 3., 4., 8.] {
-            let local = start + lap * LAP_M;
-            let (reference, _) =
-                plan.limit(&lanes, &[front], &[76], local, TrafficStep::Measured(&[]));
-            assert!((local - reference - 0.4).abs() < 0.02, "lap {lap}");
+        for signal in [0., 210., LAP_M - 1.] {
+            let mut plan = Schedule::new(None, circuit, &[own], &lanes, Some(150.), signal);
+            let start = 140. + LAP_M + signal - 150.;
+            let front = Body {
+                center: lanes[0].line.point(lanes[0].distance(start - 0.4)),
+                velocity: [18., 0.],
+                ..Vehicle::default().body()
+            };
+            for lap in [0., 1., 2., 3., 4., 8.] {
+                let local = start + lap * LAP_M;
+                let (reference, _) =
+                    plan.limit(&lanes, &[front], &[76], local, TrafficStep::Measured(&[]));
+                assert!((local - reference - 0.4).abs() < 0.02, "lap {lap}");
+            }
         }
     }
 

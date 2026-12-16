@@ -92,10 +92,26 @@ impl<'a> PassingField<'a> {
     }
 
     pub(crate) fn approach_signal(&mut self) {
-        self.field.approach = true;
+        self.field.row_allowance_m = 0.25;
     }
 
-    pub(crate) fn track_formation(&mut self, short_m: Option<f64>, green: Option<u64>) {
+    pub(crate) fn approach_short_signal(&mut self, remaining_m: f64) {
+        // The inside lane is shorter on a bend. Give the row up to
+        // 25 cm more space in the last 15 m. Keep the limits from
+        // the preceding car, the lane and other traffic.
+        self.field.row_allowance_m = if (-5.0..=15.).contains(&remaining_m) {
+            0.50
+        } else {
+            0.25
+        };
+    }
+
+    pub(crate) fn track_formation(
+        &mut self,
+        short_m: Option<f64>,
+        short_signal_m: f64,
+        green: Option<u64>,
+    ) {
         self.field.schedule = self
             .field
             .circuit
@@ -107,6 +123,7 @@ impl<'a> PassingField<'a> {
                     self.field.samples(),
                     &self.field.lanes,
                     short_m,
+                    short_signal_m,
                 )
             });
     }

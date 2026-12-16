@@ -25,6 +25,7 @@ pub struct ClosedCourse {
     pub(super) gates: [Gate; 3],
     lap_m: f64,
     start_m: f64,
+    short_green: Option<f64>,
     pub(super) signal: Gate,
     pub(super) pole_m: f64,
 }
@@ -181,6 +182,7 @@ impl ClosedCourse {
             gates,
             lap_m,
             start_m,
+            short_green: None,
             signal,
             pole_m,
         })
@@ -235,6 +237,23 @@ impl ClosedCourse {
     /// Distance from green to the first timing line, in metres.
     pub fn finish_m(&self) -> f64 {
         self.start_m
+    }
+
+    /// Place the short formation signal at a fraction of a lap from
+    /// the finish. Keep the full grid, timing lines and pit routes fixed.
+    pub fn with_short_green(mut self, fraction: f64) -> Result<Self, String> {
+        if !(0.0..1.).contains(&fraction) {
+            return Err("Use a fraction from 0 up to but not including 1 for short green.".into());
+        }
+        self.short_green = Some(fraction);
+        Ok(self)
+    }
+
+    /// The station of the short signal in the original course coordinates.
+    pub(super) fn short_signal_m(&self) -> f64 {
+        self.short_green.map_or(0., |f| {
+            (self.start_m + f * self.lap_m).rem_euclid(self.lap_m)
+        })
     }
 
     pub fn length_m(&self) -> f64 {
