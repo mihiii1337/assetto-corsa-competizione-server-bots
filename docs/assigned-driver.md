@@ -59,7 +59,7 @@ $driver = '.\target\field\release\driver.exe'
 
 Expect a lap for each car in each session. The caller sets the session duration and supplies a new list at each change. A slot identifies a pit box in practice and qualifying. It identifies a grid position in the race. The driver preserves gaps in the list of positions. It never uses the qualifying order to change the supplied grid.
 
-The local pit lane is on the right of the circuit. Its 24 boxes are 8 m apart. The simulator uses the same layout on Mixed and on a local recording. It uses the recording for road shape and slope only. The layout does not reproduce the pit boxes, walls or limits of a real circuit. A sharp turn near the boxes can prevent placement.
+By default, the local pit lane is on the right of the circuit. Its 24 boxes are 8 m apart. The simulator uses the same default on Mixed and on a local recording. It uses the recording for road shape and slope only. A sharp turn near the boxes can prevent placement.
 
 The car reports `stage` during practice and qualifying.
 
@@ -69,7 +69,40 @@ The car reports `stage` during practice and qualifying.
 | `outLap` | The car has passed the speed limit line. It checks returning traffic and can slow down before the paths meet. |
 | `timed` | After joining the circuit, the car has crossed the timing line in the forward direction. The next complete lap can set a best time. |
 
-The exit route ends 135 m after the green signal on Mixed. It crosses the timing line at 100 m during the merge. This crossing cannot start a timed lap. The car must first return to the line on the circuit.
+The default exit route ends 135 m after the green signal on Mixed. It crosses the timing line at 100 m during the merge. This crossing cannot start a timed lap. The car must first return to the line on the circuit.
+
+## Supply a pit layout
+
+Use `--pits` to replace the default boxes in practice and qualifying. The [Mixed example](../rust-bridge/examples/mixed-pits.json) supplies three boxes on the left. Run this check in PowerShell.
+
+```powershell
+$layout = '.\rust-bridge\examples\mixed-pits.json'
+$command = '{"op":"pits","session":"practice","epoch":1,"releaseMs":0,"cars":[{"number":76,"slot":24},{"number":6,"slot":2}]}'
+$frame = $command | & $driver --field --pits $layout | ConvertFrom-Json
+$frame.cars | Select-Object number, slot, stationM, stage
+```
+
+Car 76 starts at −89 m. Car 6 starts at −12.3 m. Both cars report `pit`. Use box 7 for a later arrival. A request for box 1 fails and leaves the session unchanged. The race grid still accepts positions 1 to 24.
+
+For a recorded circuit, use `driver --field positions.csv 640 --pits pits.json`. Select the crossing for your recording. Supply a layout for that circuit. The origin is the green signal on the local circuit. The simulator uses the circuit slope. It has no separate pit heights or walls.
+
+Use a UTF-8 JSON file without a byte order mark. The maximum file size is 8 MiB. Supply all four fields. Use each field name once.
+
+| Field | Required value |
+| --- | --- |
+| `limitEndM` | Station where the speed limit ends. Include clearance for the rear of the car. |
+| `yieldM` | Station where the car must give way. Leave at least 30 m after the speed limit ends. |
+| `joinM` | Station where the circuit driver takes control. Leave at least 50 m after the yield point. Use a station on the first lap. |
+| `boxes` | List of 1 to 24 boxes. Give each box a unique integer `slot` from 1 to 24 and a list of `points`. |
+
+1. Give 3 to 4096 pairs of `[station, offset]` for each box. Use metres for the pairs and for all three markers. Measure the station along the circuit from the green signal. A negative station is on the previous lap. A positive offset is to the left.
+2. Start at the centre of the box. The first metre sets the heading. Give the car more than 18 m of travel before the speed limit ends.
+3. Increase the station by at least 0.1 m per segment. Change the offset by at most 1 m per metre. Keep the path on one side and within 100 m of the centre line.
+4. Stay at least 8 m from the centre line through the yield point. Use gradual turns. Put the last two points on the centre line, at least 10 m apart. End at `[joinM, 0]`.
+
+The driver checks all boxes before it reads the first command. It checks that the parked cars can leave in sequence. It then drives each path without traffic. A car must reach the circuit in 120 simulated seconds. A failed check stops startup. The trial runs add no session time or lap results.
+
+Check the layout with traffic before you use it for a full session. The trial runs cannot predict every conflict between cars. Only a forward crossing after `joinM` can start a timed lap.
 
 ## Commands
 

@@ -1,7 +1,7 @@
 //! Start a complete field on a closed line. A separate signal
 //! marks the end of formation. The timing gates measure all three sectors.
 mod practice;
-pub use practice::PracticeField;
+pub use practice::{PitLayout, PitRoute, PracticeField};
 
 use super::{display, Frame, Layout, Race, Row};
 use crate::{
@@ -18,6 +18,7 @@ pub(super) const LAP_LENGTH_M: std::ops::RangeInclusive<f64> = 500.0..=20_000.;
 
 pub struct ClosedCourse {
     centre: Vec<[f64; 2]>,
+    pits: Option<practice::PreparedPits>,
     outline: std::ops::Range<usize>,
     elevation: Option<Elevation>,
     road: Road,
@@ -120,6 +121,7 @@ impl ClosedCourse {
         }
         Ok(Self {
             centre,
+            pits: None,
             outline,
             elevation: None,
             road,

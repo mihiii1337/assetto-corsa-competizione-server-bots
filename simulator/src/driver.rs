@@ -56,6 +56,7 @@ const HOLD: Controls = Controls {
 
 /// The first waypoint is the centre of the assigned box. Use a common
 /// coordinate system for all cars and walls. Distances are in metres.
+#[derive(Clone)]
 pub struct Route {
     path: Vec<Point>,
     speeds: Vec<f64>,
