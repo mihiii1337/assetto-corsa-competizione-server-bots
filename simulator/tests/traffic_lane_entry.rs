@@ -545,11 +545,34 @@ fn avoid_a_row_partner_that_moves_sideways_on_the_straight() {
 fn let_a_car_cross_in_front_if_its_nose_can_reach_the_tail() {
     let course = ClosedCourse::mixed().unwrap();
     for slot in [1, 2] {
-        for change in [(-2., 2., 19., 2.), (-1.5, 1., 19., 0.75)] {
+        for change in [
+            (-2., 2., 19., 2.),
+            (-1.5, 1., 19., 0.75),
+            (-2.5, 1., 19., 1.),
+        ] {
             let mut field = AssignedField::new(&course, &[slot]).unwrap();
             let run = run_partner(&mut field, slot, 90., change, false);
             assert!(!run.brakes.is_empty());
             assert_eq!(run.peak, 0., "slot {slot}, {change:?}");
+        }
+    }
+}
+
+#[test]
+fn keep_the_tail_clear_when_a_car_passes_close_behind() {
+    let course = ClosedCourse::mixed().unwrap();
+    for slot in [1, 2] {
+        for change in [
+            (-4.5, 0.5, 19., 2.5),
+            (-4.5, 1., 19., 2.5),
+            (-4.75, 0.5, 19.3, 2.25),
+        ] {
+            for interval in [1, 40] {
+                let mut field = AssignedField::new(&course, &[slot]).unwrap();
+                let run = run_reports(&mut field, slot, 90., change, false, interval);
+                assert!(run.brakes.is_empty(), "slot {slot}, {change:?}, {interval}");
+                assert_eq!(run.peak, 0., "slot {slot}, {change:?}, {interval}");
+            }
         }
     }
 }

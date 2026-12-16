@@ -138,7 +138,9 @@ For a longer command, the driver can use the estimated rate to calculate the hea
 
 On a straight, the driver can move its steering target up to 0.74 m away from the other car in its row. It checks the lane for bends up to 62 m ahead and 62 m behind. It also checks for local and observed cars on the outside. A car alongside or a car that approaches from behind can prevent the move. The driver allows two seconds to move out and return. It checks if the car behind can reach it during this time, even if the driver must stop.
 
-The driver estimates the distance between the cars along the road when their sides can first touch. If the other car can pass behind, the driver can keep its speed. If the other car can cross in front, the driver can apply the brakes. A driver in the last row can release the brake when the other car falls behind quickly.
+The driver estimates the distance between the cars along the road when their sides can first touch. It also estimates the distance when the other car reaches the centre of the lane. If the cars travel at almost the same speed and the other car passes close behind, the driver keeps the usual controls. A brake application or a steering correction can move the rear of the car into the other car's path.
+
+If the other car can cross in front, the driver can apply the brakes. A driver in the last row can release the brake when the other car falls behind quickly.
 
 At a bend entry, the centre of the inside car can fall behind while its nose is still alongside. The outside driver checks for a gradual turn towards its lane. It measures the movement across the straight approach to exclude the effect of the bend. If there is room to match speeds, the driver can include the movement of the nose in its prediction. This can start braking earlier.
 

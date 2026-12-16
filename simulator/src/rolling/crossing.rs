@@ -153,12 +153,31 @@ impl RollingField {
                 let dy = y - other.center[1];
                 let ahead = dx * cos + dy * sin;
                 let across = side * (dx * sin - dy * cos);
+                // Project the lead to the time the other car reaches
+                // our lane centre. Multiply by the positive closing speed
+                // to compare distances without division.
+                let gain = speed - forward;
+                let reaches_tail =
+                    |margin: f64| gain * across < (length - ahead - margin) * closing;
+                // When the cars run at almost the same speed, keep the
+                // normal controls for a car that only passes the tail.
+                // A brake or a return from a steering correction can
+                // bring the tail into its path. Reserve 0.75 m for this
+                // motion. A car falling back quickly can still need room.
+                let near_tail =
+                    ahead >= body.half_length && gain <= 0.6 * closing && !reaches_tail(0.75);
                 let crossing = closing > 0.65
                     && forward > 10.
                     && (-1.0..STOP_GAP_M - 0.5).contains(&ahead)
+                    && !near_tail
                     && (1.0..2. * OFFSET_M - 0.01).contains(&across);
+                let room = if crossing {
+                    self.lateral_space(i, traffic, Clearance::Straight)
+                } else {
+                    0.
+                };
                 if crossing && across < 2. * OFFSET_M - 0.1 {
-                    crossings[i].shift = self.lateral_space(i, traffic, Clearance::Straight);
+                    crossings[i].shift = room;
                 }
                 // Reserve part of the shift for steering delay. The actual
                 // separation already includes any completed movement.
@@ -176,13 +195,14 @@ impl RollingField {
                     // Keep a lead above 1.55 m unless we gain less than
                     // 0.6 m per metre of side travel. At almost equal
                     // speeds the other car can still reach our tail.
-                    // The last row can release the brake if a slow car
-                    // falls behind quickly. A rear row can limit this gain.
+                    // If there is space on the outside, the last row
+                    // can keep moving when the other car will pass
+                    // behind it. A rear row can limit this gain.
                     crossings[i].brake = ahead < length
-                        && (ahead <= 1.55 || speed - forward < 0.6 * closing)
+                        && (ahead <= 1.55 || gain < 0.6 * closing)
                         && (pos.row_m < last
-                            || forward > LANE_SPEED
-                            || speed - forward < 1.5 * closing)
+                            || (room == 0. && forward > LANE_SPEED)
+                            || reaches_tail(0.))
                         && !clear(ahead, across + allowance);
                 }
             }
