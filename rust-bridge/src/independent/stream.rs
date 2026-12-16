@@ -1,5 +1,6 @@
 //! Line-oriented transport for local controllers. A caller can advance
 //! several ticks per message without losing lap events inside the batch.
+mod drive;
 mod pits;
 
 use super::{
@@ -205,11 +206,23 @@ enum Command {
         #[serde(default, deserialize_with = "snapshot")]
         traffic: Option<Traffic>,
     },
+    Drive {
+        epoch: u64,
+        ticks: u32,
+    },
 }
 
 enum Active<'a> {
     Race(Box<Worker<'a>>),
     Pits(String, Box<Pits<'a>>),
+}
+
+enum Response<'a, 'b> {
+    Once(Reply<'b>),
+    Drive {
+        active: &'b mut Active<'a>,
+        ticks: u32,
+    },
 }
 
 impl<'a> Active<'a> {
@@ -224,6 +237,13 @@ impl<'a> Active<'a> {
         match self {
             Self::Pits(_, w) => Ok(w),
             Self::Race(_) => Err("Cars can join or leave only in practice or qualifying.".into()),
+        }
+    }
+
+    fn advance(&mut self, epoch: u64, ticks: u32, traffic: Option<&Traffic>) -> Result<(), String> {
+        match self {
+            Self::Race(w) => w.advance_with_traffic(epoch, ticks, traffic),
+            Self::Pits(_, w) => w.advance_with_traffic(epoch, ticks, traffic),
         }
     }
 
@@ -304,7 +324,7 @@ fn handle<'a, 'b>(
     reports: Reports,
     field: &'b mut Option<Active<'a>>,
     line: &[u8],
-) -> Result<Reply<'b>, String> {
+) -> Result<Response<'a, 'b>, String> {
     // An internally tagged enum also accepts positional arrays. Check
     // the outer JSON type before the decoder can interpret the command.
     if line.trim_ascii_start().first() != Some(&b'{') {
@@ -385,12 +405,24 @@ fn handle<'a, 'b>(
             epoch,
             ticks,
             traffic,
-        } => match field.as_mut().ok_or(NEED_SESSION)? {
-            Active::Race(w) => w.advance_with_traffic(epoch, ticks, traffic.as_ref())?,
-            Active::Pits(_, w) => w.advance_with_traffic(epoch, ticks, traffic.as_ref())?,
-        },
+        } => field
+            .as_mut()
+            .ok_or(NEED_SESSION)?
+            .advance(epoch, ticks, traffic.as_ref())?,
+        Command::Drive { epoch, ticks } => {
+            let active = field.as_mut().ok_or(NEED_SESSION)?;
+            let ticks = drive::validate(active, epoch, ticks)?;
+            return Ok(Response::Drive { active, ticks });
+        }
     }
-    Ok(field.as_ref().ok_or(NEED_SESSION)?.reply(reports.lines))
+    let active = field.as_ref().ok_or(NEED_SESSION)?;
+    Ok(Response::Once(active.reply(reports.lines)))
+}
+
+fn write_line(output: &mut impl Write, value: &impl serde::Serialize) -> io::Result<()> {
+    serde_json::to_writer(&mut *output, value)?;
+    output.write_all(b"\n")?;
+    output.flush()
 }
 
 fn serve(
@@ -420,11 +452,12 @@ fn serve(
             handle(course, reports, &mut field, &buf)
         };
         match result {
-            Ok(reply) => serde_json::to_writer(&mut output, &reply)?,
-            Err(error) => serde_json::to_writer(&mut output, &json!({"ok":false,"error":error}))?,
+            Ok(Response::Once(reply)) => write_line(&mut output, &reply)?,
+            Ok(Response::Drive { active, ticks }) => {
+                drive::run(active, ticks, reports.lines, &mut output)?;
+            }
+            Err(error) => write_line(&mut output, &json!({"ok":false,"error":error}))?,
         }
-        output.write_all(b"\n")?;
-        output.flush()?;
     }
 }
 
