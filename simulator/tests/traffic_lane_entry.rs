@@ -182,6 +182,19 @@ fn keep_clear_when_a_car_beside_us_slows_and_moves_into_our_lane() {
 }
 
 #[test]
+fn stay_clear_when_a_partner_falls_behind_on_a_straight() {
+    // At 13 m/s our rear can clear the crossing first. At 15 m/s
+    // the driver must still brake for the same lateral movement.
+    for lead in [-0.8, 0.] {
+        for speed in [13., 15.] {
+            check_partner(90., lead, 1., speed, 1.5, false);
+        }
+    }
+    check_partner(90., 0.2, 0.5, 13., 1.5, false);
+    check_partner(200., 0.8, 0.5, 13., 1., false);
+}
+
+#[test]
 fn stay_clear_until_a_slower_partner_finishes_crossing_our_lane() {
     // The other car starts 0.8 m ahead. It slows for one second
     // and then crosses our lane at a constant velocity.

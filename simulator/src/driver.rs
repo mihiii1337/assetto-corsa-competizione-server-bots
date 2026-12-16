@@ -898,12 +898,32 @@ fn crossing_beside(car: Body, other: Body, heading: f64) -> bool {
     let (sin, cos) = heading.sin_cos();
     let dx = other.center[0] - car.center[0];
     let dy = other.center[1] - car.center[1];
-    let side = (dy * cos - dx * sin).signum();
+    let offset = dy * cos - dx * sin;
+    let side = offset.signum();
     let closing = side * (other.velocity[0] * sin - other.velocity[1] * cos);
-    dx * cos + dy * sin > -other.half_length
-        && side * (other.yaw - car.yaw).sin() < -0.01
-        && side * (other.yaw - heading).sin() < -0.01
-        && closing > 0.3
+    let lead = dx * cos + dy * sin;
+    if lead <= -other.half_length || closing <= 0.3 {
+        return false;
+    }
+    let (s, c) = (other.yaw - heading).sin_cos();
+    if side * s >= -0.01 || side * (other.yaw - car.yaw).sin() >= -0.01 {
+        return false;
+    }
+    // On the straight, compare the time to clear the other car's
+    // nose with the time to close the lateral gap. If we pull ahead
+    // fast enough, extra braking can keep us in the other car's path.
+    let gain =
+        (car.velocity[0] - other.velocity[0]) * cos + (car.velocity[1] - other.velocity[1]) * sin;
+    if gain > 2. {
+        let lateral = offset.abs()
+            - car.half_width
+            - other.half_width * c.abs()
+            - other.half_length * s.abs();
+        let along =
+            lead + car.half_length + other.half_length * c.abs() + other.half_width * s.abs();
+        return lateral * gain <= closing * along;
+    }
+    true
 }
 
 #[cfg(test)]

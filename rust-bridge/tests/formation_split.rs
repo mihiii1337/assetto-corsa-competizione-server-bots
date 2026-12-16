@@ -96,9 +96,12 @@ fn run_formation(
         .collect();
 
     let mut approach = false;
+    let release = 3 * u64::from(HZ);
     while fields[0].tick() < green_tick {
         let tick = fields[0].tick();
-        let ticks = commands.next().unwrap().min((green_tick - tick) as u32);
+        // Split a long command so every schedule loses a report at release.
+        let boundary = if tick < release { release } else { green_tick };
+        let ticks = commands.next().unwrap().min((boundary - tick) as u32);
         let before: Vec<_> = fields.iter().map(|w| report(w, ticks)).collect();
         for (index, field) in fields.iter_mut().enumerate() {
             let mut cars: Vec<_> = before
@@ -109,7 +112,7 @@ fn run_formation(
                 .collect();
             // Lose the first report at release. Change the order on each
             // update so a driver must identify the other cars by number.
-            if tick == 3 * u64::from(HZ) {
+            if tick == release {
                 cars.clear();
             } else if tick % 80 == 0 {
                 cars.reverse();
