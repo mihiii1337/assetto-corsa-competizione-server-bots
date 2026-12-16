@@ -135,7 +135,8 @@ impl Dashboard {
             let points = course
                 .as_ref()
                 .map_or_else(race::outline, |c| c.outline().to_vec());
-            self.route = Some(track::Map::new(points, course.is_none())?);
+            let finish_m = course.as_ref().map_or(100., |c| c.finish_m());
+            self.route = Some(track::Map::new(points, course.is_none(), finish_m)?);
             self.player.start(course);
             self.scroll_to_car = true;
             Ok(())
