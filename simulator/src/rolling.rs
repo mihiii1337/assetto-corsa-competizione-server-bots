@@ -476,7 +476,8 @@ impl RollingField {
             pos.brake_shift = crossing.shift != 0. && !crossing.shift_allowed;
             pos.yielding = crossing.brake;
             pos.outside_pass = crossing.outside_pass;
-            pos.bend_pass = crossing.bend_pass;
+            // A later omission must not restart a cancelled crossing.
+            pos.bend_pass = crossing.bend_pass.filter(|_| crossing.brake);
         }
         let mut approach = pace;
         for (i, (pos, car)) in self.positions.iter().zip(self.field.cars()).enumerate() {

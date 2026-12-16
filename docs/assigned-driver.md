@@ -350,7 +350,7 @@ If several cars can pass, the driver selects the car that will clear the gap fir
 
 The driver lets the other car in the row move 6 m ahead. If the outside car turns away, the driver can keep braking while the other car still crosses in front. After the gap reaches 6 m, the driver can accelerate up to 5.5 m/s while the outside car passes. A lower speed limit still applies.
 
-If the report omits either car during this move, the driver can keep the speed limit. It uses the current gap to the car in its row when available. If that car is missing, the driver uses 16.5 m/s for its speed to estimate the gap. It does not use an estimated position to steer.
+If the report omits either car during this move, the driver can keep the speed limit. It uses the current gap to the car in its row when available. If that car is missing, the driver uses 16.5 m/s for its speed to estimate the gap. It does not use an estimated position to steer. When the driver cancels the limit, a missing report cannot set it again.
 
 The driver estimates how long the outside car needs to move 6 m ahead. For this time limit, it subtracts 5.5 m/s from the speed of the outside car. This allows for movement of the local car. The maximum is 3 s from the last step that confirmed the need for the pass. When both cars return, the driver checks their positions again. If a car disappears before the driver detects the crossing, contact is still possible.
 

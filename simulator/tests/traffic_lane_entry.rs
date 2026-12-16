@@ -866,6 +866,39 @@ fn keep_braking_if_the_outside_car_turns_away_during_the_crossing() {
 }
 
 #[test]
+fn a_missing_report_cannot_restart_braking_after_a_cancelled_crossing() {
+    let course = ClosedCourse::mixed().unwrap();
+    for slot in [1, 2] {
+        let drive = |missing_outside| {
+            let mut field = AssignedField::new(&course, &[slot]).unwrap();
+            simulate_reports(
+                &mut field,
+                slot,
+                191.47506,
+                (0.03956, 0.5156, 17.60898, 1.3111),
+                false,
+                Reports {
+                    cancel_crossing: true,
+                    missing_outside,
+                    ..Reports::new(1, None)
+                },
+                Some((80.0, 2.59452, 34.0)),
+            )
+        };
+        let original = drive(0..0);
+        // The partner has returned to a parallel heading by step 413.
+        // The driver has released the brake. The gap is still below 6 m.
+        assert!(original.brakes.first().is_some_and(|&t| t < 413));
+        assert!(!original.brakes.iter().any(|t| (413..840).contains(t)));
+        assert!(original.resume_gap.is_some_and(|d| d < 6.));
+        for step in [430, 600, 800] {
+            let absent = drive(step..step + 40);
+            assert_eq!(absent.brakes, original.brakes, "slot {slot}, step {step}");
+        }
+    }
+}
+
+#[test]
 fn keep_the_gap_until_the_row_partner_has_crossed() {
     let course = ClosedCourse::mixed().unwrap();
     let mut field = AssignedField::new(&course, &[1]).unwrap();
@@ -1136,6 +1169,7 @@ struct Reports {
     missing_outside: std::ops::Range<u32>,
     // Last straight step and outward turn rate in rad/s.
     outside_turn: Option<(u32, f64)>,
+    cancel_crossing: bool,
 }
 
 impl Reports {
@@ -1146,6 +1180,7 @@ impl Reports {
             missing_partner: 0..0,
             missing_outside: 0..0,
             outside_turn: None,
+            cancel_crossing: false,
         }
     }
 }
@@ -1185,6 +1220,7 @@ fn simulate_reports(
         missing_partner,
         missing_outside,
         outside_turn,
+        cancel_crossing,
     } = reports;
     let (lead, ramp, speed, drift) = change;
     let side = if slot.is_multiple_of(2) { 1. } else { -1. };
@@ -1273,6 +1309,18 @@ fn simulate_reports(
         let elapsed = fraction * (time - 0.5 * ramp * fraction);
         let x = start + initial * time + (speed - initial) * elapsed;
         let forward = initial + (speed - initial) * fraction;
+        if cancel_crossing && time >= ramp {
+            // Reduce the lateral speed to zero with the same acceleration
+            // as at the start of the move. Keep the forward speed.
+            let t = (time - ramp).min(ramp);
+            let y = side * 3.5 - drift * (0.5 * ramp + t * (1. - 0.5 * t / ramp));
+            let across = -drift * (1. - t / ramp);
+            let mut body = partner(origin, x, y, forward, across);
+            if t < ramp {
+                body.yaw_rate = drift * forward / (ramp * (forward * forward + across * across));
+            }
+            return body;
+        }
         let across = -drift * fraction;
         let mut body = partner(origin, x, side * 3.5 - drift * elapsed, forward, across);
         if time < ramp {
