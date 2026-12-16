@@ -97,6 +97,7 @@ pub(super) struct Schedule {
     green: Option<u64>,
     pole_m: f64,
     signal_m: f64,
+    lap_m: f64,
     local: [bool; MAX_CARS],
     partners: Vec<Partner>,
     reports: [Option<Report>; MAX_CARS],
@@ -156,6 +157,7 @@ impl Schedule {
             green: short_m.is_none().then_some(green),
             pole_m: signal_m - short_m.unwrap_or(circuit.lap_m),
             signal_m,
+            lap_m: circuit.lap_m,
             local,
             partners: Vec::with_capacity(MAX_CARS - cars.len()),
             reports: [None; MAX_CARS],
@@ -216,6 +218,10 @@ impl Schedule {
         let mut active = self.local;
         let mut reference = local;
         let mut pace = SPEED;
+        // The clock can delay green for more laps than the path stores.
+        // Project on a stored lap. Keep the total distance for spacing.
+        let offset = ((local - self.signal_m) / self.lap_m).floor().max(0.) * self.lap_m;
+        let station = local - offset;
         for partner in &mut self.partners {
             let Some(j) = numbers.iter().position(|&n| n == partner.number) else {
                 partner.miss_step();
@@ -232,10 +238,10 @@ impl Schedule {
                 y_m: car.center[1],
                 ..State::default()
             };
-            let (s, error) = project_near(&lane.path, state, local - row, ROW_TOLERANCE_M);
+            let (s, error) = project_near(&lane.path, state, station - row, ROW_TOLERANCE_M);
             // A stopped car or one that left the formation must not
             // set the pace. Traffic checks still apply to every car.
-            if error >= 1. || (s + row - local).abs() >= ROW_TOLERANCE_M {
+            if error >= 1. || (s + row - station).abs() >= ROW_TOLERANCE_M {
                 continue;
             }
             let progress = lane.distance(s);
@@ -269,7 +275,7 @@ impl Schedule {
                 true
             };
             if follows && (car.yaw - heading).cos() > 0.98 {
-                reference = reference.min(s + row);
+                reference = reference.min(s + row + offset);
             }
             pace = pace.min(lane.formation_speed(progress));
         }
@@ -353,6 +359,36 @@ mod tests {
             last_speed: None,
             recent_speed: None,
             missing_steps: 0,
+        }
+    }
+
+    #[test]
+    fn keep_the_leading_row_in_view_if_green_is_delayed_by_several_laps() {
+        use crate::{
+            driver::CircuitLine,
+            dynamics::Vehicle,
+            formation::OFFSET_M,
+            test_course::{course_with_laps, LAP_M},
+        };
+        let line = CircuitLine::new(&course_with_laps(1., 4)).unwrap();
+        let lanes = [OFFSET_M, -OFFSET_M].map(|m| Lane::new(&line, m).unwrap());
+        let circuit = Circuit {
+            shift_at_m: 140. + 2. * LAP_M,
+            lap_m: LAP_M,
+        };
+        let own = Sample::new(3, 0, &Vehicle::default()).unwrap();
+        let mut plan = Schedule::new(400_000, circuit, &[own], &lanes, Some(150.));
+        let start = 140. + LAP_M - 150.;
+        let front = Body {
+            center: lanes[0].line.point(lanes[0].distance(start - 0.4)),
+            velocity: [18., 0.],
+            ..Vehicle::default().body()
+        };
+        for lap in [0., 1., 2., 3., 4., 8.] {
+            let local = start + lap * LAP_M;
+            let (reference, _) =
+                plan.limit(&lanes, &[front], &[76], local, TrafficStep::Measured(&[]));
+            assert!((local - reference - 0.4).abs() < 0.02, "lap {lap}");
         }
     }
 
