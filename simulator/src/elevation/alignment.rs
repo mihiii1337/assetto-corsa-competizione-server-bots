@@ -15,6 +15,13 @@ fn cell(x: f64, z: f64) -> (i32, i32) {
 
 impl Elevation {
     pub(crate) fn align(trace: &[[f64; 3]], outline: &[[f64; 2]]) -> Result<Self, String> {
+        Self::align_pass(trace, outline).map(|(profile, _)| profile)
+    }
+
+    pub(crate) fn align_pass(
+        trace: &[[f64; 3]],
+        outline: &[[f64; 2]],
+    ) -> Result<(Self, std::ops::Range<usize>), String> {
         let n = outline.len().saturating_sub(1);
         if n <= OVERLAP
             || outline.windows(2).any(|v| {
@@ -60,7 +67,8 @@ impl Elevation {
         let mut count = 0;
         let mut gap = 0.;
         let mut overlap = Vec::with_capacity(OVERLAP);
-        for pair in trace.windows(2) {
+        let mut first = 0;
+        for (index, pair) in trace.windows(2).enumerate() {
             let [x, y, z] = pair[0];
             let [u, h, v] = pair[1];
             let step = (u - x).hypot(v - z);
@@ -86,6 +94,9 @@ impl Elevation {
                 gap += step;
                 continue;
             };
+            if count == 0 {
+                first = index;
+            }
             let height = y + t * (h - y);
             gap = (1. - t) * step;
             next = (i + 1) % n;
@@ -102,7 +113,7 @@ impl Elevation {
                         for (j, y) in overlap {
                             heights[j] = y;
                         }
-                        return Self::from_lap(&heights, outline);
+                        return Ok((Self::from_lap(&heights, outline)?, first..index + 2));
                     }
                 }
             }

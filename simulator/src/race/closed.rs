@@ -199,6 +199,15 @@ impl ClosedCourse {
         Ok(self)
     }
 
+    /// Return the range of input samples that supplied a complete pass.
+    /// Keep this section to reproduce the height without the rest of the drive.
+    pub fn recorded_height_span(
+        &self,
+        positions: &[[f64; 3]],
+    ) -> Result<std::ops::Range<usize>, String> {
+        Elevation::align_pass(positions, self.outline()).map(|(_, span)| span)
+    }
+
     /// Replace the start/finish line and the ends of sectors 1 and 2.
     /// Measure all three distances in metres from the green signal.
     /// Keep the grid, road, elevation and pit routes in place.
