@@ -117,7 +117,11 @@ fn check(
         }
         // A lap can cross the window boundary.
         let next = part.partition_point(|p| p.0 - t < window / 2.);
-        part = &part[next..];
+        // Keep a full final window. A long pit stop can put a slow
+        // lap across the last boundary with less than half a window left.
+        let last = part.last().unwrap().0;
+        let tail = part.partition_point(|p| last - p.0 > window);
+        part = &part[next.min(tail)..];
     }
     Ok(None)
 }

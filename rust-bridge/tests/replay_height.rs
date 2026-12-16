@@ -125,3 +125,50 @@ fn reject_a_wrong_format_a_truncated_record_and_invalid_counts() {
     dir.run(&[], false);
     assert!(!dir.path().exists());
 }
+
+#[test]
+fn use_a_slow_lap_after_a_long_stop() {
+    let dir = TestDir::new("slow");
+    let mut data = vec![25, 0];
+    let path = CircuitLine::new(&mixed_loop()).unwrap();
+    // Wait 450 seconds. Drive a 600 second lap and another 15 seconds.
+    let n = 10651u32;
+    data.extend(n.to_le_bytes());
+    for i in 0..n {
+        let t = f64::from(i) / 10.;
+        let s = (t - 450.).max(0.) / 600. * path.length_m();
+        let [x, z] = path.point(s.rem_euclid(path.length_m()));
+        for a in [x, 40., z] {
+            data.extend((a as f32).to_le_bytes());
+        }
+        data.extend([0; 84]);
+        data.extend(t.to_le_bytes());
+    }
+    data.extend(2u32.to_le_bytes());
+    for t in [0f64, 1065.] {
+        data.extend([0; 40]);
+        data.extend(t.to_le_bytes());
+    }
+    dir.run(&data, true);
+    let file = fs::read_to_string(dir.path()).unwrap();
+    assert!((240_000..245_000).contains(&file.lines().count()));
+}
+
+#[test]
+fn skip_a_bad_grade_and_use_the_next_lap() {
+    let dir = TestDir::new("grade");
+    let mut data = vec![25, 0];
+    add_car(&mut data, 0., 2.1, false);
+    // A smooth 20 m rise over 50 m in the first lap only.
+    for i in 0..100 {
+        let start = 6 + 104 * (300 + i) + 4;
+        let old = f32::from_le_bytes(data[start..start + 4].try_into().unwrap());
+        let y = old + (50. - (i as f32 - 50.).abs()) * 0.4;
+        data[start..start + 4].copy_from_slice(&y.to_le_bytes());
+    }
+    dir.run(&data, true);
+    let file = fs::read_to_string(dir.path()).unwrap();
+    for [x, y, _] in server_bots_sim::trajectory::positions(&file).unwrap() {
+        assert!((y - 40. - x * 0.01).abs() < 0.0001);
+    }
+}
