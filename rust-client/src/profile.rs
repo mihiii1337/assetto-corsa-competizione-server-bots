@@ -406,7 +406,9 @@ mod tests {
     fn qualifying_numbers_must_be_unique_and_fit_the_driver_message() {
         let mut cars: Vec<_> = (1..=24).map(|n| (n, 6, 0.)).collect();
         assert!(roster(&cars).is_ok());
-        for invalid in [(2, 8, 0.), (65536, 6, 0.), (1, 256, 0.)] {
+        cars[0].0 = 999;
+        assert!(roster(&cars).is_ok());
+        for invalid in [(2, 8, 0.), (1000, 6, 0.), (65536, 6, 0.), (1, 256, 0.)] {
             cars[0] = invalid;
             assert!(roster(&cars).is_err());
         }
@@ -553,6 +555,15 @@ mod tests {
             assert!(!want.matches(&path), "Accepted {field}");
         }
         let mut missing = record.clone();
+        for id in [0, 25] {
+            let mut invalid = record.clone();
+            let models = invalid["scene"]["models"].as_object_mut().unwrap();
+            let mut model = models.remove("24").unwrap();
+            model["carId"] = json!(id);
+            models.insert(id.to_string(), model);
+            save(&invalid);
+            assert!(!want.matches(&path), "Accepted simulation ID {id}");
+        }
         missing["scene"]["models"]
             .as_object_mut()
             .unwrap()
@@ -646,7 +657,10 @@ impl Cache {
 fn roster(departures: &[(u64, u64, f64)]) -> io::Result<BTreeMap<u16, u8>> {
     let mut drivers = BTreeMap::new();
     for &(number, model, _) in departures {
-        let number = u16::try_from(number).map_err(|_| bad("Invalid race number."))?;
+        if number > 999 {
+            return Err(bad("Use a race number from 0 to 999."));
+        }
+        let number = number as u16;
         let model = u8::try_from(model).map_err(|_| bad("Invalid car model."))?;
         if drivers.insert(number, model).is_some() {
             return Err(bad("Duplicate race number in the qualifying field."));
@@ -695,7 +709,9 @@ impl SceneKey {
             && c.brakes.iter().all(|n| n.is_finite() && *n > 0.)
             && c.models.len() == 24
             && c.models.iter().all(|(&id, m)| {
-                id >= 0 && id == m.car_id && drivers.remove(&m.race_number) == Some(m.car_model)
+                (1..=24).contains(&id)
+                    && id == m.car_id
+                    && drivers.remove(&m.race_number) == Some(m.car_model)
             })
     }
 }
