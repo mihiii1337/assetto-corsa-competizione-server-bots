@@ -42,7 +42,7 @@ impl LineReport {
 }
 
 /// Check the first lap of the standalone self-test. Give the timing
-/// consumer a complete test schedule. A field has no fixed end time.
+/// consumer a complete test schedule. This test has no fixed end time.
 pub(super) fn check_lap(origin: u32, reports: &[LineReport], lap: &Finish) -> io::Result<()> {
     let error = || io::Error::other("The field timing self-test failed.");
     let [start, first, second, finish] = reports else {

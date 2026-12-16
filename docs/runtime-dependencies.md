@@ -26,6 +26,8 @@ The [traffic input](assigned-driver.md#observe-other-cars) accepts world positio
 
 The [sector reports](assigned-driver.md#read-sector-times-during-a-lap) use the car centre and the local circuit lines. The driver can report each sector before the lap ends. The [clock tests](../simulator/tests/sector_events.rs) include a brief reversal and a track cut. The [driver tests](../rust-bridge/tests/sector_reports.rs) check a change of session, clock wrap and more than one crossing in a batch. The standalone self-test passes one lap to the preview timing checks in memory. It does not send data to a server.
 
+The [session limits](assigned-driver.md#set-a-session-finish) use the local clock. The [finish tests](../rust-bridge/tests/session_finish.rs) compare the same grid with and without a time limit. They check which cars can complete a lap after the flag. Only the local cars get results. The driver cannot select a winner from cars on another controller.
+
 ## Windows preview
 
 | Boundary and source | Host responsibility and remaining dependency | Offline acceptance check |
