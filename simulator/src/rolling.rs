@@ -4,7 +4,7 @@ mod passing;
 mod schedule;
 use crate::{
     contact::Body,
-    driver::{CircuitLine, Driver},
+    driver::{CircuitLine, Driver, YIELD_SPEED},
     dynamics::Controls,
     field::Field,
     formation::{Formation, Start, OFFSET_M, ROW_M, TARGET_KMH},
@@ -394,6 +394,7 @@ impl RollingField {
     }
 
     fn form_commands(&mut self, grades: &[f64], traffic: &[Body], numbers: &[u16], rates: &[f64]) {
+        const COAST_MARGIN_MPS: f64 = 0.30;
         // Convert each row to the station of its pole car. The least
         // advanced car sets the reference. A car that gets ahead slows
         // down. No car has to exceed the speed cap to recover its place.
@@ -422,7 +423,17 @@ impl RollingField {
                 .schedule
                 .as_ref()
                 .and_then(|plan| plan.row_partner(self.samples()[i].slot));
-            let measured = lane.line.traffic_limit(car, progress, traffic, partner, 0.);
+            let mut measured = lane.line.traffic_limit(car, progress, traffic, partner, 0.);
+            // Only extend an existing brake command. Keep a lower
+            // limit or a limit that already gives full braking.
+            if self.commands[i].brake > 0.
+                && measured > YIELD_SPEED
+                && measured > car.state().speed_mps - (1. + COAST_MARGIN_MPS)
+                && partner
+                    .is_some_and(|p| lane.line.crossing_at_entry(car, progress, traffic[p.index]))
+            {
+                measured = YIELD_SPEED;
+            }
             let estimate = partner
                 .and_then(|p| rates.get(p.index))
                 .copied()
@@ -469,7 +480,7 @@ impl RollingField {
             let bias = 0.1 * grade;
             let margin = TARGET_KMH / 3.6 - state.speed_mps + bias;
             // Let drag remove small differences between rows.
-            let brake = (-error - 0.30).max(-2. * margin).clamp(0., 1.);
+            let brake = (-error - COAST_MARGIN_MPS).max(-2. * margin).clamp(0., 1.);
             let lane = &self.lanes[pos.lane];
             let clearance = if brake >= 0.999 && self.schedule.is_some() && !traffic.is_empty() {
                 let local = self

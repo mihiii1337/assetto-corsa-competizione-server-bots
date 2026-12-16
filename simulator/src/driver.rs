@@ -11,7 +11,7 @@ use std::sync::Arc;
 const SPACING: f64 = 0.5;
 const MAX_LENGTH: f64 = 100_000.0;
 const BOX_SPEED: f64 = 5.5;
-const YIELD_SPEED: f64 = 1.;
+pub(crate) const YIELD_SPEED: f64 = 1.;
 const LANE_SPEED: f64 = 16.5;
 const CRUISE: f64 = 65.0;
 // Retain the larger stopping distance in the pit lane and behind traffic.
@@ -94,6 +94,72 @@ impl CircuitLine {
     pub(crate) fn speed_at(&self, s: f64) -> f64 {
         let i = self.path().partition_point(|p| p.s <= s).saturating_sub(1);
         self.0.speeds[i]
+    }
+
+    // Check a brake release at the entrance to a bend. The other car
+    // can be behind our centre and still cut across the outside lane.
+    pub(crate) fn crossing_at_entry(&self, car: &Vehicle, progress: f64, other: Body) -> bool {
+        let speed = car.state().speed_mps;
+        let body = car.body();
+        let heading = self.heading(progress);
+        let (sin, cos) = heading.sin_cos();
+        let dx = other.center[0] - body.center[0];
+        let dy = other.center[1] - body.center[1];
+        let lateral = dy * cos - dx * sin;
+        let side = lateral.signum();
+        let closing = side * (other.velocity[0] * sin - other.velocity[1] * cos);
+        let forward = other.velocity[0] * cos + other.velocity[1] * sin;
+        let lead = dx * cos + dy * sin;
+        // Only extend braking after the car moves inside the normal
+        // spacing of the two columns. A car further away can slow down
+        // again and pass behind us if we release the brake.
+        let inward = -side * other.yaw_rate;
+        if lateral.abs() >= 2. * crate::formation::OFFSET_M
+            || inward < 0.
+            || closing < 0.35
+            || forward < 10.
+            || lead < -0.5 * body.half_length
+            || lead + CROSSING_TIME_S * (forward - speed) < -other.half_length
+        {
+            return false;
+        }
+        // A turn of our lane alone can give a high closing speed.
+        // For a slow crossing, require at least 0.1 m of projected
+        // movement across the direction of the approach as well.
+        let previous = self.heading(progress - 2. * STOP_GAP_M);
+        let (ps, pc) = previous.sin_cos();
+        let drift = side * (other.velocity[0] * ps - other.velocity[1] * pc);
+        // A slower car can still cross behind us. Do not keep braking
+        // in its path unless it also moves across the approach quickly.
+        if forward < LANE_SPEED && speed > forward && drift < 0.9 {
+            return false;
+        }
+        let turning = side * (heading - previous).sin() >= 0.01;
+        if (previous - heading).cos() < 0.15_f64.cos()
+            || (closing < 0.9 && (!turning || inward > 0.1 || drift * CROSSING_TIME_S < 0.1))
+            || side * (self.heading(progress + speed) - heading).sin() < 0.05
+        {
+            return false;
+        }
+        // Project both cars to the same time at intervals of 0.1 s.
+        // Follow our lane at the current speed. Use the measured velocity
+        // of the other car. Check its nose when the sides first meet.
+        for step in 1..=15 {
+            let t = f64::from(step) * 0.1;
+            let s = progress + speed * t;
+            let [x, y] = self.point(s);
+            let angle = self.heading(s);
+            let (sin, cos) = angle.sin_cos();
+            let dx = other.center[0] + other.velocity[0] * t - x;
+            let dy = other.center[1] + other.velocity[1] * t - y;
+            let (a, b) = (other.yaw - angle).sin_cos();
+            let width = other.half_length * a.abs() + other.half_width * b.abs();
+            if side * (dy * cos - dx * sin) < width + body.half_width {
+                let length = other.half_length * b.abs() + other.half_width * a.abs();
+                return dx * cos + dy * sin > -(body.half_length + length);
+            }
+        }
+        false
     }
 
     pub(crate) fn traffic_limit(
@@ -944,6 +1010,59 @@ mod tests {
         index: 0,
         holds_speed: true,
     });
+
+    #[test]
+    fn allow_room_for_a_second_speed_change_on_the_approach() {
+        let mut car = Vehicle::rolling(17.5, 3).unwrap();
+        car.place(0., 0., 0.);
+        for side in [1., -1.] {
+            let line =
+                CircuitLine::new(&[[-25., 0.], [8., 0.], [36., side * 6.], [72., side * 18.]])
+                    .unwrap();
+            let hold = |gap, forward: f64, inward: f64| {
+                let other = Body {
+                    center: [0.1, side * gap],
+                    velocity: [forward, -side * inward],
+                    yaw: (-side * inward).atan2(forward),
+                    ..car.body()
+                };
+                line.crossing_at_entry(&car, 25., other)
+            };
+            assert!(hold(3.4, 17., 1.));
+            // Do not slow down in the path of a car that can still
+            // cross behind us. Change only one measurement at a time.
+            assert!(!hold(3.9, 17., 1.));
+            assert!(!hold(3.4, 17., 0.7));
+            assert!(!hold(3.4, 15., 1.));
+            assert!(!hold(3.4, 17., -1.));
+        }
+    }
+
+    #[test]
+    fn distinguish_drift_from_the_turn_of_our_own_lane() {
+        for side in [1., -1.] {
+            let line =
+                CircuitLine::new(&[[-25., 0.], [-2., 0.], [6., side * 0.24], [40., side * 7.04]])
+                    .unwrap();
+            let mut car = Vehicle::rolling(18., 3).unwrap();
+            let [x, y] = line.point(25.);
+            car.place(x, y, line.heading(25.));
+            let hold = |forward: f64, across: f64| {
+                let other = Body {
+                    center: [x, y + side * 3.4],
+                    velocity: [forward, -side * across],
+                    yaw: (-side * across).atan2(forward),
+                    ..car.body()
+                };
+                line.crossing_at_entry(&car, 25., other)
+            };
+            assert!(!hold(17.5, 0.));
+            assert!(!hold(17.5, 0.04));
+            assert!(hold(17.5, 0.1));
+            assert!(!hold(16.4, 0.1));
+            assert!(hold(16.4, 1.));
+        }
+    }
 
     #[test]
     fn check_the_inside_partner_only_at_the_exit_of_a_bend() {
