@@ -336,6 +336,10 @@ With a row behind, a second brake input can put the local car in the path of a c
 
 Under full braking, the driver can also steer away to let the other car cross in front. This check applies only if there is one observed car and it is in the same row. The driver must have at least 0.5 s of side clearance, including space for the nose. This movement does not give the driver permission to release the brake.
 
+If the other car is already ahead, the driver can start this correction only during a request to give way. The other car must travel faster than 10 m/s and slower than 16.5 m/s along the road. The gap must be constant or increase more slowly than the other car moves across the road. This prevents an unnecessary steering input when the other car pulls away quickly.
+
+If the other car slows to 10 m/s or less during the correction, the driver can continue to steer away. The other car must still be ahead, move faster than the local car and travel faster than 5 m/s along the road.
+
 When a bend comes within 62 m, the driver can finish a correction if the road stays straight for two seconds. The driver uses the higher speed of the two cars for this check. Only a single local driver can hold the steering correction this way. A driver with a row behind can continue to brake.
 
 If the other car can cross in front, the driver can apply the brakes. When a rear row sets the pace, a driver on the brake must draw level before it can move ahead of that row. In the last row, the driver checks the expected distance when the other car is 0.7 m from the lane centre.
@@ -346,7 +350,7 @@ With space on the outside and no row behind, the driver can let a slower car pas
 
 The driver can already be braking when a bend comes within 62 m. A faster car can approach on the outside while the other car in the row crosses in front. The driver checks whether a return to formation speed would delay the outside pass until the bend. This check can extend braking only if there are at least two seconds of straight road at the higher speed of the two cars in the row.
 
-If several cars can pass, the driver selects the car that will clear the gap first. For equal times, it selects the lower race number.
+If several cars can pass, the driver estimates when each car will reach a point 6 m ahead of the current position of the local car. It selects the car with the shortest time. For equal times, it selects the lower race number.
 
 The driver lets the other car in the row move 6 m ahead. If the outside car turns away, the driver can keep braking while the other car still crosses in front. After the gap reaches 6 m, the driver can accelerate up to 5.5 m/s while the outside car passes. A lower speed limit still applies.
 
@@ -389,6 +393,8 @@ The next measurement replaces the result. The result expires after 100 ms. If a 
 The bridge identifies the first step of each command automatically. If you use the Rust library directly, call `step_with_numbered_traffic` or `step_with_turn_estimates` for each new report. Use `step_with_projected_traffic` for the steps between reports. Keep the same race numbers.
 
 In a bend the driver can move its steering target 0.8 m towards the outside when a slower car crosses behind it. The driver first checks for a third car on the outside. When normal spacing returns, the cars can still be short of the line at green. They must stay below 70 km/h.
+
+With a single local car, this move requires exactly one observed car in the same row. The local car must lead by at least half its length. The driver checks whether the rear of the local car can clear the other car before the sides meet. The check includes the angle of the nose of the other car.
 
 On a straight, the driver does not slow down to stay beside the other car in its row. In a bend, the two lanes have different lengths. The driver corrects the difference in progress if the other car follows its lane. It checks for obstacles and traffic in both cases. Missing or late reports can cause gaps.
 
