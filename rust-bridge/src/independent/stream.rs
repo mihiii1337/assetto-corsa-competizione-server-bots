@@ -5,6 +5,7 @@ mod pits;
 mod relay;
 #[path = "../../../track_outline.rs"]
 mod track_outline;
+mod updates;
 
 use super::{
     assigned_entries, closing::Closing, motion::Sampler, Entry, LocalCar, MotionFrame, Observation,
@@ -39,6 +40,8 @@ struct Reply<'a> {
     fields: Value,
     #[serde(skip_serializing_if = "Option::is_none")]
     motion: Option<&'a [MotionFrame]>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    updates: Option<Vec<updates::Packet>>,
 }
 
 // A derived struct also accepts a positional array. Require field names
@@ -227,6 +230,8 @@ enum Command {
         traffic: Option<Traffic>,
         #[serde(default, deserialize_with = "supplied")]
         relay: Option<Named<relay::Relay>>,
+        #[serde(default, deserialize_with = "supplied")]
+        updates: Option<Vec<Named<updates::Destination>>>,
     },
     Drive {
         epoch: u64,
@@ -337,6 +342,7 @@ impl<'a> Active<'a> {
         Reply {
             fields: reply,
             motion: session.sampler.as_ref().map(Sampler::frames),
+            updates: None,
         }
     }
 }
@@ -458,14 +464,29 @@ fn handle<'a, 'b>(
             ticks,
             traffic,
             relay,
+            updates,
         } => {
             let active = field.as_mut().ok_or(NEED_SESSION)?;
+            let destinations = updates
+                .map(|list| updates::validate(active, list, relay.as_ref().map(|r| &r.0)))
+                .transpose()?;
             let snapshot = match (traffic, relay) {
                 (Some(_), Some(_)) => return Err("Supply either traffic or relay.".into()),
                 (None, Some(Named(input))) => Some(input.decode(active, ticks)?),
                 (traffic, None) => traffic,
             };
             active.advance(epoch, ticks, snapshot.as_ref())?;
+            let mut reply = active.reply(reports.lines);
+            if let Some(destinations) = destinations {
+                reply.updates = Some(updates::encode(
+                    course,
+                    reply
+                        .motion
+                        .expect("The sampler was checked before the advance."),
+                    &destinations,
+                ));
+            }
+            return Ok(Response::Once(reply));
         }
         Command::Drive { epoch, ticks } => {
             let active = field.as_mut().ok_or(NEED_SESSION)?;

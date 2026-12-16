@@ -16,6 +16,10 @@ pub(super) struct Relay {
 }
 
 impl Relay {
+    pub(super) fn contains(&self, id: u16) -> bool {
+        self.observed.iter().any(|Named(car)| car.car_id == id)
+    }
+
     pub(super) fn decode(self, active: &Active<'_>, ticks: u32) -> Result<Traffic, String> {
         let n = self.observed.len();
         if !(1..=MAX_OBSERVED).contains(&n) || !(1..=n).contains(&self.packets.len()) {
@@ -23,11 +27,7 @@ impl Relay {
         }
         if let Active::Race(worker) = active {
             if let Some(server) = &worker.server {
-                if self
-                    .observed
-                    .iter()
-                    .any(|Named(other)| server.local.iter().any(|car| car.car_id == other.car_id))
-                {
+                if server.local.iter().any(|car| self.contains(car.car_id)) {
                     return Err("Remove local car IDs from the relay.".into());
                 }
             }

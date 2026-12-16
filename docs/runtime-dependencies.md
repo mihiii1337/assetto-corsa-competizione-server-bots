@@ -38,7 +38,9 @@ Both drivers use the [same timing writer](../rust-bridge/src/submission.rs). The
 
 The [session limits](assigned-driver.md#set-a-session-finish) use the local clock. The [finish tests](../rust-bridge/tests/session_finish.rs) compare the same grid with and without a time limit. They check which cars can complete a lap after the flag. Only the local cars get results. The driver cannot select a winner from cars on another controller.
 
-The [motion samples](assigned-driver.md#read-motion-between-commands) use the same 400 Hz steps as the vehicle model. The [command tests](../rust-bridge/tests/motion_reports.rs) compare intermediate poses and controls with a separate driver. The [height tests](../rust-bridge/tests/motion_height.rs) use a sloped circuit. Two Rust controllers can exchange observations directly. This interface does not encode game packets or connect to a server.
+The [motion samples](assigned-driver.md#read-motion-between-commands) use the same 400 Hz steps as the vehicle model. The [command tests](../rust-bridge/tests/motion_reports.rs) compare intermediate poses and controls with a separate driver. The [height tests](../rust-bridge/tests/motion_height.rs) use a sloped circuit. Two Rust controllers can exchange observations directly.
+
+The [outgoing motion interface](assigned-driver.md#get-outgoing-motion-messages) can encode these samples in Rust. The [tests](../rust-bridge/tests/updates.rs) check the assignments, sequence, time, motion and local lap fraction. The standalone driver does not send the bytes. The Windows preview still uses the installed game for live motion. Check the lap reference and the estimated wheel and steering values before a live test.
 
 The [relay input](assigned-driver.md#read-server-motion-messages) reads motion messages from a local controller. The [relay tests](../rust-bridge/tests/relay.rs) use synthetic data. They check pit release, formation, time limits and the change of the clock to zero. The controller must select the current reports. This input does not send motion or connect to a server.
 

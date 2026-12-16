@@ -13,6 +13,20 @@ const WHEELS: [[f64; 2]; 4] = [
     [-REAR_ARM, -HALF_TRACK],
 ];
 
+/// Instantaneous angular speeds in the order of Sample::wheel_rad.
+/// Use the velocity at each wheel centre. As in roll_from, assume no slip.
+pub fn wheel_rates(yaw_rad: f64, velocity_mps: [f64; 2], yaw_rate_rps: f64) -> [f64; 4] {
+    let (sin, cos) = yaw_rad.sin_cos();
+    let [vx, vz] = velocity_mps;
+    let forward = vx * cos + vz * sin;
+    let lateral = vz * cos - vx * sin;
+    WHEELS.map(|[x, y]| {
+        let along = forward - yaw_rate_rps * y;
+        let across = lateral + yaw_rate_rps * x;
+        along.hypot(across).copysign(along) / WHEEL_RADIUS
+    })
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Sample {
     pub slot: u8,
@@ -180,6 +194,24 @@ impl MotionSink {
 mod tests {
     use super::*;
     use crate::dynamics::{Controls, HZ};
+
+    #[test]
+    fn wheel_rates_match_the_change_in_rotation_in_a_turn() {
+        let mut previous = Sample::new(1, 0, &Vehicle::default()).unwrap();
+        previous.yaw_rad = 0.72;
+        let mut next = previous;
+        let dt = 1.0 / f64::from(HZ);
+        let rate = 0.4;
+        next.yaw_rad += rate * dt;
+        next.center = [10. * dt, 8. * dt];
+        next.roll_from(&previous).unwrap();
+        let speeds = wheel_rates(previous.yaw_rad + rate * dt / 2., [10., 8.], rate);
+        for (angle, speed) in next.wheel_rad.into_iter().zip(speeds) {
+            assert!((angle / dt - speed).abs() < 1e-6);
+        }
+        assert!(speeds[1] > speeds[0] && speeds[3] > speeds[2]);
+        assert_eq!(wheel_rates(0., [-WHEEL_RADIUS, 0.], 0.), [-1.; 4]);
+    }
 
     #[test]
     fn stationary_cars_keep_sparse_slots_and_input_order() {
