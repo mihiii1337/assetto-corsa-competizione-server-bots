@@ -71,7 +71,7 @@ Set `greenMs` for your circuit. The driver rejects a distance that requires more
 
 Add `--short-green 0.98` after `--field` to put the short start signal at 98% of the lap. Measure this fraction from the finish in the direction of travel. Use a value from zero up to, but not including, one. Zero selects the finish. The driver uses this option only for a grid with `formationM`. Without the option, both starts use the same signal.
 
-The driver moves the short grid and its approach together. The full formation, timing lines, pit paths and coordinate origin stay in place. For example, on Mixed, `--short-green 0` puts the signal at station 100 m. With `formationM` set to 150, the front row starts at station −50 m. Other rows start 9 m apart.
+The driver moves the short grid and its approach together. The full formation, timing lines, pit paths and coordinate origin stay in place. For example, on Mixed, `--short-green 0` puts the signal at station 100 m. With `formationM` set to 150, the front row starts at station −50 m. Other rows start 9 m apart. If a car crosses the finish before the clock gives green, its first timed lap starts at the next finish crossing. To allow for an early arrival, put the signal before the finish.
 
 Use a measured position for each circuit. Check the grid, the direction of travel and the available road width. The option does not read a start zone from a server. The session clock still sets the time of green. A bend or traffic can delay a car. The driver allows up to 0.50 m of row position difference from 15 m before the short signal to 5 m after it. The 70 km/h speed limit stays in effect during formation.
 
@@ -569,7 +569,7 @@ A single controller with all 24 slots sets the reference pace. It does not adjus
 
 A successful reply has `ok: true`, `session`, `epoch`, `tick`, `stampMs`, `phase`, `cars` and `laps`. Until the [optional finish flag](#set-a-session-finish), the phase applies to the last completed step. The driver checks the clock at the start of each step. The initial phase is `hold`. In practice and qualifying it changes to `open` on the first step after release. In the two-car race example tick 1200 is still `hold`. Tick 1201 is `formation`. Tick 2801 is `green`.
 
-Each car has a number, slot, position, speed, heading, wheel angles, engine speed, gear and control inputs. The distance `stationM` includes previous laps. The rear rows start at negative distances. The height `heightM` is relative to the green signal. The grade is the rise per horizontal metre.
+Each car has a number, slot, position, speed, heading, wheel angles, engine speed, gear and control inputs. The distance `stationM` includes previous laps. The full formation signal is the origin for `stationM` and `heightM`. Rear rows start at negative distances on the full grid. With `--short-green`, a short grid can start at positive distances. The grade is the rise per horizontal metre.
 
 In a race, only laps after green count. A car has a `completed` count and a `bestMs` value. This value is null until the first valid lap. Each lap event includes the number, slot, three sector times, elapsed time and validity. The `finishMs` value is the time from session entry. It includes the hold and does not wrap.
 
