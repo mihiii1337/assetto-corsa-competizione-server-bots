@@ -182,3 +182,17 @@ fn skip_a_bad_grade_and_use_the_next_lap() {
         assert!((y - 40. - x * 0.01).abs() < 0.0001);
     }
 }
+
+#[test]
+fn keep_a_complete_pass_after_an_initial_pause() {
+    let dir = TestDir::new("pause");
+    let mut data = vec![25, 0];
+    add_car(&mut data, 0., 1.1, false);
+    // Start the first position and control records two seconds earlier.
+    let first = 6 + 96;
+    let control = data.len() - 96 + 40;
+    for at in [first, control] {
+        data[at..at + 8].copy_from_slice(&248f64.to_le_bytes());
+    }
+    dir.run(&data, true);
+}

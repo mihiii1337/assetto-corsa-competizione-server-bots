@@ -52,21 +52,14 @@ fn arrays(b: &[u8]) -> Option<(&[u8], usize)> {
     let last = time(positions);
     if !(first >= 0.
         && last <= 1e8
-        && last > first
+        && last - first >= 1.
         && (time(&controls[..CONTROL]) - first).abs() <= 0.5
         && (time(controls) - last).abs() <= 0.5)
     {
         return None;
     }
-    // Check several timestamps before walking a variable length array.
-    let mut t = first;
-    for row in positions[POSE..].as_chunks::<POSE>().0.iter().take(4) {
-        let next = time(row);
-        if !(next > t && next - t <= 1.) {
-            return None;
-        }
-        t = next;
-    }
+    // Use the same gap check for every sample in select(). An early
+    // pause can precede a complete pass in the same array.
     Some((positions, 8 + positions.len() + controls.len()))
 }
 
