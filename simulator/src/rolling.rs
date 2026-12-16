@@ -107,6 +107,23 @@ impl Lane {
             let dx = other.center[0] - x;
             let dy = other.center[1] - y;
             let gap = dx * cos + dy * sin;
+            if mode == Clearance::Straight {
+                // Allow two seconds to move out and come back. At the
+                // start of braking, the current speed difference can be
+                // zero. Check the full range from a stop to our present
+                // speed before we move into the path of a third car.
+                const RETURN_S: f64 = 2.;
+                let lateral = side * (dy * cos - dx * sin);
+                let across = side * (other.velocity[1] * cos - other.velocity[0] * sin);
+                let forward = other.velocity[0] * cos + other.velocity[1] * sin;
+                if lateral < -0.5
+                    && lateral.max(lateral + RETURN_S * across) > -4.
+                    && gap.min(gap + RETURN_S * (forward - speed)) < 6.
+                    && gap.max(gap + RETURN_S * forward) > -6.
+                {
+                    return 0.;
+                }
+            }
             // Do not project distant vehicles onto this part of the lane.
             let range = 6. + 0.5 * (speed + other.velocity[0].hypot(other.velocity[1]));
             if dx.abs() > range || dy.abs() > range {

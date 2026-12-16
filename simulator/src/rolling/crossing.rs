@@ -172,12 +172,14 @@ impl RollingField {
                 // a metre behind and can clear the crossing car.
                 pass = lead >= -0.5 && lateral > 0.5 && clear(lead, lateral + remaining);
                 if crossing {
+                    // End this brake request when the tail is clear.
                     // Keep a lead above 1.55 m unless we gain less than
                     // 0.6 m per metre of side travel. At almost equal
                     // speeds the other car can still reach our tail.
                     // The last row can release the brake if a slow car
                     // falls behind quickly. A rear row can limit this gain.
-                    crossings[i].brake = (ahead <= 1.55 || speed - forward < 0.6 * closing)
+                    crossings[i].brake = ahead < length
+                        && (ahead <= 1.55 || speed - forward < 0.6 * closing)
                         && (pos.row_m < last
                             || forward > LANE_SPEED
                             || speed - forward < 1.5 * closing)

@@ -431,8 +431,15 @@ fn allow_for_the_nose_of_the_inside_car_before_the_bend() {
             // manoeuvre can start between two reports.
             for (interval, phase) in [(1, 0), (4, 3), (8, 1), (16, 4), (40, 0), (40, 39)] {
                 let mut field = AssignedField::new(&course, &[slot]).unwrap();
-                let run =
-                    timed_reports(&mut field, slot, 254., change, false, interval, Some(phase));
+                let run = timed_reports(
+                    &mut field,
+                    slot,
+                    254.,
+                    change,
+                    false,
+                    (interval, Some(phase)),
+                    None,
+                );
                 assert_eq!(
                     run.peak, 0.,
                     "slot {slot}, interval {interval}, phase {phase}"
@@ -547,6 +554,37 @@ fn let_a_car_cross_in_front_if_its_nose_can_reach_the_tail() {
     }
 }
 
+#[test]
+fn keep_the_outside_clear_if_another_car_can_catch_us_during_braking() {
+    let course = ClosedCourse::mixed().unwrap();
+    for slot in [1, 2] {
+        for (lead, outside) in [
+            (0.8, (16., 2.4, 19.4)),
+            (0., (19., 2.1, 27.)),
+            (0., (19., 2.2, 27.)),
+            // This car passes before our tail clears the other car in the row.
+            (0., (8., 2.1, 27.)),
+        ] {
+            for interval in [1, 40] {
+                let mut field = AssignedField::new(&course, &[slot]).unwrap();
+                let run = timed_reports(
+                    &mut field,
+                    slot,
+                    90.,
+                    (lead, 1., 13., 1.5),
+                    false,
+                    (interval, None),
+                    Some(outside),
+                );
+                assert_eq!(
+                    run.peak, 0.,
+                    "slot {slot}, interval {interval}, outside {outside:?}"
+                );
+            }
+        }
+    }
+}
+
 fn partner_overlap(
     station: f64,
     lead: f64,
@@ -584,7 +622,7 @@ fn run_reports(
     steady: bool,
     interval: u32,
 ) -> CrossingResult {
-    timed_reports(field, slot, station, change, steady, interval, None)
+    timed_reports(field, slot, station, change, steady, (interval, None), None)
 }
 
 fn timed_reports(
@@ -593,8 +631,8 @@ fn timed_reports(
     station: f64,
     change: Change,
     steady: bool,
-    interval: u32,
-    phase: Option<u32>,
+    (interval, phase): (u32, Option<u32>),
+    outside: Option<(f64, f64, f64)>,
 ) -> CrossingResult {
     let (lead, ramp, speed, drift) = change;
     let side = if slot.is_multiple_of(2) { 1. } else { -1. };
@@ -690,6 +728,14 @@ fn timed_reports(
         }
         body
     };
+    // A third car can approach on the outside as our row partner
+    // moves towards us. Keep its velocity constant between reports.
+    let third = |tick: u32| {
+        outside.map(|(behind, lateral, speed)| {
+            let x = start - lead - behind + speed * f64::from(tick) / f64::from(HZ);
+            partner(origin, x, -side * lateral, speed, 0.)
+        })
+    };
     let mut result = CrossingResult::default();
     let delay = phase.map_or(0, |p| {
         (interval + p - field.tick() as u32 % interval) % interval
@@ -697,12 +743,19 @@ fn timed_reports(
     for tick in 0..8 * HZ {
         // A contact between local cars fails the step. Check each local
         // car against the observed car at the end of the same step.
-        let cars = if tick % interval == delay {
+        let fresh = tick % interval == delay;
+        if fresh {
             report = at(tick);
-            field.step_with_numbered_traffic(Phase::Formation, &[report], &[100])
         } else {
             advance(&mut report);
-            field.step_with_projected_traffic(Phase::Formation, &[report], &[100])
+        }
+        let cars = [report, third(tick).unwrap_or(report)];
+        let n = if outside.is_some() { 2 } else { 1 };
+        let numbers = &[100, 200][..n];
+        let cars = if fresh {
+            field.step_with_numbered_traffic(Phase::Formation, &cars[..n], numbers)
+        } else {
+            field.step_with_projected_traffic(Phase::Formation, &cars[..n], numbers)
         }
         .unwrap();
         let local = cars[index];
@@ -714,16 +767,18 @@ fn timed_reports(
         }
         let observed = at(tick + 1);
         for car in cars {
-            let mut body = Body {
+            let body = Body {
                 center: car.motion.center,
                 velocity: car.velocity_mps,
                 yaw: car.motion.yaw_rad,
                 yaw_rate: car.state.yaw_rate_rps,
                 ..Vehicle::default().body()
             };
-            let mut other = observed;
-            if let Some(hit) = resolve(&mut body, &mut other).unwrap() {
-                result.peak = result.peak.max(hit.penetration);
+            for mut other in std::iter::once(observed).chain(third(tick + 1)) {
+                let mut copy = body;
+                if let Some(hit) = resolve(&mut copy, &mut other).unwrap() {
+                    result.peak = result.peak.max(hit.penetration);
+                }
             }
         }
     }
