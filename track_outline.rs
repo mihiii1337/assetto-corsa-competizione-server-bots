@@ -32,7 +32,7 @@ pub fn open(path: &Path, gates: Option<[f64; 3]>) -> Result<ClosedCourse, String
 }
 
 fn line_points(file: impl Read) -> Result<Vec<[f64; 2]>, String> {
-    let data = text(file)?;
+    let data = text(file, "track")?;
     let mut rows = data.trim_start_matches('\u{feff}').lines();
     if rows.next().map(str::trim) != Some("x,z") {
         return Err("Use x,z as the first line of the CSV file.".into());
@@ -74,7 +74,7 @@ fn sector_ends(file: impl Read) -> Result<Option<[f64; 2]>, String> {
         };
         Ok(Some([get("s1End")?, get("s2End")?]))
     }
-    let data = text(file)?;
+    let data = text(file, "sector")?;
     let err = "Check sectors.s1End and sectors.s2End in the sector file.";
     let text = data.trim_start_matches('\u{feff}').trim_start();
     if !text.starts_with('{') {
@@ -104,20 +104,20 @@ fn distance([x, z]: [f64; 2], [u, v]: [f64; 2]) -> f64 {
     (x - u).hypot(z - v)
 }
 
-fn text(file: impl Read) -> Result<String, String> {
+fn text(file: impl Read, kind: &str) -> Result<String, String> {
     let mut data = Vec::new();
     file.take(LIMIT + 1)
         .read_to_end(&mut data)
-        .map_err(|_| "Cannot read the track file.")?;
+        .map_err(|_| format!("Cannot read the {kind} file."))?;
     if data.len() as u64 > LIMIT {
-        return Err("Use a track file of at most 8 MiB.".into());
+        return Err(format!("Use a {kind} file of at most 8 MiB."));
     }
-    String::from_utf8(data).map_err(|_| "Use UTF-8 for the track file.".into())
+    String::from_utf8(data).map_err(|_| format!("Use UTF-8 for the {kind} file."))
 }
 
 /// Accept an open or closed point list. Close only a short final segment.
 pub fn read(file: impl Read, gates: Option<[f64; 3]>) -> Result<ClosedCourse, String> {
-    let text = text(file)?;
+    let text = text(file, "track")?;
     // A derived struct also accepts a positional array. A track must
     // identify its coordinates with the points key.
     if !text.trim_start().starts_with('{') {
@@ -226,6 +226,10 @@ mod tests {
 
     #[test]
     fn only_missing_sector_data_selects_automatic_lines() {
+        let error = sector_ends(&[0xff][..]).unwrap_err();
+        assert!(error.contains("sector file") && error.contains("UTF-8"));
+        let error = sector_ends(std::io::repeat(0)).unwrap_err();
+        assert!(error.contains("sector file") && error.contains("8 MiB"));
         assert_eq!(sector_ends(&br#"{"segments":[]}"#[..]).unwrap(), None);
         let valid = br#"{"sectors":{"s1End":0.33,"s2End":0.71,"source":"test"}}"#;
         assert_eq!(sector_ends(&valid[..]).unwrap(), Some([0.33, 0.71]));
