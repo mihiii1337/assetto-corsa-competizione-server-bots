@@ -11,6 +11,8 @@ use crate::{
 const SPEED: f64 = TARGET_KMH / 3.6;
 const PREVIEW_M: usize = 600;
 const ROW_TOLERANCE_M: f64 = 2.;
+const SPEED_NOISE_MPS: f64 = 0.05;
+const HARD_BRAKING_MPS2: f64 = 20.;
 
 struct SpeedReport {
     speed: f64,
@@ -30,16 +32,20 @@ impl Partner {
     // Projected steps repeat the last velocity. They do not show that
     // braking has ended. Use the interval between actual measurements.
     fn report(&mut self, index: usize, speed: f64, step: TrafficStep<'_>) -> Report {
-        match step {
+        let slowing = match step {
             TrafficStep::Measured(_) => {
-                let hard_braking = self.last_speed.as_ref().is_some_and(|last| {
-                    last.speed - speed > 20. * f64::from(last.age + 1) / f64::from(HZ)
-                });
+                let (drop, steps) = self
+                    .last_speed
+                    .as_ref()
+                    .map_or((0., 1), |last| (last.speed - speed, last.age + 1));
                 self.last_speed = Some(SpeedReport {
                     speed,
                     age: 0,
-                    hard_braking,
+                    hard_braking: drop > HARD_BRAKING_MPS2 * f64::from(steps) / f64::from(HZ),
                 });
+                // Keep the immediate response to a measured drop. Only
+                // strong deceleration justifies it on projected steps.
+                drop > SPEED_NOISE_MPS
             }
             TrafficStep::Projected => {
                 if let Some(last) = &mut self.last_speed {
@@ -48,12 +54,10 @@ impl Partner {
                         self.last_speed = None;
                     }
                 }
+                self.last_speed.as_ref().is_some_and(|m| m.hard_braking)
             }
-        }
-        Report {
-            index,
-            hard_braking: self.last_speed.as_ref().is_some_and(|m| m.hard_braking),
-        }
+        };
+        Report { index, slowing }
     }
 
     // Do not act on an absent car. Keep only the speed reference for up
@@ -79,14 +83,14 @@ impl Partner {
         let dt = (1. + f64::from(missing)) / f64::from(HZ);
         let reference = speed.max(previous - 0.5 * dt);
         self.recent_speed = Some(reference);
-        speed + 0.05 >= reference
+        speed + SPEED_NOISE_MPS >= reference
     }
 }
 
 #[derive(Clone, Copy)]
 pub(super) struct Report {
     pub index: usize,
-    pub hard_braking: bool,
+    pub slowing: bool,
 }
 
 pub(super) struct Schedule {
@@ -338,25 +342,26 @@ mod tests {
     fn use_the_time_between_speed_measurements() {
         let measured = TrafficStep::Measured(&[]);
         for (steps, drop, expected) in [
+            (4, 0.04, false),
             (4, 0.19, false),
             (4, 0.21, true),
             (40, 1.99, false),
             (40, 2.01, true),
         ] {
             let mut car = partner();
-            assert!(!car.report(0, 18., measured).hard_braking);
+            assert!(!car.report(0, 18., measured).slowing);
             for _ in 1..steps {
-                assert!(!car.report(0, 18., TrafficStep::Projected).hard_braking);
+                assert!(!car.report(0, 18., TrafficStep::Projected).slowing);
             }
             let speed = 18. - drop;
-            assert_eq!(car.report(1, speed, measured).hard_braking, expected);
+            assert_eq!(car.report(1, speed, measured).slowing, drop > 0.05);
             for _ in 1..HZ / 10 {
                 assert_eq!(
-                    car.report(1, speed, TrafficStep::Projected).hard_braking,
+                    car.report(1, speed, TrafficStep::Projected).slowing,
                     expected
                 );
             }
-            assert!(!car.report(1, speed, measured).hard_braking);
+            assert!(!car.report(1, speed, measured).slowing);
         }
     }
 
@@ -364,27 +369,27 @@ mod tests {
     fn expire_the_last_measurement_after_one_tenth_of_a_second() {
         let mut car = partner();
         let measured = TrafficStep::Measured(&[]);
-        assert!(!car.report(0, 19., measured).hard_braking);
-        assert!(car.report(0, 18., measured).hard_braking);
+        assert!(!car.report(0, 19., measured).slowing);
+        assert!(car.report(0, 18., measured).slowing);
         for _ in 1..HZ / 10 {
-            assert!(car.report(0, 18., TrafficStep::Projected).hard_braking);
+            assert!(car.report(0, 18., TrafficStep::Projected).slowing);
         }
-        assert!(!car.report(0, 18., TrafficStep::Projected).hard_braking);
-        assert!(!car.report(0, 14., measured).hard_braking);
+        assert!(!car.report(0, 18., TrafficStep::Projected).slowing);
+        assert!(!car.report(0, 14., measured).slowing);
     }
 
     #[test]
     fn reset_the_braking_check_after_one_missing_step() {
         let mut car = partner();
         let measured = TrafficStep::Measured(&[]);
-        assert!(!car.report(0, 18., measured).hard_braking);
-        assert!(!car.report(0, 17.96, measured).hard_braking);
+        assert!(!car.report(0, 18., measured).slowing);
+        assert!(!car.report(0, 17.96, measured).slowing);
         let next = car.report(2, 17.90, measured);
         assert_eq!(next.index, 2);
-        assert!(next.hard_braking);
+        assert!(next.slowing);
         car.miss_step();
-        assert!(!car.report(0, 17.90, TrafficStep::Projected).hard_braking);
-        assert!(!car.report(0, 17.75, measured).hard_braking);
+        assert!(!car.report(0, 17.90, TrafficStep::Projected).slowing);
+        assert!(!car.report(0, 17.75, measured).slowing);
     }
 
     #[test]

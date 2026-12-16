@@ -158,7 +158,9 @@ When a car crosses behind its row partner, a driver in the next row can brake fi
 
 The driver checks whether the other car can fall 6 m behind within one second. It can also respond earlier if a local car follows the other car directly. The request for extra space decreases as the gap opens.
 
-During formation, the driver uses the time between two speed measurements to detect sudden braking. A projected position does not give a new speed measurement. The driver keeps the result until the next measurement, for less than 100 ms. If a car disappears from the report, the driver clears the result immediately. This check ends at green.
+During formation, the driver can react immediately to a speed decrease of more than 0.05 m/s. A projected position does not give a new speed measurement. The driver uses the time between measurements to calculate the deceleration. Only a deceleration above 20 m/s² keeps this response active between reports.
+
+The next measurement replaces the result. The result expires after 100 ms. If a car disappears from the report, the driver clears the result immediately. This check ends at green.
 
 The bridge identifies the first step of each command automatically. If you use the Rust library directly, call `step_with_numbered_traffic` or `step_with_turn_estimates` for each new report. Use `step_with_projected_traffic` for the steps between reports. Keep the same race numbers.
 

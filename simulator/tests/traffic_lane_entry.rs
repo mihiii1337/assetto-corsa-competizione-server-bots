@@ -407,6 +407,21 @@ fn keep_the_grid_clear_between_reports_when_the_other_car_brakes() {
     }
 }
 
+#[test]
+fn react_to_a_measured_speed_drop_even_if_the_braking_is_gradual() {
+    for (course, outside) in bend_entries() {
+        for (interval, station, change) in [
+            (4, 246., (-0.8, 1., 11., 1.)),
+            (4, 254., (0.2, 0.5, 13., 0.2)),
+            (40, 246., (0., 2., 15., 1.)),
+        ] {
+            let mut field = AssignedField::new(&course, &[outside, 3, 4]).unwrap();
+            let run = run_reports(&mut field, outside, station, change, false, interval);
+            assert_eq!(run.peak, 0., "at {station} m, interval {interval}");
+        }
+    }
+}
+
 fn check_grid(course: &ClosedCourse, slot: u8, change: Change, max_delay_m: f64) {
     check_grid_reports(course, slot, change, max_delay_m, 1);
 }

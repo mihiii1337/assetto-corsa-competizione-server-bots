@@ -86,7 +86,7 @@ impl RollingField {
             let early = lead < 3.
                 && speed > LANE_SPEED
                 && forward < speed - 0.6
-                && ((report.hard_braking && closing > 0. && lead > -0.25)
+                && ((report.slowing && closing > 0. && lead > -0.25)
                     || (lead > 0.25
                         // Overlap the 0.3 m/s test above. The turn of
                         // the road can raise the measured closing speed
