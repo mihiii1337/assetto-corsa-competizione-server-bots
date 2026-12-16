@@ -51,14 +51,27 @@ impl ClosedCourse {
     /// crossing selects the shape only. Estimate the gradient from the
     /// vertical coordinate. Use separate local timing lines.
     pub fn from_recording(points: &[[f64; 3]], crossing_m: f64) -> Result<Self, String> {
+        Self::from_recording_with_timing(points, crossing_m, None)
+    }
+
+    /// Validate the selected timing lines directly. A default line can
+    /// cross a second section of a narrow circuit and would reject it.
+    pub fn from_recording_with_timing(
+        points: &[[f64; 3]],
+        crossing_m: f64,
+        gates_m: Option<[f64; 3]>,
+    ) -> Result<Self, String> {
         let route = Route::from_circuit_positions(points)?;
         let lap = super::recorded::lap_from_route(&route, crossing_m)?;
-        let length: f64 = lap
-            .points
-            .windows(2)
-            .map(|p| (p[1][0] - p[0][0]).hypot(p[1][1] - p[0][1]))
-            .sum();
-        let mut course = Self::new(&lap.points, [100., length / 3., length * 2. / 3.])?;
+        let gates = gates_m.unwrap_or_else(|| {
+            let length: f64 = lap
+                .points
+                .windows(2)
+                .map(|p| (p[1][0] - p[0][0]).hypot(p[1][1] - p[0][1]))
+                .sum();
+            [100., length / 3., length * 2. / 3.]
+        });
+        let mut course = Self::new(&lap.points, gates)?;
         course.elevation = Some(Elevation::from_recording(
             points,
             crossing_m,
@@ -83,25 +96,14 @@ impl ClosedCourse {
         if !LAP_LENGTH_M.contains(&lap_m) {
             return Err("expected a lap of 500 m to 20 km".into());
         }
-        let [start, first, second] = gates_m;
-        if !(start >= 10. && start < first && first < second && second < lap_m - 100.) {
-            return Err("expected three ordered gates clear of the starting grid".into());
-        }
         let road = Road::new(points, WIDTH)?;
-        let [a, b, c] = gates_m.map(|s| Gate::new(line.point(s), line.heading(s), WIDTH));
-        let gates = [a?, b?, c?];
-        FieldTiming::empty(&road, gates)?;
+        let gates = Self::timing_gates(points, &line, &road, gates_m)?;
         let heading = line.heading(0.);
         if (heading - line.heading(lap_m)).cos() < 0.999 {
             return Err("centre line changes direction at the start".into());
         }
         let signal = Gate::new(points[0], heading, WIDTH)?;
-        for gate in gates.into_iter().chain([signal]) {
-            let mut events = points.windows(2).filter_map(|p| gate.crossing(p[0], p[1]));
-            if !matches!(events.next(), Some((true, _))) || events.next().is_some() {
-                return Err("each line must have exactly one forward crossing per lap".into());
-            }
-        }
+        Self::check_crossing(points, signal)?;
         // Start far enough behind pole for slot 24. Follow the last
         // section of this lap so the grid can have any world heading.
         let mut centre: Vec<_> = (1..=140)
@@ -127,10 +129,47 @@ impl ClosedCourse {
             road,
             gates,
             lap_m,
-            start_m: start,
+            start_m: gates_m[0],
             signal,
             pole_m,
         })
+    }
+
+    /// Replace the start/finish line and the ends of sectors 1 and 2.
+    /// Measure all three distances in metres from the green signal.
+    /// Keep the grid, road, elevation and pit routes in place.
+    pub fn with_timing(mut self, gates_m: [f64; 3]) -> Result<Self, String> {
+        let line = CircuitLine::new(self.outline())?;
+        self.gates = Self::timing_gates(self.outline(), &line, &self.road, gates_m)?;
+        self.start_m = gates_m[0];
+        Ok(self)
+    }
+
+    fn timing_gates(
+        points: &[[f64; 2]],
+        line: &CircuitLine,
+        road: &Road,
+        gates_m: [f64; 3],
+    ) -> Result<[Gate; 3], String> {
+        let [start, first, second] = gates_m;
+        if !(start >= 10. && start < first && first < second && second < line.length_m() - 100.) {
+            return Err("expected three ordered gates clear of the starting grid".into());
+        }
+        let [a, b, c] = gates_m.map(|s| Gate::new(line.point(s), line.heading(s), WIDTH));
+        let gates = [a?, b?, c?];
+        FieldTiming::empty(road, gates)?;
+        for gate in gates {
+            Self::check_crossing(points, gate)?;
+        }
+        Ok(gates)
+    }
+
+    fn check_crossing(points: &[[f64; 2]], gate: Gate) -> Result<(), String> {
+        let mut events = points.windows(2).filter_map(|p| gate.crossing(p[0], p[1]));
+        if !matches!(events.next(), Some((true, _))) || events.next().is_some() {
+            return Err("each line must have exactly one forward crossing per lap".into());
+        }
+        Ok(())
     }
 
     pub fn length_m(&self) -> f64 {

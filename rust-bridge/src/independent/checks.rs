@@ -186,10 +186,14 @@ fn a_roster_change_after_a_finish_keeps_the_result_once() {
         }
     }
     let result = w.session.finishes.clone();
+    let lines = w.session.crossings.clone();
+    assert_eq!(lines.len(), 1);
+    assert_eq!(lines[0].sector, 3);
     assert_eq!(result.len(), 1);
     assert_eq!(result[0].number, 6);
     assert!(w.join(1, car).is_err());
     assert_eq!(w.session.finishes, result);
+    assert_eq!(w.session.crossings, lines);
     let before = w.field.cars()[0];
     w.join(
         1,
@@ -200,6 +204,7 @@ fn a_roster_change_after_a_finish_keeps_the_result_once() {
     )
     .unwrap();
     assert!(w.session.finishes.is_empty());
+    assert!(w.session.crossings.is_empty());
     assert_eq!(w.field.cars()[0], before);
     w.leave(1, 6).unwrap();
     w.join(1, car).unwrap();
@@ -221,6 +226,8 @@ fn failed_batch_keeps_the_last_published_laps() {
         }
     }
     let published = worker.finishes().to_vec();
+    let lines = worker.crossings().to_vec();
+    assert_eq!(lines.len(), 1);
     assert_eq!(published.len(), 1);
     // Force the second step of the next batch past the lap clock limit.
     let before = u64::MAX / 1000 - 1;
@@ -229,6 +236,7 @@ fn failed_batch_keeps_the_last_published_laps() {
     assert!(worker.advance(1, 2).is_err());
     assert_eq!(worker.tick(), before + 1);
     assert_eq!(worker.finishes(), published);
+    assert_eq!(worker.crossings(), lines);
     assert!(worker.advance(1, 1).is_err());
 }
 

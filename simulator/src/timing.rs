@@ -138,12 +138,44 @@ impl Lap {
     }
 }
 
+/// One forward crossing on the simulation clock. Sector 0 starts a lap.
+/// Each crossing includes all completed sector times and the first
+/// invalidation up to this point. The remaining sector times are zero.
+/// A finish reports sector 3 of the completed lap only.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Crossing {
+    pub slot: u8,
+    pub time_ms: u64,
+    pub start_ms: u64,
+    pub sector: u8,
+    pub splits_ms: [u64; 3],
+    pub invalid: Option<Invalidation>,
+}
+
 #[derive(Clone)]
 struct Running {
     stamps: [u64; 3],
     last_gate: usize,
     reversed: bool,
     invalid: Option<Invalidation>,
+}
+
+impl Running {
+    fn finish_sector(&self, slot: u8, time_ms: u64) -> Crossing {
+        let [a, b, c] = self.stamps;
+        Crossing {
+            slot,
+            time_ms,
+            start_ms: a,
+            sector: (self.last_gate + 1) as u8,
+            splits_ms: match self.last_gate {
+                0 => [time_ms - a, 0, 0],
+                1 => [b - a, time_ms - b, 0],
+                _ => [b - a, c - b, time_ms - c],
+            },
+            invalid: self.invalid,
+        }
+    }
 }
 
 /// One clock per slot. A new clock starts with no lap in progress.
@@ -153,6 +185,7 @@ pub struct LapClock {
     gates: [Gate; 3],
     previous: Option<(Sample, Surface)>,
     running: Option<Running>,
+    crossing: Option<Crossing>,
     completed: u64,
     last: Option<Lap>,
     best: Option<Lap>,
@@ -191,6 +224,7 @@ impl LapClock {
             gates,
             previous: None,
             running: None,
+            crossing: None,
             completed: 0,
             last: None,
             best: None,
@@ -205,6 +239,11 @@ impl LapClock {
     }
     pub fn completed(&self) -> u64 {
         self.completed
+    }
+
+    /// Return the crossing for the last accepted sample, if any.
+    pub fn crossing(&self) -> Option<Crossing> {
+        self.crossing
     }
 
     /// Return the time of the first forward crossing for the current lap.
@@ -235,6 +274,7 @@ impl LapClock {
             return Err("timing sample exceeds 120 m/s".into());
         }
         self.previous = Some((*sample, surface));
+        self.crossing = None;
         if let Some(lap) = self.running.as_mut() {
             lap.invalid = lap.invalid.or(Invalidation::at(surface));
         }
@@ -264,6 +304,7 @@ impl LapClock {
         if index != 0 {
             if let Some(lap) = self.running.as_mut() {
                 if index == lap.last_gate + 1 {
+                    self.crossing = Some(lap.finish_sector(self.slot, time));
                     lap.stamps[index] = time;
                     lap.last_gate = index;
                 } else {
@@ -273,21 +314,31 @@ impl LapClock {
             return Ok(None);
         }
         // Both sides of a finish share the two bracketing surface samples.
+        let invalid = Invalidation::at(prior_surface).or(Invalidation::at(surface));
         let next = Running {
             stamps: [time, 0, 0],
             last_gate: 0,
             reversed: false,
-            invalid: Invalidation::at(prior_surface).or(Invalidation::at(surface)),
+            invalid,
         };
         let Some(run) = self.running.replace(next).filter(|r| r.last_gate == 2) else {
+            self.crossing = Some(Crossing {
+                slot: self.slot,
+                time_ms: time,
+                start_ms: time,
+                sector: 0,
+                splits_ms: [0; 3],
+                invalid,
+            });
             return Ok(None);
         };
-        let [a, b, c] = run.stamps;
+        let crossing = run.finish_sector(self.slot, time);
+        self.crossing = Some(crossing);
         let lap = Lap {
             slot: self.slot,
-            start_ms: a,
+            start_ms: crossing.start_ms,
             finish_ms: time,
-            sectors_ms: [b - a, c - b, time - c],
+            sectors_ms: crossing.splits_ms,
             invalid: run.invalid,
         };
         self.completed += 1;
@@ -364,6 +415,11 @@ impl<'a> FieldTiming<'a> {
     /// Look up a clock by assigned slot, independent of the input order.
     pub fn clock(&self, slot: u8) -> Option<&LapClock> {
         self.clocks.iter().find(|c| c.slot == slot)
+    }
+
+    /// Return the crossing for this slot in the last accepted field.
+    pub fn crossing(&self, slot: u8) -> Option<Crossing> {
+        self.clock(slot)?.crossing()
     }
 
     /// Submit one complete field per tick, starting at tick 1.

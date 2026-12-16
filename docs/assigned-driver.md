@@ -21,6 +21,38 @@ The driver starts both cars on **Mixed**. It leaves the other 22 slots empty. Fo
 
 To use your own road shape, replace `--field` with `--field .\positions.csv 640`. In this example, the recording crosses the straight at 640 m twice. Select a suitable distance for your file. Use the [400 Hz position format](../simulator/README.md#run-a-race-on-a-closed-circuit). The maximum file size is 24 MiB. The file can contain up to 400,000 positions. The driver calculates local timing lines.
 
+## Read sector times during a lap
+
+Add `--timing default` to keep the circuit lines and get a report at each crossing. On Mixed, these lines are at 100, 800 and 1415 metres. Omit the option to keep the original reply format.
+
+To move the lines, give three distances in metres along the circuit from the green signal. Use this order.
+
+1. Start and finish line. Use at least 10 m.
+2. End of sector 1.
+3. End of sector 2. Leave more than 100 m to the green signal.
+
+Use increasing distances. Each line must cross the circuit once in the direction of travel. The lines must not touch. A car must not cross two lines in one step. The driver checks the lines before it reads a command.
+
+For example, run the two-car example with `--field --timing 130 690 1570`. Read the reports in PowerShell.
+
+```powershell
+$frames | ForEach-Object { $_.crossings } |
+    Format-Table number, slot, sector, timeMs, splitsMs, valid
+```
+
+For a local recording, put the file and the crossing distance first. For example, use `driver --field positions.csv 640 --pits pits.json --timing 130 690 1570`. Select distances and pit routes for that circuit. The 640 m value selects the lap in the recording. It does not set the start line.
+
+Read `crossings` in every successful reply. A batch can contain several crossings. The driver lists them by step and then by car order within a step. The list is empty if no car crossed a line. The driver ignores formation and pit travel. A car that joins the circuit beyond the start line must pass that line before its first timed lap.
+
+| Field | Meaning |
+| --- | --- |
+| `number`, `slot` | Car number and assigned slot in this session |
+| `sector` | 0 starts a lap. 1 and 2 end the first two sectors. 3 ends a lap and starts the next lap. There is no second report at that finish. |
+| `timeMs`, `startMs` | Crossing time and lap start time in milliseconds from the start of the session. These values include the hold. |
+| `stampMs` | Crossing time on the caller's 32-bit clock. Use `timeMs` for comparisons across a return to zero. |
+| `splitsMs` | Three sector durations in milliseconds. A zero marks a sector that is not complete. |
+| `valid`, `invalid` | Validity at this crossing and the first reason for an invalid lap. The clock uses `cut`, `pit` or `null`. The field can stop on a road error before it reports a crossing. |
+
 ## Run on Linux
 
 Use a recent stable Rust toolchain on Linux x86-64. Run these commands from the repository root.

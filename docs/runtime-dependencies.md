@@ -24,6 +24,8 @@ The optional [pit layout](assigned-driver.md#supply-a-pit-layout) supplies one p
 
 The [traffic input](assigned-driver.md#observe-other-cars) accepts world positions and velocities from another local controller. The [two-controller test](../rust-bridge/tests/shared_circuit.rs) splits the grid by row and exchanges samples every 40 steps. It checks separation at each exchange, the formation speed limit and lap results. The [passing tests](../rust-bridge/tests/external_pass.rs) change the order of the observations, remove a car and block a lane. The [pit tests](../simulator/tests/pit_traffic.rs) check the merge at each step. The driver cannot predict a sudden change in another car's path. The input has no live connection.
 
+The [sector reports](assigned-driver.md#read-sector-times-during-a-lap) use the car centre and the local circuit lines. The driver can report each sector before the lap ends. The [clock tests](../simulator/tests/sector_events.rs) include a brief reversal and a track cut. The [driver tests](../rust-bridge/tests/sector_reports.rs) check a change of session, clock wrap and more than one crossing in a batch. The standalone self-test passes one lap to the preview timing checks in memory. It does not send data to a server.
+
 ## Windows preview
 
 | Boundary and source | Host responsibility and remaining dependency | Offline acceptance check |
