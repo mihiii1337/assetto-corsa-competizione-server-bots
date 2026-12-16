@@ -10,7 +10,7 @@ use server_bots_sim::{formation::TARGET_KMH, race::ClosedCourse};
 pub(super) struct ServerRace {
     local: Vec<LocalCar>,
     clock: Schedule,
-    intervals: Vec<Interval>,
+    intervals: Intervals,
 }
 
 fn entries(frame: &[u8], local: &[LocalCar]) -> Result<Vec<Entry>, String> {
@@ -29,11 +29,9 @@ const MAX_READING: f64 = (1_u64 << 32) as f64 * 1.5;
 // A projection of the same boundary can change when the server updates
 // its clock estimate. Use the original release as the time reference.
 // Each difference can have a rounding error at both ends of the interval.
-#[derive(Clone, Copy)]
-struct Interval {
-    minimum: f64,
-    maximum: f64,
-}
+// Entry [i][j] is the upper bound on time[j] - time[i]. The reverse
+// entry supplies the negative lower bound. The schedule has at most six times.
+type Intervals = Box<[[f64; 6]; 6]>;
 
 fn difference(a: f64, b: f64) -> f64 {
     let delta = a - b;
@@ -46,28 +44,40 @@ fn difference(a: f64, b: f64) -> f64 {
 
 // A coarse release can hide a change between two precise times. Compare
 // every pair (at most 15) in prefix order, so new markers only add pairs.
-fn check_intervals(times: &[f64], previous: Option<&ServerRace>) -> Result<Vec<Interval>, String> {
+fn check_intervals(times: &[f64], previous: Option<&ServerRace>) -> Result<Intervals, String> {
     let below = |x: f64| (x - f64::from((x as f32).next_down())) * 0.5;
     let above = |x: f64| (f64::from((x as f32).next_up()) - x) * 0.5;
-    let mut pairs = Vec::with_capacity(times.len() * (times.len() - 1) / 2);
+    let mut bounds = previous.map_or_else(
+        || Box::new([[f64::INFINITY; 6]; 6]),
+        |race| race.intervals.clone(),
+    );
     for (i, &end) in times.iter().enumerate() {
-        for &start in &times[..i] {
+        bounds[i][i] = 0.;
+        for (j, &start) in times[..i].iter().enumerate() {
             // The order check uses release as its reference. The interval
             // from countdown to finish can exceed half a clock cycle.
             let ms = (end - start).rem_euclid((1_u64 << 32) as f64);
-            let mut minimum = ms - below(end) - above(start);
-            let mut maximum = ms + above(end) + below(start);
-            if let Some(old) = previous.and_then(|r| r.intervals.get(pairs.len())) {
-                minimum = minimum.max(old.minimum);
-                maximum = maximum.min(old.maximum);
-                if minimum > maximum {
-                    return Err("A known race interval changed.".into());
-                }
-            }
-            pairs.push(Interval { minimum, maximum });
+            bounds[i][j] = bounds[i][j].min((below(end) + above(start) - ms).min(0.));
+            bounds[j][i] = bounds[j][i].min(ms + above(end) + below(start));
         }
     }
-    Ok(pairs)
+    // Check all chains of intervals. A negative cycle would require
+    // a marker to occur before itself. Save only the direct bounds so
+    // repeated messages cannot accumulate rounding errors in the sums.
+    let mut paths = *bounds;
+    for k in 0..times.len() {
+        let via = paths[k];
+        for row in paths.iter_mut().take(times.len()) {
+            let step = row[k];
+            for (value, tail) in row.iter_mut().zip(via).take(times.len()) {
+                *value = value.min(step + tail);
+            }
+        }
+    }
+    if (0..times.len()).any(|i| paths[i][i] < 0.) {
+        return Err("A known race interval changed.".into());
+    }
+    Ok(bounds)
 }
 
 fn read_clock(
@@ -75,7 +85,7 @@ fn read_clock(
     start_ms: u32,
     formation_m: Option<f64>,
     previous: Option<&ServerRace>,
-) -> Result<(Schedule, Vec<Interval>), String> {
+) -> Result<(Schedule, Intervals), String> {
     let mut clock = Schedule::decode(frame).ok_or("Invalid race schedule.")?;
     // These messages contain a countdown, an optional formation marker,
     // then green with either both closing times or neither.

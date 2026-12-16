@@ -300,6 +300,31 @@ fn invalid_signals_do_not_change_a_pending_start() {
 }
 
 #[test]
+fn three_clock_projections_must_admit_one_common_schedule() {
+    let m = 4294967296_f32;
+    let repeat = signal(&[m - 1792., m - 256., 2080.]);
+    let replies = run(&[
+        race(u32::MAX - 3839, &[m - 3840., m - 2304., m - 256.]).to_string(),
+        repeat.clone(),
+        // Each pair overlaps, but 1664 + 2208 exceeds the 3840 ms limit.
+        signal(&[
+            m - 512.,
+            m + 1536.,
+            m + 3584.,
+            m + 5120.,
+            m + 8192.,
+            m + 12288.,
+        ]),
+        repeat,
+        advance(1),
+    ]);
+    for (i, row) in replies.iter().enumerate() {
+        assert_eq!(row["ok"], i != 2, "{i}: {row}");
+    }
+    assert_eq!(replies[4]["tick"], 1);
+}
+
+#[test]
 fn a_long_countdown_to_finish_interval_can_cross_half_the_clock_range() {
     // The finish time moves up by one f32 step after a 65 ms correction.
     // Both projections put the finish less than half a cycle after release.
