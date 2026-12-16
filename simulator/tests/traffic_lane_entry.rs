@@ -761,23 +761,109 @@ fn keep_clear_when_a_row_partner_slows_and_crosses_on_the_straight() {
 }
 
 #[test]
-fn do_not_brake_into_the_path_of_a_third_car_before_a_bend() {
-    // Contact with the row partner can hide a second contact. Check
-    // the outside car separately, even if the total overlap decreases.
+fn leave_room_for_an_outside_pass_before_a_bend() {
     let course = ClosedCourse::mixed().unwrap();
-    for interval in [1, 8, 40] {
-        let mut field = AssignedField::new(&course, &[1]).unwrap();
-        let run = timed_reports(
-            &mut field,
-            1,
-            191.47506,
-            (0.03956, 0.5156, 17.60898, 1.3111),
-            false,
-            (interval, None),
-            Some((70.09099, 2.59452, 29.43004)),
-        );
-        assert!(!run.hit_outside, "interval {interval}");
+    for slot in [1, 2] {
+        for slots in [&[slot][..], &[slot, 3, 4]] {
+            // The last two runs start the crossing between reports.
+            for timing in [
+                (1, None),
+                (8, None),
+                (40, None),
+                (8, Some(0)),
+                (40, Some(0)),
+            ] {
+                let mut field = AssignedField::new(&course, slots).unwrap();
+                let run = timed_reports(
+                    &mut field,
+                    slot,
+                    191.47506,
+                    (0.03956, 0.5156, 17.60898, 1.3111),
+                    false,
+                    timing,
+                    Some((70.09099, 2.59452, 29.43004)),
+                );
+                let case = format!("slots {slots:?}, timing {timing:?}");
+                assert!(!run.hit_outside, "{case}");
+                assert_eq!(run.contact_ticks, 0, "{case}");
+                // Resume at the 6 m stop gap. The measurement includes
+                // the last brake step and the first throttle step.
+                let gap = run.resume_gap.expect("driver did not accelerate");
+                assert!((6.0..6.1).contains(&gap), "{case}, gap {gap} m");
+                assert!(run.min_speed > 4., "{case}, speed {} m/s", run.min_speed);
+            }
+        }
     }
+}
+
+#[test]
+fn finish_the_yield_when_a_report_omits_cars_before_the_bend() {
+    let course = ClosedCourse::mixed().unwrap();
+    for slot in [1, 2] {
+        for slots in [&[slot][..], &[slot, 3, 4]] {
+            // Remove the passing car, the partner or both. The test
+            // still checks contact with both cars at every step.
+            for (partner, outside) in [
+                (0..0, 160..u32::MAX),
+                (0..0, 400..u32::MAX),
+                (0..0, 560..u32::MAX),
+                (400..440, 0..0),
+                (0..0, 400..440),
+                (400..440, 400..440),
+                (160..u32::MAX, 160..u32::MAX),
+            ] {
+                let mut field = AssignedField::new(&course, slots).unwrap();
+                let case = format!("slots {slots:?}, partner {partner:?}, outside {outside:?}");
+                let lost_partner = partner.end == u32::MAX;
+                let run = simulate_reports(
+                    &mut field,
+                    slot,
+                    191.47506,
+                    (0.03956, 0.5156, 17.60898, 1.3111),
+                    false,
+                    Reports {
+                        missing_partner: partner,
+                        missing_outside: outside,
+                        ..Reports::new(40, None)
+                    },
+                    Some((70.09099, 2.59452, 29.43004)),
+                );
+                assert!(!run.hit_outside, "{case}");
+                assert_eq!(run.contact_ticks, 0, "{case}");
+                let gap = run.resume_gap.expect("driver did not accelerate");
+                // With no new position, the lower speed estimate
+                // delays the return to the throttle.
+                let limit = if lost_partner { 7.5 } else { 6.1 };
+                assert!((6.0..limit).contains(&gap), "{case}, gap {gap} m");
+                assert!(run.min_speed > 3., "{case}");
+                assert!(field.cars()[0].motion.speed_mps > 10., "{case}");
+            }
+        }
+    }
+}
+
+#[test]
+fn keep_the_gap_until_the_row_partner_has_crossed() {
+    let course = ClosedCourse::mixed().unwrap();
+    let mut field = AssignedField::new(&course, &[1]).unwrap();
+    // Both cars leave the report just after the outside pass no
+    // longer needs a new decision. The partner is only 2.26 m ahead.
+    let run = simulate_reports(
+        &mut field,
+        1,
+        191.58861,
+        (-0.40162, 0.73804, 17.61422, 1.77723),
+        false,
+        Reports {
+            missing_partner: 398..u32::MAX,
+            missing_outside: 398..u32::MAX,
+            ..Reports::new(1, None)
+        },
+        Some((43.55778, 2.98799, 32.38887)),
+    );
+    assert_eq!(run.contact_ticks, 0);
+    assert!(run.resume_gap.is_some_and(|d| (6.0..7.).contains(&d)));
+    assert!(field.cars()[0].motion.speed_mps > 10.);
 }
 
 #[test]
@@ -900,14 +986,17 @@ fn finish_steering_when_the_passing_car_leaves_the_report() {
         // the next full report after the driver starts to steer.
         for (interval, until) in [(1, 149), (8, 152), (40, 160)] {
             let mut field = AssignedField::new(&course, &[slot, 3, 4]).unwrap();
-            let run = reports_until(
+            let run = simulate_reports(
                 &mut field,
                 slot,
                 90.,
                 (-0.315, 0.736, 9.189, 2.45),
                 false,
-                (interval, None),
-                Some(((3.693, 2.463, 44.782), until)),
+                Reports {
+                    missing_outside: until..u32::MAX,
+                    ..Reports::new(interval, None)
+                },
+                Some((3.693, 2.463, 44.782)),
             );
             assert_eq!(run.peak, 0., "slot {slot}, interval {interval}");
             assert!(!run.brakes.iter().any(|t| (148..=296).contains(t)));
@@ -992,6 +1081,8 @@ struct CrossingResult {
     brakes: Vec<u32>,
     contact_ticks: u32,
     hit_outside: bool,
+    min_speed: f64,
+    resume_gap: Option<f64>,
 }
 
 fn run_partner(
@@ -1015,6 +1106,24 @@ fn run_reports(
     timed_reports(field, slot, station, change, steady, (interval, None), None)
 }
 
+struct Reports {
+    interval: u32,
+    phase: Option<u32>,
+    missing_partner: std::ops::Range<u32>,
+    missing_outside: std::ops::Range<u32>,
+}
+
+impl Reports {
+    fn new(interval: u32, phase: Option<u32>) -> Self {
+        Self {
+            interval,
+            phase,
+            missing_partner: 0..0,
+            missing_outside: 0..0,
+        }
+    }
+}
+
 fn timed_reports(
     field: &mut AssignedField<'_>,
     slot: u8,
@@ -1024,26 +1133,32 @@ fn timed_reports(
     timing: (u32, Option<u32>),
     outside: Option<(f64, f64, f64)>,
 ) -> CrossingResult {
-    reports_until(
+    simulate_reports(
         field,
         slot,
         station,
         change,
         steady,
-        timing,
-        outside.map(|car| (car, u32::MAX)),
+        Reports::new(timing.0, timing.1),
+        outside,
     )
 }
 
-fn reports_until(
+fn simulate_reports(
     field: &mut AssignedField<'_>,
     slot: u8,
     station: f64,
     change: Change,
     steady: bool,
-    (interval, phase): (u32, Option<u32>),
-    outside: Option<((f64, f64, f64), u32)>,
+    reports: Reports,
+    outside: Option<(f64, f64, f64)>,
 ) -> CrossingResult {
+    let Reports {
+        interval,
+        phase,
+        missing_partner,
+        missing_outside,
+    } = reports;
     let (lead, ramp, speed, drift) = change;
     let side = if slot.is_multiple_of(2) { 1. } else { -1. };
     let drift = side * drift;
@@ -1141,16 +1256,21 @@ fn reports_until(
     // A third car can approach on the outside as our row partner
     // moves towards us. Keep its velocity constant between reports.
     let third = |tick: u32| {
-        outside.map(|((behind, lateral, speed), _)| {
+        outside.map(|(behind, lateral, speed)| {
             let x = start - lead - behind + speed * f64::from(tick) / f64::from(HZ);
             partner(origin, x, -side * lateral, speed, 0.)
         })
     };
-    let mut result = CrossingResult::default();
+    let mut result = CrossingResult {
+        min_speed: car.motion.speed_mps,
+        ..CrossingResult::default()
+    };
     let delay = phase.map_or(0, |p| {
         (interval + p - field.tick() as u32 % interval) % interval
     });
     let mut reversed = false;
+    let mut show_partner = true;
+    let mut show_outside = false;
     for tick in 0..8 * HZ {
         // A contact between local cars fails the step. Check each local
         // car against the observed car at the end of the same step.
@@ -1160,26 +1280,28 @@ fn reports_until(
         } else {
             advance(&mut report);
         }
-        // With a phase offset, alternate the order of the two reports.
-        // Keep the same order for all projections until the next report.
-        // Keep the actual outside car in the contact checks after
-        // it leaves the list of reported cars.
-        let show_outside = outside.is_some_and(|(_, until)| tick < until);
-        if fresh && phase.is_some() && show_outside {
-            reversed = !reversed;
+        // Only a fresh measurement can change the list or its order.
+        // Until the first one, only the row partner has been reported.
+        if fresh {
+            show_partner = !missing_partner.contains(&tick);
+            show_outside = outside.is_some() && !missing_outside.contains(&tick);
+            if phase.is_some() && show_partner && show_outside {
+                reversed = !reversed;
+            }
         }
         let mut cars = [report, third(tick).unwrap_or(report)];
         let mut numbers = [100, 200];
-        if reversed && show_outside {
+        if reversed && show_partner && show_outside {
             cars.reverse();
             numbers.reverse();
         }
-        let n = if show_outside { 2 } else { 1 };
-        let numbers = &numbers[..n];
+        let range = usize::from(!show_partner)..1 + usize::from(show_outside);
+        let numbers = &numbers[range.clone()];
+        let reports = &cars[range];
         let cars = if fresh {
-            field.step_with_numbered_traffic(Phase::Formation, &cars[..n], numbers)
+            field.step_with_numbered_traffic(Phase::Formation, reports, numbers)
         } else {
-            field.step_with_projected_traffic(Phase::Formation, &cars[..n], numbers)
+            field.step_with_projected_traffic(Phase::Formation, reports, numbers)
         }
         .unwrap();
         let local = cars[index];
@@ -1190,6 +1312,14 @@ fn reports_until(
             result.brakes.push(tick);
         }
         let observed = at(tick + 1);
+        result.min_speed = result.min_speed.min(local.motion.speed_mps);
+        if local.controls.throttle > 0. && !result.brakes.is_empty() && result.resume_gap.is_none()
+        {
+            let (sin, cos) = origin.yaw_rad.sin_cos();
+            let dx = observed.center[0] - local.motion.center[0];
+            let dy = observed.center[1] - local.motion.center[1];
+            result.resume_gap = Some(dx * cos + dy * sin);
+        }
         let mut contact = false;
         for car in cars {
             let body = Body {
