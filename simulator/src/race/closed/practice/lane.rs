@@ -1,0 +1,280 @@
+//! A shared pit lane in world coordinates. It can bypass a circuit bend.
+use super::{CircuitLine, ClosedCourse, Exit, PreparedPits, Route, MAX_CARS, PREVIEW_M};
+
+type Point = [f64; 3];
+
+/// Supply absolute [X,Y,Z] positions in metres in the map frame.
+/// The lane begins behind the last box and ends on the racing line.
+/// Both markers are zero-based indices in the lane. The server supplies
+/// the slot at run time. List the centre of each available box once.
+#[derive(Debug)]
+pub struct PitLane {
+    pub lane: Vec<Point>,
+    pub boxes: Vec<(u8, Point)>,
+    pub limit_end: usize,
+    pub yield_at: usize,
+    pub speed_limit_kmh: f64,
+}
+
+fn distance(a: Point, b: Point) -> f64 {
+    (a[0] - b[0]).hypot(a[2] - b[2])
+}
+
+fn mix(a: Point, b: Point, t: f64) -> Point {
+    std::array::from_fn(|k| a[k] + (b[k] - a[k]) * t)
+}
+
+fn valid(p: Point) -> bool {
+    p.into_iter().all(|v| v.abs() <= 1e6)
+}
+
+// The same distances select the lane, speed limit and handover for
+// every box. Use horizontal distances as in the circuit controller.
+struct Lane {
+    points: Vec<Point>,
+    distances: Vec<f64>,
+    join: f64,
+}
+
+impl Lane {
+    fn position(&self, d: f64) -> Point {
+        let j = self
+            .distances
+            .partition_point(|&v| v < d)
+            .clamp(1, self.points.len() - 1);
+        let a = self.distances[j - 1];
+        mix(
+            self.points[j - 1],
+            self.points[j],
+            (d - a) / (self.distances[j] - a),
+        )
+    }
+
+    fn project(&self, p: Point) -> f64 {
+        self.points
+            .windows(2)
+            .enumerate()
+            .map(|(i, w)| {
+                let [a, b] = [w[0], w[1]];
+                let span = self.distances[i + 1] - self.distances[i];
+                let t = (((b[0] - a[0]) * (p[0] - a[0]) + (b[2] - a[2]) * (p[2] - a[2]))
+                    / (span * span))
+                    .clamp(0., 1.);
+                (distance(p, mix(a, b, t)), self.distances[i] + t * span)
+            })
+            .min_by(|a, b| a.0.total_cmp(&b.0))
+            .unwrap()
+            .1
+    }
+
+    fn route(
+        &self,
+        course: &ClosedCourse,
+        line: &CircuitLine,
+        box_pos: Point,
+        limit: f64,
+    ) -> Result<(Exit, Route), String> {
+        let at = self.project(box_pos);
+        let foot = self.position(at);
+        let width = distance(box_pos, foot);
+        let merge = at + 12.;
+        if !(3.5..=10.).contains(&width) || at < 0.5 || limit - merge < 6. {
+            return Err(
+                "Check the box offset and the lane length before the speed limit ends.".into(),
+            );
+        }
+        // Start at the measured box. Turn towards the lane and reach
+        // its direction before the end of the 18 m reservation.
+        let mut points = Vec::new();
+        for j in 0..=24 {
+            let u = f64::from(j) / 24.;
+            let lane = self.position(at + 12. * u);
+            let p = if j == 0 {
+                box_pos
+            } else {
+                std::array::from_fn(|k| lane[k] + (box_pos[k] - foot[k]) * (1. - u).powi(2))
+            };
+            if course.road.near_centre([p[0], p[2]], 8.) {
+                return Err("The departure turn is too close to the track.".into());
+            }
+            points.push(p);
+        }
+        let turn: f64 = points.windows(2).map(|p| distance(p[0], p[1])).sum();
+        if turn > 18. {
+            return Err("The departure turn is too long.".into());
+        }
+        let first = self.distances.partition_point(|&d| d <= merge + 1e-5);
+        points.extend_from_slice(&self.points[first..]);
+        let mut length = 0.;
+        let mut samples = vec![[0., 0.]];
+        for w in points.windows(2) {
+            let step = distance(w[0], w[1]);
+            if step < 1e-6 || (w[0][1] - w[1][1]).abs() > 0.2 * step {
+                return Err("Check the departure path and height.".into());
+            }
+            length += step;
+            samples.push([length, 0.]);
+        }
+        let start = self.join - length;
+        for value in &mut samples {
+            value[1] = start + value[0];
+        }
+        samples.last_mut().unwrap()[1] = self.join;
+        let mut ground: Vec<_> = points.iter().map(|p| [p[0], p[2]]).collect();
+        let mut heights: Vec<_> = points.iter().map(|p| p[1] - course.green_y_m()).collect();
+        let end = length - (self.distances.last().unwrap() - limit);
+        for j in 1..=PREVIEW_M {
+            let s = self.join + f64::from(j);
+            let p = line.point(course.pole_m + course.lap_m + s);
+            let prev = ground.last().unwrap();
+            length += (p[0] - prev[0]).hypot(p[1] - prev[1]);
+            ground.push(p);
+            samples.push([length, s]);
+            heights.push(course.profile_at(s).0);
+        }
+        let route = Route::new(&ground, 18., end)?;
+        Ok((
+            Exit {
+                samples,
+                merge: None,
+                heights: Some(heights),
+            },
+            route,
+        ))
+    }
+}
+
+impl ClosedCourse {
+    /// Install and test a common lane. A world layout does not use
+    /// offsets from the circuit until the handover.
+    pub fn with_pit_lane(self, layout: PitLane) -> Result<Self, String> {
+        let PitLane {
+            mut lane,
+            boxes,
+            limit_end,
+            yield_at,
+            speed_limit_kmh,
+        } = layout;
+        if !(1..=MAX_CARS).contains(&boxes.len())
+            || !(3..=4096).contains(&lane.len())
+            || !matches!(speed_limit_kmh, 50. | 60.)
+            || limit_end >= yield_at
+            || yield_at >= lane.len() - 1
+            || !lane.iter().copied().all(valid)
+        {
+            return Err("Check the pit lane, markers, speed limit and box count.".into());
+        }
+        let last = *lane.last().unwrap();
+        let mut station = 0.;
+        let mut nearest = f64::INFINITY;
+        let mut join = 0.;
+        let mut target = [0.; 3];
+        for w in self.outline().windows(2) {
+            let [x, z] = w[0];
+            let dx = w[1][0] - x;
+            let dz = w[1][1] - z;
+            let len = dx.hypot(dz);
+            if len < 1e-6 {
+                continue;
+            }
+            let t = (((last[0] - x) * dx + (last[2] - z) * dz) / (len * len)).clamp(0., 1.);
+            let p = [x + t * dx, 0., z + t * dz];
+            let error = distance(last, p);
+            if error < nearest {
+                nearest = error;
+                join = station + t * len;
+                target = p;
+            }
+            station += len;
+        }
+        target[1] = self.green_y_m() + self.profile_at(join).0;
+        if nearest > 1.5 || (target[1] - last[1]).abs() > 0.5 || join >= self.lap_m {
+            return Err("End the pit lane on the circuit. Check the height at the join.".into());
+        }
+        // Spread the small measured end error over the last 15 m.
+        let mut remaining = 0.;
+        let mut prev = last;
+        for p in lane.iter_mut().rev() {
+            remaining += distance(*p, prev);
+            if remaining >= 15. {
+                break;
+            }
+            prev = *p;
+            for k in 0..3 {
+                p[k] += (target[k] - last[k]) * (1. - remaining / 15.);
+            }
+        }
+        let mut distances = vec![0.];
+        for (i, w) in lane.windows(2).enumerate() {
+            let ds = distance(w[0], w[1]);
+            if !(0.1..=6.).contains(&ds) || (w[0][1] - w[1][1]).abs() > ds * 0.2 {
+                return Err(format!("Check the pit lane spacing or slope at point {i}."));
+            }
+            if i < yield_at {
+                let count = (ds * 2.).ceil() as u32;
+                for j in 0..=count {
+                    let [x, _, z] = mix(w[0], w[1], f64::from(j) / f64::from(count));
+                    if self.road.near_centre([x, z], 8.) {
+                        return Err(format!(
+                            "The pit lane is too close to the track at point {i}."
+                        ));
+                    }
+                }
+            }
+            distances.push(distances[i] + ds);
+        }
+        let length = *distances.last().unwrap();
+        let limit = distances[limit_end];
+        let yield_d = distances[yield_at];
+        if yield_d - limit < 30. || length - yield_d < 50. || length > self.lap_m {
+            return Err("Leave 30 m to yield and 50 m to join within one lap.".into());
+        }
+        let line = CircuitLine::new(&self.centre)?;
+        // The traffic check uses distance remaining to the handover.
+        // Reject a path that first meets a different section of the road.
+        for i in yield_at..lane.len() - 1 {
+            let span = distances[i + 1] - distances[i];
+            let steps = (span * 2.).ceil() as u32;
+            for j in 0..steps {
+                let t = f64::from(j) / f64::from(steps);
+                let [x, _, z] = mix(lane[i], lane[i + 1], t);
+                let station = join - length + distances[i] + t * span;
+                let [a, b] = line.point(self.pole_m + self.lap_m + station);
+                if self.road.near_centre([x, z], 8.) && (x - a).hypot(z - b) > 10. {
+                    return Err("Check the lane near the circuit crossing.".into());
+                }
+            }
+        }
+        let before = lane[lane.len() - 2];
+        let angle = (target[2] - before[2]).atan2(target[0] - before[0]);
+        if (angle - line.heading(self.pole_m + self.lap_m + join)).cos() < 0.98 {
+            return Err("Follow the circuit direction at the end of the pit lane.".into());
+        }
+        let lane = Lane {
+            points: lane,
+            distances,
+            join,
+        };
+        let mut pits = PreparedPits {
+            speed_limit_kmh,
+            limit_end_m: join - length + limit,
+            yield_m: join - length + yield_d,
+            join_m: join,
+            routes: vec![],
+        };
+        for (slot, position) in boxes {
+            if !(1..=MAX_CARS as u8).contains(&slot)
+                || !valid(position)
+                || pits.routes.iter().any(|v| v.0 == slot)
+            {
+                return Err(format!("Invalid or repeated pit box {slot}."));
+            }
+            let (exit, route) = lane
+                .route(&self, &line, position, limit)
+                .map_err(|e| format!("Pit box {slot}. {e}"))?;
+            pits.routes.push((slot, exit, route));
+        }
+        pits.check_clearance()?;
+        self.check_pit_routes(pits)
+    }
+}

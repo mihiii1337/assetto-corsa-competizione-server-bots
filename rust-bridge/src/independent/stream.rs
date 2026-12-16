@@ -613,7 +613,7 @@ fn serve(
     }
 }
 
-fn recording(path: &OsStr, crossing: f64, gates: Option<[f64; 3]>) -> io::Result<ClosedCourse> {
+fn positions(path: &OsStr) -> io::Result<Vec<[f64; 3]>> {
     const LIMIT: u64 = 24 * 1024 * 1024;
     let mut csv = String::new();
     File::open(path)?.take(LIMIT + 1).read_to_string(&mut csv)?;
@@ -622,11 +622,20 @@ fn recording(path: &OsStr, crossing: f64, gates: Option<[f64; 3]>) -> io::Result
             "Use at most 24 MiB and 400,000 positions.",
         ));
     }
-    let points = trajectory::positions(&csv).map_err(io::Error::other)?;
+    trajectory::positions(&csv).map_err(io::Error::other)
+}
+
+fn recording(path: &OsStr, crossing: f64, gates: Option<[f64; 3]>) -> io::Result<ClosedCourse> {
+    let points = positions(path)?;
     ClosedCourse::from_recording_with_timing(&points, crossing, gates).map_err(io::Error::other)
 }
 
 fn course(args: &[OsString]) -> io::Result<(ClosedCourse, Reports)> {
+    enum Pits<'a> {
+        Relative(&'a OsStr),
+        World(&'a OsStr),
+        Drive(&'a OsStr, &'a OsStr),
+    }
     enum Source<'a> {
         Recording(&'a OsStr, f64),
         Map(&'a OsStr),
@@ -634,7 +643,7 @@ fn course(args: &[OsString]) -> io::Result<(ClosedCourse, Reports)> {
     let usage = || {
         io::Error::new(
             io::ErrorKind::InvalidInput,
-            "Use driver --field [positions.csv crossing_m | --map path] [--pits path.json] [--timing default | --timing start_m first_m second_m] [--timing-frames] [--motion ticks [--location-frames]] [--short-green fraction].",
+            "Use driver --field [positions.csv crossing_m | --map path] [--pits path.json | --pit-lane path.json | --pit-drive drive.csv markers.json] [--timing default | --timing start_m first_m second_m] [--timing-frames] [--motion ticks [--location-frames]] [--short-green fraction].",
         )
     };
     let metres = |s: &OsString| {
@@ -645,6 +654,8 @@ fn course(args: &[OsString]) -> io::Result<(ClosedCourse, Reports)> {
     };
     let option = |s: &OsString| {
         s == "--pits"
+            || s == "--pit-lane"
+            || s == "--pit-drive"
             || s == "--timing"
             || s == "--motion"
             || s == "--map"
@@ -701,9 +712,27 @@ fn course(args: &[OsString]) -> io::Result<(ClosedCourse, Reports)> {
                 tail
             }
             [flag, path, tail @ ..]
-                if flag == "--pits" && layout.is_none() && !option(path) && !path.is_empty() =>
+                if (flag == "--pits" || flag == "--pit-lane")
+                    && layout.is_none()
+                    && !option(path)
+                    && !path.is_empty() =>
             {
-                layout = Some(path);
+                layout = Some(if flag == "--pit-lane" {
+                    Pits::World(path)
+                } else {
+                    Pits::Relative(path)
+                });
+                tail
+            }
+            [flag, csv, markers, tail @ ..]
+                if flag == "--pit-drive"
+                    && layout.is_none()
+                    && !option(csv)
+                    && !option(markers)
+                    && !csv.is_empty()
+                    && !markers.is_empty() =>
+            {
+                layout = Some(Pits::Drive(csv, markers));
                 tail
             }
             [flag, name, tail @ ..] if flag == "--timing" && !report_lines && name == "default" => {
@@ -736,11 +765,18 @@ fn course(args: &[OsString]) -> io::Result<(ClosedCourse, Reports)> {
             .with_short_green(fraction)
             .map_err(io::Error::other)?;
     }
-    if let Some(path) = layout {
-        let (pits, limit) = pits::read(File::open(path)?)?;
-        course = course
-            .with_pit_layout_and_limit(pits, limit)
-            .map_err(io::Error::other)?;
+    if let Some(layout) = layout {
+        course = match layout {
+            Pits::World(path) => course.with_pit_lane(pits::lane(File::open(path)?)?),
+            Pits::Drive(csv, markers) => {
+                course.with_pit_lane(pits::drive(File::open(markers)?, &positions(csv)?)?)
+            }
+            Pits::Relative(path) => {
+                let (pits, limit) = pits::read(File::open(path)?)?;
+                course.with_pit_layout_and_limit(pits, limit)
+            }
+        }
+        .map_err(io::Error::other)?;
     }
     Ok((
         course,
@@ -797,6 +833,10 @@ mod tests {
             &["--pits", ""],
             &["--pits", "--pits"],
             &["--pits", "a.json", "--pits", "b.json"],
+            &["--pit-drive", "file.csv"],
+            &["--pit-drive", "file.csv", "--timing", "default"],
+            &["--pit-drive", "a.csv", "a.json", "--pits", "b.json"],
+            &["--pit-lane", "a.json", "--pit-drive", "a.csv", "b.json"],
             &["--pits", "a.json", "positions.csv", "100"],
             &["positions.csv"],
             &["positions.csv", "--pits", "a.json"],

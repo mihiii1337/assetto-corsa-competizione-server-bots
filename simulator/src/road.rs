@@ -66,6 +66,10 @@ impl Road {
         self.check_wheels(sample, 4)
     }
 
+    pub(crate) fn near_centre(&self, point: Point, distance: f64) -> bool {
+        self.track.root.contains(point, distance * distance)
+    }
+
     // The disk must fit inside a track segment. Reject the disk if
     // any part intersects a pit segment, even a very narrow one.
     pub(crate) fn clear_disk(&self, center: Point, radius: f64) -> bool {
