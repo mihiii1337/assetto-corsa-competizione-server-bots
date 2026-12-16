@@ -94,7 +94,7 @@ pub(super) struct Report {
 }
 
 pub(super) struct Schedule {
-    green: Option<u64>,
+    pub(super) green: Option<u64>,
     pole_m: f64,
     signal_m: f64,
     lap_m: f64,
@@ -115,7 +115,7 @@ struct Segment {
 
 impl Schedule {
     pub(super) fn new(
-        green: u64,
+        green: Option<u64>,
         circuit: Circuit,
         cars: &[Sample],
         lanes: &[Lane; 2],
@@ -154,7 +154,7 @@ impl Schedule {
                 .collect()
         });
         Self {
-            green: short_m.is_none().then_some(green),
+            green,
             pole_m: signal_m - short_m.unwrap_or(circuit.lap_m),
             signal_m,
             lap_m: circuit.lap_m,
@@ -377,7 +377,7 @@ mod tests {
             lap_m: LAP_M,
         };
         let own = Sample::new(3, 0, &Vehicle::default()).unwrap();
-        let mut plan = Schedule::new(400_000, circuit, &[own], &lanes, Some(150.));
+        let mut plan = Schedule::new(None, circuit, &[own], &lanes, Some(150.));
         let start = 140. + LAP_M - 150.;
         let front = Body {
             center: lanes[0].line.point(lanes[0].distance(start - 0.4)),

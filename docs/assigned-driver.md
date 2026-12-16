@@ -25,7 +25,7 @@ To use your own road shape, replace `--field` with `--field .\positions.csv 640`
 
 Build the current source to use `formationM`. Preview 9 starts the front row at the signal.
 
-Use `formationM` on `grid` to set the distance from the front row to the signal. Give the distance in metres along the centre line. Use a positive number less than one lap. Omit the field to start at the signal.
+Use `formationM` on `grid` or `race` to set the distance from the front row to the signal. Give the distance in metres along the centre line. Use a positive number less than one lap. Omit the field to start at the signal.
 
 For example, use the same PowerShell window and driver as above. Each second has 400 steps.
 
@@ -41,7 +41,7 @@ $frames[0,3,12,13] | Select-Object tick, phase, stampMs
 $frames[12].cars | Format-Table slot, stationM, speedKmh, brake
 ```
 
-The initial values of `stationM` are −150, −240 and −249 m. An `assign` command before release keeps the distance and clock. Each car starts from rest. The timing line stays 100 m after the signal on Mixed.
+The initial values of `stationM` are −150, −240 and −249 m. The `assign` and `regrid` commands keep the distance and clock before release. Each car starts from rest. The timing line stays 100 m after the signal on Mixed.
 
 In this example the cars wait for 3 s. They drive in formation for 3,506 steps. At tick 4,706 the front row is at the signal. The first green step is tick 4,707. The drivers can then accelerate above 70 km/h.
 
@@ -171,8 +171,11 @@ Send one UTF-8 JSON object per line to standard input. Include the line ending i
 | Command | Required data | Effect |
 | --- | --- | --- |
 | `grid` | `epoch`, `cars`, `releaseMs`, `greenMs` | Start a new grid at tick zero. Clear all previous lap times. |
+| [`race`](#use-a-server-grid-and-clock) | `epoch`, `startMs`, `local`, `grid`, `schedule` | Start at tick zero with a server grid and clock. |
+| `regrid` | `epoch`, `grid` | Change the order of a server grid before release. |
+| `signal` | `epoch`, `schedule` | Add times to the current server race. Keep the cars in place. |
 | `pits` | `epoch`, `session`, `cars`, `releaseMs` | Start `practice` or `qualifying` at tick zero. Clear all previous lap times. |
-| `assign` | `epoch`, `cars` | Replace the complete list before release. Keep the current clock. |
+| `assign` | `epoch`, `cars` | Replace the complete list for `grid` or `pits` before release. Keep the current clock. |
 | `join` | `epoch`, `car` | Add one car in an available box during practice or qualifying. |
 | `leave` | `epoch`, `number` | Remove one car during practice or qualifying. The clock can run with no cars. |
 | `advance` | `epoch`, `ticks` | Run 1 to 400 steps of 2.5 ms each. Return the last state and all lap events in the batch. |
@@ -181,9 +184,42 @@ Send one UTF-8 JSON object per line to standard input. Include the line ending i
 - Use a positive integer for `epoch`. Increase it for each new session. Use the current value for all other commands.
 - Start or replace a field with 1 to 24 cars. Read the results before removing a car. A new occupant of the same box starts at rest with no laps.
 - Give each local car a different `number` from 1 to 999. Give each car a different `slot` from 1 to 24, or use the [complete order](#use-the-complete-order). The driver keeps the input order of the local cars.
-- Give times as whole milliseconds from session entry. Use 0 to 3,600,000 for `releaseMs`. For a race, set `greenMs` at least 1,000 ms later and at most 3,600,000 ms from entry.
+- For `grid` and `pits`, give times as whole milliseconds from session entry. Use 0 to 3,600,000 for `releaseMs`. For a race, set `greenMs` at least 1,000 ms later and at most 3,600,000 ms from entry.
 - Use the optional `startMs` on `grid` or `pits` to set the initial clock reading. Its range is 0 to 4,294,967,295. The default is zero. The clock returns to zero after 4,294,967,296 ms.
-- To [start before the green signal](#start-before-the-green-signal), give `formationM` on `grid` only.
+- To [start before the green signal](#start-before-the-green-signal), give `formationM` on `grid` or `race`.
+
+## Use a server grid and clock
+
+Use the standalone driver from the current source. The local controller supplies the data. The driver opens no network connection.
+
+1. Set `startMs` to the client's 32-bit clock at entry. Use the same clock for all messages. Start before release or at release.
+2. Give the server car ID and race number for each local car in `local`. Use each ID only once.
+3. Supply each complete message as an array of bytes. Include the type byte. Omit the transport length.
+4. Use `regrid` to change slots before release. Supply all rows again. Keep the same local cars.
+5. Use `signal` when the server adds times. Send short batches of steps between signals. The driver finishes each batch before it reads the next command.
+
+| Field | Message | Data |
+| --- | --- | --- |
+| `grid` | 63 (0x3f) | Row count and 1 to 24 rows of 8 bytes each. Each row starts with a 16-bit car ID. All rows count, including those of other cars. |
+| `schedule` | 40 (0x28) | Session index, seven time markers and 23 bytes of session data. Byte 19 of these 23 bytes must be 10 for a race. |
+
+Each marker is zero for an unknown time or one followed by a 32-bit floating point time in milliseconds. The messages use little-endian byte order.
+
+Supply the countdown start and release first. The next times are the formation marker, green, flag and end. Leave the seventh marker empty. The driver accepts two, three, four or six consecutive times. You can supply all six in the first message. If you need a finish window, send both limits with green.
+
+The first release time stays fixed. Each update must keep the same session index and previous time intervals. The driver allows for rounding and a common clock shift. Allow at least one second from release to green. Give green within one hour of entry. Until then the cars stay in formation after release. A late green applies on the next step. The driver rejects a new finish window if the flag time has passed.
+
+Try this example on Mixed.
+
+```jsonl
+{"op":"race","epoch":1,"startMs":0,"formationM":150,"local":[{"carId":41,"number":6}],"grid":[63,2,5,0,0,0,0,0,0,0,41,0,0,0,0,0,0,0],"schedule":[40,7,1,0,0,0,0,1,0,0,122,68,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,10,0,0,0,0]}
+{"op":"regrid","epoch":1,"grid":[63,2,41,0,0,0,0,0,0,0,5,0,0,0,0,0,0,0]}
+{"op":"advance","epoch":1,"ticks":400}
+{"op":"advance","epoch":1,"ticks":1}
+{"op":"signal","epoch":1,"schedule":[40,7,1,0,0,0,0,1,0,0,122,68,1,0,128,59,69,1,0,148,24,70,1,0,140,185,71,1,0,156,224,71,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,10,0,0,0,0]}
+```
+
+Car 6 starts in slot 2. The second command moves it to slot 1 before release. At tick 400 the car is still on hold. At tick 401 it starts formation. The last command gives the green time of 9,765 ms. It leaves the clock at tick 401. The first green step is tick 3,907.
 
 ## Read replies in real time
 
@@ -253,7 +289,7 @@ At tick 18,000 the phase changes to `flag`. At tick 38,000 it is still `flag`. T
 | `flagMs` | `flag` | The driver rejects `join` and `leave`. |
 | `endMs` | `ended` | The driver stops the batch and rejects further `advance` and `drive` commands. |
 
-The driver compares the crossing time in whole milliseconds with each limit. A lap must finish before `endMs` to count. An invalid lap counts towards the lap total but cannot set a best time. To start another session, send `grid` or `pits` with a higher `epoch`.
+The driver compares the crossing time in whole milliseconds with each limit. A lap must finish before `endMs` to count. An invalid lap counts towards the lap total but cannot set a best time. To start another session, send `grid`, `race` or `pits` with a higher `epoch`.
 
 Each car's `finishMs` stays `null` until it finishes. It then gives the finish time in milliseconds from session entry. The car continues to move. The driver stops timing that car and keeps its `completed` and `bestMs` values.
 
@@ -289,7 +325,7 @@ The first advance gives tick 12. The second gives ticks 24 and 36. The traffic r
 
 At interval 1, one reply can contain 9,600 car samples. Read a complete reply before you send the next command. For a smaller reply, increase the interval or request fewer steps. The 8,192-byte limit applies to commands only.
 
-In Rust, call `Worker::sample_motion(12)` before the first advance. Use `Worker::motion()` after each successful advance. The samples remain available until the next successful advance, a new assignment or a change of interval. Use `Worker::snapshot()` for the current traffic report. It works without motion sampling.
+In Rust, call `Worker::sample_motion(12)` before the first advance. Use `Worker::motion()` after each successful advance. The samples remain available until the next successful advance, a new assignment, a successful `signal` or a change of interval. Use `Worker::snapshot()` for the current traffic report. It works without motion sampling.
 
 ## Observe other cars
 
@@ -435,7 +471,7 @@ Each car has a number, slot, position, speed, heading, wheel angles, engine spee
 
 In a race, only laps after green count. A car has a `completed` count and a `bestMs` value. This value is null until the first valid lap. Each lap event includes the number, slot, three sector times, elapsed time and validity. The `finishMs` value is the time from session entry. It includes the hold and does not wrap.
 
-An invalid command returns `ok: false` and an error message. It leaves the clock and cars unchanged. A simulation error stops the current session. Send `grid` or `pits` with a higher epoch to start again.
+An invalid command returns `ok: false` and an error message. It leaves the clock and cars unchanged. A simulation error stops the current session. Send `grid`, `race` or `pits` with a higher epoch to start again.
 
 ## Run more laps
 

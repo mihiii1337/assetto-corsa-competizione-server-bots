@@ -14,7 +14,9 @@ The [standalone build](../BUILDING.md#build-the-offline-race) does not start `dr
 
 The [assignment code](../rust-bridge/src/independent/order.rs) can read the [complete order](assigned-driver.md#use-the-complete-order) from a local controller. The [tests](../rust-bridge/tests/ordered_field.rs) compare these positions with explicit slots through release, formation and a timed lap. The controller must supply the order for each session.
 
-The [field command](assigned-driver.md) uses the same [session clock](../rust-bridge/src/schedule.rs) as the live driver. The caller supplies the grid, release and green times. The [worker](../rust-bridge/src/independent.rs) advances the [assigned cars](../simulator/src/race/assigned.rs) together. The standalone build omits the game adapters.
+The [field command](assigned-driver.md) uses the same [grid reader](../rust-bridge/src/grid.rs) and [session clock](../rust-bridge/src/schedule.rs) as the live driver. A local controller can supply explicit slots and times or [complete message bodies](assigned-driver.md#use-a-server-grid-and-clock). The [worker](../rust-bridge/src/independent.rs) advances the [assigned cars](../simulator/src/race/assigned.rs) together. The standalone build omits the game adapters.
+
+The [race tests](../rust-bridge/tests/server_grid.rs) use synthetic grid and clock messages. A [second test](../rust-bridge/tests/server_partners.rs) uses two controllers with 12 cars each. The drivers must keep the same positions and speeds when they receive the green time during formation. These tests do not cover transport, live traffic or the selection of a circuit.
 
 The [comparison tests](../rust-bridge/src/independent/checks.rs) use the green time from the offline race, reverse the list of cars and check two laps per car. They compare the approach speeds, sector times, finish times and best laps. The two programs share the same vehicle model. These tests check the driver interface and timing. They do not establish agreement with the game.
 

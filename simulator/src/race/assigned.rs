@@ -117,14 +117,33 @@ impl<'a> AssignedField<'a> {
     /// Identify the other cars on a partial grid. Adjust the pace for
     /// a scheduled full formation lap only. The caller sets the phase.
     pub fn schedule_formation(&mut self, release_tick: u64, green_tick: u64) {
+        let deadline = self.pace_deadline(release_tick, green_tick);
+        if self.short_m.is_some() || deadline.is_some() {
+            self.field.track_formation(self.short_m, deadline);
+        } else {
+            self.field.clear_formation();
+        }
+    }
+
+    /// Call once on a fresh grid if the green time is unknown. Identify
+    /// the other cars at release and follow the usual formation pace.
+    pub fn await_green(&mut self) {
+        self.field.track_formation(self.short_m, None);
+    }
+
+    /// Update the pace after `await_green`. Keep the other cars' original
+    /// slots and speed measurements. The caller still sets the phase.
+    pub fn confirm_green(&mut self, release_tick: u64, green_tick: u64) {
+        self.field
+            .update_green(self.pace_deadline(release_tick, green_tick));
+    }
+
+    fn pace_deadline(&self, release_tick: u64, green_tick: u64) -> Option<u64> {
         let max_distance = green_tick.saturating_sub(release_tick) as f64
             / f64::from(crate::dynamics::HZ)
             * (crate::formation::TARGET_KMH / 3.6);
         let lap = self.course.length_m();
-        let align = self.cars.len() < crate::field::MAX_CARS
-            && (self.short_m.is_some() || (lap..2. * lap).contains(&max_distance));
-        self.field
-            .schedule_green(align.then_some(green_tick), self.short_m);
+        (self.short_m.is_none() && (lap..2. * lap).contains(&max_distance)).then_some(green_tick)
     }
 
     /// The initial grid or the last complete step, in the supplied order.
@@ -300,6 +319,59 @@ mod tests {
 
     fn oval() -> ClosedCourse {
         ClosedCourse::new(&crate::race::outline(), [100., 600., 1100.]).unwrap()
+    }
+
+    #[test]
+    fn a_late_green_time_keeps_the_other_rows_in_view() {
+        let course = oval();
+        for short in [false, true] {
+            let mut field = if short {
+                AssignedField::short_at(&course, &[4], 0, 150.).unwrap()
+            } else {
+                AssignedField::new(&course, &[4]).unwrap()
+            };
+            field.await_green();
+            // Identify the leader in the opposite lane on the first step.
+            let start = field.cars()[0].station_m;
+            let mut leader = crate::dynamics::Vehicle::default().body();
+            leader.center = [start + 9., 1.75];
+            field
+                .step_with_numbered_traffic(Phase::Formation, &[leader], &[76])
+                .unwrap();
+            for _ in 0..4 * HZ {
+                field.step(Phase::Formation).unwrap();
+            }
+            let car = field.cars()[0];
+            assert!(car.station_m > start + 9.);
+            assert!(car.motion.speed_mps > 19.);
+            // The driver can no longer identify a new car on the grid.
+            // If the original leader falls back, slot 4 must slow down.
+            let green = if short { 3506 } else { 90 * u64::from(HZ) };
+            field.confirm_green(0, green);
+            assert_eq!(field.cars(), &[car]);
+            leader.center[0] = car.station_m + 9. - 1.5;
+            leader.velocity = car.velocity_mps;
+            let next = field
+                .step_with_numbered_traffic(Phase::Formation, &[leader], &[76])
+                .unwrap();
+            assert!(next[0].controls.brake > 0.);
+        }
+    }
+
+    #[test]
+    fn only_a_confirmed_single_lap_deadline_reduces_the_pace() {
+        let course = oval();
+        let mut field = AssignedField::new(&course, &[1]).unwrap();
+        field.await_green();
+        for _ in 0..4 * HZ {
+            field.step(Phase::Formation).unwrap();
+        }
+        assert!(field.cars()[0].motion.speed_mps > 19.);
+        for (seconds, brake) in [(150, true), (200, false), (150, true), (10, false)] {
+            field.confirm_green(0, u64::from(seconds * HZ));
+            let car = field.step(Phase::Formation).unwrap()[0];
+            assert_eq!(car.controls.brake > 0., brake, "{seconds} s");
+        }
     }
 
     #[test]

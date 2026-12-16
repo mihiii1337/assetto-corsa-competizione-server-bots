@@ -162,6 +162,23 @@ fn supplied<'de, D: Deserializer<'de>, T: Deserialize<'de>>(
     deny_unknown_fields
 )]
 enum Command {
+    Race {
+        epoch: u64,
+        start_ms: u32,
+        local: Vec<Named<LocalCar>>,
+        grid: Vec<u8>,
+        schedule: Vec<u8>,
+        #[serde(default, deserialize_with = "supplied")]
+        formation_m: Option<f64>,
+    },
+    Regrid {
+        epoch: u64,
+        grid: Vec<u8>,
+    },
+    Signal {
+        epoch: u64,
+        schedule: Vec<u8>,
+    },
     Grid {
         epoch: u64,
         cars: Cars,
@@ -332,11 +349,41 @@ fn handle<'a, 'b>(
     }
     let command: Command = serde_json::from_slice(line).map_err(|_| "Invalid field command.")?;
     match command {
-        Command::Grid { epoch, .. } | Command::Pits { epoch, .. }
+        Command::Grid { epoch, .. } | Command::Pits { epoch, .. } | Command::Race { epoch, .. }
             if field.as_ref().is_some_and(|w| w.session().epoch >= epoch) =>
         {
             return Err("Use a higher epoch for a new session.".into());
         }
+        Command::Race {
+            epoch,
+            start_ms,
+            local,
+            grid,
+            schedule,
+            formation_m,
+        } => {
+            let mut worker = Worker::from_server(
+                course,
+                local.into_iter().map(|car| car.0).collect(),
+                epoch,
+                start_ms,
+                &grid,
+                &schedule,
+                formation_m,
+            )?;
+            if let Some(ticks) = reports.motion {
+                worker.sample_motion(ticks)?;
+            }
+            *field = Some(Active::Race(Box::new(worker)));
+        }
+        Command::Regrid { epoch, grid } => match field.as_mut() {
+            Some(Active::Race(w)) => w.regrid(epoch, &grid)?,
+            _ => return Err("Start a server race first.".into()),
+        },
+        Command::Signal { epoch, schedule } => match field.as_mut() {
+            Some(Active::Race(w)) => w.signal(epoch, &schedule)?,
+            _ => return Err("Start a server race first.".into()),
+        },
         Command::Grid {
             epoch,
             cars,

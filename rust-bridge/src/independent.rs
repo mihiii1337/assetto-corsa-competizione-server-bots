@@ -19,6 +19,7 @@ mod closing;
 mod lines;
 mod motion;
 mod order;
+mod server;
 mod stream;
 mod traffic;
 
@@ -248,6 +249,7 @@ pub struct Worker<'a> {
     field: AssignedField<'a>,
     session: Session,
     schedule: Schedule,
+    server: Option<server::ServerRace>,
     formation_m: Option<f64>,
     phase: Phase,
     turns: traffic::FormationTurns,
@@ -295,6 +297,17 @@ impl<'a> Worker<'a> {
             index: 0,
             kind: 10,
         };
+        Self::build(course, entries, epoch, start_ms, schedule, formation_m)
+    }
+
+    fn build(
+        course: &'a ClosedCourse,
+        entries: Vec<Entry>,
+        epoch: u64,
+        start_ms: u32,
+        schedule: Schedule,
+        formation_m: Option<f64>,
+    ) -> Result<Self, String> {
         let mut field = place_grid(course, &entries, 0, formation_m)?;
         set_formation(&mut field, start_ms, &schedule);
         Ok(Self {
@@ -302,6 +315,7 @@ impl<'a> Worker<'a> {
             field,
             session: Session::new(entries, epoch, start_ms),
             schedule,
+            server: None,
             formation_m,
             phase: Phase::Hold,
             turns: traffic::FormationTurns::default(),
@@ -340,6 +354,8 @@ impl<'a> Worker<'a> {
         }
     }
 
+    /// Read the simulated state. A car can continue to drive after its
+    /// finish. Use `finishes()` after each advance to count scored laps.
     pub fn cars(&self) -> impl ExactSizeIterator<Item = (u16, &AssignedCar)> {
         self.session
             .entries
@@ -361,6 +377,13 @@ impl<'a> Worker<'a> {
 
     /// Replace the full grid before release. Never reset the session clock.
     pub fn assign(&mut self, epoch: u64, entries: Vec<Entry>) -> Result<(), String> {
+        if self.server.is_some() {
+            return Err("Supply a server grid with regrid.".into());
+        }
+        self.replace_grid(epoch, entries)
+    }
+
+    fn replace_grid(&mut self, epoch: u64, entries: Vec<Entry>) -> Result<(), String> {
         self.session.check(epoch)?;
         if self.next_phase()? != Phase::Hold {
             return Err("The grid has already been released.".into());
@@ -445,12 +468,20 @@ fn place_grid<'a>(
     }
 }
 
+fn boundary_tick(start: u32, reading: f64) -> u64 {
+    let ms = crate::schedule::relative(reading, f64::from(start));
+    (ms * f64::from(HZ) / 1000.).ceil() as u64
+}
+
 fn set_formation(field: &mut AssignedField<'_>, start: u32, schedule: &Schedule) {
-    let tick = |reading: f64| {
-        let ms = (reading as u32).wrapping_sub(start);
-        (u64::from(ms) * u64::from(HZ)).div_ceil(1000)
-    };
-    field.schedule_formation(tick(schedule.bounds[1]), tick(schedule.bounds[3]));
+    if schedule.present & 8 == 0 {
+        field.await_green();
+    } else {
+        field.schedule_formation(
+            boundary_tick(start, schedule.bounds[1]),
+            boundary_tick(start, schedule.bounds[3]),
+        );
+    }
 }
 
 /// Practice and qualifying use the same pit release and lap timing.

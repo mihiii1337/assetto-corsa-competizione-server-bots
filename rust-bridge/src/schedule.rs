@@ -55,7 +55,7 @@ impl Schedule {
     }
 }
 
-fn relative(now: f64, start: f64) -> f64 {
+pub(crate) fn relative(now: f64, start: f64) -> f64 {
     const HALF: f64 = 2147483648.;
     (now - start + HALF).rem_euclid(2. * HALF) - HALF
 }
