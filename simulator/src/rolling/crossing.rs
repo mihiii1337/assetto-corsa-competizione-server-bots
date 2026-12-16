@@ -16,6 +16,9 @@ pub(super) struct Crossing {
     pub brake: bool,
     pub shift: f64,
     pub shift_allowed: bool,
+    /// Side of a parallel pass when the row partner can cross behind.
+    /// Zero keeps the normal following distance on both sides.
+    pub pass_side: f64,
     behind: bool,
 }
 
@@ -189,11 +192,31 @@ impl RollingField {
                     let margin = if initial_lead > 1.55 { 0.30 } else { 0.06 };
                     gain * cos > closing * sin && ahead_at * cos + side_at * sin >= front - margin
                 };
+                // Braking for a faster car on the other side can put our
+                // tail in the path of the row partner. Keep the pace only
+                // if both body projections clear. Reserve 0.30 m in both
+                // directions for a change of heading. Do not interrupt
+                // an existing brake request.
+                let behind = passes_behind();
+                // Estimate the turn rate at the local pace. Assume that
+                // the partner follows its velocity and has a constant
+                // acceleration vector. Then yaw rate times speed squared
+                // stays constant even as the partner slows down. Limit
+                // the estimated swing of the nose over one second.
+                let turn = other.yaw_rate.abs() * (forward * forward + closing * closing);
+                if self.commands[i].brake == 0.
+                    && ahead > 0.
+                    && turn * other.half_length <= 0.30 * speed * speed
+                    && behind
+                    && gain * (across - width - 0.30) > (length + 0.30 - ahead) * closing
+                {
+                    crossings[i].pass_side = -side;
+                }
                 let crossing = closing > 0.65
                     && forward > 10.
                     && (-1.0..STOP_GAP_M - 0.5).contains(&ahead)
                     && !near_tail
-                    && !passes_behind()
+                    && !behind
                     && (1.0..2. * OFFSET_M - 0.01).contains(&across);
                 // A late steering input can move the tail into the path
                 // of the other car. Start with 0.7 m of side clearance.

@@ -33,7 +33,11 @@ pub(crate) struct RowPartner {
 #[derive(Clone, Copy, PartialEq)]
 enum TrafficSource {
     Local,
-    ObservedFormation(Option<RowPartner>, f64),
+    ObservedFormation {
+        partner: Option<RowPartner>,
+        estimate: f64,
+        pass_side: f64,
+    },
     ObservedDrive,
     LaneChange,
 }
@@ -170,6 +174,7 @@ impl CircuitLine {
         traffic: &[Body],
         partner: Option<RowPartner>,
         estimate: f64,
+        pass_side: f64,
     ) -> f64 {
         if traffic.is_empty() {
             return f64::INFINITY;
@@ -183,7 +188,11 @@ impl CircuitLine {
             progress_m,
             i,
             traffic.iter().copied(),
-            TrafficSource::ObservedFormation(partner, estimate),
+            TrafficSource::ObservedFormation {
+                partner,
+                estimate,
+                pass_side,
+            },
         )
     }
 }
@@ -256,9 +265,11 @@ impl Route {
             if let Some(s) = ahead {
                 let gap = s - progress;
                 let partner = match source {
-                    TrafficSource::ObservedFormation(Some(p), rate) if p.index == index => {
-                        Some((p, rate))
-                    }
+                    TrafficSource::ObservedFormation {
+                        partner: Some(p),
+                        estimate,
+                        ..
+                    } if p.index == index => Some((p, estimate)),
                     _ => None,
                 };
                 let crossing = partner.is_some_and(|(p, _)| p.holds_speed)
@@ -287,7 +298,7 @@ impl Route {
                     margin
                 };
                 let outside = nearest_sq > (width + margin).powi(2);
-                let close_in_formation = matches!(source, TrafficSource::ObservedFormation(..))
+                let close_in_formation = matches!(source, TrafficSource::ObservedFormation { .. })
                     && gap < STOP_GAP_M
                     && nearest_sq < (2. * crate::formation::OFFSET_M + 1.).powi(2);
                 if outside || close_in_formation {
@@ -303,6 +314,24 @@ impl Route {
                         offset.signum() * (other.velocity[0] * sin - other.velocity[1] * cos);
                     let entry = offset.abs() - width - margin;
                     let side = offset.signum();
+                    // A parallel car can pass inside the normal 0.5 m
+                    // margin. It must stay clear of the full straight
+                    // while the partner crosses behind us. Keep checking
+                    // this car for steering clearance and all other cars
+                    // for braking.
+                    if close_in_formation
+                        && partner.is_none()
+                        && matches!(source, TrafficSource::ObservedFormation { pass_side, .. } if pass_side == side)
+                        && along > state.speed_mps + 2.
+                        && along > TARGET_KMH / 3.6
+                        && other.yaw_rate == 0.
+                        && closing <= 1e-6
+                        && offset.abs() - closing.max(0.) * CROSSING_TIME_S
+                            > body.half_width + width + 0.30
+                        && self.straight_ahead(body, progress, s + along * CROSSING_TIME_S)
+                    {
+                        continue;
+                    }
                     // A car that pulls ahead can still cross our lane.
                     // Keep the speed low until its rear clears our nose.
                     if close_in_formation
@@ -522,7 +551,7 @@ impl Route {
         // Formation steering looks at most 8.4 m ahead. Reserve less
         // than the free space between lanes, even at a slow pace.
         // Otherwise each column can wait for the other one to move.
-        let (preview, limit) = if matches!(source, TrafficSource::ObservedFormation(..)) {
+        let (preview, limit) = if matches!(source, TrafficSource::ObservedFormation { .. }) {
             (8., 0.5 * body.half_width)
         } else {
             (16., 0.5 * body.half_length)
@@ -1067,6 +1096,52 @@ mod tests {
     });
 
     #[test]
+    fn keep_the_formation_speed_while_a_car_passes_clear_of_the_lane() {
+        for (yaw, side) in [(0_f64, 1.), (0.63, -1.)] {
+            let (sin, cos) = yaw.sin_cos();
+            let xy = |x, y| [x * cos - side * y * sin, x * sin + side * y * cos];
+            let mut car = Vehicle::rolling(17., 3).unwrap();
+            car.place(0., 0., yaw);
+            let limit = |bend, traffic: &[Body]| {
+                let line = CircuitLine::new(&[xy(-25., 0.), xy(20., 0.), xy(100., bend)]).unwrap();
+                line.traffic_limit(&car, 25., traffic, None, 0., side)
+            };
+            let passing = |gap, speed, inward: f64, turn| Body {
+                center: xy(1., gap),
+                velocity: xy(speed, -inward),
+                yaw_rate: -side * turn,
+                ..car.body()
+            };
+            let pass = passing(2.4, 27., 0., 0.);
+            assert!(limit(0., &[pass]).is_infinite());
+            let straight = CircuitLine::new(&[xy(-25., 0.), xy(100., 0.)]).unwrap();
+            for blocked in [0., -side] {
+                assert!(straight.traffic_limit(&car, 25., &[pass], None, 0., blocked) < 17.);
+            }
+            assert!(limit(8., &[pass]) < 17.);
+            for other in [
+                passing(2.4, 27., 0.02, 0.),
+                passing(2.4, 27., 0., 0.1),
+                passing(2.2, 27., 0., 0.),
+                passing(2.4, 19.2, 0., 0.),
+            ] {
+                assert!(limit(0., &[other]) < 17., "{other:?}");
+            }
+
+            // Keep the limit from a stopped leader in either report order.
+            let stopped = Body {
+                center: xy(12., 0.),
+                velocity: [0.; 2],
+                ..pass
+            };
+            let stop = limit(0., &[stopped]);
+            assert!(stop < 17.);
+            assert_eq!(limit(0., &[stopped, pass]), stop);
+            assert_eq!(limit(0., &[pass, stopped]), stop);
+        }
+    }
+
+    #[test]
     fn allow_room_for_a_second_speed_change_on_the_approach() {
         let mut car = Vehicle::rolling(17.5, 3).unwrap();
         car.place(0., 0., 0.);
@@ -1134,7 +1209,7 @@ mod tests {
                     yaw: -side * 0.03,
                     ..car.body()
                 };
-                line.traffic_limit(&car, line.length_m() - 120., &[other], PARTNER, 0.)
+                line.traffic_limit(&car, line.length_m() - 120., &[other], PARTNER, 0., 0.)
             };
             let limit = |x, speed| check(&exit, x, speed, 18.);
             assert!(check(&route(0.), -0.2, 0.5, 18.).is_infinite());
@@ -1167,7 +1242,7 @@ mod tests {
                 yaw_rate: side * 0.02,
                 ..car.body()
             };
-            let limit = |o, partner, rate| line.traffic_limit(&car, 25., &[o], partner, rate);
+            let limit = |o, partner, rate| line.traffic_limit(&car, 25., &[o], partner, rate, 0.);
             let measured = limit(other, PARTNER, 0.);
             assert!(measured < 10.);
             assert!(limit(other, PARTNER, side * 0.2).is_infinite());
@@ -1203,7 +1278,7 @@ mod tests {
                     [108., side * (bend - 8.)],
                 ])
                 .unwrap();
-                line.traffic_limit(&car, 25., &[other], PARTNER, 0.)
+                line.traffic_limit(&car, 25., &[other], PARTNER, 0., 0.)
             };
             assert!(limit(2.) < 10.);
             assert!(limit(-3.).is_infinite());

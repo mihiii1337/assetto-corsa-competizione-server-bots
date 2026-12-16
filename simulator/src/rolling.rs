@@ -483,7 +483,17 @@ impl RollingField {
                 .schedule
                 .as_ref()
                 .and_then(|plan| plan.row_partner(self.samples()[i].slot));
-            let mut measured = lane.line.traffic_limit(car, progress, traffic, partner, 0.);
+            let traffic_limit = |rate| {
+                lane.line.traffic_limit(
+                    car,
+                    progress,
+                    traffic,
+                    partner,
+                    rate,
+                    crossings[i].pass_side,
+                )
+            };
+            let mut measured = traffic_limit(0.);
             if crossings[i].brake {
                 measured = measured.min(YIELD_SPEED);
             }
@@ -506,8 +516,7 @@ impl RollingField {
             // if the observed turn keeps the other car in its lane.
             let limit = if estimate != 0. && measured >= 0.01 && measured < pace {
                 limits[i] = measured;
-                lane.line
-                    .traffic_limit(car, progress, traffic, partner, estimate)
+                traffic_limit(estimate)
             } else {
                 measured
             };
