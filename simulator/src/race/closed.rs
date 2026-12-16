@@ -188,6 +188,13 @@ impl ClosedCourse {
         })
     }
 
+    /// Estimate height from a complete pass along a map with one vertex
+    /// per metre. Keep all horizontal coordinates and timing lines.
+    pub fn with_recorded_heights(mut self, positions: &[[f64; 3]]) -> Result<Self, String> {
+        self.elevation = Some(Elevation::align(positions, self.outline())?);
+        Ok(self)
+    }
+
     /// Replace the start/finish line and the ends of sectors 1 and 2.
     /// Measure all three distances in metres from the green signal.
     /// Keep the grid, road, elevation and pit routes in place.
@@ -262,7 +269,7 @@ impl ClosedCourse {
 
     /// The filtered Y coordinate at the green signal, in metres.
     /// Add it to the relative height to get Y in the recording.
-    /// Courses without a recording use zero.
+    /// Courses without a height profile use zero.
     pub fn green_y_m(&self) -> f64 {
         self.elevation.as_ref().map_or(0., |e| e.green_y_m)
     }

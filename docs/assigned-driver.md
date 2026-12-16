@@ -96,7 +96,7 @@ $frames | ForEach-Object { $_.crossings } |
 
 For a local recording, put the file and the crossing distance first. For example, use `driver --field positions.csv 640 --pits pits.json --timing 130 690 1570`. Select distances and pit routes for that circuit. The 640 m value selects the lap in the recording. It does not set the start line.
 
-For a flat circuit, use `driver --field --map track.json --timing default` or `driver --field --map track-raceline.csv --timing default`. Supply one [local outline](local-outlines.md). The driver selects the green signal on the circuit. The timing distances are relative to that signal. Use a separate command for a 400 Hz recording.
+For a map, use `driver --field --map track.json --timing default` or `driver --field --map track-raceline.csv --timing default`. Supply one [local outline](local-outlines.md). The driver selects the green signal on the circuit. The timing distances are relative to that signal. To add height to the racing line, put [a matching recording](local-outlines.md#add-height-from-a-recorded-drive) in `track-positions.csv`. The driver reads it automatically.
 
 Read `crossings` in every successful reply. A batch can contain several crossings. The driver lists them by step and then by car order within a step. The list is empty if no car crossed a line. The driver ignores formation and pit travel. A car that joins the circuit beyond the start line must pass that line before its first timed lap.
 

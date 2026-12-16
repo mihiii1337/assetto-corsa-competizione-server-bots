@@ -1,4 +1,4 @@
-//! Construct a local, flat test circuit from one ordered lap in metres.
+//! Construct a local test circuit from one ordered lap in metres.
 use serde::Deserialize;
 use server_bots_sim::{driver::CircuitLine, race::ClosedCourse};
 use std::{
@@ -16,7 +16,7 @@ pub(super) fn line_name(path: &Path) -> Option<&str> {
     (!prefix.is_empty() && suffix.eq_ignore_ascii_case(LINE_SUFFIX)).then_some(prefix)
 }
 
-/// Read a local map. Only a racing line can select a second file.
+/// Only a racing line can select local sector and position files.
 pub fn open(path: &Path, gates: Option<[f64; 3]>) -> Result<ClosedCourse, String> {
     let file = File::open(path).map_err(|_| "Cannot open the track file.")?;
     let Some(prefix) = line_name(path) else {
@@ -28,7 +28,32 @@ pub fn open(path: &Path, gates: Option<[f64; 3]>) -> Result<ClosedCourse, String
         Err(err) if err.kind() == ErrorKind::NotFound => None,
         Err(_) => return Err("Cannot open the sector file.".into()),
     };
-    prepare(Outline { points, timing }, gates)
+    let course = prepare(Outline { points, timing }, gates)?;
+    let positions = path.with_file_name(format!("{prefix}-positions.csv"));
+    match File::open(&positions) {
+        Ok(file) => {
+            recorded_heights(course, file).map_err(|e| format!("Check {prefix}-positions.csv. {e}"))
+        }
+        Err(err) if err.kind() == ErrorKind::NotFound => Ok(course),
+        Err(_) => Err(format!("Cannot open {prefix}-positions.csv.")),
+    }
+}
+
+fn recorded_heights(course: ClosedCourse, file: impl Read) -> Result<ClosedCourse, String> {
+    const BYTES: u64 = 24 * 1024 * 1024;
+    let mut data = Vec::new();
+    file.take(BYTES + 1)
+        .read_to_end(&mut data)
+        .map_err(|_| "Cannot read the position file.")?;
+    if data.len() as u64 > BYTES {
+        return Err("Use at most 24 MiB for positions.".into());
+    }
+    let csv = std::str::from_utf8(&data).map_err(|_| "Use UTF-8 for positions.")?;
+    if csv.lines().nth(400_001).is_some() {
+        return Err("Use at most 400,000 positions.".into());
+    }
+    let positions = server_bots_sim::trajectory::positions(csv)?;
+    course.with_recorded_heights(&positions)
 }
 
 fn line_points(file: impl Read) -> Result<Vec<[f64; 2]>, String> {

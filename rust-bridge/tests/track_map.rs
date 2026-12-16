@@ -81,6 +81,72 @@ fn a_racing_line_uses_its_own_sector_file_or_keeps_local_timing() {
 }
 
 #[test]
+fn add_height_to_a_timed_map_from_a_separate_drive() {
+    use std::io::{BufWriter, Write};
+    let create = |suffix: &str| {
+        let path = std::env::temp_dir().join(format!("hill {}{suffix}", std::process::id()));
+        let file = File::create_new(&path).unwrap();
+        (Map(path), BufWriter::new(file))
+    };
+    let (map, mut line) = create("-raceline.csv");
+    let points = server_bots_sim::mixed_course::mixed_loop();
+    writeln!(line, "x,z").unwrap();
+    for [x, z] in &points {
+        writeln!(line, "{x},{z}").unwrap();
+    }
+    drop(line);
+    let (_timing, file) = create("-segments.json");
+    serde_json::to_writer(file, &json!({"sectors":{"s1End":0.26,"s2End":0.71}})).unwrap();
+    let args = [
+        "--map",
+        map.0.to_str().unwrap(),
+        "--timing",
+        "default",
+        "--motion",
+        "400",
+    ];
+    let mut commands = vec![json!({"op":"grid","epoch":1,"releaseMs":0,"greenMs":3000,
+        "cars":[{"number":6,"slot":1}]})
+    .to_string()];
+    commands.extend(vec![
+        json!({"op":"advance","epoch":1,"ticks":400})
+            .to_string();
+        180
+    ]);
+    let flat = common::run_with(&commands, &args);
+    let (recording, mut file) = create("-positions.csv");
+    writeln!(file, "tick,x_m,y_m,z_m").unwrap();
+    let path = server_bots_sim::driver::CircuitLine::new(&points).unwrap();
+    for tick in 0..((path.length_m() + 60.) * 5.) as usize {
+        let [x, z] = path.point((42. + tick as f64 / 5.).rem_euclid(path.length_m()));
+        writeln!(file, "{tick},{x},{},{z}", 200. + 0.02 * x).unwrap();
+    }
+    drop(file);
+    let hill = common::run_with(&commands, &args);
+    assert_eq!(hill[0]["cars"][0]["xM"], flat[0]["cars"][0]["xM"]);
+    assert_eq!(hill[0]["cars"][0]["zM"], flat[0]["cars"][0]["zM"]);
+    assert!(hill.iter().any(|r| r["laps"][0]["valid"] == true));
+    assert!(hill
+        .iter()
+        .any(|r| r["cars"][0]["grade"].as_f64().unwrap().abs() > 0.01));
+    for row in &hill[1..] {
+        let car = &row["motion"][0]["cars"][0];
+        let y = car["yM"].as_f64().unwrap();
+        let x = car["xM"].as_f64().unwrap();
+        assert!((y - 200. - 0.02 * x).abs() < 0.15);
+    }
+    fs::write(&recording.0, "tick,x_m,y_m,z_m\n0,0,0,0\n1,0,0,0\n").unwrap();
+    let failure = Command::new(env!("CARGO_BIN_EXE_driver"))
+        .arg("--field")
+        .args(args)
+        .output()
+        .unwrap();
+    assert!(!failure.status.success());
+    assert!(String::from_utf8_lossy(&failure.stderr).contains("-positions.csv"));
+    assert!(failure.stdout.is_empty());
+}
+
+#[test]
 fn a_local_outline_sets_the_grid_and_accepts_timing_and_motion() {
     let path = std::env::temp_dir().join(format!("local outline {}.json", std::process::id()));
     let file = File::create_new(&path).unwrap();

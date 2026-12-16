@@ -249,7 +249,7 @@ impl LocalFile {
             at(42.),
             Align2::LEFT_CENTER,
             if map {
-                "Use one lap in metres. Put the points in the direction of travel."
+                "Use one lap in metres. Select a JSON outline or <track>-raceline.csv."
             } else {
                 "Use a 400 Hz position file. The cars drive the route at their own speed."
             },
@@ -261,7 +261,7 @@ impl LocalFile {
             at(65.),
             Align2::LEFT_CENTER,
             if map {
-                "Select a JSON outline or an x,z file named <track>-raceline.csv."
+                "For height, add <track>-positions.csv beside the racing line."
             } else {
                 "tick,x_m,y_m,z_m"
             },
