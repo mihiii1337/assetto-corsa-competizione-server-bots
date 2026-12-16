@@ -157,6 +157,40 @@ Send one UTF-8 JSON object per line to standard input. Include the line ending i
 - Give times as whole milliseconds from session entry. Use 0 to 3,600,000 for `releaseMs`. For a race, set `greenMs` at least 1,000 ms later and at most 3,600,000 ms from entry.
 - Use the optional `startMs` on `grid` or `pits` to set the initial clock reading. Its range is 0 to 4,294,967,295. The default is zero. The clock returns to zero after 4,294,967,296 ms.
 
+## Set a session finish
+
+To set a time limit, add both `flagMs` and `endMs` to `grid` or `pits`. Give each time in whole milliseconds from session entry, up to 4,294,967,295. Do not use `null`. Set `flagMs` after `greenMs` in a race or after `releaseMs` in practice and qualifying. Set `endMs` after `flagMs`.
+
+Use the `$driver` path from the two-car example on **Mixed**. Request one more second to see the driver stop during the last batch.
+
+```powershell
+$frames = & {
+    '{"op":"grid","epoch":1,"cars":[{"number":720,"slot":24},{"number":6,"slot":3}],"releaseMs":3000,"greenMs":7000,"flagMs":45000,"endMs":95001}'
+    1..96 | ForEach-Object { '{"op":"advance","epoch":1,"ticks":400}' }
+} | & $driver --field | ForEach-Object { $_ | ConvertFrom-Json }
+
+$frames[45,95,96] | Select-Object tick, phase, stampMs
+$frames[-1].results | Format-Table number, slot, completed, bestMs, finishMs
+```
+
+At tick 18,000 the phase changes to `flag`. At tick 38,000 it is still `flag`. The last command advances one step to tick 38,001 (95,002.5 ms). The phase is now `ended`.
+
+| First tick at or after | Phase | Effect |
+| --- | --- | --- |
+| `flagMs` | `flag` | The driver rejects `join` and `leave`. |
+| `endMs` | `ended` | The driver stops the batch and rejects further `advance` commands. |
+
+The driver compares the crossing time in whole milliseconds with each limit. A lap must finish before `endMs` to count. An invalid lap counts towards the lap total but cannot set a best time. To start another session, send `grid` or `pits` with a higher `epoch`.
+
+Each car's `finishMs` stays `null` until it finishes. It then gives the finish time in milliseconds from session entry. The car continues to move. The driver stops timing that car and keeps its `completed` and `bestMs` values.
+
+The `results` list stays empty until the phase is `ended`. Each row then gives `number`, `slot`, `completed`, `bestMs` and `finishMs` for one local car. The driver excludes observed cars and cars that left before the flag.
+
+- In a **race**, the first local leader to complete a lap at or after `flagMs` wins. Each other car finishes when it next completes a lap, even if the winner has lapped it. Finishers come first, in order of decreasing lap count. For equal lap counts, the earlier finish comes first. The lower slot breaks a tie. Cars that did not finish follow in order of decreasing lap count, then increasing slot.
+- In **practice and qualifying**, only laps that start before `flagMs` count. A car can complete its current lap after the flag. The driver lists the fastest valid lap first. Cars without a valid time have `bestMs` set to `null` and come last. For equal times or no time, the lower slot comes first.
+
+Omit both limits to run without a time limit. The driver then omits `results` and `cars[].finishMs` from the replies.
+
 ## Observe other cars
 
 Use a fresh build of the standalone driver. A local controller can send the motion of up to 24 other cars with each `advance` command. These cars have no slot in this driver. Only the local cars get controls, contact forces and lap results.
@@ -255,7 +289,7 @@ A single controller with all 24 slots sets the reference pace. It does not adjus
 
 ## Replies
 
-A successful reply has `ok: true`, `session`, `epoch`, `tick`, `stampMs`, `phase`, `cars` and `laps`. The phase applies to the last completed step. The driver checks the clock at the start of each step. The initial phase is `hold`. In practice and qualifying it changes to `open` on the first step after release. In the two-car race example tick 1200 is still `hold`. Tick 1201 is `formation`. Tick 2801 is `green`.
+A successful reply has `ok: true`, `session`, `epoch`, `tick`, `stampMs`, `phase`, `cars` and `laps`. Until the [optional finish flag](#set-a-session-finish), the phase applies to the last completed step. The driver checks the clock at the start of each step. The initial phase is `hold`. In practice and qualifying it changes to `open` on the first step after release. In the two-car race example tick 1200 is still `hold`. Tick 1201 is `formation`. Tick 2801 is `green`.
 
 Each car has a number, slot, position, speed, heading, wheel angles, engine speed, gear and control inputs. The distance `stationM` includes previous laps. The rear rows start at negative distances. The height `heightM` is relative to the green signal. The grade is the rise per horizontal metre.
 
@@ -267,9 +301,9 @@ An invalid command returns `ok: false` and an error message. It leaves the clock
 
 Continue to send `advance` commands with the same epoch. Do not send a new `grid` for each lap. The driver reuses the road on each lap. It keeps the vehicle state, wheel angles, total distance and timing for each car. A formation lap uses the same road. It does not count as a timed lap.
 
-After green, the driver stays in the race until a new grid, a stop or an error. A return of the clock to zero does not start another formation lap. The driver rejects changes to the grid after release.
+Without a time limit, the driver stays in the race after green until a new grid, a stop or an error. A return of the clock to zero does not start another formation lap. The driver rejects changes to the grid after release.
 
-The caller decides when to stop. Read `completed` for each car. To test ten laps, continue until all cars have at least ten. A faster car can start another lap while the last car finishes. Read `laps` in every reply to keep all the results. The driver stores the best time for each car in memory.
+For a ten-lap test, omit both time limits. Read `completed` for each car. Continue until all cars have at least ten laps. A faster car can start another lap while the last car finishes. Read `laps` in every reply to keep all the results. The driver stores the best time for each car in memory.
 
 The offline viewer still ends after two timed laps. The field command does not connect to a server. Contact or a wheel outside the road can stop the simulation.
 

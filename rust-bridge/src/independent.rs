@@ -14,6 +14,7 @@ use std::io;
 
 #[cfg(test)]
 mod checks;
+mod closing;
 mod lines;
 mod stream;
 mod traffic;
@@ -119,6 +120,7 @@ struct Session {
     pending_crossings: Vec<LineReport>,
     failed: bool,
     expect_traffic: bool,
+    closing: Option<closing::Closing>,
 }
 
 impl Session {
@@ -133,6 +135,7 @@ impl Session {
             pending_crossings: Vec::new(),
             failed: false,
             expect_traffic: false,
+            closing: None,
         }
     }
 
@@ -156,7 +159,7 @@ impl Session {
         tick: u64,
         ticks: u32,
         snapshot: Option<&Traffic>,
-    ) -> Result<Vec<Body>, String> {
+    ) -> Result<(u32, Vec<Body>), String> {
         self.check(epoch)?;
         if !(1..=HZ).contains(&ticks) {
             return Err(format!("Request 1 to {HZ} ticks."));
@@ -168,21 +171,34 @@ impl Session {
             }
             None => Vec::new(),
         };
+        let ticks = match &self.closing {
+            Some(limit) => limit.batch(tick, ticks)?,
+            None => ticks,
+        };
         self.expect_traffic = !bodies.is_empty();
         self.pending.clear();
         self.pending_crossings.clear();
-        Ok(bodies)
+        Ok((ticks, bodies))
     }
 
     fn record(&mut self, step: Result<&[AssignedCar], String>) -> Result<(), String> {
         let cars = step.inspect_err(|_| self.failed = true)?;
+        let first = self.pending.len();
         for (entry, car) in self.entries.iter().zip(cars) {
             if let Some(crossing) = car.crossing {
+                if self.closing.as_ref().is_some_and(|c| !c.accepts(crossing)) {
+                    continue;
+                }
                 self.pending_crossings
                     .push(LineReport::new(entry.number, self.start_ms, crossing));
             }
             if let Some(lap) = car.lap {
                 self.pending.push(Finish::new(entry.number, lap));
+            }
+        }
+        if self.pending.len() > first {
+            if let Some(closing) = &mut self.closing {
+                closing.record(&self.pending[first..]);
             }
         }
         Ok(())
@@ -325,7 +341,7 @@ impl<'a> Worker<'a> {
         ticks: u32,
         snapshot: Option<&Traffic>,
     ) -> Result<(), String> {
-        let mut observed = self.session.begin(epoch, self.tick(), ticks, snapshot)?;
+        let (ticks, mut observed) = self.session.begin(epoch, self.tick(), ticks, snapshot)?;
         // Projection keeps the order of the current batch. The next
         // snapshot can list the same drivers in a different order.
         let mut numbers = [0; traffic::MAX_OBSERVED];
@@ -429,6 +445,9 @@ impl<'a> Pits<'a> {
 
     fn join(&mut self, epoch: u64, entry: Entry) -> Result<(), String> {
         self.session.check(epoch)?;
+        if let Some(limit) = &self.session.closing {
+            limit.check_roster(self.field.tick())?;
+        }
         check_entry(&self.session.entries, entry)?;
         self.field.join(entry.slot)?;
         self.session.entries.push(entry);
@@ -438,12 +457,18 @@ impl<'a> Pits<'a> {
 
     fn leave(&mut self, epoch: u64, number: u16) -> Result<(), String> {
         self.session.check(epoch)?;
+        if let Some(limit) = &self.session.closing {
+            limit.check_roster(self.field.tick())?;
+        }
         let entries = &mut self.session.entries;
         let i = entries
             .iter()
             .position(|e| e.number == number)
             .ok_or("Unknown car number.")?;
         self.field.remove(entries[i].slot)?;
+        if let Some(limit) = &mut self.session.closing {
+            limit.remove(entries[i].slot);
+        }
         entries.remove(i);
         self.session.clear_reports();
         Ok(())
@@ -455,9 +480,9 @@ impl<'a> Pits<'a> {
         ticks: u32,
         snapshot: Option<&Traffic>,
     ) -> Result<(), String> {
-        let mut observed = self
-            .session
-            .begin(epoch, self.field.tick(), ticks, snapshot)?;
+        let (ticks, mut observed) =
+            self.session
+                .begin(epoch, self.field.tick(), ticks, snapshot)?;
         for _ in 0..ticks {
             let release = self.field.tick() >= self.release_tick;
             self.session

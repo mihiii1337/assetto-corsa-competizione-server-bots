@@ -2,7 +2,7 @@
 //! several ticks per message without losing lap events inside the batch.
 mod pits;
 
-use super::{Entry, Observation, Pits, Session, Traffic, Worker};
+use super::{closing::Closing, Entry, Observation, Pits, Session, Traffic, Worker};
 use serde::{
     de::{value::MapAccessDeserializer, MapAccess, Visitor},
     Deserialize, Deserializer,
@@ -97,6 +97,11 @@ fn snapshot<'de, D: Deserializer<'de>>(input: D) -> Result<Option<Traffic>, D::E
     Ok(Some(Traffic { tick, cars }))
 }
 
+// Omit both limits to run an open session. A null limit is an error.
+fn limit<'de, D: Deserializer<'de>>(input: D) -> Result<Option<u32>, D::Error> {
+    u32::deserialize(input).map(Some)
+}
+
 #[derive(Deserialize)]
 #[serde(
     tag = "op",
@@ -112,6 +117,10 @@ enum Command {
         start_ms: u32,
         release_ms: u32,
         green_ms: u32,
+        #[serde(default, deserialize_with = "limit")]
+        flag_ms: Option<u32>,
+        #[serde(default, deserialize_with = "limit")]
+        end_ms: Option<u32>,
     },
     Pits {
         session: String,
@@ -120,6 +129,10 @@ enum Command {
         #[serde(default)]
         start_ms: u32,
         release_ms: u32,
+        #[serde(default, deserialize_with = "limit")]
+        flag_ms: Option<u32>,
+        #[serde(default, deserialize_with = "limit")]
+        end_ms: Option<u32>,
     },
     Assign {
         epoch: u64,
@@ -196,6 +209,12 @@ impl<'a> Active<'a> {
                 if let Self::Pits(_, w) = self {
                     report["stage"] = w.field.stage(i).into();
                 }
+                if let Some(closing) = &session.closing {
+                    let score = closing.score(entry.slot);
+                    report["completed"] = score.completed.into();
+                    report["bestMs"] = score.best_ms.into();
+                    report["finishMs"] = score.finish_ms.into();
+                }
                 report
             })
             .collect();
@@ -205,6 +224,12 @@ impl<'a> Active<'a> {
         });
         if report_lines {
             reply["crossings"] = json!(session.crossings);
+        }
+        if let Some(closing) = &session.closing {
+            if let Some(phase) = closing.phase(tick) {
+                reply["phase"] = phase.into();
+            }
+            reply["results"] = json!(closing.results(tick, &session.entries));
         }
         reply
     }
@@ -234,8 +259,12 @@ fn handle<'a>(
             start_ms,
             release_ms,
             green_ms,
+            flag_ms,
+            end_ms,
         } => {
-            let worker = Worker::new(course, cars, epoch, start_ms, release_ms, green_ms)?;
+            let closing = Closing::new(green_ms, flag_ms, end_ms, true)?;
+            let mut worker = Worker::new(course, cars, epoch, start_ms, release_ms, green_ms)?;
+            worker.session.closing = closing;
             *field = Some(Active::Race(Box::new(worker)));
         }
         Command::Pits {
@@ -244,11 +273,15 @@ fn handle<'a>(
             cars,
             start_ms,
             release_ms,
+            flag_ms,
+            end_ms,
         } => {
             if !matches!(session.as_str(), "practice" | "qualifying") {
                 return Err("Use practice or qualifying for a pit session.".into());
             }
-            let worker = Pits::new(course, cars, epoch, start_ms, release_ms)?;
+            let closing = Closing::new(release_ms, flag_ms, end_ms, false)?;
+            let mut worker = Pits::new(course, cars, epoch, start_ms, release_ms)?;
+            worker.session.closing = closing;
             *field = Some(Active::Pits(session, Box::new(worker)));
         }
         Command::Assign { epoch, cars } => match field.as_mut().ok_or(NEED_SESSION)? {
