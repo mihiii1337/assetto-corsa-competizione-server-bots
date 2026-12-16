@@ -674,6 +674,71 @@ fn release_the_brake_when_the_other_car_slows_and_falls_behind() {
 }
 
 #[test]
+fn finish_yielding_before_the_bend_with_a_row_behind() {
+    // The 62 m preview reaches the bend during the brake request.
+    // The other car still needs room to complete the crossing.
+    let course = ClosedCourse::mixed().unwrap();
+    for slot in [1, 2] {
+        for interval in [1, 8, 40] {
+            let mut field = AssignedField::new(&course, &[slot, 3, 4]).unwrap();
+            let run = run_reports(
+                &mut field,
+                slot,
+                179.,
+                (-0.377, 0.25, 17.4, 0.66),
+                false,
+                interval,
+            );
+            assert_eq!(run.peak, 0., "slot {slot}, interval {interval}");
+            // The driver must release the brake after the pass.
+            assert!(run.brakes.last().is_some_and(|&tick| tick < 3 * HZ));
+        }
+    }
+}
+
+#[test]
+fn limit_overlap_when_a_slow_crossing_leaves_no_room_to_steer() {
+    let course = ClosedCourse::mixed().unwrap();
+    for slot in [1, 2] {
+        for interval in [1, 8, 40] {
+            let mut field = AssignedField::new(&course, &[slot]).unwrap();
+            let run = run_reports(&mut field, slot, 90., (0.4, 5., 17., 1.2), false, interval);
+            // This crossing still causes contact. Keep the overlap below
+            // 20 cm and the total contact time below half a second.
+            assert!(
+                run.peak < 0.2,
+                "slot {slot}, interval {interval}: {}",
+                run.peak
+            );
+            assert!(
+                run.contact_ticks < HZ / 2,
+                "slot {slot}, interval {interval}"
+            );
+        }
+    }
+}
+
+#[test]
+fn do_not_brake_into_the_path_of_a_third_car_before_a_bend() {
+    // Contact with the row partner can hide a second contact. Check
+    // the outside car separately, even if the total overlap decreases.
+    let course = ClosedCourse::mixed().unwrap();
+    for interval in [1, 8, 40] {
+        let mut field = AssignedField::new(&course, &[1]).unwrap();
+        let run = timed_reports(
+            &mut field,
+            1,
+            191.47506,
+            (0.03956, 0.5156, 17.60898, 1.3111),
+            false,
+            (interval, None),
+            Some((70.09099, 2.59452, 29.43004)),
+        );
+        assert!(!run.hit_outside, "interval {interval}");
+    }
+}
+
+#[test]
 fn hold_the_lane_while_the_other_car_crosses_in_front() {
     let course = ClosedCourse::mixed().unwrap();
     for slot in [1, 2] {
@@ -818,6 +883,8 @@ fn partner_overlap(
 struct CrossingResult {
     peak: f64,
     brakes: Vec<u32>,
+    contact_ticks: u32,
+    hit_outside: bool,
 }
 
 fn run_partner(
@@ -982,6 +1049,7 @@ fn timed_reports(
             result.brakes.push(tick);
         }
         let observed = at(tick + 1);
+        let mut contact = false;
         for car in cars {
             let body = Body {
                 center: car.motion.center,
@@ -990,13 +1058,16 @@ fn timed_reports(
                 yaw_rate: car.state.yaw_rate_rps,
                 ..Vehicle::default().body()
             };
-            for mut other in std::iter::once(observed).chain(third(tick + 1)) {
+            for (index, mut other) in std::iter::once(observed).chain(third(tick + 1)).enumerate() {
                 let mut copy = body;
                 if let Some(hit) = resolve(&mut copy, &mut other).unwrap() {
                     result.peak = result.peak.max(hit.penetration);
+                    contact = true;
+                    result.hit_outside |= index == 1;
                 }
             }
         }
+        result.contact_ticks += u32::from(contact);
     }
     result
 }
