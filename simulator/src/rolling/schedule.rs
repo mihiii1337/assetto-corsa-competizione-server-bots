@@ -94,7 +94,7 @@ pub(super) struct Report {
 }
 
 pub(super) struct Schedule {
-    green: u64,
+    green: Option<u64>,
     pole_m: f64,
     signal_m: f64,
     local: [bool; MAX_CARS],
@@ -113,7 +113,13 @@ struct Segment {
 }
 
 impl Schedule {
-    pub(super) fn new(green: u64, circuit: Circuit, cars: &[Sample], lanes: &[Lane; 2]) -> Self {
+    pub(super) fn new(
+        green: u64,
+        circuit: Circuit,
+        cars: &[Sample],
+        lanes: &[Lane; 2],
+        short_m: Option<f64>,
+    ) -> Self {
         let signal_m = circuit.shift_at_m - circuit.lap_m;
         let mut local = [false; MAX_CARS];
         for car in cars {
@@ -121,9 +127,18 @@ impl Schedule {
         }
         // Sample each lane once. All rows use the same samples, with a
         // whole-metre offset for the distance from the front row.
-        let steps = PREVIEW_M.min(circuit.lap_m.ceil() as usize);
-        let last = steps + (MAX_CARS - 1) / 2 * ROW_M as usize;
+        // A short formation uses the same launch as a full grid. Keep
+        // the partner checks, but omit the full-lap pace calculation.
+        let steps = if short_m.is_some() {
+            0
+        } else {
+            PREVIEW_M.min(circuit.lap_m.ceil() as usize)
+        };
         let segments = lanes.each_ref().map(|lane| {
+            if steps == 0 {
+                return Vec::new();
+            }
+            let last = steps + (MAX_CARS - 1) / 2 * ROW_M as usize;
             let mut end = lane.distance(signal_m);
             (1..=last)
                 .map(|i| {
@@ -138,8 +153,8 @@ impl Schedule {
                 .collect()
         });
         Self {
-            green,
-            pole_m: signal_m - circuit.lap_m,
+            green: short_m.is_none().then_some(green),
+            pole_m: signal_m - short_m.unwrap_or(circuit.lap_m),
             signal_m,
             local,
             partners: Vec::with_capacity(MAX_CARS - cars.len()),
@@ -298,6 +313,9 @@ impl Schedule {
     }
 
     pub(super) fn approach(&self, reference: f64, tick: u64) -> f64 {
+        let Some(green) = self.green else {
+            return SPEED;
+        };
         let distance = self.signal_m - reference;
         if distance < 120. {
             return SPEED;
@@ -306,7 +324,7 @@ impl Schedule {
         let d = distance.min(last as f64);
         let i = (d as usize).min(last - 1);
         let reserve = self.reserve[i] + (d - i as f64) * (self.reserve[i + 1] - self.reserve[i]);
-        let remaining = self.green.saturating_sub(tick) as f64 / f64::from(HZ);
+        let remaining = green.saturating_sub(tick) as f64 / f64::from(HZ);
         let lead = SPEED * remaining - distance - reserve;
         let response_s = ((distance - 150.) / 30.).max(2.);
         let correction =

@@ -94,9 +94,15 @@ impl<'a> PassingField<'a> {
     pub(crate) fn approach_signal(&mut self) {
         self.field.approach = true;
     }
-    pub(crate) fn schedule_green(&mut self, green_tick: Option<u64>) {
+    pub(crate) fn schedule_green(&mut self, green_tick: Option<u64>, short_m: Option<f64>) {
         self.field.schedule = green_tick.zip(self.field.circuit).map(|(tick, circuit)| {
-            super::schedule::Schedule::new(tick, circuit, self.field.samples(), &self.field.lanes)
+            super::schedule::Schedule::new(
+                tick,
+                circuit,
+                self.field.samples(),
+                &self.field.lanes,
+                short_m,
+            )
         });
     }
     pub(crate) fn set_grid_tick(&mut self, tick: u64) -> Result<(), String> {

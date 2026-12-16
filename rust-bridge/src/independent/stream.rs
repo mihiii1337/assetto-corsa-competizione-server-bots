@@ -146,9 +146,11 @@ fn snapshot<'de, D: Deserializer<'de>>(input: D) -> Result<Option<Traffic>, D::E
     Ok(Some(Traffic { tick, cars }))
 }
 
-// Omit both limits to run an open session. A null limit is an error.
-fn limit<'de, D: Deserializer<'de>>(input: D) -> Result<Option<u32>, D::Error> {
-    u32::deserialize(input).map(Some)
+// Optional numbers can be absent. Reject an explicit null.
+fn supplied<'de, D: Deserializer<'de>, T: Deserialize<'de>>(
+    input: D,
+) -> Result<Option<T>, D::Error> {
+    T::deserialize(input).map(Some)
 }
 
 #[derive(Deserialize)]
@@ -166,9 +168,11 @@ enum Command {
         start_ms: u32,
         release_ms: u32,
         green_ms: u32,
-        #[serde(default, deserialize_with = "limit")]
+        #[serde(default, deserialize_with = "supplied")]
+        formation_m: Option<f64>,
+        #[serde(default, deserialize_with = "supplied")]
         flag_ms: Option<u32>,
-        #[serde(default, deserialize_with = "limit")]
+        #[serde(default, deserialize_with = "supplied")]
         end_ms: Option<u32>,
     },
     Pits {
@@ -178,9 +182,9 @@ enum Command {
         #[serde(default)]
         start_ms: u32,
         release_ms: u32,
-        #[serde(default, deserialize_with = "limit")]
+        #[serde(default, deserialize_with = "supplied")]
         flag_ms: Option<u32>,
-        #[serde(default, deserialize_with = "limit")]
+        #[serde(default, deserialize_with = "supplied")]
         end_ms: Option<u32>,
     },
     Assign {
@@ -319,17 +323,19 @@ fn handle<'a, 'b>(
             start_ms,
             release_ms,
             green_ms,
+            formation_m,
             flag_ms,
             end_ms,
         } => {
             let closing = Closing::new(green_ms, flag_ms, end_ms, true)?;
-            let mut worker = Worker::new(
+            let mut worker = Worker::with_formation(
                 course,
                 cars.entries()?,
                 epoch,
                 start_ms,
                 release_ms,
                 green_ms,
+                formation_m,
             )?;
             worker.session.closing = closing;
             if let Some(ticks) = reports.motion {

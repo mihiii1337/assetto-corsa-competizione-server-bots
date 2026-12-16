@@ -212,7 +212,16 @@ impl ClosedCourse {
         slots: &[u8],
         limits: &[(u8, f64)],
     ) -> Result<PassingField<'_>, String> {
-        let mut field = PassingField::new(slots, &self.centre, self.pole_m, &self.road, limits)?;
+        self.place_field(slots, limits, self.pole_m)
+    }
+
+    pub(super) fn place_field(
+        &self,
+        slots: &[u8],
+        limits: &[(u8, f64)],
+        grid_m: f64,
+    ) -> Result<PassingField<'_>, String> {
+        let mut field = PassingField::new(slots, &self.centre, grid_m, &self.road, limits)?;
         field.repeat_circuit(self.pole_m, self.lap_m);
         if let Some(profile) = &self.elevation {
             field.use_elevation(profile, self.pole_m);
