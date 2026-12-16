@@ -127,6 +127,11 @@ the application; settings and sessions belong to the Windows user.
 
 PROBLEMS AND FEEDBACK
 
+The driver list shows the result of the last measured lap. For a lap that
+cannot set a best time, read Reason and lap position. The percentage gives
+the position around the circuit. A timing gap is in milliseconds.
+The next completed lap or a new session replaces this information.
+
 Bots now take the first 18 metres out of the box at a target of 21 km/h.
 If a driver stalls and tries to move, the worker can operate the starter
 once. A running engine against a barrier needs a different intervention.

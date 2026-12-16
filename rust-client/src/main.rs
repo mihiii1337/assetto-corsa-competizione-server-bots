@@ -24,6 +24,19 @@ const ALERT: Color32 = Color32::from_rgb(148, 60, 28);
 const TITLE: &str = "Assetto Corsa Competizione Server Bots";
 const VERSION: &str = "0.1.0-dev";
 
+fn lap_detail(car: &serde_json::Value) -> Option<String> {
+    let issue = &car["lastMeasuredLap"]["issue"];
+    let reason = issue["reason"].as_str()?;
+    let fraction = issue["trackFraction"]
+        .as_f64()
+        .filter(|f| (0.0..=1.0).contains(f))?;
+    let gap = issue["gapMs"]
+        .as_f64()
+        .map(|ms| format!(" ({ms:.0} ms)"))
+        .unwrap_or_default();
+    Some(format!("{reason}{gap} at {:.1}%", fraction * 100.))
+}
+
 fn data_dir() -> io::Result<PathBuf> {
     env::var_os("LOCALAPPDATA")
         .map(|p| PathBuf::from(p).join("ACCD Bot Client"))
@@ -639,7 +652,13 @@ impl Garage {
                 .striped(true)
                 .min_col_width(98.)
                 .show(ui, |ui| {
-                    for h in ["Car", "Last lap", "Validity", "Laps"] {
+                    for h in [
+                        "Car",
+                        "Last lap",
+                        "Validity",
+                        "Laps",
+                        "Reason and lap position",
+                    ] {
                         ui.strong(h);
                     }
                     ui.end_row();
@@ -664,6 +683,7 @@ impl Garage {
                                 .unwrap_or(0)
                                 .to_string(),
                         );
+                        ui.label(lap_detail(car).as_deref().unwrap_or("—"));
                         ui.end_row();
                     }
                 });
@@ -867,6 +887,25 @@ fn main() -> eframe::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn lap_details_require_a_reason_and_a_valid_position() {
+        use serde_json::json;
+        let mut car = json!({"lastMeasuredLap":{"lapMs":123000}});
+        assert_eq!(lap_detail(&car), None);
+        car["lastMeasuredLap"]["issue"] = json!({"reason":"Track limits", "trackFraction":0.321});
+        assert_eq!(lap_detail(&car).as_deref(), Some("Track limits at 32.1%"));
+        car["lastMeasuredLap"]["issue"] =
+            json!({"reason":"Timing gap", "trackFraction":0.0, "gapMs":30.0});
+        assert_eq!(
+            lap_detail(&car).as_deref(),
+            Some("Timing gap (30 ms) at 0.0%")
+        );
+        car["lastMeasuredLap"]["issue"]["trackFraction"] = json!(1.2);
+        assert_eq!(lap_detail(&car), None);
+        car["lastMeasuredLap"]["issue"] = json!(null);
+        assert_eq!(lap_detail(&car), None);
+    }
 
     #[test]
     fn select_a_circuit_only_when_the_session_is_idle() {

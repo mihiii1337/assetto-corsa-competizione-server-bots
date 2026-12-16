@@ -99,6 +99,20 @@ Compatibility with the official Assetto Corsa Competizione Dedicated Server is a
 4. In **Session garage**, enter the server IPv4 address and game ports. The defaults are TCP 9232 and UDP 9231. Enter the driver join password only if the server requires one.
 5. Choose 1–24 bots within the available slots and press **Start bots**. Use **Add driver** or **Remove driver** to adjust the field. **Stop session** disconnects the bots and leaves the game server running.
 
+### Check a lap in the source build
+
+In **Driver roster**, read **Reason and lap position**. The percentage gives the position around the circuit at the first sample that determined the result. The client checks the last measured lap. The server can still reject a time outside the session window.
+
+| Reason | Observation |
+| --- | --- |
+| Track limits | The car reached a track boundary, or fewer than two loaded tyres were on a legal surface while at least two carried load. |
+| Pit surface | The sample included a pit surface. |
+| Fewer than two loaded tyres | The sample had too few loaded tyres to confirm track contact. |
+| Missing evidence | The client could not verify the sample. |
+| Timing gap | More than 20 ms elapsed between samples in simulation time. |
+
+The worker writes the reason, physics tick and track fraction to `lastMeasuredLap.issue` in the car's `status.json` entry. A timing gap also has a duration in milliseconds. Check the entry during the session. A new completed lap replaces it. A new session clears it.
+
 ## Files on your PC
 
 The app stores user data under `%LOCALAPPDATA%\ACCD Bot Client\`. Use **Open data folder** to find it. The join password stays in memory.
