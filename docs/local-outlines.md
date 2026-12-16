@@ -17,7 +17,18 @@ You can use the [RaceIQ track folder](https://github.com/SpeedHQ/RaceIQ/tree/36a
 2. To use sector positions, put `misano-segments.json` in the same folder. Use the same prefix and the suffix `-segments.json`. The reader uses `sectors.s1End` and `sectors.s2End` as fractions from the first point.
 3. If the file or the `sectors` key is absent, the reader sets local timing lines. This applies to `nordschleife-raceline.csv` in the linked version. If the sector data is incomplete or invalid, correct the file before you start.
 
-Use **Local CSV** only for a 400 Hz position recording. Use **Track map** for a racing line. Each input file must use UTF-8 and must not exceed 8 MiB.
+Use **Local CSV** for a 400 Hz position recording alone. Use **Track map** for a racing line. Use UTF-8. The maximum size of each map or sector file is 8 MiB.
+
+## Add height from a recorded drive
+
+1. Prepare a [400 Hz position file](../simulator/README.md#run-a-race-on-a-closed-circuit) with the header `tick,x_m,y_m,z_m`. Start at tick zero. Use at most 400,000 positions and 24 MiB. Keep your recording private.
+2. Use the same circuit, coordinate system and direction as the racing line. Record a complete lap and at least 30 m more. You can start at any point. A pit exit can require more distance.
+3. Put the recording beside the racing line. For example, use `misano-positions.csv` with `misano-raceline.csv`. Select the racing line in **Track map**. The standalone driver reads the same files with `--field --map misano-raceline.csv`.
+4. Start the race. Select a car. Check **Grade** and the height relative to the green signal. To test the flat road again, move the position file to a different folder and start a new race.
+
+The reader estimates the height at each metre of the racing line. It uses successive crossings within 10 m of the line. It checks that the two passes agree within 0.5 m in height over approximately 20 m. It smooths the height over approximately 24 m. The maximum slope after this step is 20%. If a position file fails a check, the app shows an error.
+
+The simulation uses the slope for vehicle motion. It keeps the original horizontal map, grid and sector positions. The recording supplies no steering, speed or pedal inputs. Kerbs, suspension movement and differences between driving lines can affect the estimate.
 
 ## Input limits and JSON format
 
@@ -33,7 +44,7 @@ For a JSON outline, use a UTF-8 JSON object. The `points` array contains pairs o
 
 The reader samples the path at approximately 1 m intervals. Two moving averages smooth the path across the join. The reader selects the 330 m section with the longest straight line between its ends. It puts the green signal 270 m into this section. The default timing line is 100 m after green. The sector lines are at one third and two thirds of the lap distance from green.
 
-The road is flat and 10 m wide. The file supplies no elevation, walls, pit lanes, grid coordinates or official timing lines. Use [a CSV recording](../simulator/README.md#run-a-race-on-a-closed-circuit) to include elevation. For the standalone driver you can supply a [pit layout](assigned-driver.md#supply-a-pit-layout) and [timing distances](assigned-driver.md#read-sector-times-during-a-lap).
+The road is 10 m wide. JSON outlines and CSV racing lines without a position file give a flat road. The map supplies no walls, pit lanes, grid coordinates or official timing lines. For the standalone driver you can supply a [pit layout](assigned-driver.md#supply-a-pit-layout) and [timing distances](assigned-driver.md#read-sector-times-during-a-lap).
 
 ## Use the first point as the finish
 

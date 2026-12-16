@@ -1,4 +1,5 @@
 //! Estimate the road profile from the Y positions of one recorded lap.
+mod alignment;
 
 use crate::{
     dynamics::HZ,
@@ -110,7 +111,12 @@ impl Elevation {
         }
         let mut lap = heights(points, start_m, length_m, n)?;
         lap.rotate_left(rotation);
-        let green_y_m = smooth(&lap, 0);
+        Self::from_lap(&lap, outline)
+    }
+
+    fn from_lap(lap: &[f64], outline: &[[f64; 2]]) -> Result<Self, String> {
+        let n = lap.len();
+        let green_y_m = smooth(lap, 0);
         let mut stations = vec![Station::default(); n + 1];
         for (i, pair) in outline.windows(2).enumerate() {
             // The overlap can change the horizontal distance between samples.
@@ -118,7 +124,7 @@ impl Elevation {
             if !run.is_finite() || run < 1e-6 {
                 return Err("invalid horizontal step in the elevation profile".into());
             }
-            let height_m = smooth(&lap, (i + 1) % n) - green_y_m;
+            let height_m = smooth(lap, (i + 1) % n) - green_y_m;
             let grade = (height_m - stations[i].height_m) / run;
             if grade.abs() > MAX_GRADE + 1e-9 {
                 return Err("road grade exceeds 20%".into());

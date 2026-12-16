@@ -82,6 +82,8 @@ The Windows package includes its native runtime. No Python installation or Rust 
 
 **Offline race · 25/25 layouts tested with local outlines.** [Build the current source and select a local map](docs/local-outlines.md). You can use a racing line in CSV format without conversion to JSON. Preview 9 has no map selector. These tests use flat roads and local timing lines. Track files are not included.
 
+**Height from a recording.** The viewer and the standalone driver can [add height to a racing line](docs/local-outlines.md#add-height-from-a-recorded-drive). Put a matching `<track>-positions.csv` beside `<track>-raceline.csv`. Local driver tests used recordings for Indianapolis, Misano and Nürburgring GP. This procedure does not create a live profile.
+
 **Server sessions · 1/25 layouts in Preview 9.** The current source also has experimental support for Nürburgring GP. Both layouts need local profiles. The total includes DLC.
 
 | Track | Tested on |
