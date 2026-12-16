@@ -153,7 +153,7 @@ Send one UTF-8 JSON object per line to standard input. Include the line ending i
 
 - Use a positive integer for `epoch`. Increase it for each new session. Use the current value for all other commands.
 - Start or replace a field with 1 to 24 cars. Read the results before removing a car. A new occupant of the same box starts at rest with no laps.
-- Give each local car a different `number` from 1 to 999. Supply the `slot` from 1 to 24 for each car, or use the [complete order](#use-the-complete-order). The driver keeps the input order of the local cars.
+- Give each local car a different `number` from 1 to 999. Give each car a different `slot` from 1 to 24, or use the [complete order](#use-the-complete-order). The driver keeps the input order of the local cars.
 - Give times as whole milliseconds from session entry. Use 0 to 3,600,000 for `releaseMs`. For a race, set `greenMs` at least 1,000 ms later and at most 3,600,000 ms from entry.
 - Use the optional `startMs` on `grid` or `pits` to set the initial clock reading. Its range is 0 to 4,294,967,295. The default is zero. The clock returns to zero after 4,294,967,296 ms.
 
@@ -174,7 +174,9 @@ Use the order from your local controller for `grid`, `pits` or `assign`. The fir
 | 3 | — | The slot is empty. |
 | 4 | 4 | Car 720 starts here. |
 
-The reply lists car 720 first and car 6 second. It follows `local`. Timing reports use the race number and slot. The driver does not move car 9. Supply its [observations](#observe-other-cars) separately.
+The reply lists car 720 first and car 6 second. It follows `local`. Timing reports use the race number and slot.
+
+The other controller moves the car with ID 9. To supply [observations](#observe-other-cars) for that car, get its race number from the other controller. The ID alone does not give you the race number.
 
 - Use 1 to 24 positions. Each ID must be a different integer from 0 to 65535. Zero is a valid ID.
 - Include each local ID once in `order` and once in `local`. Omit `slot` from `local`. Give the complete new order for a correction before release.
