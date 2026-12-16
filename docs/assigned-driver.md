@@ -123,7 +123,7 @@ The measurement count includes laps that the writer cannot accept. A server race
 
 ### Read timing records from the standalone driver
 
-Add `--timing-frames` to `driver --field`. For `grid` and `pits`, set both `flagMs` and `endMs`. For `race`, supply the flag and end times in the schedule that first gives green. Earlier schedules can omit green. If you omit the option, the replies have no `timingFrames` key.
+Add `--timing-frames` to `driver --field`. For `grid` and `pits`, set both `flagMs` and `endMs`. For `pitclock`, the schedule supplies both times. For `race`, supply the flag and end times in the schedule that first gives green. Earlier schedules can omit green. If you omit the option, the replies have no `timingFrames` key.
 
 For example, run a practice session on Mixed and show the records for one car.
 
@@ -244,7 +244,8 @@ Send one UTF-8 JSON object per line to standard input. Include the line ending i
 | `regrid` | `epoch`, `grid` | Change the order of a server grid before release. |
 | `signal` | `epoch`, `schedule` | Add times to the current server race. Keep the cars in place. |
 | `pits` | `epoch`, `session`, `cars`, `releaseMs` | Start `practice` or `qualifying` at tick zero. Clear all previous lap times. |
-| `assign` | `epoch`, `cars` | Replace the complete list for `grid` or `pits` before release. Keep the current clock. |
+| [`pitclock`](#use-a-server-clock-in-the-pits) | `epoch`, `index`, `startMs`, `cars`, `schedule` | Start practice or qualifying with the server clock. |
+| `assign` | `epoch`, `cars` | Replace the complete list for `grid`, `pits` or `pitclock` before release. Keep the current clock. |
 | `join` | `epoch`, `car` | Add one car in an available box during practice or qualifying. |
 | `leave` | `epoch`, `number` | Remove one car during practice or qualifying. The clock can run with no cars. |
 | `advance` | `epoch`, `ticks` | Run 1 to 400 steps of 2.5 ms each. Return the last state and all lap events in the batch. |
@@ -256,6 +257,23 @@ Send one UTF-8 JSON object per line to standard input. Include the line ending i
 - For `grid` and `pits`, give times as whole milliseconds from session entry. Use 0 to 3,600,000 for `releaseMs`. For a race, set `greenMs` at least 1,000 ms later and at most 3,600,000 ms from entry.
 - Use the optional `startMs` on `grid` or `pits` to set the initial clock reading. Its range is 0 to 4,294,967,295. The default is zero. The clock returns to zero after 4,294,967,296 ms.
 - To [start before the green signal](#start-before-the-green-signal), give `formationM` on `grid` or `race`.
+
+## Use a server clock in the pits
+
+Build the current source. Use `pitclock` once at entry to practice or qualifying. The controller supplies a complete schedule for the connection. The driver does not read subsequent changes to this schedule.
+
+1. Get each car number and box from its [assignment](#read-a-pit-assignment).
+2. Set `index` to the expected session index. Set `startMs` to the 32-bit client clock at entry. Use the same clock for the schedule and all cars in this field.
+3. Supply the body of message 40 (0x28). Include the type byte. Omit the two length bytes. Wait for six valid times and an empty seventh marker. The driver reads the session type from byte 19 of the 23-byte tail. Type 0 selects practice. Type 4 selects qualifying.
+4. At a session change, read the final results if available. Increase `epoch` and supply the new assignments and schedule. Use [`race`](#use-a-server-grid-and-clock) for a race. Discard old traffic samples.
+
+Example for qualifying with two seconds left before release
+
+```json
+{"op":"pitclock","epoch":2,"index":1,"startMs":1000,"cars":[{"number":720,"slot":2}],"schedule":[40,1,1,0,0,0,0,1,0,128,59,69,1,0,128,59,69,1,0,128,59,69,1,0,78,109,72,1,0,244,123,72,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,4,0,0,0,0]}
+```
+
+The first time starts the countdown. The next three times must give the same release. Allow at most one hour for the countdown. If release is in the past, the car can leave on the first step. The last two times give the flag and the end. Enter before the flag. If the two times are equal, the session ends at the flag. The clock can return to zero. Keep all times within half a clock cycle of entry.
 
 ## Use a server grid and clock
 
@@ -314,7 +332,7 @@ The grid reply gives tick 0. The three `drive` replies give ticks 12, 24 and 25.
 
 Build the current source to use this option. Preview 9 accepts explicit slots only.
 
-Use the order from your local controller for `grid`, `pits` or `assign`. The first position is slot 1. Include the other cars in the order. Use `null` for each vacant position. For example, send this line to `driver --field`.
+Use the order from your local controller for `grid`, `pits`, `pitclock` or `assign`. The first position is slot 1. Include the other cars in the order. Use `null` for each vacant position. For example, send this line to `driver --field`.
 
 ```jsonl
 {"op":"grid","epoch":1,"releaseMs":3000,"greenMs":7000,"cars":{"order":[41,9,null,4],"local":[{"carId":4,"number":720},{"carId":41,"number":6}]}}
@@ -360,7 +378,7 @@ At tick 18,000 the phase changes to `flag`. At tick 38,000 it is still `flag`. T
 | `flagMs` | `flag` | The driver rejects `join` and `leave`. |
 | `endMs` | `ended` | The driver stops the batch and rejects further `advance` and `drive` commands. |
 
-The driver compares the crossing time in whole milliseconds with each limit. A lap must finish before `endMs` to count. An invalid lap counts towards the lap total but cannot set a best time. To start another session, send `grid`, `race` or `pits` with a higher `epoch`.
+The driver compares the crossing time in whole milliseconds with each limit. A lap must finish before `endMs` to count. An invalid lap counts towards the lap total but cannot set a best time. To start another session, send `grid`, `race`, `pits` or `pitclock` with a higher `epoch`.
 
 Each car's `finishMs` stays `null` until it finishes. It then gives the finish time in milliseconds from session entry. The car continues to move. The driver stops timing that car and keeps its `completed` and `bestMs` values.
 
@@ -611,7 +629,7 @@ Each car has a number, slot, position, speed, heading, wheel angles, engine spee
 
 In a race, only laps after green count. A car has a `completed` count and a `bestMs` value. This value is null until the first valid lap. Each lap event includes the number, slot, three sector times, elapsed time and validity. The `finishMs` value is the time from session entry. It includes the hold and does not wrap.
 
-An invalid command returns `ok: false` and an error message. It leaves the clock and cars unchanged. A simulation error stops the current session. Send `grid`, `race` or `pits` with a higher epoch to start again.
+An invalid command returns `ok: false` and an error message. It leaves the clock and cars unchanged. A simulation error stops the current session. Send `grid`, `race`, `pits` or `pitclock` with a higher epoch to start again.
 
 ## Run more laps
 
