@@ -22,7 +22,13 @@ pub fn read(file: impl Read, gates: Option<[f64; 3]>) -> Result<ClosedCourse, St
     if data.len() as u64 > LIMIT {
         return Err("Use a track file of at most 8 MiB.".into());
     }
-    let Outline { mut points } = serde_json::from_slice(&data)
+    let text = std::str::from_utf8(&data).map_err(|_| "Use UTF-8 for the track file.")?;
+    // A derived struct also accepts a positional array. A track must
+    // identify its coordinates with the points key.
+    if !text.trim_start().starts_with('{') {
+        return Err("Use a JSON object with a points array.".into());
+    }
+    let Outline { mut points } = serde_json::from_str(text)
         .map_err(|_| "Use a JSON object with a points array of [x, z] pairs.")?;
     if !(32..=100_000).contains(&points.len()) || points.iter().flatten().any(|v| v.abs() > 1e6) {
         return Err("Use 32 to 100,000 points within 1,000 km of the origin.".into());
@@ -76,6 +82,17 @@ mod tests {
     fn parse(points: &[[f64; 2]]) -> Result<ClosedCourse, String> {
         let data = serde_json::to_vec(&serde_json::json!({"points":points})).unwrap();
         read(&data[..], None)
+    }
+
+    #[test]
+    fn reject_positional_arrays_and_invalid_text_in_extra_fields() {
+        let points = server_bots_sim::mixed_course::mixed_loop();
+        let array = serde_json::to_vec(&[&points]).unwrap();
+        assert!(read(&array[..], None).is_err());
+        let mut data = serde_json::to_vec(&serde_json::json!({"points":points})).unwrap();
+        data.pop();
+        data.extend_from_slice(b",\"note\":\"\xff\"}");
+        assert!(read(&data[..], None).is_err());
     }
 
     #[test]
