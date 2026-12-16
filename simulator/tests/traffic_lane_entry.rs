@@ -562,14 +562,15 @@ fn let_a_car_cross_in_front_if_its_nose_can_reach_the_tail() {
 fn keep_the_tail_clear_when_a_car_passes_close_behind() {
     let course = ClosedCourse::mixed().unwrap();
     for slot in [1, 2] {
-        for change in [
-            (-4.5, 0.5, 19., 2.5),
-            (-4.5, 1., 19., 2.5),
-            (-4.75, 0.5, 19.3, 2.25),
+        for (station, change) in [
+            (90., (-4.5, 0.5, 19., 2.5)),
+            (90., (-4.5, 1., 19., 2.5)),
+            (90., (-4.75, 0.5, 19.3, 2.25)),
+            (101.30264, (-1.98636, 0.5943, 12.28816, 2.79563)),
         ] {
-            for interval in [1, 40] {
+            for interval in [1, 8, 40] {
                 let mut field = AssignedField::new(&course, &[slot]).unwrap();
-                let run = run_reports(&mut field, slot, 90., change, false, interval);
+                let run = run_reports(&mut field, slot, station, change, false, interval);
                 assert!(run.brakes.is_empty(), "slot {slot}, {change:?}, {interval}");
                 assert_eq!(run.peak, 0., "slot {slot}, {change:?}, {interval}");
             }
@@ -580,25 +581,37 @@ fn keep_the_tail_clear_when_a_car_passes_close_behind() {
 #[test]
 fn hold_the_lane_when_a_bend_or_an_outside_car_can_interrupt_a_close_pass() {
     let course = ClosedCourse::mixed().unwrap();
-    // At 179 m the first bend will enter the 62 m window. At 90 m
-    // a third car approaches from behind on the outside instead.
-    for (station, outside) in [(179., None), (90., Some((67.5, 2.4, 27.)))] {
-        for slot in [1, 2] {
-            for interval in [1, 40] {
-                for (lead, speed) in [(-1.92, 18.), (-1.91, 18.), (-1.04, 17.55)] {
-                    let mut field = AssignedField::new(&course, &[slot]).unwrap();
-                    let run = timed_reports(
-                        &mut field,
-                        slot,
-                        station,
-                        (lead, 0.5, speed, 0.7),
-                        false,
-                        (interval, None),
-                        outside,
-                    );
+    let close = (-1.04, 0.5, 17.55, 0.7);
+    for slot in [1, 2] {
+        for interval in [1, 8, 40] {
+            let check = |slots: &[u8], station, change, outside| {
+                let mut field = AssignedField::new(&course, slots).unwrap();
+                let run = timed_reports(
+                    &mut field,
+                    slot,
+                    station,
+                    change,
+                    false,
+                    (interval, None),
+                    outside,
+                );
+                assert_eq!(
+                    run.peak, 0.,
+                    "slots {slots:?}, {change:?}, outside {outside:?}, {interval}"
+                );
+                run
+            };
+            // At 179 m the first bend enters the preview. At 90 m
+            // a third car approaches from behind on the outside.
+            for (station, outside) in [(179., None), (90., Some((67.5, 2.4, 27.)))] {
+                for change in [(-1.92, 0.5, 18., 0.7), (-1.91, 0.5, 18., 0.7), close] {
+                    let run = check(&[slot], station, change, outside);
                     assert!(run.brakes.is_empty());
-                    assert_eq!(run.peak, 0., "{station} m, slot {slot}, {interval}, {lead}");
                 }
+                check(&[slot, 3, 4], station, close, outside);
+            }
+            for slots in [&[slot][..], &[slot, 3, 4]] {
+                check(slots, 90., close, Some((8., 2.4, 34.)));
             }
         }
     }
@@ -674,46 +687,75 @@ fn release_the_brake_when_the_other_car_slows_and_falls_behind() {
 }
 
 #[test]
-fn finish_yielding_before_the_bend_with_a_row_behind() {
-    // The 62 m preview reaches the bend during the brake request.
-    // The other car still needs room to complete the crossing.
+fn keep_clear_as_the_first_bend_enters_the_preview() {
     let course = ClosedCourse::mixed().unwrap();
+    let change = (-0.377, 0.25, 17.4, 0.66);
     for slot in [1, 2] {
-        for interval in [1, 8, 40] {
-            let mut field = AssignedField::new(&course, &[slot, 3, 4]).unwrap();
-            let run = run_reports(
-                &mut field,
-                slot,
-                179.,
-                (-0.377, 0.25, 17.4, 0.66),
-                false,
-                interval,
-            );
-            assert_eq!(run.peak, 0., "slot {slot}, interval {interval}");
-            // The driver must release the brake after the pass.
-            assert!(run.brakes.last().is_some_and(|&tick| tick < 3 * HZ));
+        // The last schedule starts the crossing between reports.
+        for timing in [(1, None), (8, None), (40, None), (40, Some(3))] {
+            for slots in [&[slot][..], &[slot, 3, 4]] {
+                let mut field = AssignedField::new(&course, slots).unwrap();
+                let run = timed_reports(&mut field, slot, 179., change, false, timing, None);
+                assert_eq!(run.peak, 0., "slots {slots:?}, timing {timing:?}");
+                if slots.len() == 1 {
+                    assert!(run.brakes.is_empty());
+                } else {
+                    // With a rear row, release the brake after the pass.
+                    assert!(run.brakes.last().is_some_and(|&tick| tick < 3 * HZ));
+                }
+            }
         }
     }
 }
 
 #[test]
-fn limit_overlap_when_a_slow_crossing_leaves_no_room_to_steer() {
+fn let_the_partner_clear_the_lane_between_reports_under_full_braking() {
     let course = ClosedCourse::mixed().unwrap();
+    let fast = (0.35, 0.6, 13.5, 1.9);
+    let slow = (0.4, 5., 17., 1.2);
+    // Move the report clock relative to the start of the crossing.
+    // A fast crossing needs room until the tail passes. A slow turn
+    // can bring the nose into the lane before the next report.
     for slot in [1, 2] {
-        for interval in [1, 8, 40] {
-            let mut field = AssignedField::new(&course, &[slot]).unwrap();
-            let run = run_reports(&mut field, slot, 90., (0.4, 5., 17., 1.2), false, interval);
-            // This crossing still causes contact. Keep the overlap below
-            // 20 cm and the total contact time below half a second.
-            assert!(
-                run.peak < 0.2,
-                "slot {slot}, interval {interval}: {}",
-                run.peak
+        for (slots, change, phase) in [
+            (&[slot][..], fast, 6),
+            (&[slot, 3, 4], fast, 12),
+            (&[slot], slow, 33),
+        ] {
+            let mut field = AssignedField::new(&course, slots).unwrap();
+            let run = timed_reports(
+                &mut field,
+                slot,
+                90.,
+                change,
+                false,
+                (40, Some(phase)),
+                None,
             );
-            assert!(
-                run.contact_ticks < HZ / 2,
-                "slot {slot}, interval {interval}"
-            );
+            assert_eq!(run.peak, 0., "slots {slots:?}, phase {phase}");
+        }
+    }
+}
+
+#[test]
+fn keep_clear_when_a_row_partner_slows_and_crosses_on_the_straight() {
+    let course = ClosedCourse::mixed().unwrap();
+    for change in [
+        (0.35, 0.6, 13.5, 1.9),
+        (0.4, 5., 17., 1.2),
+        (-0.3, 0.9, 12.5, 1.9),
+        (-2., 0.5, 13., 3.),
+        (-0.2, 3., 15.5, 1.2),
+    ] {
+        for slot in [1, 2] {
+            for slots in [&[slot][..], &[slot, 3, 4]] {
+                for interval in [1, 8, 40] {
+                    let mut field = AssignedField::new(&course, slots).unwrap();
+                    let run = run_reports(&mut field, slot, 90., change, false, interval);
+                    assert_eq!(run.peak, 0., "slots {slots:?}, {change:?}, {interval}");
+                    assert_eq!(run.contact_ticks, 0);
+                }
+            }
         }
     }
 }

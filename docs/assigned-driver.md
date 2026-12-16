@@ -322,9 +322,15 @@ On a straight, the driver can move its steering target up to 0.74 m away from th
 
 The driver estimates the distance between the cars along the road when their sides can first touch. It uses the angle of the other car to check if its nose can reach the rear of the local car. A bend or a third car can force an early return to the lane. For a close pass behind, the driver can keep the usual controls to prevent this return.
 
-The driver first checks if it can move the steering target to the outside. At this check, the local car must be level with the other car or ahead of it. The space between the sides at the lane centre must exceed 0.7 m. If the brake is on at this check, the local car must also gain more than 2.5 m for each metre that the other car moves towards it.
+If the only observed car is the other car in the row, the driver can also check its heading 0.5 s ahead. If its nose can turn into the path of the local car, the driver can steer away early. The road must stay straight through the point of possible contact.
+
+For the usual steering correction, the local car must be level with the other car or ahead of it. The space between the sides at the lane centre must exceed 0.7 m. If the brake is on at this check, the local car must also gain more than 2.5 m for each metre that the other car moves towards it.
 
 The steering target can move later. A brake input after the check does not cancel permission by itself. The driver checks the outside space at each step. If a car blocks the move, the driver must meet the start conditions again after that car passes.
+
+Under full braking, the driver can also steer away to let the other car cross in front. This check applies only if there is one observed car and it is in the same row. The driver must have at least 0.5 s of side clearance, including space for the nose. This movement does not give the driver permission to release the brake.
+
+When a bend comes within 62 m, the driver can finish a correction if the road stays straight for two seconds. The driver uses the higher speed of the two cars for this check. Only a single local driver can hold the steering correction this way. A driver with a row behind can continue to brake.
 
 If the other car can cross in front, the driver can apply the brakes. When a rear row sets the pace, a driver on the brake must draw level before it can move ahead of that row. In the last row, the driver checks the expected distance when the other car is 0.7 m from the lane centre.
 
