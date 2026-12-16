@@ -9,7 +9,9 @@ use crate::traffic::{clear_to_merge, crossing};
 use std::sync::Arc;
 
 const SPACING: f64 = 0.5;
-const MAX_LENGTH: f64 = 100_000.0;
+const MAX_ROUTE_KM: u32 = 100;
+// Four 30 km laps, the grid approach and the extra distance in the outside lane.
+const MAX_LINE_KM: u32 = 125;
 pub(crate) const BOX_SPEED: f64 = 5.5;
 pub(crate) const YIELD_SPEED: f64 = 1.;
 pub(crate) const LANE_SPEED: f64 = 16.5;
@@ -77,7 +79,7 @@ pub struct CircuitLine(Arc<Route>);
 
 impl CircuitLine {
     pub fn new(points: &[[f64; 2]]) -> Result<Self, String> {
-        Ok(Self(Arc::new(Route::build(points, None)?)))
+        Ok(Self(Arc::new(Route::build(points, None, MAX_LINE_KM)?)))
     }
 
     pub fn length_m(&self) -> f64 {
@@ -590,14 +592,14 @@ impl Route {
             return Err("horizontal position jump in recording".into());
         }
         let xy: Vec<_> = points.iter().map(|&[x, _, z]| [x, z]).collect();
-        Self::build(&xy, pit)
+        Self::build(&xy, pit, MAX_ROUTE_KM)
     }
 
     pub fn new(points: &[[f64; 2]], merge_m: f64, pit_end_m: f64) -> Result<Self, String> {
-        Self::build(points, Some((merge_m, pit_end_m)))
+        Self::build(points, Some((merge_m, pit_end_m)), MAX_ROUTE_KM)
     }
 
-    fn build(points: &[[f64; 2]], pit: Option<(f64, f64)>) -> Result<Self, String> {
+    fn build(points: &[[f64; 2]], pit: Option<(f64, f64)>, max_km: u32) -> Result<Self, String> {
         let mut raw: Vec<Point> = Vec::new();
         let mut length = 0.0;
         for &[x, y] in points {
@@ -613,8 +615,8 @@ impl Route {
             }
             raw.push(Point { x, y, s: length });
         }
-        if !(10.0..=MAX_LENGTH).contains(&length) {
-            return Err("expected a route of 10 m to 100 km".into());
+        if !(10.0..=f64::from(max_km) * 1000.).contains(&length) {
+            return Err(format!("expected a route of 10 m to {max_km} km"));
         }
         let (merge_m, pit_end_m) = pit.unwrap_or_default();
         if pit.is_some()

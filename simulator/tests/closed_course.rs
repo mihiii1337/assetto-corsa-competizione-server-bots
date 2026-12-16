@@ -1,5 +1,6 @@
 //! Check the timing from the input geometry and the displayed car positions.
 use server_bots_sim::{
+    driver::{CircuitLine, Route},
     dynamics::HZ,
     mixed_course::mixed_loop,
     race::{Car, ClosedCourse, Frame, RaceResult, Row, FRAME_TICKS},
@@ -28,6 +29,29 @@ fn reject_incomplete_or_repeated_laps_and_invalid_timing_lines() {
     assert!(
         matches!(ClosedCourse::new(&points,GATES_M),Err(e) if e.contains("one forward crossing"))
     );
+}
+
+#[test]
+fn long_circuit_fits_four_laps_and_the_grid_in_both_lanes() {
+    let scaled = |scale: f64| {
+        mixed_loop()
+            .into_iter()
+            .map(|[x, y]| [x * scale, y * scale])
+            .collect::<Vec<_>>()
+    };
+    let gates = [100., 10_000., 20_000.];
+    let course = ClosedCourse::new(&scaled(14.8), gates).unwrap();
+    assert!((29_990.0..=30_000.).contains(&course.length_m()));
+    let slots = std::array::from_fn(|i| (i + 1) as u8);
+    let grid = course.run(&slots, |frame| {
+        assert_eq!(frame.tick, 0);
+        assert_eq!(frame.cars.len(), 24);
+        false
+    });
+    assert!(grid.unwrap().is_none());
+    assert!(matches!(ClosedCourse::new(&scaled(14.81), gates), Err(e) if e.contains("30 km")));
+    assert!(Route::new(&[[0., 0.], [100_001., 0.]], 18., 100.).is_err());
+    assert!(CircuitLine::new(&[[0., 0.], [125_001., 0.]]).is_err());
 }
 
 #[test]

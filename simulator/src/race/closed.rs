@@ -14,7 +14,7 @@ use crate::{
 };
 
 const WIDTH: f64 = 5.; // metres to either side of the centre line
-pub(super) const LAP_LENGTH_M: std::ops::RangeInclusive<f64> = 500.0..=20_000.;
+pub(super) const LAP_LENGTH_M: std::ops::RangeInclusive<f64> = 500.0..=30_000.;
 
 pub struct ClosedCourse {
     centre: Vec<[f64; 2]>,
@@ -94,7 +94,7 @@ impl ClosedCourse {
         let line = CircuitLine::new(points)?;
         let lap_m = line.length_m();
         if !LAP_LENGTH_M.contains(&lap_m) {
-            return Err("expected a lap of 500 m to 20 km".into());
+            return Err("expected a lap of 500 m to 30 km".into());
         }
         let road = Road::new(points, WIDTH)?;
         let gates = Self::timing_gates(points, &line, &road, gates_m)?;

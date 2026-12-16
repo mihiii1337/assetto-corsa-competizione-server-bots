@@ -109,7 +109,7 @@ To use your own [position file](#positions-only), select a point on a straight. 
 & $sim race-route "positions.csv" 640
 ```
 
-The file must contain two forward crossings of the same line. Include 10 m before the first crossing and 10 m after the second. The two paths must stay within 2 m of each other in this section. The [reader](src/race/recorded.rs) checks the direction at 1 m intervals and joins the paths over these 20 m. Supply one lap of 500 m to 20 km between the crossings. Keep your file outside the repository.
+The file must contain two forward crossings of the same line. Include 10 m before the first crossing and 10 m after the second. The two paths must stay within 2 m of each other in this section. The [reader](src/race/recorded.rs) checks the direction at 1 m intervals and joins the paths over these 20 m. Supply one lap of 500 m to 30 km between the crossings. Keep your file outside the repository.
 
 The simulator uses the horizontal path as the centre of a road 10 m wide. It selects a start on the straightest 330 m section. The timing line is 100 m after green. Sector lines are at one third and two thirds of the lap distance from green. These are local test lines. The simulator does not use the recorded speed, lap times, pit lane or official track limits.
 

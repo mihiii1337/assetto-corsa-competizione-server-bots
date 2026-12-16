@@ -36,7 +36,7 @@ The launcher built from this source also includes **Offline race**. Stop any liv
 
 The portable ZIP includes the **Offline race** page in `Server Bots.exe` from `v0.1.0-preview.6` onwards. Version `v0.1.0-preview.7` adds the mixed circuit and local CSV files with road grades. Use the steps above to build `offline-race.exe` separately.
 
-Run the viewer tests from the repository root. The tests use a temporary CSV file and simulated clicks. They also run both Windows entry points with empty profiles.
+Run the viewer tests from the repository root. The tests use temporary CSV and JSON files and simulated clicks. They also run both Windows entry points with empty profiles. To test one local circuit, use [the map check](docs/local-outlines.md#command-line).
 
 ```powershell
 cargo test --release --locked --manifest-path .\rust-client\Cargo.toml --lib --test offline_startup

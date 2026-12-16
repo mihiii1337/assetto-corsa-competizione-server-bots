@@ -1,6 +1,7 @@
 //! In-memory playback for the independent field. The same dashboard runs
 //! inside the garage and as a separate app without live settings.
 mod circuits;
+mod outlines;
 mod playback;
 #[cfg(test)]
 mod tests;
@@ -112,13 +113,20 @@ fn button(ui: &Ui, area: Rect, label: &str, active: bool, enabled: bool) -> bool
 }
 
 impl Dashboard {
+    fn select_map(&mut self, path: &std::path::Path) {
+        self.stop();
+        self.focus = 1;
+        self.circuit = Circuit::Json;
+        self.local.outlines.choose(path);
+    }
+
     pub fn start(&mut self) {
         self.stop();
         // On re-entry, wait for an explicit request before reading a file.
         match self.circuit {
             Circuit::Oval => self.prepare(Ok(None)),
             Circuit::Mixed => self.prepare(ClosedCourse::mixed().map(Some)),
-            Circuit::Local => (),
+            Circuit::Local | Circuit::Json => (),
         }
     }
 
@@ -229,7 +237,7 @@ impl Dashboard {
                 Stroke::new(5_f32, MINT),
             );
         }
-        let wide = r.width() >= 748.;
+        let wide = r.width() >= 780.;
         if wide {
             text(
                 p,
@@ -253,6 +261,7 @@ impl Dashboard {
             (Circuit::Oval, 60.),
             (Circuit::Mixed, 68.),
             (Circuit::Local, 86.),
+            (Circuit::Json, 92.),
         ] {
             let rect = Rect::from_min_size(pos2(left, y - 16.), vec2(width, 32.));
             let selected = self.circuit == circuit;
@@ -275,8 +284,11 @@ impl Dashboard {
                 ("FORMATION", GOLD)
             };
             let right = r.right() - 85.;
-            p.circle_filled(pos2(right - 153., y), 3.5, c);
-            text(p, pos2(right - 143., y), Align2::LEFT_CENTER, label, 12., c);
+            // The track view also shows the phase in compact windows.
+            if right - left >= 160. {
+                p.circle_filled(pos2(right - 153., y), 3.5, c);
+                text(p, pos2(right - 143., y), Align2::LEFT_CENTER, label, 12., c);
+            }
             text(
                 p,
                 pos2(right - 4., y),
@@ -300,6 +312,12 @@ impl Dashboard {
         }
     }
 
+    fn load_local(&mut self, ui: &Ui) {
+        self.stop();
+        self.setup_error = self.local.load(self.circuit).err();
+        ui.ctx().request_repaint();
+    }
+
     fn empty(&mut self, ui: &mut Ui, r: Rect) {
         let error = self.setup_error.as_deref().or(self.player.error());
         if self.player.active() || self.local.busy() {
@@ -318,17 +336,13 @@ impl Dashboard {
             );
             return;
         }
-        if self.circuit == Circuit::Local {
-            match self.local.show(ui, r, error) {
+        if matches!(self.circuit, Circuit::Local | Circuit::Json) {
+            match self.local.show(ui, r, self.circuit, error) {
                 circuits::Action::Edit => {
                     self.setup_error = None;
                     self.player.stop();
                 }
-                circuits::Action::Load => {
-                    self.player.stop();
-                    self.setup_error = self.local.load().err();
-                    ui.ctx().request_repaint();
-                }
+                circuits::Action::Load => self.load_local(ui),
                 circuits::Action::None => {}
             }
             return;
@@ -475,6 +489,14 @@ impl Dashboard {
             }
         }
         let w = if small { 56. } else { 76. };
+        if self.circuit == Circuit::Json {
+            let width = (r.right() - 3. * (w + 5.) - x - 10.).min(360.);
+            let menu = Rect::from_min_size(pos2(x + 5., r.bottom() - 54.), vec2(width, 36.));
+            if self.local.outlines.menu(ui, menu) {
+                self.load_local(ui);
+                return;
+            }
+        }
         for (i, (label, target)) in [
             ("Finish", done.then_some(end)),
             ("Pass", passing),
@@ -645,41 +667,63 @@ fn standings(
 }
 
 pub fn run() -> eframe::Result<()> {
+    run_with_map(None)
+}
+
+/// Select the file and its folder. Wait for Start race to read the data.
+pub fn run_with_map(map: Option<std::path::PathBuf>) -> eframe::Result<()> {
     eframe::run_native(
         "Server Bots | Offline race",
         crate::native_options([1120., 732.]),
-        Box::new(|cc| {
+        Box::new(move |cc| {
             cc.egui_ctx.set_visuals(egui::Visuals::light());
             let mut dashboard = Dashboard::default();
-            dashboard.start();
+            if let Some(path) = map {
+                dashboard.select_map(&path);
+            } else {
+                dashboard.start();
+            }
             Ok(Box::new(dashboard))
         }),
     )
 }
 
 pub fn self_test() -> Result<(), String> {
-    let start = Instant::now();
     let mut view = Dashboard::default();
     for circuit in [Circuit::Oval, Circuit::Mixed] {
         view.circuit = circuit;
         view.start();
-        loop {
-            view.player.poll(Instant::now());
-            if let Some(msg) = view.setup_error.as_deref().or(view.player.error()) {
-                return Err(msg.to_owned());
-            }
-            if view.player.latest().is_some_and(|f| f.finished) {
-                break;
-            }
-            if start.elapsed() > Duration::from_secs(120) {
-                return Err("The local worker timed out.".into());
-            }
-            std::thread::sleep(Duration::from_millis(10));
-        }
-        check_playback(&mut view.player, circuit)?;
+        check_race(&mut view, Duration::from_secs(120))?;
         view.stop();
     }
     Ok(())
+}
+
+pub fn check_map(path: &std::path::Path) -> Result<(), String> {
+    let mut view = Dashboard::default();
+    view.select_map(path);
+    view.local.load(view.circuit)?;
+    check_race(&mut view, Duration::from_secs(600))
+}
+
+fn check_race(view: &mut Dashboard, timeout: Duration) -> Result<(), String> {
+    let start = Instant::now();
+    loop {
+        if let Some(result) = view.local.poll() {
+            view.prepare(result.map(Some));
+        }
+        view.player.poll(Instant::now());
+        if let Some(msg) = view.setup_error.as_deref().or(view.player.error()) {
+            return Err(msg.to_owned());
+        }
+        if view.player.latest().is_some_and(|f| f.finished) {
+            return check_playback(&mut view.player, view.circuit);
+        }
+        if start.elapsed() > timeout {
+            return Err("The local worker timed out.".into());
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
 }
 
 fn check_playback(player: &mut Playback, circuit: Circuit) -> Result<(), String> {

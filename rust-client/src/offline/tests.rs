@@ -27,7 +27,7 @@ fn leaving_the_page_resets_the_race_without_reading_a_file() {
     view.circuit = Circuit::Local;
     view.start();
     assert!(view.route.is_none() && !view.player.active() && !view.local.busy());
-    assert!(view.local.load().is_err());
+    assert!(view.local.load(Circuit::Local).is_err());
 }
 
 struct Screen {
@@ -212,7 +212,7 @@ fn local_csv_uses_a_new_grid_and_can_recover_after_invalid_input() {
     }
     view.local.crossing = "140,0".into();
     // Cancel a valid read, then load the same file for a new race.
-    view.local.load().unwrap();
+    view.local.load(Circuit::Local).unwrap();
     view.stop();
     assert!(view.local.poll().is_none());
     assert!(!view.local.busy());
@@ -224,6 +224,74 @@ fn local_csv_uses_a_new_grid_and_can_recover_after_invalid_input() {
     screen.click(&mut view, "Stop");
     view.start();
     assert!(!view.player.active() && !view.local.busy());
+}
+
+#[test]
+fn switch_local_json_tracks_without_a_crossing_distance() {
+    use std::fs;
+    let folder = std::env::temp_dir().join(format!("offline-outlines-{}", std::process::id()));
+    fs::create_dir(&folder).unwrap();
+    fs::create_dir(folder.join("folder.json")).unwrap();
+    fs::write(folder.join("skip.csv"), "").unwrap();
+    fs::write(folder.join("bad.json"), "{}").unwrap();
+    let long_name = format!("alpha-{}.json", "long-track-".repeat(8));
+    for (name, scale) in [(long_name.as_str(), 1.), ("West.JSON", 1.5)] {
+        let mut points = server_bots_sim::mixed_course::mixed_loop();
+        for [x, z] in &mut points {
+            *x *= scale;
+            *z *= scale;
+        }
+        let data = serde_json::json!({"points": points});
+        fs::write(folder.join(name), data.to_string()).unwrap();
+    }
+    for embedded in [true, false] {
+        let mut view = Dashboard::default();
+        let screen = Screen::new(embedded);
+        screen.ctx.set_visuals(egui::Visuals::light());
+        screen.click(&mut view, "Local JSON");
+        assert!(screen.label(&mut view, "Choose JSON").is_some());
+        assert!(screen.label(&mut view, "First crossing (m)").is_none());
+        view.local.crossing = "invalid".into();
+        view.select_map(&folder.join("bad.json"));
+        assert!(!view.local.busy() && !view.player.active());
+        screen.click(&mut view, "bad.json");
+        screen.draw(&mut view, vec![]);
+        let first = screen.label(&mut view, &long_name).unwrap();
+        let last = screen.label(&mut view, "West.JSON").unwrap();
+        assert!(first.bottom() < last.top());
+        assert!(screen.label(&mut view, "skip.csv").is_none());
+        assert!(screen.label(&mut view, "folder.json").is_none());
+        screen.click(&mut view, &long_name);
+        assert!(!view.local.busy() && !view.player.active());
+        screen.click(&mut view, "Start race");
+        wait_for_input(&mut view, &screen);
+        at_grid(&mut view);
+        let limit = view.player.limit_ticks();
+
+        let selected = screen.label(&mut view, &long_name).unwrap();
+        assert!(selected.left() > screen.label(&mut view, "16×").unwrap().right());
+        assert!(selected.right() < screen.label(&mut view, "Grid").unwrap().left());
+        screen.click(&mut view, &long_name);
+        screen.draw(&mut view, vec![]);
+        screen.click(&mut view, "West.JSON");
+        wait_for_input(&mut view, &screen);
+        at_grid(&mut view);
+        assert!(view.player.limit_ticks() > limit);
+
+        screen.click(&mut view, "West.JSON");
+        screen.draw(&mut view, vec![]);
+        screen.click(&mut view, "bad.json");
+        wait_for_input(&mut view, &screen);
+        assert!(view.route.is_none() && !view.player.active());
+        let error = view.setup_error.as_deref().unwrap();
+        assert!(!error.contains("offline-outlines"));
+        screen.click(&mut view, "Local CSV");
+        assert!(screen.label(&mut view, "No file selected").is_some());
+        screen.click(&mut view, "Local JSON");
+        assert!(screen.label(&mut view, "bad.json").is_some());
+        assert!(!view.local.busy() && view.setup_error.is_none());
+    }
+    fs::remove_dir_all(folder).unwrap();
 }
 
 #[test]
