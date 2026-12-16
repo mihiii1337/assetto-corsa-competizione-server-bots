@@ -16,9 +16,11 @@ use std::io;
 mod checks;
 mod closing;
 mod lines;
+mod motion;
 mod stream;
 mod traffic;
 
+pub use motion::{MotionCar, MotionFrame};
 pub use stream::run;
 pub use traffic::{Observation, Traffic};
 
@@ -109,6 +111,13 @@ fn slots(entries: &[Entry]) -> Result<Vec<u8>, String> {
     Ok(slots)
 }
 
+fn stamp_ms(start: u32, tick: u64) -> f64 {
+    // A full 2^32 seconds spans an integer number of clock wraps.
+    // Reduce the tick before conversion to keep the half millisecond.
+    let ticks = tick % (u64::from(HZ) << 32);
+    (f64::from(start) + ticks as f64 * (1000. / f64::from(HZ))).rem_euclid(4294967296.)
+}
+
 /// Keep the last complete batch available if a later step fails.
 struct Session {
     entries: Vec<Entry>,
@@ -121,6 +130,7 @@ struct Session {
     failed: bool,
     expect_traffic: bool,
     closing: Option<closing::Closing>,
+    sampler: Option<motion::Sampler>,
 }
 
 impl Session {
@@ -136,11 +146,12 @@ impl Session {
             failed: false,
             expect_traffic: false,
             closing: None,
+            sampler: None,
         }
     }
 
     fn stamp_ms(&self, tick: u64) -> f64 {
-        (f64::from(self.start_ms) + tick as f64 * (1000. / f64::from(HZ))).rem_euclid(4294967296.)
+        stamp_ms(self.start_ms, tick)
     }
 
     fn check(&self, epoch: u64) -> Result<(), String> {
@@ -184,8 +195,11 @@ impl Session {
         Ok((steps, bodies))
     }
 
-    fn record(&mut self, step: Result<&[AssignedCar], String>) -> Result<(), String> {
+    fn record(&mut self, tick: u64, step: Result<&[AssignedCar], String>) -> Result<(), String> {
         let cars = step.inspect_err(|_| self.failed = true)?;
+        if let Some(sampler) = &mut self.sampler {
+            sampler.record(self.epoch, tick, self.start_ms, &self.entries, cars);
+        }
         let first = self.pending.len();
         for (entry, car) in self.entries.iter().zip(cars) {
             if let Some(crossing) = car.crossing {
@@ -208,11 +222,17 @@ impl Session {
     }
 
     fn publish(&mut self) {
+        if let Some(sampler) = &mut self.sampler {
+            sampler.publish();
+        }
         std::mem::swap(&mut self.finishes, &mut self.pending);
         std::mem::swap(&mut self.crossings, &mut self.pending_crossings);
     }
 
     fn clear_reports(&mut self) {
+        if let Some(sampler) = &mut self.sampler {
+            sampler.clear();
+        }
         self.finishes.clear();
         self.crossings.clear();
     }
@@ -368,6 +388,7 @@ impl<'a> Worker<'a> {
                 &[]
             };
             let ids = &numbers[..observed.len()];
+            let tick = self.field.tick() + 1;
             let state = if age == 0 {
                 self.field
                     .step_with_turn_estimates(phase, &observed, ids, rates)
@@ -375,7 +396,7 @@ impl<'a> Worker<'a> {
                 self.field
                     .step_with_projected_traffic(phase, &observed, ids)
             };
-            self.session.record(state)?;
+            self.session.record(tick, state)?;
             self.phase = phase;
             if age == 0 && ticks > 1 && phase == Phase::Formation {
                 // The first step must use the measurements unchanged.
@@ -488,8 +509,9 @@ impl<'a> Pits<'a> {
                 .begin(epoch, self.field.tick(), ticks, snapshot)?;
         for _ in 0..ticks {
             let release = self.field.tick() >= self.release_tick;
+            let tick = self.field.tick() + 1;
             self.session
-                .record(self.field.step_with_traffic(release, &observed))?;
+                .record(tick, self.field.step_with_traffic(release, &observed))?;
             traffic::project(&mut observed);
         }
         self.session.publish();

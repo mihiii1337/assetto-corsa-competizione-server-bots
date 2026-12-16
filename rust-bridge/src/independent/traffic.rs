@@ -1,6 +1,7 @@
 //! A complete observation set for the start of one batch. The controller
 //! owns these cars. Only the local drivers consume the projected poses.
 use super::Entry;
+use serde::Serialize;
 use server_bots_sim::{contact::Body, dynamics::HZ, race::AssignedCar};
 
 pub(super) const MAX_OBSERVED: usize = 24;
@@ -8,7 +9,8 @@ const MIN_TURN_RPS: f64 = 0.02;
 // Match the angle used to predict a crossing on a bend.
 const CONFIRM_RAD: f64 = 0.15;
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Observation {
     pub number: u16,
     pub x_m: f64,
@@ -19,13 +21,46 @@ pub struct Observation {
     pub yaw_rate_rps: f64,
 }
 
-#[derive(Debug)]
+impl Observation {
+    /// Copy the measured pose and velocity for another controller.
+    pub fn from_car(number: u16, car: &AssignedCar) -> Self {
+        Self {
+            number,
+            x_m: car.motion.center[0],
+            z_m: car.motion.center[1],
+            yaw_rad: car.motion.yaw_rad,
+            vx_mps: car.velocity_mps[0],
+            vz_mps: car.velocity_mps[1],
+            yaw_rate_rps: car.state.yaw_rate_rps,
+        }
+    }
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Traffic {
     pub tick: u64,
     pub cars: Vec<Observation>,
 }
 
+impl super::Worker<'_> {
+    /// Capture all local cars before either controller advances.
+    pub fn snapshot(&self) -> Traffic {
+        Traffic::from_cars(self.tick(), self.cars())
+    }
+}
+
 impl Traffic {
+    /// Collect cars from the same tick in the order the caller provides.
+    pub fn from_cars<'a>(tick: u64, cars: impl Iterator<Item = (u16, &'a AssignedCar)>) -> Self {
+        Self {
+            tick,
+            cars: cars
+                .map(|(number, car)| Observation::from_car(number, car))
+                .collect(),
+        }
+    }
+
     pub(super) fn prepare(
         &self,
         tick: u64,

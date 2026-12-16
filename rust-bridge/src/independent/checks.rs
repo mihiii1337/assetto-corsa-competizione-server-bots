@@ -219,6 +219,7 @@ fn failed_batch_keeps_the_last_published_laps() {
     let course = ClosedCourse::mixed().unwrap();
     let entries = vec![Entry { number: 6, slot: 3 }];
     let mut worker = Worker::new(&course, entries, 1, 0, 3000, 7000).unwrap();
+    worker.sample_motion(1).unwrap();
     for _ in 0..95 {
         worker.advance(1, HZ).unwrap();
         if !worker.finishes().is_empty() {
@@ -226,6 +227,8 @@ fn failed_batch_keeps_the_last_published_laps() {
         }
     }
     let published = worker.finishes().to_vec();
+    assert_eq!(worker.motion().len(), HZ as usize);
+    let motion = serde_json::to_vec(worker.motion()).unwrap();
     let lines = worker.crossings().to_vec();
     assert_eq!(lines.len(), 1);
     assert_eq!(published.len(), 1);
@@ -236,8 +239,16 @@ fn failed_batch_keeps_the_last_published_laps() {
     assert!(worker.advance(1, 2).is_err());
     assert_eq!(worker.tick(), before + 1);
     assert_eq!(worker.finishes(), published);
+    assert_eq!(serde_json::to_vec(worker.motion()).unwrap(), motion);
     assert_eq!(worker.crossings(), lines);
     assert!(worker.advance(1, 1).is_err());
+}
+
+#[test]
+fn a_large_tick_keeps_the_fractional_millisecond() {
+    let cycles = (u64::from(HZ) << 32) * 10_000;
+    assert_eq!(stamp_ms(u32::MAX, cycles + 1), 1.5);
+    assert_eq!(stamp_ms(0, cycles - 1), 4294967293.5);
 }
 
 #[test]

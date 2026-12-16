@@ -191,6 +191,33 @@ The `results` list stays empty until the phase is `ended`. Each row then gives `
 
 Omit both limits to run without a time limit. The driver then omits `results` and `cars[].finishMs` from the replies.
 
+## Read motion between commands
+
+Build the current source to use `--motion`. This option is not in Preview 9. Set the interval to a whole number of steps from 1 to 400. At 400 Hz, an interval of 12 steps gives one sample every 30 ms of simulation time. The driver sends the samples together when the command completes.
+
+Use the driver path from the two-car example. In PowerShell, run this test on **Mixed**.
+
+```powershell
+$frames = & {
+    '{"op":"grid","epoch":1,"cars":[{"number":720,"slot":3}],"releaseMs":0,"greenMs":7000}'
+    '{"op":"advance","epoch":1,"ticks":20}'
+    '{"op":"advance","epoch":1,"ticks":20}'
+} | & $driver --field --motion 12 | ForEach-Object { $_ | ConvertFrom-Json }
+
+$frames.motion | Select-Object tick, stampMs
+$frames[-1].traffic | ConvertTo-Json -Depth 4
+```
+
+The first advance gives tick 12. The second gives ticks 24 and 36. The traffic report gives tick 40. The interval starts at tick zero in each new session. A change of slots keeps the clock.
+
+- `motion` lists the samples in time order. Each sample gives `epoch`, `tick`, `stampMs` and the local `cars` in assignment order. A command that advances no steps returns an empty list. A sample can contain zero cars if all drivers left practice or qualifying.
+- Each car has the same position, speed, wheel angles, engine speed and controls as the main reply at that tick. The sample also gives `yM`. This is the filtered height at the green signal plus `heightM`. The model uses the circuit profile in the pit lane. On Mixed, both heights are zero. Read lap times and pit stages from the main reply.
+- `traffic` gives the local car numbers, poses and velocities at the **last tick** of the reply. To exchange observations, use the same circuit, coordinate system and session clock in both controllers. Check the epoch and tick before each exchange. Copy the other controller's `traffic` object into your next `advance` command. Follow the [limits for observed cars](#observe-other-cars).
+
+At interval 1, one reply can contain 9,600 car samples. Read a complete reply before you send the next command. For a smaller reply, increase the interval or request fewer steps. The 8,192-byte limit applies to commands only.
+
+In Rust, call `Worker::sample_motion(12)` before the first advance. Use `Worker::motion()` after each successful advance. The samples remain available until the next successful advance, a new assignment or a change of interval. Use `Worker::snapshot()` for the current traffic report. It works without motion sampling.
+
 ## Observe other cars
 
 A local controller can send the motion of up to 24 other cars with each `advance` command. These cars have no slot in this driver. Only the local cars get controls, contact forces and lap results.

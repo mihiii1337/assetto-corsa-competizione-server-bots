@@ -176,6 +176,13 @@ impl ClosedCourse {
         self.lap_m
     }
 
+    /// The filtered Y coordinate at the green signal, in metres.
+    /// Add it to the relative height to get Y in the recording.
+    /// Courses without a recording use zero.
+    pub fn green_y_m(&self) -> f64 {
+        self.elevation.as_ref().map_or(0., |e| e.green_y_m)
+    }
+
     /// Height above the green signal in metres and rise per horizontal
     /// metre. Distances start at green and wrap around the circuit.
     pub fn profile_at(&self, distance_m: f64) -> (f64, f64) {

@@ -1,38 +1,22 @@
 //! Each controller has the same clock but drives only its assigned slots.
-use misano_bridge::independent::{Entry, Observation, Traffic, Worker};
+use misano_bridge::independent::{Entry, Traffic, Worker};
 use server_bots_sim::{
     dynamics::HZ,
     race::{outline, ClosedCourse},
     rolling::Phase,
 };
 
-fn snapshot(worker: &Worker<'_>) -> Traffic {
-    Traffic {
-        tick: worker.tick(),
-        cars: worker
-            .cars()
-            .map(|(number, car)| Observation {
-                number,
-                x_m: car.motion.center[0],
-                z_m: car.motion.center[1],
-                yaw_rad: car.motion.yaw_rad,
-                vx_mps: car.velocity_mps[0],
-                vz_mps: car.velocity_mps[1],
-                yaw_rate_rps: car.state.yaw_rate_rps,
-            })
-            .collect(),
-    }
-}
-
 fn without_yaw_rate(worker: &Worker<'_>) -> Traffic {
-    let mut report = snapshot(worker);
+    let mut report = worker.snapshot();
     for car in &mut report.cars {
         // Use the same decoder as the field command. Omit yawRateRps.
-        *car = serde_json::from_value(serde_json::json!({
-            "number":car.number, "xM":car.x_m, "zM":car.z_m,
-            "vxMps":car.vx_mps, "vzMps":car.vz_mps, "yawRad":car.yaw_rad
-        }))
-        .unwrap();
+        let mut observation = serde_json::to_value(*car).unwrap();
+        observation
+            .as_object_mut()
+            .unwrap()
+            .remove("yawRateRps")
+            .unwrap();
+        *car = serde_json::from_value(observation).unwrap();
     }
     report
 }
@@ -152,7 +136,7 @@ fn run_formation(
 
 #[test]
 fn all_rows_reach_green_with_a_separate_pole_car() {
-    formation(&oval(1.), 2, snapshot, |slot| u8::from(slot == 1));
+    formation(&oval(1.), 2, |w| w.snapshot(), |slot| u8::from(slot == 1));
 }
 
 #[test]
@@ -197,7 +181,7 @@ fn a_short_gap_between_low_readings_does_not_split_the_rows() {
 }
 
 fn scaled_turn(field: &Worker<'_>, scale: f64) -> Traffic {
-    let mut report = snapshot(field);
+    let mut report = field.snapshot();
     for car in &mut report.cars {
         car.yaw_rate_rps *= scale;
     }
@@ -236,13 +220,13 @@ fn a_command_across_green_restores_the_measured_rate() {
         }
     }
     for _ in 0..4 {
-        let mut report = snapshot(&inside);
+        let mut report = inside.snapshot();
         report.cars[0].yaw_rate_rps *= 0.1;
         inside.advance(1, 40).unwrap();
         whole.advance_with_traffic(1, 40, Some(&report)).unwrap();
         split.advance_with_traffic(1, 40, Some(&report)).unwrap();
     }
-    let mut report = snapshot(&inside);
+    let mut report = inside.snapshot();
     assert_eq!(report.tick, 5360);
     report.cars[0].yaw_rate_rps *= 0.1;
     whole.advance_with_traffic(1, 40, Some(&report)).unwrap();
@@ -278,7 +262,7 @@ fn leave_room_when_the_inside_car_widens_its_turn() {
         let mut pair = worker(vec![entry(inside), entry(outside)]);
         let mut driver = worker(vec![entry(outside)]);
         let report = |pair: &Worker<'_>| {
-            let mut traffic = snapshot(pair);
+            let mut traffic = pair.snapshot();
             traffic.cars.retain(|c| c.number == u16::from(inside));
             traffic
         };
@@ -329,14 +313,17 @@ fn leave_room_when_the_inside_car_widens_its_turn() {
 #[test]
 fn allow_for_the_last_turn_when_the_pole_slot_is_empty() {
     // Only group zero runs. There are no observations for the missing car.
-    formation(&oval(1.), 1, snapshot, |slot| u8::from(slot == 1));
+    formation(&oval(1.), 1, |w| w.snapshot(), |slot| u8::from(slot == 1));
 }
 
 #[test]
 fn three_controllers_keep_their_rows_through_the_chicane() {
-    formation(&ClosedCourse::mixed().unwrap(), 3, snapshot, |slot| {
-        (slot - 1) % 3
-    });
+    formation(
+        &ClosedCourse::mixed().unwrap(),
+        3,
+        |w| w.snapshot(),
+        |slot| (slot - 1) % 3,
+    );
 }
 
 #[test]
