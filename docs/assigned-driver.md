@@ -67,6 +67,14 @@ In this example the cars wait for 3 s. They drive in formation for 3,506 steps. 
 
 Set `greenMs` for your circuit. The driver rejects a distance that requires more than 70 km/h on average. Allow extra time for acceleration and bends. Check the position of the front row at green. Traffic can delay the cars. The clock gives the signal even if the front row is early or late.
 
+### Set the position of the short start
+
+Add `--short-green 0.98` after `--field` to put the short start signal at 98% of the lap. Measure this fraction from the finish in the direction of travel. Use a value from zero up to, but not including, one. Zero selects the finish. The driver uses this option only for a grid with `formationM`. Without the option, both starts use the same signal.
+
+The driver moves the short grid and its approach together. The full formation, timing lines, pit paths and coordinate origin stay in place. For example, on Mixed, `--short-green 0` puts the signal at station 100 m. With `formationM` set to 150, the front row starts at station −50 m. Other rows start 9 m apart.
+
+Use a measured position for each circuit. Check the grid, the direction of travel and the available road width. The option does not read a start zone from a server. The session clock still sets the time of green. A bend or traffic can delay a car. The driver allows up to 0.50 m of row position difference from 15 m before the short signal to 5 m after it. The 70 km/h speed limit stays in effect during formation.
+
 ## Read sector times during a lap
 
 Add `--timing default` to keep the circuit lines and get a report at each crossing. On Mixed, these lines are at 100, 800 and 1415 metres. Without this option the reply has no `crossings` list.

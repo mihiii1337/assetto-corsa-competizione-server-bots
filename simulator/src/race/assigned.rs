@@ -18,8 +18,8 @@ pub struct AssignedCar {
     pub velocity_mps: [f64; 2],
     /// Inputs for this step. All inputs are zero on the initial grid.
     pub controls: Controls,
-    /// Distance along the centre line from the green signal. Includes
-    /// previous laps. Rows behind the front row start at negative distances.
+    /// Distance from the full formation signal along the centre line.
+    /// Includes previous laps. The short grid can start at another station.
     pub station_m: f64,
     /// Estimated height above the green signal in metres.
     pub elevation_m: f64,
@@ -82,9 +82,13 @@ impl<'a> AssignedField<'a> {
         short_m: Option<f64>,
     ) -> Result<Self, String> {
         // Keep the timing lines and the repeat point fixed. For a short
-        // start, use the end of the first complete copy of the circuit.
+        // start, use the signal on the second copy of the circuit.
         let mut field = match short_m {
-            Some(m) => course.place_field(slots, &[], course.pole_m + course.length_m() - m)?,
+            Some(m) => course.place_field(
+                slots,
+                &[],
+                course.pole_m + course.length_m() + course.short_signal_m() - m,
+            )?,
             None => course.passing_field(slots)?,
         };
         field.set_grid_tick(tick)?;
@@ -119,7 +123,8 @@ impl<'a> AssignedField<'a> {
     pub fn schedule_formation(&mut self, release_tick: u64, green_tick: u64) {
         let deadline = self.pace_deadline(release_tick, green_tick);
         if self.short_m.is_some() || deadline.is_some() {
-            self.field.track_formation(self.short_m, deadline);
+            self.field
+                .track_formation(self.short_m, self.course.short_signal_m(), deadline);
         } else {
             self.field.clear_formation();
         }
@@ -128,7 +133,8 @@ impl<'a> AssignedField<'a> {
     /// Call once on a fresh grid if the green time is unknown. Identify
     /// the other cars at release and follow the usual formation pace.
     pub fn await_green(&mut self) {
-        self.field.track_formation(self.short_m, None);
+        self.field
+            .track_formation(self.short_m, self.course.short_signal_m(), None);
     }
 
     /// Update the pace after `await_green`. Keep the other cars' original
@@ -255,14 +261,19 @@ impl<'a> AssignedField<'a> {
         self.publish(phase)?;
         self.stopped = false;
         let signal_m = if self.short_m.is_some() {
-            0.
+            self.course.short_signal_m()
         } else {
             self.course.length_m()
         };
         if phase == Phase::Formation
             && self.cars[self.front].station_m + self.row_m >= signal_m - APPROACH_M
         {
-            self.field.approach_signal();
+            if self.short_m.is_some() {
+                self.field
+                    .approach_short_signal(signal_m - self.cars[self.front].station_m - self.row_m);
+            } else {
+                self.field.approach_signal();
+            }
         }
         Ok(&self.cars)
     }
@@ -319,6 +330,57 @@ mod tests {
 
     fn oval() -> ClosedCourse {
         ClosedCourse::new(&crate::race::outline(), [100., 600., 1100.]).unwrap()
+    }
+
+    #[test]
+    fn short_grid_moves_with_the_signal_and_preserves_the_course_origin() {
+        for value in [-1., 1., f64::NAN, f64::INFINITY] {
+            assert!(oval().with_short_green(value).is_err());
+        }
+        for fraction in [0., 0.02, 0.5, 0.98] {
+            let course = oval().with_short_green(fraction).unwrap();
+            let len = course.length_m();
+            assert_eq!(course.finish_m(), 100.);
+            let full = AssignedField::new(&course, &[1, 24]).unwrap();
+            let short = AssignedField::short_at(&course, &[1, 24], 0, 150.).unwrap();
+            let line = crate::driver::CircuitLine::new(course.outline()).unwrap();
+            for (i, row) in [0., 99.].into_iter().enumerate() {
+                assert!((full.cars()[i].station_m + row).abs() < 0.01);
+                let car = short.cars()[i];
+                let expected = (100. + fraction * len).rem_euclid(len) - 150. - row;
+                assert!((car.station_m - expected).abs() < 0.01);
+                let [x, z] = line.point(expected.rem_euclid(len));
+                let [u, v] = car.motion.center;
+                assert!(((x - u).hypot(z - v) - 1.75).abs() < 0.02);
+            }
+        }
+    }
+
+    #[test]
+    fn both_columns_reach_the_short_signal_on_a_bend_below_the_cap() {
+        let mut points: Vec<_> = (0..2400)
+            .map(|i| {
+                let angle = std::f64::consts::TAU * f64::from(i) / 2400.;
+                [380. * angle.cos(), 380. * angle.sin()]
+            })
+            .collect();
+        points.push(points[0]);
+        let course = ClosedCourse::new(&points, [100., 800., 1600.])
+            .unwrap()
+            .with_short_green(0.25)
+            .unwrap();
+        let slots: Vec<_> = (1..=24).collect();
+        let mut field = AssignedField::short_at(&course, &slots, 0, 150.).unwrap();
+        field.schedule_formation(0, 3506);
+        for _ in 0..3506 {
+            let cars = field.step(Phase::Formation).unwrap();
+            assert!(cars.iter().all(|c| c.motion.speed_mps * 3.6 <= 70.));
+        }
+        for car in field.cars() {
+            assert!(car.motion.speed_mps * 3.6 >= 69.8, "{car:?}");
+            let row_m = 9. * f64::from((car.motion.slot - 1) / 2);
+            assert!((car.station_m + row_m - course.short_signal_m()).abs() < 2.);
+        }
     }
 
     #[test]

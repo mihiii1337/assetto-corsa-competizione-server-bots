@@ -47,6 +47,23 @@ fn advance(ticks: u32) -> String {
 }
 
 #[test]
+fn short_green_preserves_the_station_origin_and_the_reassigned_rows() {
+    let commands = [race(1).to_string(), regrid(1, &grid(&[41, 4, 260]))];
+    let replies = common::run_with(&commands, &["--short-green", "0"]);
+    for (i, slots) in [[2, 3], [3, 1]].into_iter().enumerate() {
+        assert_eq!(replies[i]["ok"], true);
+        for (c, slot) in slots.into_iter().enumerate() {
+            let car = &replies[i]["cars"][c];
+            assert_eq!(car["slot"], slot);
+            // Mixed has its finish at station 100. The short grid
+            // starts 150 m before the requested signal at the finish.
+            let station = -50. - f64::from((slot - 1) / 2) * 9.;
+            assert!((car["stationM"].as_f64().unwrap() - station).abs() < 0.01);
+        }
+    }
+}
+
+#[test]
 fn updates_use_the_race_ids_after_a_change_of_grid() {
     let advance = |id| {
         json!({"op":"advance","epoch":1,"ticks":12,"updates":[

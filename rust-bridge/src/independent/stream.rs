@@ -561,7 +561,7 @@ fn course(args: &[OsString]) -> io::Result<(ClosedCourse, Reports)> {
     let usage = || {
         io::Error::new(
             io::ErrorKind::InvalidInput,
-            "Use driver --field [positions.csv crossing_m | --map track.json] [--pits path.json] [--timing default | --timing start_m first_m second_m] [--motion ticks].",
+            "Use driver --field [positions.csv crossing_m | --map track.json] [--pits path.json] [--timing default | --timing start_m first_m second_m] [--motion ticks] [--short-green fraction].",
         )
     };
     let metres = |s: &OsString| {
@@ -570,7 +570,9 @@ fn course(args: &[OsString]) -> io::Result<(ClosedCourse, Reports)> {
             .filter(|s| s.is_finite() && *s >= 10.)
             .ok_or_else(usage)
     };
-    let option = |s: &OsString| s == "--pits" || s == "--timing" || s == "--motion" || s == "--map";
+    let option = |s: &OsString| {
+        s == "--pits" || s == "--timing" || s == "--motion" || s == "--map" || s == "--short-green"
+    };
     let (mut source, mut rest) = match args {
         [path, crossing, tail @ ..] if !option(path) && !path.is_empty() => {
             (Some(Source::Recording(path, metres(crossing)?)), tail)
@@ -581,12 +583,23 @@ fn course(args: &[OsString]) -> io::Result<(ClosedCourse, Reports)> {
     let mut report_lines = false;
     let mut motion = None;
     let mut gates = None;
+    let mut short_green = None;
     while !rest.is_empty() {
         rest = match rest {
             [flag, path, tail @ ..]
                 if flag == "--map" && source.is_none() && !option(path) && !path.is_empty() =>
             {
                 source = Some(Source::Map(path));
+                tail
+            }
+            [flag, fraction, tail @ ..] if flag == "--short-green" && short_green.is_none() => {
+                short_green = Some(
+                    fraction
+                        .to_str()
+                        .and_then(|v| v.parse::<f64>().ok())
+                        .filter(|n| (0.0..1.).contains(n))
+                        .ok_or_else(usage)?,
+                );
                 tail
             }
             [flag, interval, tail @ ..] if flag == "--motion" && motion.is_none() => {
@@ -626,6 +639,11 @@ fn course(args: &[OsString]) -> io::Result<(ClosedCourse, Reports)> {
             .map_err(io::Error::other)?,
         (None, None) => ClosedCourse::mixed().map_err(io::Error::other)?,
     };
+    if let Some(fraction) = short_green {
+        course = course
+            .with_short_green(fraction)
+            .map_err(io::Error::other)?;
+    }
     if let Some(path) = layout {
         let (pits, limit) = pits::read(File::open(path)?)?;
         course = course
@@ -659,6 +677,12 @@ mod tests {
     fn reject_incomplete_or_repeated_field_arguments_before_opening_a_file() {
         for args in [
             &["--motion"][..],
+            &["--short-green"],
+            &["--short-green", "NaN"],
+            &["--short-green", "-0.1"],
+            &["--short-green", "1"],
+            &["--short-green", "0.96", "--short-green", "0.97"],
+            &["--map", "--short-green", "0.5"],
             &["--map"],
             &["--map", ""],
             &["--map", "--motion", "1"],
