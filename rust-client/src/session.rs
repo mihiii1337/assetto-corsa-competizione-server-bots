@@ -1,5 +1,6 @@
 #[path = "../../atomic_file.rs"]
 mod atomic_file;
+use crate::profile::Track;
 use serde_json::{json, Value};
 use std::{
     env,
@@ -45,7 +46,7 @@ pub struct Settings {
     pub tcp: u16,
     pub udp: u16,
     pub count: u8,
-    pub track: String,
+    pub track: Track,
     pub password: String,
     pub runtime: PathBuf,
     pub game: PathBuf,
@@ -76,17 +77,21 @@ impl Settings {
                 "Select the installed Assetto Corsa Competizione game executable",
             ));
         }
-        if self.track.is_empty() || !circuits(&self.game).contains(&self.track) {
+        if !circuits(&self.game).iter().any(|id| id == self.track.id()) {
             return Err(io::Error::other("Select a circuit installed with the game"));
         }
-        let data_profile = self.track == "misano"
-            && crate::profile::directory(&self.runtime)
+        if self.track != Track::Misano && self.trace_misano_bmw {
+            return Err(io::Error::other("BMW #28 diagnostics require Misano."));
+        }
+        let data_profile = !self.runtime.as_os_str().is_empty()
+            && crate::profile::directory(&self.runtime, self.track)
                 .join("drivers.private.json")
                 .is_file();
         if !data_profile {
-            return Err(io::Error::other(
-                "Select your Misano profile folder containing drivers.private.json.",
-            ));
+            return Err(io::Error::other(format!(
+                "Select the {} profile folder containing drivers.private.json.",
+                self.track.label()
+            )));
         }
         Ok(())
     }
@@ -185,49 +190,63 @@ fn worker_main(s: Settings, folder: &Path) -> io::Result<i32> {
     let mut input = serde_json::to_value(&s)?;
     input["working"] = json!(folder);
     input["bridgeBackend"] = json!("rust");
-    if s.track == "misano" {
-        report(
-            folder,
-            "checking-track",
-            json!({"track":"misano","profileBackend":"rust"}),
-        )?;
-        let cache = folder
+    report(
+        folder,
+        "checking-track",
+        json!({"track":s.track,"profileBackend":"rust"}),
+    )?;
+    let (profile, scene_key) = crate::profile::prepare(&s.runtime, &s.game, s.track)?;
+    if folder.join("stop").exists() {
+        report(folder, "stopped", json!({"track":s.track}))?;
+        return Ok(0);
+    }
+    let name = s.track.cache();
+    let local = profile.directory.join(&name);
+    // The GP manifest binds its adjacent cache to the other profile files.
+    let mut candidates = Vec::new();
+    if s.track == Track::Misano {
+        let app_data = folder
             .parent()
             .and_then(Path::parent)
-            .ok_or_else(|| io::Error::other("Missing application data directory"))?
-            .join("scene-cache/misano.private.json.gz");
-        let (profile, scene_key) = crate::profile::prepare(&s.runtime, &s.game)?;
-        if folder.join("stop").exists() {
-            report(folder, "stopped", json!({"track":"misano"}))?;
-            return Ok(0);
-        }
-        let cache = [cache,profile.directory.join("misano.private.json.gz")].into_iter().find(|f|scene_key.matches(f)).ok_or_else(|| io::Error::other("Missing or outdated scene. Provide your matching misano.private.json.gz in the Misano profile or the local scene-cache folder."))?;
-        input["scene"] = json!(cache);
-        let grid = profile.directory.join("race-start");
-        if profile.departures.len() != 24
-            || !grid.join("grid-reference").is_dir()
-            || !grid
-                .join("original-grid-physics.private.jsonl.gz")
-                .is_file()
-            || !grid
-                .join("original-formation-slot-rules.private.jsonl.gz")
-                .is_file()
-        {
-            return Err(io::Error::other(
-                "Missing Misano driver or short formation reference files.",
-            ));
-        }
-        if s.check_profile_only {
-            report(
-                folder,
-                "profile-ready",
-                json!({"track":"misano","profileBackend":"rust","sceneSource":"cache",
-                  "checkpointSlot":profile.car_id,"modelSlot":profile.model_slot,"drivers":profile.departures.len()}),
-            )?;
-            return Ok(0);
-        }
-        input["preparedProfile"] = serde_json::to_value(profile)?;
+            .ok_or_else(|| io::Error::other("Missing application data directory"))?;
+        candidates.push(app_data.join("scene-cache").join(&name));
     }
+    candidates.push(local);
+    let cache = candidates
+        .into_iter()
+        .find(|f| scene_key.matches(f))
+        .ok_or_else(|| {
+            io::Error::other(format!(
+                "Missing or outdated scene. Put the matching {name} in the {} profile folder.",
+                s.track.label()
+            ))
+        })?;
+    input["scene"] = json!(cache);
+    let grid = profile.directory.join("race-start");
+    if profile.departures.len() != 24
+        || !grid.join("grid-reference").is_dir()
+        || !grid
+            .join("original-grid-physics.private.jsonl.gz")
+            .is_file()
+        || !grid
+            .join("original-formation-slot-rules.private.jsonl.gz")
+            .is_file()
+    {
+        return Err(io::Error::other(format!(
+            "Missing {} driver or short formation reference files.",
+            s.track.label()
+        )));
+    }
+    if s.check_profile_only {
+        report(
+            folder,
+            "profile-ready",
+            json!({"track":s.track,"profileBackend":"rust","sceneSource":"cache",
+                  "checkpointSlot":profile.car_id,"modelSlot":profile.model_slot,"drivers":profile.departures.len()}),
+        )?;
+        return Ok(0);
+    }
+    input["preparedProfile"] = serde_json::to_value(profile)?;
     let mut child = Command::new(app_folder()?.join("driver.exe"))
         .current_dir(folder)
         .creation_flags(0x08000000)
@@ -296,6 +315,22 @@ pub fn headless() -> io::Result<i32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn only_known_profile_ids_round_trip_on_the_wire() {
+        let mut settings = json!({"host":"127.0.0.1","tcp":9232,"udp":9231,"count":1,
+            "password":"","runtime":"fixture","game":"fixture","checkProfileOnly":true});
+        for track in [Track::Misano, Track::Nurburgring] {
+            settings["track"] = json!(track.id());
+            let read: Settings = serde_json::from_value(settings.clone()).unwrap();
+            assert_eq!(read.track, track);
+            assert_eq!(serde_json::to_value(read).unwrap()["track"], track.id());
+        }
+        for invalid in ["", "nurburgring_24h", "../misano", "unknown"] {
+            settings["track"] = json!(invalid);
+            assert!(serde_json::from_value::<Settings>(settings.clone()).is_err());
+        }
+    }
+
     #[test]
     fn measured_time_is_in_milliseconds() {
         assert_eq!(lap_time(108106), "1:48.106");

@@ -10,7 +10,7 @@ use serde_json::Value;
 fn read(path: PathBuf) -> Result<Value> {
     game_json(&fs::read(path).map_err(|_| INVALID)?).map_err(|_| INVALID)
 }
-fn gates(file: &Path, track: &str) -> Result<[f64; 3]> {
+pub(super) fn gates(file: &Path, track: &str) -> Result<[f64; 3]> {
     let sequence = file
         .file_name()
         .and_then(|n| n.to_str())
@@ -79,7 +79,7 @@ impl Timing {
             return Err(INVALID);
         }
         let length = g.read::<f64>(manager + 0xf8 + 0x70)?;
-        let gates = gates(path, "misano")?;
+        let gates = gates(path, s.circuit.name())?;
         let [start, end] = g.read::<[u64; 2]>(s.track + 0x10)?;
         let n = end
             .checked_sub(start)
@@ -215,7 +215,7 @@ pub unsafe extern "C" fn bridge_timing_lines(
     status(
         gates(
             &PathBuf::from(OsString::from_wide(slice::from_raw_parts(path, n))),
-            "misano",
+            Circuit::Misano.name(),
         )
         .map(|v| *out = v),
     )

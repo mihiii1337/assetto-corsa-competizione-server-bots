@@ -91,7 +91,7 @@ Extract the ZIP into a separate directory and start `Server Bots.exe`. The launc
 
 ## Existing Misano profiles
 
-Select the profile root in **Setup & files**. This layout describes an existing reference set. Profile generation is tracked in [issue #5](https://github.com/mihiii1337/assetto-corsa-competizione-server-bots/issues/5).
+Select the circuit and the profile root in **Setup & files**. The following layout describes an existing Misano reference set. See [Nürburgring GP](docs/gp-profile.md) for the extra inputs and checks for that layout. Profile generation is tracked in [issue #5](https://github.com/mihiii1337/assetto-corsa-competizione-server-bots/issues/5).
 
 ```text
 misano/
@@ -118,7 +118,7 @@ The tests marked `#[ignore]` need additional local inputs. The simulator tests u
 With those four inputs set, run the two offline Misano checks in sequence. One follows five cars as they leave boxes 2–6 and drive for 175 seconds. The other suppresses the first start for two cars and checks that each uses its starter once and moves away. Both tests use the local simulator without opening a game connection.
 
 ```powershell
-cargo test --release --locked --manifest-path .\rust-bridge\Cargo.toml --lib worker::offline -- --ignored --skip local_pit_trajectory --test-threads 1 --nocapture
+cargo test --release --locked --manifest-path .\rust-bridge\Cargo.toml --lib worker::offline -- --ignored --skip local_pit_trajectory --skip worker::offline::gp:: --test-threads 1 --nocapture
 ```
 
 ### Optional private reference recording

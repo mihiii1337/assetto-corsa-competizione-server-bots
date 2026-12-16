@@ -1,4 +1,4 @@
-//! Reconstruct the standing Misano field from the qualifying order, stopped
+//! Reconstruct the standing field from the qualifying order, stopped
 //! race checkpoint, and two independent observations of the original start.
 use crate::{checkpoint_json::game_json, Result, INVALID};
 mod placement;
@@ -90,8 +90,8 @@ impl Grid {
             self.reference.close_order_u,
         ))
     }
-    pub(crate) fn open(dir: &Path, cache: &Path) -> Result<Self> {
-        let reference = Reference::open(dir, "misano")?;
+    pub(crate) fn open(dir: &Path, cache: &Path, circuit: crate::track::Circuit) -> Result<Self> {
+        let reference = Reference::open(dir, circuit.name())?;
         let frames = reference.road_frames(cache)?;
         let entries = rows(&reference.race["officialTiming"], "entryList")?
             .iter()
@@ -444,8 +444,8 @@ pub unsafe extern "C" fn bridge_race_reference(
         return std::ptr::null_mut();
     }
     let path = PathBuf::from(OsString::from_wide(slice::from_raw_parts(path, len)));
-    let Ok(raw) =
-        Reference::open(&path, "misano").and_then(|r| serde_json::to_vec(&r).map_err(|_| INVALID))
+    let Ok(raw) = Reference::open(&path, crate::track::Circuit::Misano.name())
+        .and_then(|r| serde_json::to_vec(&r).map_err(|_| INVALID))
     else {
         return std::ptr::null_mut();
     };

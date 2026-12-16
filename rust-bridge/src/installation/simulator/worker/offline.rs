@@ -1,6 +1,8 @@
 //! Local physics regression tests, with no connections to a game server.
 use super::*;
 
+mod gp;
+
 // The accelerated runtime binds one CPU per process. Do not race two worlds
 // when running these tests with the test harness's default thread count.
 static OFFLINE_WORLD: std::sync::Mutex<()> = std::sync::Mutex::new(());

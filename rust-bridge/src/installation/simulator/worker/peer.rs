@@ -36,11 +36,26 @@ pub(super) struct Peer {
     pub stopped_since: Option<Instant>,
     pub last_pos: Option<[f64; 3]>,
 }
+fn matches_server(circuit: Circuit, track: &str, welcome_port: u16, selected_port: u16) -> bool {
+    track == circuit.name() && welcome_port == selected_port
+}
+#[test]
+fn circuit_and_port_must_both_match() {
+    for (selected, other) in [
+        (Circuit::Misano, Circuit::Nurburgring),
+        (Circuit::Nurburgring, Circuit::Misano),
+    ] {
+        assert!(matches_server(selected, selected.name(), 9231, 9231));
+        assert!(!matches_server(selected, other.name(), 9231, 9231));
+        assert!(!matches_server(selected, selected.name(), 9232, 9231));
+        assert!(!matches_server(selected, "nurburgring_24h", 9231, 9231));
+    }
+}
 impl Peer {
-    pub fn open(spec: Join, id: i32) -> io::Result<Self> {
+    pub fn open(spec: Join, id: i32, circuit: Circuit) -> io::Result<Self> {
         let (tcp, udp, response) = spec.connect()?;
         let w = Welcome::read(&response).map_err(|_| err("Invalid server welcome"))?;
-        if w.track != "misano" || w.udp_port != spec.udp {
+        if !matches_server(circuit, &w.track, w.udp_port, spec.udp) {
             return Err(err(
                 "Server track or UDP port does not match the selected profile",
             ));

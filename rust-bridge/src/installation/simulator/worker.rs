@@ -1,5 +1,5 @@
-//! Native end-to-end Misano session. The simulator never leaves its owner thread.
-use super::Simulator;
+//! Native end-to-end session. The simulator never leaves its owner thread.
+use super::{Circuit, Simulator};
 use crate::{
     clock::Crossing,
     join::{Join, Rejection},
@@ -7,6 +7,7 @@ use crate::{
 };
 use serde::Deserialize;
 use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
 use std::{
     collections::{BTreeMap, VecDeque},
     fs, io,
@@ -31,7 +32,7 @@ struct Config {
     game: PathBuf,
     scene: PathBuf,
     count: usize,
-    track: String,
+    track: Circuit,
     #[serde(rename = "preparedProfile")]
     profile: Profile,
     #[serde(default, rename = "traceMisanoBMW")]
@@ -39,10 +40,73 @@ struct Config {
 }
 #[derive(Deserialize)]
 struct Profile {
+    track: Circuit,
+    early: PathBuf,
     baseline: PathBuf,
     rolling: PathBuf,
     directory: PathBuf,
     departures: Vec<(u16, u8, f64)>,
+}
+impl Profile {
+    fn verify(&self, circuit: Circuit, scene: &Path) -> io::Result<[String; 4]> {
+        let root = &self.directory;
+        if self.track != circuit
+            || self.baseline.parent() != Some(root.join("checkpoint").as_path())
+            || self.rolling.parent() != Some(root.join("flying/checkpoint").as_path())
+            || match circuit {
+                Circuit::Misano => self.early != self.baseline,
+                Circuit::Nurburgring => {
+                    self.early.parent() != Some(root.join("session-start/checkpoint").as_path())
+                }
+            }
+        {
+            return Err(err("The selected circuit and profile do not agree"));
+        }
+        let hash = |p: &Path| -> io::Result<String> {
+            let mut digest = Sha256::new();
+            io::copy(&mut fs::File::open(p)?, &mut digest)?;
+            Ok(format!("{:x}", digest.finalize()))
+        };
+        let save = |path: &Path| -> io::Result<[String; 2]> {
+            let prefix = path
+                .file_name()
+                .and_then(|p| p.to_str())
+                .and_then(|s| s.strip_suffix("P.json"))
+                .filter(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()))
+                .ok_or_else(|| err("Invalid physics save name"))?;
+            Ok([
+                hash(path)?,
+                hash(&path.with_file_name(format!("{prefix}R.json")))?,
+            ])
+        };
+        let [bp, br] = save(&self.baseline)?;
+        let [fp, fr] = save(&self.rolling)?;
+        if circuit == Circuit::Nurburgring {
+            let proof: Value =
+                serde_json::from_slice(&fs::read(root.join("provenance.private.json"))?)?;
+            let files = &proof["profileSha256"];
+            if proof["version"] != 1
+                || proof["track"] != circuit.name()
+                || files["nurburgring.private.json.gz"] != hash(scene)?
+            {
+                return Err(err(
+                    "The scene does not match the prepared Nürburgring GP profile",
+                ));
+            }
+            // Use only fixed names and paths selected by the launcher. No reads from manifest paths.
+            for file in [
+                "garage.private.json",
+                "pit-starts.private.json",
+                "race-start/original-grid-physics.private.jsonl.gz",
+                "race-start/original-formation-slot-rules.private.jsonl.gz",
+            ] {
+                if files[file] != hash(&root.join(file))? {
+                    return Err(err("The pit or grid reference has changed"));
+                }
+            }
+        }
+        Ok([bp, br, fp, fr])
+    }
 }
 fn err(text: impl Into<String>) -> io::Error {
     io::Error::other(text.into())
@@ -52,7 +116,7 @@ trait EngineResult<T> {
 }
 impl<T> EngineResult<T> for crate::Result<T> {
     fn at(self, name: &str) -> io::Result<T> {
-        self.map_err(|code| err(format!("Misano: {name} failed ({code})")))
+        self.map_err(|code| err(format!("{name} failed ({code})")))
     }
 }
 fn write(path: &str, v: Value) -> io::Result<()> {
@@ -60,32 +124,35 @@ fn write(path: &str, v: Value) -> io::Result<()> {
     fs::write(&tmp, serde_json::to_vec(&v)?)?;
     atomic_file::replace(tmp, path)
 }
-fn status(mut v: Value) -> io::Result<()> {
+fn status(circuit: Option<Circuit>, mut v: Value) -> io::Result<()> {
     v["wallTime"] = json!(SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
         .as_secs_f64());
     v["bridgeBackend"] = json!("rust");
     v["clockBackend"] = json!("rust");
-    v["track"] = json!("misano");
+    v["track"] = json!(circuit);
     write("status.json", v)
 }
 pub fn drive() -> io::Result<()> {
-    let result = run();
+    let input: io::Result<Config> = serde_json::from_reader(io::stdin().lock())
+        .map_err(|_| err("Invalid driver settings or unsupported circuit"));
+    let circuit = input.as_ref().ok().map(|c| c.track);
+    let result = input.and_then(run);
     if let Err(e) = &result {
         let mut failure = json!({"phase":"failed","error":e.to_string()});
         if let Some(reason) = Rejection::from_error(e) {
             failure["joinRejectCode"] = json!(reason.code);
         }
-        status(failure)?;
+        status(circuit, failure)?;
     }
     result
 }
 fn stop() -> bool {
     Path::new("stop").exists()
 }
-fn finish() -> io::Result<()> {
-    status(json!({"phase":"stopped"}))
+fn finish(circuit: Circuit) -> io::Result<()> {
+    status(Some(circuit), json!({"phase":"stopped"}))
 }
 #[derive(Deserialize)]
 struct Command {
@@ -215,28 +282,23 @@ impl Control {
             last: format!("Driver {n}"),
             short: "BOT".into(),
         };
+        let circuit = c.track;
         self.pending = Some(Job {
             num: n,
             seq,
-            handle: thread::Builder::new().spawn(move || Peer::open(spec, id))?,
+            handle: thread::Builder::new().spawn(move || Peer::open(spec, id, circuit))?,
         });
         Ok(())
     }
 }
-fn run() -> io::Result<()> {
-    let c: Config =
-        serde_json::from_reader(io::stdin().lock()).map_err(|_| err("Invalid driver settings"))?;
-    if c.track != "misano"
-        || !(c.host.is_loopback() || c.host.is_private())
-        || c.count > 24
-        || c.tcp == 0
-        || c.udp == 0
-    {
-        return Err(err("Check Misano, LAN endpoint and driver count"));
+fn run(c: Config) -> io::Result<()> {
+    if !(c.host.is_loopback() || c.host.is_private()) || c.count > 24 || c.tcp == 0 || c.udp == 0 {
+        return Err(err("Check the LAN endpoint and driver count"));
     }
-    status(json!({"phase":"loading-world"}))?;
-    let mut w = Simulator::open(&c.game).at("installed game")?;
-    w.scene(&c.scene).at("scene")?;
+    let expected = c.profile.verify(c.track, &c.scene)?;
+    status(Some(c.track), json!({"phase":"loading-world"}))?;
+    let mut w = Simulator::for_circuit(&c.game, c.track).at("installed game")?;
+    w.scene_for_profile(&c.scene, Some(&expected)).at("scene")?;
     let mut ids = BTreeMap::new();
     for (&id, m) in &w.models {
         let n = serde_json::from_value::<u16>(m["raceNumber"].clone())?;
@@ -250,25 +312,32 @@ fn run() -> io::Result<()> {
         || c.profile
             .departures
             .iter()
+            .map(|row| row.0)
+            .collect::<std::collections::BTreeSet<_>>()
+            .len()
+            != 24
+        || c.profile
+            .departures
+            .iter()
             .any(|(n, m, _)| ids.get(n).map(|i| i.1) != Some(*m))
     {
-        return Err(err("Misano driver profile does not match the scene"));
+        return Err(err("Driver profile does not match the scene"));
     }
     for id in w.models.keys().copied().collect::<Vec<_>>() {
         if stop() {
-            return finish();
+            return finish(c.track);
         }
         w.construct_driver(id).at("driver construction")?;
     }
     w.restore_field(&c.profile.rolling).at("field restore")?;
-    w.garage_reference(&c.profile.baseline)
+    w.profile_garages(&c.profile.baseline, &c.profile.early)
         .at("pit reference")?;
     w.open_grid(&c.profile.directory.join("race-start"))
         .at("race reference")?;
     w.timing(&c.profile.rolling).at("timing gates")?;
     w.accelerate().at("Windows Hypervisor Platform")?;
     w.prepare_governor().at("formation controls")?;
-    status(json!({"phase":"physics-preflight"}))?;
+    status(Some(c.track), json!({"phase":"physics-preflight"}))?;
     for _ in 0..160 {
         w.step().at("warmup")?
     }
@@ -280,6 +349,7 @@ fn run() -> io::Result<()> {
     eprintln!("24-car preflight {hz:.1} Hz");
     if hz < 400. {
         return status(
+            Some(c.track),
             json!({"phase":"insufficient-physics-rate","measuredHz":hz,"requiredHz":400}),
         );
     }
@@ -289,7 +359,7 @@ fn run() -> io::Result<()> {
     let mut order = c.profile.departures.clone();
     order.sort_by(|a, b| a.2.total_cmp(&b.2));
     let mut control = Control {
-        disk: disk::Disk::start()?,
+        disk: disk::Disk::start(c.track)?,
         ids,
         done: 0,
         pending: None,
@@ -319,6 +389,7 @@ fn run() -> io::Result<()> {
         if debt > 800. {
             control.disk.close()?;
             return status(
+                Some(c.track),
                 json!({"phase":"fell-behind-real-time","lagMs":debt*2.5,"tick":w.tick,"slowWorkerCalls":report.slow,"recentPhysicsClock":report.windows,"stagePeaksMs":report.maxima}),
             );
         }
@@ -330,7 +401,7 @@ fn run() -> io::Result<()> {
                     control.disk.rows(std::mem::take(&mut report.records))?;
                 }
                 control.disk.close()?;
-                return finish();
+                return finish(c.track);
             }
             control.poll(&c, &mut w, &mut peers)?;
             if c.count > 0
@@ -427,7 +498,7 @@ fn run() -> io::Result<()> {
                 peers.len(),
                 traffic.bodies().count()
             );
-            err(format!("Misano: physics step failed ({code})"))
+            err(format!("Physics step failed ({code})"))
         })?;
         report.measure("physics", step);
         if report.recovery.due(w.tick, debt) {
@@ -681,6 +752,26 @@ impl Report {
             }),
         )
     }
+}
+
+#[cfg(test)]
+pub(super) fn verify_fixture(
+    track: Circuit,
+    directory: PathBuf,
+    baseline: PathBuf,
+    early: PathBuf,
+    rolling: PathBuf,
+    scene: &Path,
+) -> io::Result<[String; 4]> {
+    Profile {
+        track,
+        directory,
+        baseline,
+        early,
+        rolling,
+        departures: vec![],
+    }
+    .verify(track, scene)
 }
 
 #[cfg(test)]

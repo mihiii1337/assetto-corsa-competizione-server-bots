@@ -35,7 +35,7 @@ impl Simulator {
     }
     pub(in crate::installation) fn open_grid(&mut self, dir: &Path) -> Result<()> {
         let cache = self.scene_path.as_ref().ok_or(INVALID)?;
-        let grid = Grid::open(dir, cache)?;
+        let grid = Grid::open(dir, cache, self.circuit)?;
         self.end_grid()?;
         self.race_grid = Some(grid);
         Ok(())
@@ -150,7 +150,7 @@ impl Simulator {
     }
 }
 /// # Safety
-/// Supply a local Misano race reference directory as a readable UTF-16 slice.
+/// Supply a local race reference directory as a readable UTF-16 slice.
 #[no_mangle]
 pub unsafe extern "C" fn bridge_simulator_grid_open(
     s: &mut Simulator,

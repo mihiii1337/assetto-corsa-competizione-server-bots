@@ -25,7 +25,11 @@ fn numbers<const N: usize>(j: &Json, keys: [&str; N]) -> Result<[f64; N]> {
     }
     Ok(values)
 }
+mod pits;
+#[cfg(test)]
+mod profile_tests;
 pub(super) struct Saved {
+    pits: Option<Box<pits::Starts>>,
     entries: BTreeMap<(i32, i32), i32>,
     states: BTreeMap<i32, usize>,
     physics: Json,
@@ -33,54 +37,73 @@ pub(super) struct Saved {
     drivers: Json,
 }
 impl Saved {
-    fn car(&self, record: &Json, pit: Option<usize>) -> Result<(Json, &Json, &Json)> {
-        let cars = self.physics["cars"].as_array().ok_or(INVALID)?;
+    fn body(&self, id: i32) -> Result<&Json> {
+        self.physics["cars"]
+            .get(usize::try_from(id).map_err(|_| INVALID)?)
+            .ok_or(INVALID)
+    }
+    fn state(&self, id: i32) -> Result<&Json> {
+        self.race["carStates"]
+            .get(*self.states.get(&id).ok_or(INVALID)?)
+            .ok_or(INVALID)
+    }
+    fn progress(&self, id: i32) -> Result<f64> {
+        f(&self.state(id)?["carCache"]["lerpSplinePosition"])
+    }
+    fn stationary(&self, id: i32) -> Result<()> {
+        let [x, y, z] = numbers(&self.body(id)?["body"]["velocity"], ["x", "y", "z"])?;
+        if x.hypot(y).hypot(z) > 0.03 {
+            return Err(INVALID);
+        }
+        Ok(())
+    }
+    fn waiting(&self, id: i32) -> Result<()> {
+        self.stationary(id)?;
+        let saved = self.body(id)?;
+        if integer(&saved["ai"]["currentSpline"])? != 1
+            || flag(&saved["isEngineIgnitionOn"])? != 0
+            || integer(&self.state(id)?["aiCommand"])? != 4
+        {
+            return Err(INVALID);
+        }
+        Ok(())
+    }
+    // Driver inputs belong to the baseline identity. The pose and its header
+    // come from one stationary observation. Timing belongs to the assigned box.
+    fn car(&self, record: &Json, pit: Option<usize>) -> Result<(Json, &Json, f64, &Self)> {
         let key = (
             integer(&record["raceNumber"])?,
             integer(&record["carModel"])?,
         );
-        let source = *self.entries.get(&key).ok_or(INVALID)?;
-        let mut saved = cars
-            .get(usize::try_from(source).map_err(|_| INVALID)?)
-            .cloned()
-            .ok_or(INVALID)?;
-        let sample = &self.drivers["cars"][source.to_string()];
+        let id = *self.entries.get(&key).ok_or(INVALID)?;
+        let sample = &self.drivers["cars"][id.to_string()];
         if record["raceNumber"] != sample["raceNumber"]
             || record["carModel"] != sample["carModel"]
-            || integer(&sample["carId"])? != source
+            || integer(&sample["carId"])? != id
         {
             return Err(INVALID);
         }
-        let race = self.race["carStates"]
-            .get(*self.states.get(&source).ok_or(INVALID)?)
-            .ok_or(INVALID)?;
-        if let Some(slot) = pit {
-            let [x, y, z] = numbers(&saved["body"]["velocity"], ["x", "y", "z"])?;
-            if x.hypot(y).hypot(z) > 0.03
-                || integer(&saved["ai"]["currentSpline"])? != 1
-                || flag(&saved["isEngineIgnitionOn"])? != 0
-                || integer(&race["aiCommand"])? != 4
-            {
-                return Err(INVALID);
-            }
-            let target = cars
-                .get(slot.checked_sub(1).ok_or(INVALID)?)
-                .ok_or(INVALID)?;
-            let dest = crate::garage::position(&target["body"]).ok_or(INVALID)?;
-            crate::garage::place(&mut saved, dest).ok_or(INVALID)?;
-        }
-        // A moved driver keeps its original car and steering parameters.
-        // Track progress belongs to the assigned box, including across the
-        // start-line wrap. The timing table is keyed by car ID, not row order.
-        let race = if let Some(slot) = pit {
-            let owner = i32::try_from(slot - 1).map_err(|_| INVALID)?;
-            self.race["carStates"]
-                .get(*self.states.get(&owner).ok_or(INVALID)?)
-                .ok_or(INVALID)?
-        } else {
-            race
+        let Some(slot) = pit else {
+            return Ok((self.body(id)?.clone(), sample, self.progress(id)?, self));
         };
-        Ok((saved, sample, race))
+        let index = slot.checked_sub(1).ok_or(INVALID)?;
+        let (source, owner, dest, progress) = if let Some(plan) = &self.pits {
+            let (source, owner) = plan.driver(self, id)?;
+            let (dest, progress) = plan.slot(index)?;
+            (source, owner, dest, progress)
+        } else {
+            let target = i32::try_from(index).map_err(|_| INVALID)?;
+            (
+                self,
+                id,
+                crate::garage::position(&self.body(target)?["body"]).ok_or(INVALID)?,
+                self.progress(target)?,
+            )
+        };
+        source.waiting(owner)?;
+        let mut saved = source.body(owner)?.clone();
+        crate::garage::place(&mut saved, dest).ok_or(INVALID)?;
+        Ok((saved, sample, progress, source))
     }
     fn header(&self) -> Result<serde_json::Map<String, Json>> {
         Ok(self
@@ -92,7 +115,7 @@ impl Saved {
             .map(|(k, v)| (k.clone(), v.clone()))
             .collect())
     }
-    fn load(path: &Path) -> Result<Self> {
+    fn load(path: &Path, circuit: Circuit) -> Result<Self> {
         let parent = path.parent().ok_or(INVALID)?;
         let root = parent.parent().ok_or(INVALID)?;
         let file = path.file_name().and_then(|n| n.to_str()).ok_or(INVALID)?;
@@ -104,7 +127,7 @@ impl Saved {
         let header =
             game_json(&fs::read(parent.join(format!("{number}H.json"))).map_err(|_| INVALID)?)
                 .map_err(|_| INVALID)?;
-        if header["trackName"] != "misano" || header["sessionType"] != "Qualifying" {
+        if header["trackName"] != circuit.name() || header["sessionType"] != "Qualifying" {
             return Err(INVALID);
         }
         let manifest: BTreeMap<String, String> = serde_json::from_slice(
@@ -120,12 +143,15 @@ impl Saved {
         };
         let drivers = bound(&root.join("drivers.private.json"), "drivers.private.json")?;
         if drivers["checkpoint"] != race
-            || drivers["track"] != "misano"
+            || drivers["track"] != circuit.name()
             || drivers["session"] != "Qualifying"
         {
             return Err(INVALID);
         }
         let race = bound(&parent.join(&race), &race)?;
+        Self::from_parts(bound(path, file)?, race, drivers)
+    }
+    fn from_parts(physics: Json, race: Json, drivers: Json) -> Result<Self> {
         let mut entries = BTreeMap::new();
         for e in race["officialTiming"]["entryList"]
             .as_array()
@@ -150,7 +176,8 @@ impl Saved {
         Ok(Self {
             entries,
             states,
-            physics: bound(path, file)?,
+            physics,
+            pits: None,
             race,
             drivers,
         })
@@ -266,7 +293,11 @@ impl Simulator {
         if self.epoch.is_some() || self.drivers.is_empty() {
             return Err(INVALID);
         }
-        let s = Saved::load(file)?;
+        if pits.is_some() && self.circuit != Circuit::Misano {
+            // The original C call supplies one stationary checkpoint only.
+            return Err(INVALID);
+        }
+        let s = Saved::load(file, self.circuit)?;
         let cars = s.physics["cars"].as_array().ok_or(INVALID)?;
         if let Some(pits) = pits {
             let occupied: std::collections::BTreeSet<_> = pits.values().collect();
@@ -283,20 +314,14 @@ impl Simulator {
         let mut epoch = None;
         for (&id, &(car, driver)) in &self.drivers {
             let record = self.models.get(&id).ok_or(INVALID)?;
-            let (saved, sample, race) = s.car(record, pits.map(|slots| slots[&id]))?;
+            let (saved, sample, progress, _) = s.car(record, pits.map(|slots| slots[&id]))?;
             CarRestore {
                 builder: &mut b,
                 engine: self.engine,
                 track: self.track,
                 scratch: &mut self.restore_scratch,
             }
-            .apply(
-                (car, driver),
-                &saved,
-                &mut header,
-                sample,
-                f(&race["carCache"]["lerpSplinePosition"])?,
-            )?;
+            .apply((car, driver), &saved, &mut header, sample, progress)?;
             let steering = &sample["steeringReference"];
             if pits.is_some() {
                 self.g.write(car + 0x1182, 0u8)?;
@@ -341,7 +366,21 @@ impl Simulator {
         Ok(())
     }
     pub(in crate::installation) fn garage_reference(&mut self, file: &Path) -> Result<()> {
-        let saved = Saved::load(file)?;
+        self.profile_garages(file, file)
+    }
+    pub(in crate::installation) fn profile_garages(
+        &mut self,
+        file: &Path,
+        early: &Path,
+    ) -> Result<()> {
+        let mut saved = Saved::load(file, self.circuit)?;
+        match self.circuit {
+            Circuit::Misano if early != file => return Err(INVALID),
+            Circuit::Misano => (),
+            Circuit::Nurburgring => {
+                saved.pits = Some(Box::new(pits::Starts::load(&saved, file, early)?))
+            }
+        }
         for id in self.drivers.keys() {
             saved.car(self.models.get(id).ok_or(INVALID)?, Some(1))?;
         }
@@ -354,7 +393,8 @@ impl Simulator {
         }
         let (car, driver) = *self.drivers.get(&id).ok_or(INVALID)?;
         let source = self.pit_reference.as_ref().ok_or(INVALID)?;
-        let (saved, sample, race) = source.car(self.models.get(&id).ok_or(INVALID)?, Some(slot))?;
+        let (saved, sample, progress, physical) =
+            source.car(self.models.get(&id).ok_or(INVALID)?, Some(slot))?;
         let roster = self.g.read::<[u64; 3]>(self.engine + 8)?;
         let time = self.g.read::<u64>(self.engine + 0x38)?;
         let mut b = WorldBuilder::new(self.g.vm, GAME, self.heap)?;
@@ -367,9 +407,9 @@ impl Simulator {
         .apply(
             (car, driver),
             &saved,
-            &mut source.header()?,
+            &mut physical.header()?,
             sample,
-            f(&race["carCache"]["lerpSplinePosition"])?,
+            progress,
         )?;
         self.g.write(car + 0x1182, 0u8)?;
         self.g.call(0x347f320, &[car, 4], &[], &[])?;

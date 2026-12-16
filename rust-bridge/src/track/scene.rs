@@ -1,4 +1,4 @@
-//! Restore a validated, locally captured Misano scene into a fresh world.
+//! Restore a validated, locally captured circuit into a fresh world.
 use super::*;
 use flate2::read::GzDecoder;
 use sha2::{Digest, Sha256};
@@ -16,9 +16,10 @@ struct Identity {
     line: String,
     install: PathBuf,
     packages: Vec<(String, u64, i64)>,
+    checkpoints: Vec<String>,
 }
 #[derive(Deserialize)]
-struct Cache {
+pub(crate) struct Cache {
     identity: Identity,
     scene: Scene,
 }
@@ -66,22 +67,19 @@ fn verify_packages(content: &Path, expected: &[(String, u64, i64)]) -> Result<()
     }
     Ok(())
 }
-pub(crate) fn restore(
-    builder: &mut WorldBuilder,
-    game: &Path,
+pub(crate) fn read(
     cache: &Path,
-    engine: u64,
-    track: u64,
-) -> Result<BTreeMap<i32, Json>> {
+    circuit: Circuit,
+    expected: Option<&[String; 4]>,
+) -> Result<Cache> {
     let file = fs::File::open(cache).map_err(|_| INVALID)?;
     let reader = BufReader::new(GzDecoder::new(file).take(512 * 1024 * 1024));
     let Cache { identity, scene } = serde_json::from_reader(reader).map_err(|_| INVALID)?;
-    let content = game.ancestors().nth(3).ok_or(INVALID)?.join("Content");
     if identity.version != 1
-        || identity.track != "misano"
+        || identity.track != circuit.name()
+        || identity.checkpoints.len() != 4
+        || expected.is_some_and(|hashes| identity.checkpoints.as_slice() != hashes)
         || identity.build != crate::installation::GAME_HASH
-        || fs::canonicalize(identity.install).map_err(|_| INVALID)?
-            != fs::canonicalize(game).map_err(|_| INVALID)?
         || identity.line != scene.lane.hash
         || scene.surfaces.is_empty()
         || scene.models.is_empty()
@@ -95,8 +93,38 @@ pub(crate) fn restore(
             return Err(INVALID);
         }
     }
+    Ok(Cache { identity, scene })
+}
+
+#[cfg(test)]
+impl Cache {
+    pub(crate) fn models(&self) -> &BTreeMap<i32, Json> {
+        &self.scene.models
+    }
+}
+
+pub(crate) fn restore(
+    builder: &mut WorldBuilder,
+    game: &Path,
+    cache: Cache,
+    engine: u64,
+    track: u64,
+) -> Result<BTreeMap<i32, Json>> {
+    let Cache { identity, scene } = cache;
+    let content = game.ancestors().nth(3).ok_or(INVALID)?.join("Content");
+    if fs::canonicalize(identity.install).map_err(|_| INVALID)?
+        != fs::canonicalize(game).map_err(|_| INVALID)?
+    {
+        return Err(INVALID);
+    }
     verify_packages(&content, &identity.packages)?;
-    let blob = fs::read(content.join("Cache/misano/fastlane.ai")).map_err(|_| INVALID)?;
+    let blob = fs::read(
+        content
+            .join("Cache")
+            .join(&identity.track)
+            .join("fastlane.ai"),
+    )
+    .map_err(|_| INVALID)?;
     if format!("{:x}", Sha256::digest(&blob)) != identity.line {
         return Err(INVALID);
     }
