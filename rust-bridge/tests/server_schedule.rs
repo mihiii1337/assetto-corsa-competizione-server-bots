@@ -300,6 +300,17 @@ fn invalid_signals_do_not_change_a_pending_start() {
 }
 
 #[test]
+fn a_long_countdown_to_finish_interval_can_cross_half_the_clock_range() {
+    // The finish time moves up by one f32 step after a 65 ms correction.
+    // Both projections put the finish less than half a cycle after release.
+    let replies = run(&[
+        race(0, &[-100., 0., 1000., 2000., 3000., 2147483520.]).to_string(),
+        signal(&[-35., 65., 1065., 2065., 3065., 2147483648.]),
+    ]);
+    assert!(replies.iter().all(|r| r["ok"] == true), "{replies:?}");
+}
+
+#[test]
 fn use_one_clock_for_one_race_only() {
     let times = [0., 0., 1000., 2000., 3000., 4000.];
     let replies = run(&[

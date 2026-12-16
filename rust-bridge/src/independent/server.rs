@@ -52,7 +52,9 @@ fn check_intervals(times: &[f64], previous: Option<&ServerRace>) -> Result<Vec<I
     let mut pairs = Vec::with_capacity(times.len() * (times.len() - 1) / 2);
     for (i, &end) in times.iter().enumerate() {
         for &start in &times[..i] {
-            let ms = difference(end, start);
+            // The order check uses release as its reference. The interval
+            // from countdown to finish can exceed half a clock cycle.
+            let ms = (end - start).rem_euclid((1_u64 << 32) as f64);
             let mut minimum = ms - below(end) - above(start);
             let mut maximum = ms + above(end) + below(start);
             if let Some(old) = previous.and_then(|r| r.intervals.get(pairs.len())) {
