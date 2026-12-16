@@ -1,6 +1,9 @@
 //! Apply a server grid and successive race schedules to the offline field.
 //! The caller supplies complete message bodies from one clock domain.
-use super::{assigned_entries, boundary_tick, closing::Closing, Entry, LocalCar, Schedule, Worker};
+use super::{
+    assigned_entries, boundary_tick, closing::Closing, Entry, LocalCar, Schedule, Session,
+    TimingCollector, Worker,
+};
 use crate::{grid::grid, schedule::relative};
 use server_bots_sim::{formation::TARGET_KMH, race::ClosedCourse};
 
@@ -94,13 +97,13 @@ fn read_clock(
                 if (current.ms - first.ms).abs() > current.tolerance + first.tolerance {
                     return Err("A known race interval changed.".into());
                 }
+                intervals[i] = first;
                 if i == 2 && old.present & GREEN == 0 && clock.present & GREEN != 0 {
                     // Take the formation marker and the first green from
                     // the same message. At rollover the previous marker
                     // can round past green. Both phases use formation.
                     *bound = old.bounds[1] + current.ms;
                 } else {
-                    intervals[i] = first;
                     *bound = old.bounds[i];
                 }
             } else {
@@ -146,6 +149,17 @@ fn limits(clock: Schedule, start_ms: u32) -> Result<Option<Closing>, String> {
     Closing::with_times(ms(3), ms(4), ms(5), true).map(Some)
 }
 
+impl Session {
+    // Set the timing state once, when the server first confirms green.
+    // A repeat signal must preserve all the sector and lap history.
+    fn confirm_timing(&mut self, clock: Schedule, closing: Option<Closing>) {
+        self.timing = closing
+            .as_ref()
+            .map(|_| TimingCollector::from_server(self.start_ms, clock, &self.entries));
+        self.closing = closing;
+    }
+}
+
 impl<'a> Worker<'a> {
     /// Use one race grid (0x3f) and one schedule (0x28). Include each
     /// message type. Omit the transport length. Use the client's clock.
@@ -165,7 +179,7 @@ impl<'a> Worker<'a> {
         let (clock, intervals) = read_clock(schedule, start_ms, formation_m, None)?;
         let closing = limits(clock, start_ms)?;
         let mut worker = Self::build(course, cars, epoch, start_ms, phases(clock), formation_m)?;
-        worker.session.closing = closing;
+        worker.session.confirm_timing(clock, closing);
         worker.server = Some(ServerRace {
             local,
             clock,
@@ -202,7 +216,7 @@ impl<'a> Worker<'a> {
                     boundary_tick(start, clock.bounds[3]),
                 );
             }
-            self.session.closing = closing;
+            self.session.confirm_timing(clock, closing);
         }
         self.schedule = phases(clock);
         race.clock = clock;

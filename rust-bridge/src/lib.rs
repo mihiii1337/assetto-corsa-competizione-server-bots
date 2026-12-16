@@ -2,7 +2,6 @@
 // All addresses except the borrowed Unicorn instance and output buffers are guest addresses.
 #[path = "../../checkpoint_json.rs"]
 mod checkpoint_json;
-mod clock;
 mod course;
 mod events;
 mod fleet;

@@ -179,6 +179,7 @@ fn a_roster_change_after_a_finish_keeps_the_result_once() {
     let course = ClosedCourse::mixed().unwrap();
     let car = Entry { number: 6, slot: 3 };
     let mut w = Pits::new(&course, vec![car], 1, 0, 0).unwrap();
+    w.session.timing = Some(TimingCollector::new(0, 0, 0, 160_000, 170_000, &[car]).unwrap());
     for _ in 0..155 {
         w.advance_with_traffic(1, HZ, None).unwrap();
         if !w.session.finishes.is_empty() {
@@ -192,6 +193,9 @@ fn a_roster_change_after_a_finish_keeps_the_result_once() {
     assert_eq!(result.len(), 1);
     assert_eq!(result[0].number, 6);
     assert!(w.join(1, car).is_err());
+    let timing = w.session.timing.as_ref().unwrap();
+    assert_eq!(timing.frames().len(), 1);
+    assert_eq!(timing.stats(car).unwrap().laps, 1);
     assert_eq!(w.session.finishes, result);
     assert_eq!(w.session.crossings, lines);
     let before = w.field.cars()[0];
@@ -206,8 +210,16 @@ fn a_roster_change_after_a_finish_keeps_the_result_once() {
     assert!(w.session.finishes.is_empty());
     assert!(w.session.crossings.is_empty());
     assert_eq!(w.field.cars()[0], before);
+    let timing = w.session.timing.as_ref().unwrap();
+    assert!(timing.frames().is_empty());
+    assert_eq!(timing.stats(car).unwrap().laps, 1);
     w.leave(1, 6).unwrap();
+    assert!(w.session.timing.as_ref().unwrap().stats(car).is_none());
     w.join(1, car).unwrap();
+    assert_eq!(
+        w.session.timing.as_ref().unwrap().stats(car).unwrap().laps,
+        0
+    );
     w.advance_with_traffic(1, HZ, None).unwrap();
     assert!(w.session.finishes.is_empty());
     assert_eq!(w.field.cars()[1].completed, 0);
@@ -220,6 +232,7 @@ fn failed_batch_keeps_the_last_published_laps() {
     let entries = vec![Entry { number: 6, slot: 3 }];
     let mut worker = Worker::new(&course, entries, 1, 0, 3000, 7000).unwrap();
     worker.sample_motion(1).unwrap();
+    worker.collect_timing(100_000, 110_000).unwrap();
     for _ in 0..95 {
         worker.advance(1, HZ).unwrap();
         if !worker.finishes().is_empty() {
@@ -230,6 +243,8 @@ fn failed_batch_keeps_the_last_published_laps() {
     assert_eq!(worker.motion().len(), HZ as usize);
     let motion = serde_json::to_vec(worker.motion()).unwrap();
     let lines = worker.crossings().to_vec();
+    let frames = worker.timing().unwrap().frames().to_vec();
+    assert_eq!(frames.len(), 1);
     assert_eq!(lines.len(), 1);
     assert_eq!(published.len(), 1);
     // Force the second step of the next batch past the lap clock limit.
@@ -241,6 +256,9 @@ fn failed_batch_keeps_the_last_published_laps() {
     assert_eq!(worker.finishes(), published);
     assert_eq!(serde_json::to_vec(worker.motion()).unwrap(), motion);
     assert_eq!(worker.crossings(), lines);
+    let timing = worker.timing().unwrap();
+    assert_eq!(timing.frames(), frames);
+    assert_eq!(timing.stats(frames[0].entry).unwrap().measured, 1);
     assert!(worker.advance(1, 1).is_err());
 }
 

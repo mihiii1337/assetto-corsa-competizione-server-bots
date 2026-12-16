@@ -1,6 +1,6 @@
 //! Exercise the same timing checks as the preview with an in-memory buffer.
-use super::{Finish, Invalidation, LineReport};
-use crate::schedule::{self, Schedule, Session, Submission};
+use super::{Finish, Invalidation, LineReport, TimingFrame};
+use crate::schedule;
 use serde::{Serialize, Serializer};
 use std::io;
 
@@ -19,7 +19,7 @@ pub(super) fn write_reason<S: Serializer>(
 impl LineReport {
     // A first pass over the start line has no sector to submit. Keep
     // the monotonic time until the shared writer wraps it to 32 bits.
-    fn completed_sector(&self, origin: u32, race: bool) -> Option<schedule::Crossing> {
+    pub(super) fn completed_sector(&self, origin: u32, race: bool) -> Option<schedule::Crossing> {
         let index = self.sector.checked_sub(1)?;
         let millis = match index {
             0 | 1 => self.splits_ms[usize::from(index)],
@@ -41,9 +41,12 @@ impl LineReport {
     }
 }
 
-/// Check the first lap of the standalone self-test. Give the timing
-/// consumer a complete test schedule. This test has no fixed end time.
-pub(super) fn check_lap(origin: u32, reports: &[LineReport], lap: &Finish) -> io::Result<()> {
+/// Compare the three records from the standalone self-test with its first lap.
+pub(super) fn check_lap(
+    frames: &[TimingFrame],
+    reports: &[LineReport],
+    lap: &Finish,
+) -> io::Result<()> {
     let error = || io::Error::other("The field timing self-test failed.");
     let [start, first, second, finish] = reports else {
         return Err(error());
@@ -59,28 +62,22 @@ pub(super) fn check_lap(origin: u32, reports: &[LineReport], lap: &Finish) -> io
     {
         return Err(error());
     }
-    let mut session = Session::default();
-    let t = f64::from(origin);
-    session.update(Schedule {
-        kind: 10,
-        present: 0x38,
-        bounds: [0., 0., 0., t + 15_000., t + 150_000., t + 160_000., 0.],
-        ..Schedule::default()
-    });
-    let mut previous = Submission::default();
-    for report in &reports[1..] {
-        let c = report.completed_sector(origin, true).ok_or_else(error)?;
-        let mut next = Submission::default();
-        let mut frame = [0; 29];
-        let len = schedule::bridge_submission(&session, &previous, &c, &mut next, &mut frame);
+    if frames.len() != 3 {
+        return Err(error());
+    }
+    let elapsed = i32::try_from(lap.elapsed_ms).map_err(|_| error())?;
+    for (record, report) in frames.iter().zip(&reports[1..]) {
+        let frame = record.bytes();
         let expected = if report.sector == 3 { 29 } else { 14 };
-        if len != expected
+        if (record.entry.number, record.entry.slot) != (report.number, report.slot)
+            || frame.len() != expected
+            || record.sector != report.sector
+            || frame[7] != report.sector - 1
             || frame[8..12] != report.stamp_ms.to_le_bytes()
-            || (report.sector == 3 && u64::try_from(c.millis) != Ok(lap.elapsed_ms))
+            || (report.sector == 3 && frame[17..21] != elapsed.to_le_bytes())
         {
             return Err(error());
         }
-        previous = next;
     }
     Ok(())
 }

@@ -95,6 +95,20 @@ fn compare_the_marker_and_green_in_the_same_clock_projection() {
 }
 
 #[test]
+fn a_coarse_green_message_cannot_widen_the_original_marker_tolerance() {
+    let start = u32::MAX - 3071;
+    let rows = run(&[
+        race(start, &[-3072., -2048., -100.]).to_string(),
+        signal(&[4294964224., 4294965248., 4294967296., 4294967808.]),
+        signal(&[-3072., -2048., 200., 512.]),
+        signal(&[-3072., -2048., -100., 512.]),
+    ]);
+    for (i, row) in rows.iter().enumerate() {
+        assert_eq!(row["ok"], i != 2, "reply {i}: {row}");
+    }
+}
+
+#[test]
 fn never_use_a_previous_marker_to_repair_a_reversed_message() {
     let t = 1_073_741_824_f32;
     let rows = run(&[

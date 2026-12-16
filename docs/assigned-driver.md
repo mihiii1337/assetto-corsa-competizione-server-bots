@@ -79,6 +79,18 @@ Read `crossings` in every successful reply. A batch can contain several crossing
 | `splitsMs` | Three sector durations in milliseconds. A zero marks a sector that is not complete. |
 | `valid`, `invalid` | Validity at this crossing and the first reason for an invalid lap. The clock uses `cut`, `pit` or `null`. The field can stop on a road error before it reports a crossing. |
 
+## Collect race times in Rust
+
+Use `Worker::timing()` to read accepted records and totals. The driver keeps these records in memory. It does not send them to a server.
+
+- For `Worker::from_server`, supply green, flag and end in the same message. The collector starts when the driver accepts the message. The caller cannot change this window.
+- For `Worker::new` or `Worker::with_formation`, call `collect_timing(flag_ms, end_ms)` before the first step. Use milliseconds from entry. These limits apply to the collector. They do not stop the field.
+- Read `frames()` after each successful advance. Each frame identifies the local entry and the sector. The first crossing of the start line has no sector. Each of the next two sectors gives a 14-byte record. The third sector gives a 29-byte record that includes the completed lap.
+- Use `stats(entry)` for totals. Supply both the race number and the current slot. A replacement car starts with zero totals.
+- A successful assignment or signal clears the last batch. A rejected command leaves it available.
+
+The measurement count includes laps that the writer cannot accept. A race with a finish window supplies only scored laps to this collector. The accepted count can include invalid laps. Compare eligible lap times to find the best lap. The JSON field replies do not include these records.
+
 ## Run on Linux
 
 Use a recent stable Rust toolchain on Linux x86-64. Run these commands from the repository root.

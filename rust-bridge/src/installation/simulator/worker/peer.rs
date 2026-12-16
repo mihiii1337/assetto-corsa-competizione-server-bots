@@ -3,68 +3,14 @@ use super::*;
 use crate::{
     join::Join,
     roster::{grid, Welcome},
-    schedule::{self, Schedule, Session, Submission},
+    schedule::{Schedule, Session},
+    submission::Times,
 };
 use std::{
     io::{ErrorKind, Read, Write},
     net::{TcpStream, UdpSocket},
 };
 
-#[derive(Default)]
-pub(super) struct Times {
-    proposed: Submission,
-    pub sectors: u32,
-    pub laps: u32,
-    pub eligible: u32,
-    pub measured: u32,
-    pub last: Option<i32>,
-    pub verdict: Option<&'static str>,
-}
-impl Times {
-    fn crossing(&mut self, session: &Session, c: crate::clock::Crossing, tx: &mut Vec<u8>) {
-        let splits = c.splits.map(|n| i32::try_from(n).unwrap_or(-1));
-        let flags = match c.reason {
-            1 => 0,
-            4 => 1,
-            _ => 2,
-        };
-        let millis = if c.sector == 2 {
-            let Ok(ms) = i32::try_from(c.splits.iter().sum::<i64>()) else {
-                return;
-            };
-            self.last = Some(ms);
-            self.measured += 1;
-            self.verdict = Some(match flags {
-                0 => "Eligible",
-                1 => "Invalid",
-                _ => "Non-best",
-            });
-            ms
-        } else {
-            splits[c.sector as usize]
-        };
-        let cross = schedule::Crossing {
-            stamp: c.stamp,
-            millis,
-            splits,
-            index: c.sector as u8,
-            flags,
-            race: (session.schedule.kind == 10).into(),
-        };
-        let mut next = Submission::default();
-        let mut frame = [0; 29];
-        let n = schedule::bridge_submission(session, &self.proposed, &cross, &mut next, &mut frame);
-        if n != 0 {
-            tx.extend_from_slice(&frame[..n as usize]);
-            self.proposed = next;
-            self.sectors += 1;
-            if c.sector == 2 {
-                self.laps += 1;
-                self.eligible += u32::from(flags == 0);
-            }
-        }
-    }
-}
 pub(super) struct Peer {
     pub id: i32,
     pub car: u16,
@@ -321,42 +267,5 @@ impl Peer {
             }
         }
         self.flush()
-    }
-}
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn sector_and_lap_packets_are_ordered_and_non_best_laps_are_marked() {
-        let mut s = Session::default();
-        s.update(Schedule {
-            kind: 4,
-            index: 1,
-            present: 127,
-            bounds: [0., 0., 0., 100., 300000., 350000., 400000.],
-        });
-        for reason in [1, 4, 5] {
-            let mut t = Times::default();
-            let mut output = vec![];
-            for sector in [0, 0, 1, 2] {
-                let mut splits = [0; 3];
-                splits[..=sector as usize].fill(35000);
-                t.crossing(
-                    &s,
-                    crate::clock::Crossing {
-                        stamp: 200 + (sector as i64 + 1) * 35000,
-                        reason,
-                        sector,
-                        splits,
-                    },
-                    &mut output,
-                );
-            }
-            assert_eq!(
-                (output.len(), t.laps, t.eligible),
-                (57, 1, u32::from(reason == 1))
-            );
-            assert_eq!(t.last, Some(105000));
-        }
     }
 }
