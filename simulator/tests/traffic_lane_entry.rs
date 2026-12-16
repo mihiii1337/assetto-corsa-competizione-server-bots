@@ -738,6 +738,54 @@ fn let_the_partner_clear_the_lane_between_reports_under_full_braking() {
 }
 
 #[test]
+fn keep_clear_when_the_partner_pulls_ahead_under_full_braking() {
+    let course = ClosedCourse::mixed().unwrap();
+    for slot in [1, 2] {
+        for slots in [&[slot][..], &[slot, 3, 4]] {
+            for (change, timing) in [
+                ((1.24, 1.5, 11.7, 2.8), (8, None)),
+                ((1.24, 1.5, 11.7, 2.8), (40, None)),
+                ((0.95, 1.5, 9., 1.8), (40, None)),
+                // The partner slows below 10 m/s during the steering input.
+                ((0.95, 1.5, 9., 1.8), (40, Some(21))),
+            ] {
+                let mut field = AssignedField::new(&course, slots).unwrap();
+                let run = timed_reports(&mut field, slot, 90., change, false, timing, None);
+                assert!(!run.brakes.is_empty());
+                assert_eq!(run.peak, 0., "slots {slots:?}, {change:?}, {timing:?}");
+            }
+        }
+    }
+}
+
+#[test]
+fn limit_brake_applications_after_the_row_partner_pulls_away() {
+    let course = ClosedCourse::mixed().unwrap();
+    for slot in [1, 2] {
+        let mut field = AssignedField::new(&course, &[slot, 3, 4]).unwrap();
+        let change = (0.63965, 3.58191, 11.93575, 2.51809);
+        let run = run_reports(&mut field, slot, 70.84167, change, false, 40);
+        assert_eq!(run.peak, 0.);
+        // One brake application during the crossing and up to two
+        // to follow the partner. Do not cycle the brake at 10 Hz.
+        assert!(!run.brakes.is_empty());
+        let gaps = run.brakes.windows(2).filter(|p| p[1] > p[0] + 1).count();
+        assert!(gaps <= 2, "slot {slot}, {} applications", gaps + 1);
+    }
+}
+
+#[test]
+fn let_the_inside_car_cross_behind_a_single_driver_at_the_bend() {
+    let course = ClosedCourse::mixed().unwrap();
+    for interval in [1, 8, 40] {
+        let mut field = AssignedField::new(&course, &[2]).unwrap();
+        let run = run_reports(&mut field, 2, 246., (0.2, 0.25, 13., 1.5), false, interval);
+        assert_eq!(run.peak, 0., "interval {interval}");
+        assert!(run.brakes.last().is_some_and(|&step| step < 40));
+    }
+}
+
+#[test]
 fn keep_clear_when_a_row_partner_slows_and_crosses_on_the_straight() {
     let course = ClosedCourse::mixed().unwrap();
     for change in [

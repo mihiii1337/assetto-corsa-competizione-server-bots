@@ -626,7 +626,9 @@ impl RollingField {
                 && brake >= 0.999
                 && closing > MIN_CLOSING_MPS + 1e-6
                 && side * other.yaw_rate <= 0.
-                && forward > 10.
+                // A drop below 10 m/s must not bring our nose back
+                // into the path of a partner that still pulls ahead.
+                && (forward > 10. || (pos.brake_shift && lead < 0. && gain < 0.))
                 && lead < body.half_length
                 && lead > -length
                 && lane.straight(progress, sin, cos)
@@ -635,15 +637,21 @@ impl RollingField {
                 let nose = other.half_length * angle.sin().abs();
                 // Reserve half a second for the steering input and
                 // one second of extra straight road for the return.
+                // If the partner is ahead, start only when we have
+                // to yield below the lane speed. If the partner pulls
+                // away faster than it moves across, stay in the lane.
+                // A steering input can disturb the following gap.
+                let pulls_ahead =
+                    crossings[i].brake && forward < LANE_SPEED && gain <= 0. && gain > -closing;
                 let can_start = gain <= closing
-                    && lead >= 0.
+                    && (lead >= 0. || pulls_ahead)
                     && across > width + 0.5 * closing + nose
                     && lane.straight(progress + speed, sin, cos);
                 if (1.0..2. * OFFSET_M - 0.1).contains(&across) && (pos.brake_shift || can_start) {
                     crossings[i].shift = self.lateral_space(i, traffic, Clearance::Straight);
                 }
             }
-            if self.positions.len() < 2 || lateral.abs() >= 2. * OFFSET_M {
+            if lateral.abs() >= 2. * OFFSET_M {
                 continue;
             }
 
@@ -653,7 +661,15 @@ impl RollingField {
                 && (0.5..2. * OFFSET_M - 0.1).contains(&lateral)
                 && closing > 0.5
                 && forward + 5. < speed
-                && speed > LANE_SPEED;
+                && speed > LANE_SPEED
+                && (self.positions.len() > 1 || {
+                    // With only the row partner, allow for the nose at
+                    // the bend. Check the lead when the sides can meet.
+                    let nose = other.half_length * angle.sin().abs();
+                    only_partner
+                        && lead >= body.half_length
+                        && gain * (lateral - width - nose) >= (length - lead) * closing
+                });
 
             if pos.row_m >= last || front.as_ref().is_some_and(|f| pos.row_m <= f.last_row_m) {
                 continue;
