@@ -13,6 +13,7 @@ use server_bots_sim::{
 };
 use std::io;
 
+mod assignment;
 #[cfg(test)]
 mod checks;
 mod closing;
@@ -25,6 +26,7 @@ mod timing;
 mod traffic;
 
 pub use crate::submission::Times as TimingStats;
+pub use assignment::Assignment;
 pub use motion::{MotionCar, MotionFrame};
 pub use order::{assigned_entries, LocalCar};
 pub use stream::run;

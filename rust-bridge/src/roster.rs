@@ -1,9 +1,14 @@
 //! Ordinary server welcome and spawn records. Only display and assignment
 //! fields are retained. All other sections are consumed within the input frame.
+#[cfg(any(feature = "game", test))]
 pub(crate) use crate::grid::grid;
-use crate::{Result, INVALID};
+use crate::INVALID;
 use serde::Serialize;
-use std::{collections::BTreeMap, slice};
+use std::collections::BTreeMap;
+#[cfg(feature = "game")]
+use std::slice;
+
+type Result<T> = std::result::Result<T, i32>;
 
 pub(crate) struct Reader<'a>(pub(crate) &'a [u8]);
 impl<'a> Reader<'a> {
@@ -211,6 +216,7 @@ impl Welcome {
 /// # Safety
 /// Supply one complete server welcome, spawn, or race grid frame. A null output returns
 /// the required JSON length. Callers retain ownership of both buffers.
+#[cfg(feature = "game")]
 #[no_mangle]
 pub unsafe extern "C" fn bridge_roster_packet(
     buf: *const u8,

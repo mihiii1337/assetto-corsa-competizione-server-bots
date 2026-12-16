@@ -3,6 +3,7 @@
 mod clock;
 mod grid;
 pub mod independent;
+mod roster;
 mod schedule;
 mod submission;
 

@@ -1,9 +1,28 @@
 use std::{ffi::OsStr, io, process::ExitCode};
 
+fn assignment(mut args: impl Iterator<Item = std::ffi::OsString>) -> io::Result<()> {
+    use io::Read;
+    use misano_bridge::independent::Assignment;
+
+    let Some(track) = args
+        .next()
+        .and_then(|v| v.into_string().ok())
+        .filter(|_| args.next().is_none())
+    else {
+        return Err(io::Error::other("Use driver --assignment track_id."));
+    };
+    let mut data = Vec::new();
+    io::stdin().lock().take(65536).read_to_end(&mut data)?;
+    let assigned = Assignment::read(&data, &track).map_err(io::Error::other)?;
+    println!("{}", serde_json::to_string(&assigned)?);
+    Ok(())
+}
+
 fn run() -> io::Result<()> {
     let mut args = std::env::args_os().skip(1);
     match args.next().as_deref().and_then(OsStr::to_str) {
         Some("--field") => misano_bridge::independent::run(),
+        Some("--assignment") => assignment(args),
         #[cfg(feature = "game")]
         Some("--self-test") => {
             println!("Native driver bridge {}", misano_bridge::bridge_version());
@@ -16,7 +35,7 @@ fn run() -> io::Result<()> {
         #[cfg(not(feature = "game"))]
         _ => Err(io::Error::new(
             io::ErrorKind::InvalidInput,
-            "Use driver --field or driver --self-test.",
+            "Use driver --field, driver --assignment or driver --self-test.",
         )),
     }
 }

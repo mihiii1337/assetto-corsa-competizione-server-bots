@@ -2,6 +2,26 @@
 
 Use `driver --field` to test a start and timed laps with 1 to 24 cars. A local program supplies the grid and requests steps. It can also ask the driver to [run in real time](#read-replies-in-real-time). The driver uses the same Rust vehicle model as the offline viewer. The command does not open a network connection or send results to a lobby.
 
+## Read a pit assignment
+
+Build the current source to use `driver --assignment track_id`. A local controller can read the assignment from a server welcome. This command does not join a server.
+
+1. Use the ID of the selected circuit, for example `indianapolis`. The ID must match the server track exactly.
+2. Give the driver one binary welcome on standard input. Include the type byte 11. Remove the two bytes for the TCP length. Use at most 65,535 bytes. Close standard input after the message.
+3. Check the exit code. On success, read one JSON object from standard output. Check the UDP port and the car model against your local selection. Discard the assignment when the connection ends.
+4. Use `number` and `slot` for [practice or qualifying](#start-in-the-pits). Check that the local layout has this box. A box number gives no information about the location of the box.
+5. Use `number` and `carId` in the local list for a [server race](#use-a-server-grid-and-clock). Use the race grid for the start position. Use `number`, `carId` and `connectionId` for [motion messages](#get-outgoing-motion-messages).
+
+Example output for one synthetic car
+
+```json
+{"udpPort":9124,"connectionId":0,"carId":1001,"number":720,"slot":1,"model":35}
+```
+
+The reader selects the local car by its full ID. The standalone driver accepts race numbers from 1 to 999 and boxes from 1 to 24. The result excludes the server name, driver profiles and other cars. Keep the original welcome private.
+
+In Rust, call `Assignment::read(message, track_id)`. Use `pit_entry()` for a pit session and `local_car()` for a race.
+
 ## Drive two cars
 
 [Build the standalone driver](../BUILDING.md#build-the-standalone-driver). Run the following example in PowerShell 7 from the repository root. Leave the live driver in the Windows package in its original folder.

@@ -16,6 +16,8 @@ The [standalone build](../BUILDING.md#build-the-offline-race) does not start `dr
 
 ## Standalone driver
 
+The [pit assignment reader](assigned-driver.md#read-a-pit-assignment) uses the same server welcome format as the Windows driver. It checks the selected circuit and returns the local car and box. The controller still needs a connection and the geometry for that box.
+
 The [assignment code](../rust-bridge/src/independent/order.rs) can read the [complete order](assigned-driver.md#use-the-complete-order) from a local controller. The [tests](../rust-bridge/tests/ordered_field.rs) compare these positions with explicit slots through release, formation and a timed lap. The controller must supply the order for each session.
 
 The [field command](assigned-driver.md) uses the same [grid reader](../rust-bridge/src/grid.rs) and [session clock](../rust-bridge/src/schedule.rs) as the live driver. A local controller can supply explicit slots and times or [complete message bodies](assigned-driver.md#use-a-server-grid-and-clock). The [worker](../rust-bridge/src/independent.rs) advances the [assigned cars](../simulator/src/race/assigned.rs) together. The standalone build omits the game adapters.
