@@ -181,6 +181,8 @@ struct Position {
     row_m: f64,
     // The current crossing began with enough room to steer.
     shift_allowed: bool,
+    // The last step used the separate correction under full braking.
+    brake_shift: bool,
     // The straight crossing requested the brake on the previous step.
     yielding: bool,
     // Local centre-line distance in the stored geometry.
@@ -250,6 +252,7 @@ impl RollingField {
                 s,
                 shifts: 0,
                 shift_allowed: false,
+                brake_shift: false,
                 yielding: false,
             });
         }
@@ -463,9 +466,10 @@ impl RollingField {
         let mut limits = [f64::INFINITY; crate::field::MAX_CARS];
         let mut crossings = [Crossing::default(); crate::field::MAX_CARS];
         let mut front = self.crossing_rows(traffic, &mut crossings);
-        // A missing report or the end of a crossing clears both decisions.
+        // A missing report or the end of a crossing clears these decisions.
         for (pos, crossing) in self.positions.iter_mut().zip(&crossings) {
             pos.shift_allowed = crossing.shift_allowed;
+            pos.brake_shift = crossing.shift != 0. && !crossing.shift_allowed;
             pos.yielding = crossing.brake;
         }
         let mut approach = pace;
