@@ -1,4 +1,5 @@
 //! A shared pit lane in world coordinates. It can bypass a circuit bend.
+use super::layout::LENGTH_TOLERANCE_M;
 use super::{CircuitLine, ClosedCourse, Exit, PreparedPits, Route, MAX_CARS, PREVIEW_M};
 
 type Point = [f64; 3];
@@ -94,7 +95,10 @@ impl Lane {
             } else {
                 std::array::from_fn(|k| lane[k] + (box_pos[k] - foot[k]) * (1. - u).powi(2))
             };
-            if course.road.near_centre([p[0], p[2]], 8.) {
+            if course
+                .road
+                .near_centre([p[0], p[2]], 8. - LENGTH_TOLERANCE_M)
+            {
                 return Err("The departure turn is too close to the track.".into());
             }
             points.push(p);
@@ -214,7 +218,7 @@ impl ClosedCourse {
                 let count = (ds * 2.).ceil() as u32;
                 for j in 0..=count {
                     let [x, _, z] = mix(w[0], w[1], f64::from(j) / f64::from(count));
-                    if self.road.near_centre([x, z], 8.) {
+                    if self.road.near_centre([x, z], 8. - LENGTH_TOLERANCE_M) {
                         return Err(format!(
                             "The pit lane is too close to the track at point {i}."
                         ));

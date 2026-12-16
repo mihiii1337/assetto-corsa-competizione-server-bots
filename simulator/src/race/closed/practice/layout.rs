@@ -4,7 +4,7 @@ use crate::pit::{Assignment, PitField};
 
 // Decimal station differences and interpolated offsets can round
 // down by a few trillionths of a metre at an inclusive limit.
-const LENGTH_TOLERANCE_M: f64 = 1e-9;
+pub(super) const LENGTH_TOLERANCE_M: f64 = 1e-9;
 
 /// One departure path. Give [station, offset] in metres. The station is
 /// the signed distance along the circuit from the green signal. Positive
@@ -53,6 +53,12 @@ pub(in crate::race::closed) struct PreparedPits {
 }
 
 impl PreparedPits {
+    pub(in crate::race::closed) fn has_measured_heights(&self) -> bool {
+        self.routes
+            .iter()
+            .any(|(_, exit, _)| exit.heights.is_some())
+    }
+
     pub(super) fn check_clearance(&self) -> Result<(), String> {
         let join_m = self.join_m;
         let mut field = PitField::empty(vec![], 0)?;

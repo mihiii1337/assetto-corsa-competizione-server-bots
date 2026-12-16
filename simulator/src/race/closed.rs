@@ -190,7 +190,11 @@ impl ClosedCourse {
 
     /// Estimate height from a complete pass along a map with one vertex
     /// per metre. Keep all horizontal coordinates and timing lines.
+    /// Set the height before you install a measured pit lane.
     pub fn with_recorded_heights(mut self, positions: &[[f64; 3]]) -> Result<Self, String> {
+        if self.pits.as_ref().is_some_and(|p| p.has_measured_heights()) {
+            return Err("Set the circuit height before you install a measured pit lane.".into());
+        }
         self.elevation = Some(Elevation::align(positions, self.outline())?);
         Ok(self)
     }

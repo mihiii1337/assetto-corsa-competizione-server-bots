@@ -158,3 +158,26 @@ fn reject_wrong_track_and_invalid_markers_or_boxes() {
         reject(&["--pit-lane", file.path()]);
     }
 }
+
+#[test]
+fn accept_exact_lane_clearance_and_keep_the_height_reference() {
+    use server_bots_sim::race::{ClosedCourse, PitLane};
+    let course = |offset: f64| {
+        ClosedCourse::mixed().unwrap().with_pit_lane(PitLane {
+            lane: (0..=140)
+                .map(|i| point(-100. + 2. * f64::from(i), offset))
+                .collect(),
+            boxes: vec![(19, point(-80., offset + 6.))],
+            limit_end: 50,
+            yield_at: 75,
+            speed_limit_kmh: 50.,
+        })
+    };
+    assert!(course(7.999).is_err());
+    let measured = course(8.).unwrap();
+    let error = measured.with_recorded_heights(&[]).err().unwrap();
+    assert!(
+        error.contains("before you install a measured pit lane"),
+        "{error}"
+    );
+}
