@@ -326,7 +326,13 @@ If the only observed car is the other car in the row, the driver can also check 
 
 For the usual steering correction, the local car must be level with the other car or ahead of it. The space between the sides at the lane centre must exceed 0.7 m. If the brake is on at this check, the local car must also gain more than 2.5 m for each metre that the other car moves towards it.
 
-The steering target can move later. A brake input after the check does not cancel permission by itself. The driver checks the outside space at each step. If a car blocks the move, the driver must meet the start conditions again after that car passes.
+The steering target can move later. A brake input after the check does not cancel permission by itself. The driver checks the outside space at each step. If a car blocks the move, the driver checks the start conditions again.
+
+A close pass on the outside has an extra check. The driver records the race number of the nearest car that blocks the move as it passes. The same car must move at least 6 m ahead. Beyond 6 m, the driver allows less than 100 ms of travel at the relative speed.
+
+The driver can then release the crossing brake and steer away from the other car in its row. Both cars in the row must travel below 16.5 m/s when this starts. The local car must be ahead or level and must increase its lead. The driver allows 0.5 s to steer. It includes the angle of the other car's nose and 0.30 m of extra space in this check. The outside must stay clear. If the passing car leaves the report after the driver starts to steer, the driver can finish the move. The other car in the row must still be in the report.
+
+With a row behind, a second brake input can put the local car in the path of a car that passes on the outside. The driver compares the time to restore the usual 6 m gap with the time until the outside car draws level. For a close pass 1 to 2 s after the correction starts, the driver can temporarily request a 9 m gap. The speed limits still apply.
 
 Under full braking, the driver can also steer away to let the other car cross in front. This check applies only if there is one observed car and it is in the same row. The driver must have at least 0.5 s of side clearance, including space for the nose. This movement does not give the driver permission to release the brake.
 

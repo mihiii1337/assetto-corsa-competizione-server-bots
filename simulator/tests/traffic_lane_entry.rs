@@ -859,21 +859,86 @@ fn brake_if_the_row_partner_can_still_reach_our_tail() {
             assert!(!run.brakes.is_empty());
         }
     }
-    // In this sharper turn only the 400 Hz reference stays clear.
-    // With less frequent reports the existing contact is still open.
+}
+
+#[test]
+fn release_the_brake_when_the_outside_car_clears_the_lane() {
+    let course = ClosedCourse::mixed().unwrap();
     for slot in [1, 2] {
-        let mut field = AssignedField::new(&course, &[slot]).unwrap();
-        let run = timed_reports(
-            &mut field,
-            slot,
-            90.,
-            (-0.315, 0.736, 9.189, 2.45),
-            false,
-            (1, None),
-            Some((3.693, 2.463, 44.782)),
-        );
-        assert_eq!(run.peak, 0.);
-        assert!(!run.brakes.is_empty());
+        for slots in [&[slot][..], &[slot, 3, 4]] {
+            // Phase 18 changes the report order at the release point.
+            for timing in [(1, None), (8, None), (40, None), (40, Some(18))] {
+                let mut field = AssignedField::new(&course, slots).unwrap();
+                let run = timed_reports(
+                    &mut field,
+                    slot,
+                    90.,
+                    (-0.315, 0.736, 9.189, 2.45),
+                    false,
+                    timing,
+                    Some((3.693, 2.463, 44.782)),
+                );
+                let case = format!("slots {slots:?}, timing {timing:?}");
+                assert_eq!(run.peak, 0., "{case}");
+                // While the outside car passes, the driver must brake.
+                // A second application would move the tail into the partner.
+                assert!(run.brakes.contains(&120), "{case}");
+                assert!(
+                    !run.brakes.iter().any(|t| (148..=296).contains(t)),
+                    "{case}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn finish_steering_when_the_passing_car_leaves_the_report() {
+    let course = ClosedCourse::mixed().unwrap();
+    for slot in [1, 2] {
+        // The car passes the 6 m mark at step 148. Omit it from
+        // the next full report after the driver starts to steer.
+        for (interval, until) in [(1, 149), (8, 152), (40, 160)] {
+            let mut field = AssignedField::new(&course, &[slot, 3, 4]).unwrap();
+            let run = reports_until(
+                &mut field,
+                slot,
+                90.,
+                (-0.315, 0.736, 9.189, 2.45),
+                false,
+                (interval, None),
+                Some(((3.693, 2.463, 44.782), until)),
+            );
+            assert_eq!(run.peak, 0., "slot {slot}, interval {interval}");
+            assert!(!run.brakes.iter().any(|t| (148..=296).contains(t)));
+        }
+    }
+}
+
+#[test]
+fn keep_a_row_gap_during_a_close_pass_from_behind() {
+    let course = ClosedCourse::mixed().unwrap();
+    for slot in [1, 2] {
+        for offset in [2.1, 2.2] {
+            for interval in [1, 8, 40] {
+                let mut field = AssignedField::new(&course, &[slot, 3, 4]).unwrap();
+                let run = timed_reports(
+                    &mut field,
+                    slot,
+                    90.,
+                    (0., 1., 13., 1.5),
+                    false,
+                    (interval, None),
+                    Some((19., offset, 27.)),
+                );
+                assert_eq!(
+                    run.peak, 0.,
+                    "slot {slot}, interval {interval}, offset {offset}"
+                );
+                // The rear row must still change the pace after the pass.
+                assert!(run.brakes.first().is_some_and(|t| (600..800).contains(t)));
+            }
+        }
     }
 }
 
@@ -956,8 +1021,28 @@ fn timed_reports(
     station: f64,
     change: Change,
     steady: bool,
-    (interval, phase): (u32, Option<u32>),
+    timing: (u32, Option<u32>),
     outside: Option<(f64, f64, f64)>,
+) -> CrossingResult {
+    reports_until(
+        field,
+        slot,
+        station,
+        change,
+        steady,
+        timing,
+        outside.map(|car| (car, u32::MAX)),
+    )
+}
+
+fn reports_until(
+    field: &mut AssignedField<'_>,
+    slot: u8,
+    station: f64,
+    change: Change,
+    steady: bool,
+    (interval, phase): (u32, Option<u32>),
+    outside: Option<((f64, f64, f64), u32)>,
 ) -> CrossingResult {
     let (lead, ramp, speed, drift) = change;
     let side = if slot.is_multiple_of(2) { 1. } else { -1. };
@@ -1056,7 +1141,7 @@ fn timed_reports(
     // A third car can approach on the outside as our row partner
     // moves towards us. Keep its velocity constant between reports.
     let third = |tick: u32| {
-        outside.map(|(behind, lateral, speed)| {
+        outside.map(|((behind, lateral, speed), _)| {
             let x = start - lead - behind + speed * f64::from(tick) / f64::from(HZ);
             partner(origin, x, -side * lateral, speed, 0.)
         })
@@ -1065,6 +1150,7 @@ fn timed_reports(
     let delay = phase.map_or(0, |p| {
         (interval + p - field.tick() as u32 % interval) % interval
     });
+    let mut reversed = false;
     for tick in 0..8 * HZ {
         // A contact between local cars fails the step. Check each local
         // car against the observed car at the end of the same step.
@@ -1074,9 +1160,22 @@ fn timed_reports(
         } else {
             advance(&mut report);
         }
-        let cars = [report, third(tick).unwrap_or(report)];
-        let n = if outside.is_some() { 2 } else { 1 };
-        let numbers = &[100, 200][..n];
+        // With a phase offset, alternate the order of the two reports.
+        // Keep the same order for all projections until the next report.
+        // Keep the actual outside car in the contact checks after
+        // it leaves the list of reported cars.
+        let show_outside = outside.is_some_and(|(_, until)| tick < until);
+        if fresh && phase.is_some() && show_outside {
+            reversed = !reversed;
+        }
+        let mut cars = [report, third(tick).unwrap_or(report)];
+        let mut numbers = [100, 200];
+        if reversed && show_outside {
+            cars.reverse();
+            numbers.reverse();
+        }
+        let n = if show_outside { 2 } else { 1 };
+        let numbers = &numbers[..n];
         let cars = if fresh {
             field.step_with_numbered_traffic(Phase::Formation, &cars[..n], numbers)
         } else {
