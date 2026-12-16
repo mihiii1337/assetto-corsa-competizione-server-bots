@@ -417,7 +417,7 @@ mod tests {
         use eframe::egui::{self, vec2, Pos2, Rect};
 
         let mut view = Dashboard {
-            route: Some(Map::new(server_bots_sim::race::outline(), true).unwrap()),
+            route: Some(Map::new(server_bots_sim::race::outline(), true, 100.).unwrap()),
             ..Default::default()
         };
         let mut next = frame(16, false);
@@ -475,7 +475,8 @@ mod tests {
         use eframe::egui::{self, pos2, vec2, Rect};
         let mut view = Dashboard {
             route: Some(
-                super::super::track::Map::new(server_bots_sim::race::outline(), true).unwrap(),
+                super::super::track::Map::new(server_bots_sim::race::outline(), true, 100.)
+                    .unwrap(),
             ),
             ..Default::default()
         };

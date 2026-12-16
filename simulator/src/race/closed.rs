@@ -40,6 +40,11 @@ pub struct RaceResult {
     pub rows: Vec<Row>,
 }
 
+enum Lines {
+    Metres([f64; 3]),
+    Fractions { finish_m: f64, ends: [f64; 2] },
+}
+
 impl ClosedCourse {
     /// Use the same synthetic circuit and timing lines in the viewer
     /// and in the command-line comparison.
@@ -88,6 +93,29 @@ impl ClosedCourse {
     /// Allow a near-straight approach for the full grid to attain 69.8
     /// to 70 km/h. The run stops if a car cannot meet this limit.
     pub fn new(points: &[[f64; 2]], gates_m: [f64; 3]) -> Result<Self, String> {
+        Self::build(points, Lines::Metres(gates_m))
+    }
+
+    /// Measure the finish from the green signal and the sector ends
+    /// from the finish. A sector can cross the origin of the circuit.
+    pub fn from_sector_fractions(
+        points: &[[f64; 2]],
+        finish_m: f64,
+        [first, second]: [f64; 2],
+    ) -> Result<Self, String> {
+        if !(0. < first && first < second && second < 1.) {
+            return Err("Use two increasing sector fractions between zero and one.".into());
+        }
+        Self::build(
+            points,
+            Lines::Fractions {
+                finish_m,
+                ends: [first, second],
+            },
+        )
+    }
+
+    fn build(points: &[[f64; 2]], lines: Lines) -> Result<Self, String> {
         if !(4..=100_000).contains(&points.len()) || points.first() != points.last() {
             return Err("expected one closed centre line with 4 to 100000 points".into());
         }
@@ -97,7 +125,30 @@ impl ClosedCourse {
             return Err("expected a lap of 500 m to 30 km".into());
         }
         let road = Road::new(points, WIDTH)?;
-        let gates = Self::timing_gates(points, &line, &road, gates_m)?;
+        let (start_m, gates) = match lines {
+            Lines::Metres(gates_m) => (
+                gates_m[0],
+                Self::timing_gates(points, &line, &road, gates_m)?,
+            ),
+            Lines::Fractions {
+                finish_m: start_m,
+                ends: [first, second],
+            } => {
+                if !(10.0..lap_m - 100.).contains(&start_m) {
+                    return Err("Keep the finish clear of the starting grid.".into());
+                }
+                let station = |fraction: f64| (start_m + fraction * lap_m).rem_euclid(lap_m);
+                (
+                    start_m,
+                    Self::checked_gates(
+                        points,
+                        &line,
+                        &road,
+                        [start_m, station(first), station(second)],
+                    )?,
+                )
+            }
+        };
         let heading = line.heading(0.);
         if (heading - line.heading(lap_m)).cos() < 0.999 {
             return Err("centre line changes direction at the start".into());
@@ -129,7 +180,7 @@ impl ClosedCourse {
             road,
             gates,
             lap_m,
-            start_m: gates_m[0],
+            start_m,
             signal,
             pole_m,
         })
@@ -155,6 +206,15 @@ impl ClosedCourse {
         if !(start >= 10. && start < first && first < second && second < line.length_m() - 100.) {
             return Err("expected three ordered gates clear of the starting grid".into());
         }
+        Self::checked_gates(points, line, road, gates_m)
+    }
+
+    fn checked_gates(
+        points: &[[f64; 2]],
+        line: &CircuitLine,
+        road: &Road,
+        gates_m: [f64; 3],
+    ) -> Result<[Gate; 3], String> {
         let [a, b, c] = gates_m.map(|s| Gate::new(line.point(s), line.heading(s), WIDTH));
         let gates = [a?, b?, c?];
         FieldTiming::empty(road, gates)?;
@@ -170,6 +230,11 @@ impl ClosedCourse {
             return Err("each line must have exactly one forward crossing per lap".into());
         }
         Ok(())
+    }
+
+    /// Distance from green to the first timing line, in metres.
+    pub fn finish_m(&self) -> f64 {
+        self.start_m
     }
 
     pub fn length_m(&self) -> f64 {
@@ -267,5 +332,59 @@ impl Race<'_> {
             rows,
             approach_kmh: self.approach_kmh,
         })
+    }
+}
+
+#[cfg(test)]
+mod sector_tests {
+    use super::ClosedCourse;
+    use crate::{mixed_course::mixed_loop, race::AssignedField, rolling::Phase};
+
+    #[test]
+    fn measure_the_sectors_in_lap_order_across_the_green_signal() {
+        let points = mixed_loop();
+        let lap = ClosedCourse::mixed().unwrap().length_m();
+        // The car crosses one or both sector lines before the clock starts.
+        for origin in [0.48, 0.81] {
+            let finish = lap * origin;
+            let course =
+                ClosedCourse::from_sector_fractions(&points, finish, [0.27, 0.64]).unwrap();
+            let mut field = AssignedField::new(&course, &[1]).unwrap();
+            field.step(Phase::Formation).unwrap();
+            let mut sectors = Vec::new();
+            for _ in 0..course.limit_ticks() {
+                let car = field.step(Phase::Green).unwrap()[0];
+                if let Some(c) = car.crossing {
+                    let expected = finish + [0., 0.27, 0.64, 1.][c.sector as usize] * lap;
+                    assert!(
+                        (car.station_m - expected).abs() < 0.3,
+                        "{expected} {:?}",
+                        car.station_m
+                    );
+                    sectors.push(c.sector);
+                }
+                if let Some(lap) = car.lap {
+                    assert_eq!(lap.invalid, None);
+                    assert_eq!(lap.sectors_ms.iter().sum::<u64>(), lap.elapsed_ms());
+                    break;
+                }
+            }
+            assert_eq!(sectors, [0, 1, 2, 3]);
+        }
+    }
+
+    #[test]
+    fn keep_the_finish_clear_of_the_grid_and_the_sectors_separate() {
+        let points = mixed_loop();
+        let len = ClosedCourse::mixed().unwrap().length_m();
+        for (start, ends) in [
+            (5., [0.3, 0.6]),
+            (len - 99., [0.3, 0.6]),
+            (150., [0.25, 0.25001]),
+            (150., [0.3, f64::NAN]),
+        ] {
+            assert!(ClosedCourse::from_sector_fractions(&points, start, ends).is_err());
+        }
+        assert!(ClosedCourse::new(&points, [len - 200., 50., 400.]).is_err());
     }
 }

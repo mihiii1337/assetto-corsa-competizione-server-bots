@@ -27,12 +27,12 @@ pub(super) struct Map {
 }
 
 impl Map {
-    pub(super) fn new(points: Vec<[f64; 2]>, oval: bool) -> Result<Self, String> {
+    pub(super) fn new(points: Vec<[f64; 2]>, oval: bool, finish_m: f64) -> Result<Self, String> {
         let line = CircuitLine::new(&points)?;
-        if points.first() != points.last() || line.length_m() <= 100. {
-            return Err("The map needs a closed lap longer than 100 m.".into());
+        if points.first() != points.last() || !(0.0..line.length_m()).contains(&finish_m) {
+            return Err("Use a closed lap with the timing line on the circuit.".into());
         }
-        let markers = [(0., MINT), (100., TEXT)].map(|(distance, color)| {
+        let markers = [(0., MINT), (finish_m, TEXT)].map(|(distance, color)| {
             let (sin, cos) = line.heading(distance).sin_cos();
             Marker {
                 center: line.point(distance),
@@ -157,7 +157,7 @@ fn overview_keeps_the_lap_inside_the_panel_and_clear_of_the_status() {
         (transformed(0.3), false),
         (transformed(9.), false),
     ] {
-        let map = Map::new(points.clone(), oval).unwrap();
+        let map = Map::new(points.clone(), oval, 100.).unwrap();
         assert_eq!(map.outline.first(), map.outline.last());
         assert_eq!(map.paint(21, 23), if oval { GOLD } else { CAR });
         for size in [vec2(348., 99.), vec2(1200., 188.)] {
@@ -180,7 +180,7 @@ fn overview_keeps_the_lap_inside_the_panel_and_clear_of_the_status() {
 
 #[test]
 fn the_timing_marker_follows_the_distance_and_heading_after_a_turn() {
-    // Travel 60 m north, then 40 m east to reach the timing line.
+    // Travel 60 m north, then 75 m east to reach the timing line.
     let points = vec![
         [200., -50.],
         [200., 10.],
@@ -189,10 +189,10 @@ fn the_timing_marker_follows_the_distance_and_heading_after_a_turn() {
         [200., -210.],
         [200., -50.],
     ];
-    let [signal, timing] = Map::new(points, false).unwrap().markers;
+    let [signal, timing] = Map::new(points, false, 135.).unwrap().markers;
     assert_eq!(signal.center, [200., -50.]);
     assert!((signal.normal - vec2(-1., 0.)).length() < 1e-6);
-    assert_eq!(timing.center, [240., 10.]);
+    assert_eq!(timing.center, [275., 10.]);
     assert!((timing.normal - vec2(0., 1.)).length() < 1e-6);
 }
 

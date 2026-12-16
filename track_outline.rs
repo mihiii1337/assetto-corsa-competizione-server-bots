@@ -6,6 +6,17 @@ use std::io::Read;
 #[derive(Deserialize)]
 struct Outline {
     points: Vec<[f64; 2]>,
+    #[serde(
+        rename = "timingFromFirstPoint",
+        default,
+        deserialize_with = "fractions"
+    )]
+    timing: Option<[f64; 2]>,
+}
+
+// A missing field keeps the generated lines. A value of null is an error.
+fn fractions<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<[f64; 2]>, D::Error> {
+    <[f64; 2]>::deserialize(d).map(Some)
 }
 
 fn distance([x, z]: [f64; 2], [u, v]: [f64; 2]) -> f64 {
@@ -28,8 +39,9 @@ pub fn read(file: impl Read, gates: Option<[f64; 3]>) -> Result<ClosedCourse, St
     if !text.trim_start().starts_with('{') {
         return Err("Use a JSON object with a points array.".into());
     }
-    let Outline { mut points } = serde_json::from_str(text)
-        .map_err(|_| "Use a JSON object with a points array of [x, z] pairs.")?;
+    let Outline { mut points, timing } = serde_json::from_str(text).map_err(|_| {
+        "Use [x, z] points and two sector fractions if you supply timingFromFirstPoint."
+    })?;
     if !(32..=100_000).contains(&points.len()) || points.iter().flatten().any(|v| v.abs() > 1e6) {
         return Err("Use 32 to 100,000 points within 1,000 km of the origin.".into());
     }
@@ -63,14 +75,29 @@ pub fn read(file: impl Read, gates: Option<[f64; 3]>) -> Result<ClosedCourse, St
         }
         std::mem::swap(&mut next, &mut lap);
     }
-    // Put the signal 270 m into the straightest 330 m span. This gives
-    // the entire grid space to accelerate before the last 100 m.
+    // Put the signal 270 m into the straightest 330 m span. For a fixed
+    // finish, keep the finish clear of the signal and the last grid row.
+    // The pit boxes and the grid still need a straight section of road.
+    let mut finish_m = vec![0.; n];
+    let mut len = 0.;
+    for i in (0..n).rev() {
+        len += distance(lap[i], lap[(i + 1) % n]);
+        finish_m[i] = len;
+    }
     let chord = |i: usize| distance(lap[i], lap[(i + 330) % n]);
     let first = (0..n)
+        .filter(|&i| timing.is_none() || (11.0..len - 110.).contains(&finish_m[(i + 270) % n]))
         .max_by(|&a, &b| chord(a).total_cmp(&chord(b)))
-        .ok_or("Empty track.")?;
-    lap.rotate_left((first + 270) % n);
+        .ok_or("No room for the grid near the finish.")?;
+    let rotation = (first + 270) % n;
+    lap.rotate_left(rotation);
     lap.push(lap[0]);
+    if let Some(sectors) = timing {
+        if gates.is_some() {
+            return Err("Select either timingFromFirstPoint or explicit timing distances.".into());
+        }
+        return ClosedCourse::from_sector_fractions(&lap, finish_m[rotation], sectors);
+    }
     let len: f64 = lap.windows(2).map(|p| distance(p[0], p[1])).sum();
     ClosedCourse::new(&lap, gates.unwrap_or([100., len / 3., len * 2. / 3.]))
 }
@@ -82,6 +109,43 @@ mod tests {
     fn parse(points: &[[f64; 2]]) -> Result<ClosedCourse, String> {
         let data = serde_json::to_vec(&serde_json::json!({"points":points})).unwrap();
         read(&data[..], None)
+    }
+
+    #[test]
+    fn the_finish_follows_the_first_sample_even_when_the_grid_moves() {
+        let mut points = server_bots_sim::mixed_course::mixed_loop();
+        points.pop();
+        for shift in [0, 41] {
+            points.rotate_left(shift);
+            let data = serde_json::to_vec(&serde_json::json!({
+                "points":points, "timingFromFirstPoint":[0.26,0.71]
+            }))
+            .unwrap();
+            let course = read(&data[..], None).unwrap();
+            let line = CircuitLine::new(course.outline()).unwrap();
+            assert!(distance(line.point(course.finish_m()), points[0]) < 0.001);
+            assert!(read(&data[..], Some([100., 500., 750.])).is_err());
+        }
+    }
+
+    #[test]
+    fn explicit_bad_sector_positions_cannot_select_automatic_timing() {
+        let points = server_bots_sim::mixed_course::mixed_loop();
+        for pair in [
+            "null",
+            "[0.1]",
+            "[0.1,0.2,0.3]",
+            "[0.5,0.4]",
+            "[0,0.5]",
+            "[0.2,1]",
+            "[0.1,0.1]",
+        ] {
+            let data = format!(
+                r#"{{"points":{},"timingFromFirstPoint":{pair}}}"#,
+                serde_json::to_string(&points).unwrap()
+            );
+            assert!(read(data.as_bytes(), None).is_err(), "{pair}");
+        }
     }
 
     #[test]

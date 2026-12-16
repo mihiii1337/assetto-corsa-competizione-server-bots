@@ -11,7 +11,7 @@ The menu shows JSON files in alphabetical order. The viewer checks up to 4,096 f
 
 ## Input
 
-Supply one complete lap in the direction of travel. Use a UTF-8 JSON object. The `points` array contains pairs of horizontal coordinates `[x, z]` in metres. Use the same origin for all points. Other keys have no effect.
+Supply one complete lap in the direction of travel. Use a UTF-8 JSON object. The `points` array contains pairs of horizontal coordinates `[x, z]` in metres. Use the same origin for all points. The optional `timingFromFirstPoint` key selects local timing lines. The reader ignores other keys.
 
 - Give 32 to 100,000 points. Keep the file at or below 8 MiB.
 - Keep both coordinates between −1,000,000 and 1,000,000 m.
@@ -22,6 +22,14 @@ Supply one complete lap in the direction of travel. Use a UTF-8 JSON object. The
 The reader samples the path at approximately 1 m intervals. Two moving averages smooth the path across the join. The reader selects the 330 m section with the longest straight line between its ends. It puts the green signal 270 m into this section. The default timing line is 100 m after green. The sector lines are at one third and two thirds of the lap distance from green.
 
 The road is flat and 10 m wide. The file supplies no elevation, walls, pit lanes, grid coordinates or official timing lines. Use [a CSV recording](../simulator/README.md#run-a-race-on-a-closed-circuit) to include elevation. For the standalone driver you can supply a [pit layout](assigned-driver.md#supply-a-pit-layout) and [timing distances](assigned-driver.md#read-sector-times-during-a-lap).
+
+## Use the first point as the finish
+
+To supply local sector positions, start the point list on the finish line. Add the optional key `"timingFromFirstPoint": [0.27, 0.64]` next to `points`. In this example sector 1 ends at 27% of the lap. Sector 2 ends at 64%. Measure both fractions from the finish in the direction of travel. Use two increasing numbers between zero and one. Omit the key to keep automatic timing.
+
+The white line in the viewer marks the finish at the first smoothed point. The green line marks the start signal. The reader keeps the signal on a straight with space for the grid. A sector can contain the green signal. A car can travel most of a lap after green before its first timed lap starts.
+
+Use `--timing default` for line reports in the standalone driver. The driver rejects explicit `--timing` distances when the file contains `timingFromFirstPoint`. If you supply a pit layout, check its distances from green after a change to the map. Check the timing lines against your measurements. The reader cannot confirm the first point or the fractions against the game.
 
 ## Command line
 
