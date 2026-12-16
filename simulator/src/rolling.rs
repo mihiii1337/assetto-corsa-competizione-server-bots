@@ -14,6 +14,7 @@ use crate::{
     road::Road,
     scene::start_grid,
 };
+use crossing::{Clearance, Crossing};
 pub use passing::PassingField;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -82,16 +83,22 @@ impl Lane {
         speed: f64,
         traffic: &[Body],
         local: impl Iterator<Item = Body>,
-        crossing_behind: bool,
+        mode: Clearance,
     ) -> f64 {
         let progress = self.distance(s);
         let heading = self.line.heading(progress);
-        if side * (self.line.heading(progress + 4.) - heading).sin() < 0.02 {
+        if mode != Clearance::Straight
+            && side * (self.line.heading(progress + 4.) - heading).sin() < 0.02
+        {
             return 0.;
         }
         let [x, y] = self.line.point(progress);
         let (sin, cos) = heading.sin_cos();
-        let mut offset = if crossing_behind { 0.8 } else { 0. };
+        let mut offset = match mode {
+            Clearance::Bend => 0.,
+            Clearance::CrossingBehind => 0.8,
+            Clearance::Straight => 0.74,
+        };
         for (other, observed) in traffic
             .iter()
             .map(|b| (*b, true))
@@ -120,7 +127,7 @@ impl Lane {
                 return 0.;
             }
             if observed
-                && !crossing_behind
+                && mode == Clearance::Bend
                 && (-1.0..6.0).contains(&gap)
                 && (0.5..2. * OFFSET_M - 0.1).contains(&lateral)
                 && closing > 0.5
@@ -431,8 +438,8 @@ impl RollingField {
         let allowance = if self.approach { 0.25 } else { 0. };
         let mut reductions = [0.; crate::field::MAX_CARS];
         let mut limits = [f64::INFINITY; crate::field::MAX_CARS];
-        let mut steer_out = [false; crate::field::MAX_CARS];
-        let mut front = self.crossing_rows(traffic, &mut steer_out);
+        let mut crossings = [Crossing::default(); crate::field::MAX_CARS];
+        let mut front = self.crossing_rows(traffic, &mut crossings);
         let mut approach = pace;
         for (i, (pos, car)) in self.positions.iter().zip(self.field.cars()).enumerate() {
             let lane = &self.lanes[pos.lane];
@@ -449,6 +456,9 @@ impl RollingField {
                 .as_ref()
                 .and_then(|plan| plan.row_partner(self.samples()[i].slot));
             let mut measured = lane.line.traffic_limit(car, progress, traffic, partner, 0.);
+            if crossings[i].brake {
+                measured = measured.min(YIELD_SPEED);
+            }
             // Only extend an existing brake command. Keep a lower
             // limit or a limit that already gives full braking.
             if self.commands[i].brake > 0.
@@ -519,25 +529,12 @@ impl RollingField {
             // Let drag remove small differences between rows.
             let brake = (-error - COAST_MARGIN_MPS).max(-2. * margin).clamp(0., 1.);
             let lane = &self.lanes[pos.lane];
-            let crossing_behind = steer_out[i] && brake < 0.01;
-            let clearance = if crossing_behind
-                || (brake >= 0.999 && self.schedule.is_some() && !traffic.is_empty())
-            {
-                let local = self
-                    .field
-                    .cars()
-                    .iter()
-                    .enumerate()
-                    .filter(|(j, _)| *j != i)
-                    .map(|(_, v)| v.body());
-                lane.clearance(
-                    pos.s,
-                    if pos.lane == 0 { -1. } else { 1. },
-                    state.speed_mps,
-                    traffic,
-                    local,
-                    crossing_behind,
-                )
+            let clearance = if crossings[i].shift != 0. {
+                crossings[i].shift
+            } else if self.schedule.is_some() && !traffic.is_empty() {
+                crossings[i]
+                    .bend(brake)
+                    .map_or(0., |mode| self.lateral_space(i, traffic, mode))
             } else {
                 0.
             };
@@ -581,12 +578,20 @@ mod tests {
                 }
             };
             let inside = at(0., 3., -1., 17.);
-            let offset =
-                |cars: &[Body]| lane.clearance(40., side, 18., cars, std::iter::empty(), false);
+            let offset = |cars: &[Body]| {
+                lane.clearance(40., side, 18., cars, std::iter::empty(), Clearance::Bend)
+            };
             assert_eq!(offset(&[inside]), -side * 0.9);
             let behind = at(-3., 2., -1., 12.);
             assert_eq!(
-                lane.clearance(40., side, 18., &[behind], std::iter::empty(), true),
+                lane.clearance(
+                    40.,
+                    side,
+                    18.,
+                    &[behind],
+                    std::iter::empty(),
+                    Clearance::CrossingBehind
+                ),
                 -side * 0.8
             );
             assert_eq!(offset(&[at(0., 3.45, -1., 17.)]), 0.);
@@ -595,13 +600,27 @@ mod tests {
             assert_eq!(offset(&[at(0., 3., 0., 17.)]), 0.);
             for third in [at(0., -2.4, 0., 18.), at(-8., -2.4, 0., 27.)] {
                 assert_eq!(
-                    lane.clearance(40., side, 18., &[behind], [third].into_iter(), true),
+                    lane.clearance(
+                        40.,
+                        side,
+                        18.,
+                        &[behind],
+                        [third].into_iter(),
+                        Clearance::CrossingBehind
+                    ),
                     0.
                 );
                 assert_eq!(offset(&[inside, third]), 0.);
                 assert_eq!(offset(&[third, inside]), 0.);
                 assert_eq!(
-                    lane.clearance(40., side, 18., &[inside], [third].into_iter(), false),
+                    lane.clearance(
+                        40.,
+                        side,
+                        18.,
+                        &[inside],
+                        [third].into_iter(),
+                        Clearance::Bend
+                    ),
                     0.
                 );
             }

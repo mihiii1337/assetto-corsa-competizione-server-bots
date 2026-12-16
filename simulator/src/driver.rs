@@ -312,20 +312,45 @@ impl Route {
                     }
                     // Before a bend the other car can turn across our path.
                     // Predict the lateral movement for up to one second.
-                    // End the prediction when the centres draw level.
-                    // Allow 25% of the lateral gap for uncertainty.
                     let toward = -other.yaw_rate * side;
-                    let horizon = if along < state.speed_mps {
-                        (gap / (state.speed_mps - along)).clamp(0., 1.)
+                    let gain = state.speed_mps - along;
+                    // Normally the prediction ends when the centres draw
+                    // level. At a bend entry the nose can still swing into
+                    // our lane. Allow for this only for a gradual turn and
+                    // enough space to match speeds at half the usual
+                    // deceleration. Look half a car length past the stop gap.
+                    let preview = STOP_GAP_M + 0.5 * other.half_length;
+                    let nose = if close_in_formation
+                        && partner.is_some()
+                        && along > LANE_SPEED
+                        && closing > 0.08
+                        && (0.05..0.15).contains(&toward)
+                        && gap > gain.powi(2) / DECEL
+                        && side * (self.heading(s + preview) - heading).sin() > 0.03
+                        && self.crosses_approach(
+                            s,
+                            side,
+                            other,
+                            along,
+                            entry,
+                            body.half_length + other.half_length + gap.min(0.5),
+                        ) {
+                        other.half_length
+                    } else {
+                        0.
+                    };
+                    let horizon = if gain > 0. {
+                        ((gap + nose) / gain).clamp(0., 1.)
                     } else {
                         1.
                     };
+                    // The turn moves the nose sideways as well as the
+                    // centre. Allow 25% of the lateral gap for uncertainty.
+                    let across = closing + nose * toward + 0.5 * along * toward * horizon;
                     let turning_in = close_in_formation
                         && along > 0.
                         && (closing * horizon > 0.3
-                            || (toward > 0.05
-                                && (closing + 0.5 * along * toward * horizon) * horizon
-                                    > 0.75 * entry))
+                            || (toward > 0.05 && across * horizon > 0.75 * entry))
                         && self.turns_toward(s, heading, side, along);
                     if outside && !turning_in {
                         let rate = if close_in_formation && toward <= 0. {
@@ -412,6 +437,24 @@ impl Route {
         let previous = self.heading(progress - EXIT_PREVIEW_S * TARGET_KMH / 3.6);
         crossing_beside(car, other, heading, previous)
             && (self.heading(progress + CROSSING_TIME_S * speed) - heading).cos() > 0.05_f64.cos()
+    }
+
+    // A bend changes the apparent lateral speed. Use the direction of
+    // the approach to check that the other car also moves across the road.
+    // At formation speed it must cover 75% of the gap before we pass it.
+    // Count at most half a metre of its lead in the passing distance.
+    fn crosses_approach(
+        &self,
+        s: f64,
+        side: f64,
+        other: Body,
+        along: f64,
+        entry: f64,
+        distance: f64,
+    ) -> bool {
+        let (sin, cos) = self.heading(s - 2. * STOP_GAP_M).sin_cos();
+        let drift = side * (other.velocity[0] * sin - other.velocity[1] * cos);
+        drift > 0. && distance * drift > (TARGET_KMH / 3.6 - along) * 0.75 * entry
     }
 
     // At the end of a straight, look for a turn toward the adjacent
