@@ -73,6 +73,47 @@ fn release_and_green_keep_fractions_across_clock_wrap() {
 }
 
 #[test]
+fn a_clock_shift_keeps_the_precision_of_the_original_marker() {
+    // The first formation marker is just above 2048. Its spacing as
+    // an f32 is twice that of the corrected marker below 2048.
+    let rows = run(&[
+        race(0, &[0., 0.]).to_string(),
+        signal(&[0.4, 0.4, 2048.1]),
+        signal(&[0., 0., 2047.7, 5000.]),
+        signal(&[0., 0., 2047.7, 5000.]),
+        signal(&[0., 0., 2047.69, 5000.]),
+    ]);
+    for (i, row) in rows.iter().enumerate() {
+        assert_eq!(row["ok"], i != 4, "reply {i}: {row}");
+    }
+}
+
+#[test]
+fn a_fractional_flag_and_end_apply_at_the_first_step_that_reaches_them() {
+    let times = [0., 0., 1000., 2000., 3002.25, 4002.25];
+    let drive = [advance(400), advance(400), advance(400), advance(1)];
+    let mut commands = vec![race(0, &times).to_string()];
+    commands.extend(drive.clone());
+    commands.extend([advance(400), advance(1)]);
+    let rows = run(&commands);
+    assert_eq!(rows[3]["phase"], "green");
+    assert_eq!(rows[4]["phase"], "flag");
+    assert_eq!(rows[4]["tick"], 1201);
+    assert_eq!(rows[5]["phase"], "ended");
+    assert_eq!(rows[5]["tick"], 1601);
+    assert_eq!(rows[5]["results"].as_array().unwrap().len(), 1);
+    assert_eq!(rows[6]["ok"], false);
+
+    let mut pending = vec![race(0, &times[..2]).to_string()];
+    pending.extend(drive);
+    pending.extend([signal(&times), advance(1)]);
+    let rows = run(&pending);
+    assert_eq!(rows[5]["ok"], false);
+    assert_eq!(rows[6]["phase"], "formation");
+    assert_eq!(rows[6]["tick"], 1202);
+}
+
+#[test]
 fn a_late_signal_never_rewinds_or_repeats_the_last_batch() {
     let full = [0., 0., 3000., 11765., 95000., 120000.];
     let mut init = race(0, &[0., 0.]);

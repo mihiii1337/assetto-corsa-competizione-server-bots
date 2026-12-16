@@ -23,6 +23,63 @@ fn exchange([left, right]: &mut [Worker<'_>; 2], ticks: u32) {
 }
 
 #[test]
+fn the_same_schedule_before_release_gives_the_same_response_to_a_leader() {
+    let course = ClosedCourse::new(&server_bots_sim::race::outline(), [100., 600., 1100.]).unwrap();
+    let local = vec![LocalCar {
+        car_id: 4,
+        number: 6,
+    }];
+    let mut grid = vec![63, 4];
+    for id in 1..=4 {
+        grid.extend([id, 0, 0, 0, 0, 0, 0, 0]);
+    }
+    let first = schedule(&[0, 1000]);
+    let full = schedule(&[0, 1000, 2000, 12000]);
+    let mut group = [&full, &first, &first].map(|clock| {
+        Worker::from_server(&course, local.clone(), 1, 0, &grid, clock, None).unwrap()
+    });
+    for worker in &mut group {
+        worker.advance(1, 399).unwrap();
+    }
+    group[1].signal(1, &full).unwrap();
+    group[2].signal(1, &full).unwrap();
+    group[2].regrid(1, &grid).unwrap();
+    let leader = Worker::new(
+        &course,
+        vec![Entry {
+            number: 76,
+            slot: 1,
+        }],
+        1,
+        0,
+        1000,
+        12000,
+    )
+    .unwrap();
+    for worker in &mut group {
+        let mut traffic = leader.snapshot();
+        worker.advance(1, 1).unwrap();
+        traffic.tick = worker.tick();
+        worker.advance_with_traffic(1, 1, Some(&traffic)).unwrap();
+        traffic.cars.clear();
+        traffic.tick = worker.tick();
+        worker.advance_with_traffic(1, 399, Some(&traffic)).unwrap();
+        for _ in 0..3 {
+            worker.advance(1, 400).unwrap();
+        }
+        traffic = leader.snapshot();
+        let car = worker.cars().next().unwrap().1;
+        traffic.cars[0].x_m = car.station_m + 7.5;
+        traffic.cars[0].vx_mps = car.velocity_mps[0];
+        traffic.tick = worker.tick();
+        worker.advance_with_traffic(1, 1, Some(&traffic)).unwrap();
+    }
+    let states = group.each_ref().map(|w| *w.cars().next().unwrap().1);
+    assert_eq!(states[0], states[1]);
+    assert_eq!(states[0], states[2]);
+}
+
+#[test]
 fn repeated_signals_keep_both_columns_together_through_the_last_bend() {
     let course = ClosedCourse::mixed().unwrap();
     let id = |slot: u8| 900 - u16::from(slot);

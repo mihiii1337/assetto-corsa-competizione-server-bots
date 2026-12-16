@@ -20,6 +20,8 @@ pub(super) struct Row {
 }
 
 pub(super) struct Closing {
+    flag_tick: u64,
+    end_tick: u64,
     flag_ms: u64,
     end_ms: u64,
     race: bool,
@@ -30,8 +32,8 @@ pub(super) struct Closing {
 }
 
 // Compare offsets from session entry. The caller's clock can wrap.
-fn tick(ms: u64) -> u64 {
-    (ms * u64::from(HZ)).div_ceil(1000)
+fn tick(ms: f64) -> u64 {
+    (ms * f64::from(HZ) / 1000.).ceil() as u64
 }
 
 impl Closing {
@@ -43,22 +45,36 @@ impl Closing {
     ) -> Result<Option<Self>, String> {
         match (flag_ms, end_ms) {
             (None, None) => Ok(None),
-            (Some(flag), Some(end)) if open_ms < flag && flag < end => Ok(Some(Self {
-                flag_ms: flag.into(),
-                end_ms: end.into(),
-                race,
-                leading_laps: 0,
-                winner_ms: None,
-                slots: [Score::default(); 24],
-            })),
+            (Some(flag), Some(end)) => {
+                Self::with_times(open_ms.into(), flag.into(), end.into(), race).map(Some)
+            }
             _ => Err("Set flagMs after green or pit release. Set endMs after flagMs.".into()),
         }
     }
 
+    pub(super) fn with_times(open: f64, flag: f64, end: f64, race: bool) -> Result<Self, String> {
+        if !(open < flag && flag < end) {
+            return Err("Set flagMs after green or pit release. Set endMs after flagMs.".into());
+        }
+        // Compute the first applicable tick from each original reading.
+        // Only the comparisons with whole-millisecond line times need
+        // the first integer millisecond at or after the boundary.
+        Ok(Self {
+            flag_tick: tick(flag),
+            end_tick: tick(end),
+            flag_ms: flag.ceil() as u64,
+            end_ms: end.ceil() as u64,
+            race,
+            leading_laps: 0,
+            winner_ms: None,
+            slots: [Score::default(); 24],
+        })
+    }
+
     pub(super) fn phase(&self, now: u64) -> Option<&'static str> {
-        if now >= tick(self.end_ms) {
+        if now >= self.end_tick {
             Some("ended")
-        } else if now >= tick(self.flag_ms) {
+        } else if now >= self.flag_tick {
             Some("flag")
         } else {
             None
@@ -66,7 +82,7 @@ impl Closing {
     }
 
     pub(super) fn batch(&self, now: u64, requested: u32) -> Result<u32, String> {
-        let left = tick(self.end_ms).saturating_sub(now);
+        let left = self.end_tick.saturating_sub(now);
         if left == 0 {
             return Err("The session ended. Start a new session with a higher epoch.".into());
         }
@@ -133,7 +149,7 @@ impl Closing {
     }
 
     pub(super) fn results(&self, now: u64, entries: &[Entry]) -> Vec<Row> {
-        if now < tick(self.end_ms) {
+        if now < self.end_tick {
             return Vec::new();
         }
         let mut rows: Vec<_> = entries
@@ -181,7 +197,7 @@ mod tests {
             number: 100 + u16::from(slot),
         });
         field
-            .results(tick(field.end_ms), &entries)
+            .results(field.end_tick, &entries)
             .iter()
             .map(|row| row.slot)
             .collect()

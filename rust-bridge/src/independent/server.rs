@@ -7,6 +7,7 @@ use server_bots_sim::{formation::TARGET_KMH, race::ClosedCourse};
 pub(super) struct ServerRace {
     local: Vec<LocalCar>,
     clock: Schedule,
+    intervals: [Interval; 7],
 }
 
 fn entries(frame: &[u8], local: &[LocalCar]) -> Result<Vec<Entry>, String> {
@@ -20,25 +21,39 @@ const GREEN: u8 = 1 << 3;
 const FLAG: u8 = 1 << 4;
 const HOUR: f64 = 3_600_000.;
 // A message can project a deadline past the next 32-bit rollover.
-const MAX_READING: f64 = u32::MAX as f64 + i32::MAX as f64 + 2.;
+const MAX_READING: f64 = (1_u64 << 32) as f64 * 1.5;
 
 // A projection of the same boundary can change when the server updates
 // its clock estimate. Use the original release as the time reference.
 // Each difference can have a rounding error at both ends of the interval.
-fn rounding(a: f64, b: f64) -> f64 {
+#[derive(Clone, Copy)]
+struct Interval {
+    ms: f64,
+    tolerance: f64,
+}
+
+fn interval(a: f64, b: f64) -> Interval {
     let half_unit = |v: f64| {
         let x = (v as f32).abs();
         f64::from(x.next_up() - x) * 0.5
     };
-    half_unit(a) + half_unit(b)
+    let delta = a - b;
+    Interval {
+        ms: if delta.abs() < 2147483648. {
+            delta
+        } else {
+            relative(a, b)
+        },
+        tolerance: half_unit(a) + half_unit(b),
+    }
 }
 
 fn read_clock(
     frame: &[u8],
     start_ms: u32,
     formation_m: Option<f64>,
-    previous: Option<Schedule>,
-) -> Result<Schedule, String> {
+    previous: Option<&ServerRace>,
+) -> Result<(Schedule, [Interval; 7]), String> {
     let mut clock = Schedule::decode(frame).ok_or("Invalid race schedule.")?;
     // These messages contain a countdown, an optional formation marker,
     // then green with either both closing times or neither.
@@ -54,7 +69,9 @@ fn read_clock(
     if raw[..n].iter().any(|v| !(-HOUR..=MAX_READING).contains(v)) {
         return Err("Race time outside the clock range.".into());
     }
-    if let Some(old) = previous {
+    let mut intervals = raw.map(|v| interval(v, release));
+    if let Some(race) = previous {
+        let old = race.clock;
         if old.index != clock.index
             || old.present > clock.present
             || (old.present & GREEN != 0 && clock.present != old.present)
@@ -62,15 +79,18 @@ fn read_clock(
             return Err("The signal does not extend the active race schedule.".into());
         }
         for (i, bound) in clock.bounds[..n].iter_mut().enumerate() {
-            let offset = relative(*bound, release);
+            let current = intervals[i];
             if old.present & (1 << i) != 0 {
-                let error = (offset - relative(old.bounds[i], old.bounds[1])).abs();
-                if error > rounding(*bound, release) + rounding(old.bounds[i], old.bounds[1]) {
+                // Keep the original interval. Moving the time to the
+                // first clock can change its precision as an f32.
+                let first = race.intervals[i];
+                if (current.ms - first.ms).abs() > current.tolerance + first.tolerance {
                     return Err("A known race interval changed.".into());
                 }
+                intervals[i] = first;
                 *bound = old.bounds[i];
             } else {
-                *bound = old.bounds[1] + offset;
+                *bound = old.bounds[1] + current.ms;
             }
         }
     }
@@ -94,7 +114,7 @@ fn read_clock(
     {
         return Err("Allow time for formation. Give green within one hour.".into());
     }
-    Ok(clock)
+    Ok((clock, intervals))
 }
 
 // Do not let the phase calculation run past green. Closing limits the
@@ -108,8 +128,8 @@ fn limits(clock: Schedule, start_ms: u32) -> Result<Option<Closing>, String> {
     if clock.present & FLAG == 0 {
         return Ok(None);
     }
-    let ms = |i: usize| relative(clock.bounds[i], f64::from(start_ms)).ceil() as u32;
-    Closing::new(ms(3), Some(ms(4)), Some(ms(5)), true)
+    let ms = |i: usize| relative(clock.bounds[i], f64::from(start_ms));
+    Closing::with_times(ms(3), ms(4), ms(5), true).map(Some)
 }
 
 impl<'a> Worker<'a> {
@@ -128,11 +148,15 @@ impl<'a> Worker<'a> {
             return Err("Use a positive epoch.".into());
         }
         let cars = entries(grid, &local)?;
-        let clock = read_clock(schedule, start_ms, formation_m, None)?;
+        let (clock, intervals) = read_clock(schedule, start_ms, formation_m, None)?;
         let closing = limits(clock, start_ms)?;
         let mut worker = Self::build(course, cars, epoch, start_ms, phases(clock), formation_m)?;
         worker.session.closing = closing;
-        worker.server = Some(ServerRace { local, clock });
+        worker.server = Some(ServerRace {
+            local,
+            clock,
+            intervals,
+        });
         Ok(worker)
     }
 
@@ -147,21 +171,28 @@ impl<'a> Worker<'a> {
         self.session.check(epoch)?;
         let race = self.server.as_mut().ok_or("Start a server race first.")?;
         let start = self.session.start_ms;
-        let clock = read_clock(schedule, start, self.formation_m, Some(race.clock))?;
+        let (clock, intervals) = read_clock(schedule, start, self.formation_m, Some(race))?;
         if race.clock.present & GREEN == 0 && clock.present & GREEN != 0 {
             let closing = limits(clock, start)?;
             let tick = self.field.tick();
             if closing.as_ref().is_some_and(|c| c.phase(tick).is_some()) {
                 return Err("The flag time has passed.".into());
             }
-            self.field.confirm_green(
-                boundary_tick(start, clock.bounds[1]),
-                boundary_tick(start, clock.bounds[3]),
-            );
+            if self.phase == super::Phase::Hold {
+                // Use the same plan as a complete grid before the first
+                // formation step. After release preserve partner history.
+                super::set_formation(&mut self.field, start, &clock);
+            } else {
+                self.field.confirm_green(
+                    boundary_tick(start, clock.bounds[1]),
+                    boundary_tick(start, clock.bounds[3]),
+                );
+            }
             self.session.closing = closing;
         }
         self.schedule = phases(clock);
         race.clock = clock;
+        race.intervals = intervals;
         self.session.clear_reports();
         Ok(())
     }

@@ -25,7 +25,7 @@ To use your own road shape, replace `--field` with `--field .\positions.csv 640`
 
 Build the current source to use `formationM`. Preview 9 starts the front row at the signal.
 
-Use `formationM` on `grid` to set the distance from the front row to the signal. Give the distance in metres along the centre line. Use a positive number less than one lap. Omit the field to start at the signal.
+Use `formationM` on `grid` or `race` to set the distance from the front row to the signal. Give the distance in metres along the centre line. Use a positive number less than one lap. Omit the field to start at the signal.
 
 For example, use the same PowerShell window and driver as above. Each second has 400 steps.
 
@@ -41,7 +41,7 @@ $frames[0,3,12,13] | Select-Object tick, phase, stampMs
 $frames[12].cars | Format-Table slot, stationM, speedKmh, brake
 ```
 
-The initial values of `stationM` are −150, −240 and −249 m. An `assign` command before release keeps the distance and clock. Each car starts from rest. The timing line stays 100 m after the signal on Mixed.
+The initial values of `stationM` are −150, −240 and −249 m. The `assign` and `regrid` commands keep the distance and clock before release. Each car starts from rest. The timing line stays 100 m after the signal on Mixed.
 
 In this example the cars wait for 3 s. They drive in formation for 3,506 steps. At tick 4,706 the front row is at the signal. The first green step is tick 4,707. The drivers can then accelerate above 70 km/h.
 
@@ -289,7 +289,7 @@ At tick 18,000 the phase changes to `flag`. At tick 38,000 it is still `flag`. T
 | `flagMs` | `flag` | The driver rejects `join` and `leave`. |
 | `endMs` | `ended` | The driver stops the batch and rejects further `advance` and `drive` commands. |
 
-The driver compares the crossing time in whole milliseconds with each limit. A lap must finish before `endMs` to count. An invalid lap counts towards the lap total but cannot set a best time. To start another session, send `grid` or `pits` with a higher `epoch`.
+The driver compares the crossing time in whole milliseconds with each limit. A lap must finish before `endMs` to count. An invalid lap counts towards the lap total but cannot set a best time. To start another session, send `grid`, `race` or `pits` with a higher `epoch`.
 
 Each car's `finishMs` stays `null` until it finishes. It then gives the finish time in milliseconds from session entry. The car continues to move. The driver stops timing that car and keeps its `completed` and `bestMs` values.
 
@@ -325,7 +325,7 @@ The first advance gives tick 12. The second gives ticks 24 and 36. The traffic r
 
 At interval 1, one reply can contain 9,600 car samples. Read a complete reply before you send the next command. For a smaller reply, increase the interval or request fewer steps. The 8,192-byte limit applies to commands only.
 
-In Rust, call `Worker::sample_motion(12)` before the first advance. Use `Worker::motion()` after each successful advance. The samples remain available until the next successful advance, a new assignment or a change of interval. Use `Worker::snapshot()` for the current traffic report. It works without motion sampling.
+In Rust, call `Worker::sample_motion(12)` before the first advance. Use `Worker::motion()` after each successful advance. The samples remain available until the next successful advance, a new assignment, a successful `signal` or a change of interval. Use `Worker::snapshot()` for the current traffic report. It works without motion sampling.
 
 ## Observe other cars
 
