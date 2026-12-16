@@ -215,6 +215,13 @@ fn release_the_brake_as_the_other_car_keeps_slowing() {
 }
 
 #[test]
+fn release_the_brake_when_the_inside_car_slows_at_the_bend_exit() {
+    for station in [395., 400.] {
+        check_partner(station, 0.4, 1.25, 13., 1.5, false);
+    }
+}
+
+#[test]
 fn stay_clear_until_a_slower_partner_finishes_crossing_our_lane() {
     // The other car starts 0.8 m ahead. It slows for one second
     // and then crosses our lane at a constant velocity.
@@ -275,20 +282,25 @@ fn partner_overlap(
     let mut field = AssignedField::new(&course, &[2]).unwrap();
     field.schedule_formation(0, 106_800 * u64::from(HZ) / 1000);
     let grid = field.cars()[0].motion;
-    let (sin, cos) = grid.yaw_rad.sin_cos();
-    let partner = |x: f64, y: f64, forward: f64, across: f64| Body {
-        center: [
-            grid.center[0] + x * cos - y * sin,
-            grid.center[1] + x * sin + y * cos,
-        ],
-        velocity: [forward * cos - across * sin, forward * sin + across * cos],
-        yaw: grid.yaw_rad + across.atan2(forward),
-        inv_mass: 0.,
-        inv_inertia: 0.,
-        ..Vehicle::default().body()
-    };
+    let partner =
+        |origin: server_bots_sim::motion::Sample, x: f64, y: f64, forward: f64, across: f64| {
+            let (sin, cos) = origin.yaw_rad.sin_cos();
+            Body {
+                center: [
+                    origin.center[0] + x * cos - y * sin,
+                    origin.center[1] + x * sin + y * cos,
+                ],
+                velocity: [forward * cos - across * sin, forward * sin + across * cos],
+                yaw: origin.yaw_rad + across.atan2(forward),
+                inv_mass: 0.,
+                inv_inertia: 0.,
+                ..Vehicle::default().body()
+            }
+        };
 
-    // Start in the adjacent slot. Apply the specified lead before the first bend.
+    // The first bend starts at 260 m. For the exit tests, follow the
+    // local car through that bend before starting the lane change.
+    let exit = station > 260.;
     let car = loop {
         assert!(
             field.tick() < u64::from(30 * HZ),
@@ -299,23 +311,40 @@ fn partner_overlap(
             break car;
         }
         let gain = 1. + lead / station;
-        let other = partner(car.station_m * gain, 3.5, car.motion.speed_mps * gain, 0.);
+        let forward = car.motion.speed_mps * gain;
+        let other = if exit {
+            let mut body = partner(
+                car.motion,
+                car.station_m * (lead / station),
+                3.5,
+                forward,
+                0.,
+            );
+            body.yaw_rate = car.state.yaw_rate_rps;
+            body
+        } else {
+            partner(grid, car.station_m * gain, 3.5, forward, 0.)
+        };
         field
             .step_with_numbered_traffic(Phase::Formation, &[other], &[100])
             .unwrap();
     };
 
-    // The first bend starts at 260 m. Use the same external motion
-    // regardless of how our driver reacts to it.
+    // Keep the external motion independent of the driver's response.
+    let (origin, start) = if exit {
+        (car.motion, lead)
+    } else {
+        (grid, car.station_m + lead)
+    };
     let initial = if steady { speed } else { car.motion.speed_mps };
     let at = |tick: u32| {
         let time = f64::from(tick) / f64::from(HZ);
         let fraction = if time < ramp { time / ramp } else { 1. };
         let elapsed = fraction * (time - 0.5 * ramp * fraction);
-        let x = car.station_m + lead + initial * time + (speed - initial) * elapsed;
+        let x = start + initial * time + (speed - initial) * elapsed;
         let forward = initial + (speed - initial) * fraction;
         let across = -drift * fraction;
-        let mut body = partner(x, 3.5 - drift * elapsed, forward, across);
+        let mut body = partner(origin, x, 3.5 - drift * elapsed, forward, across);
         if time < ramp {
             body.yaw_rate = -drift * initial / (ramp * (forward * forward + across * across));
         }

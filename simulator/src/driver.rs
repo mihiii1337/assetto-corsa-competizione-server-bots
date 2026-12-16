@@ -25,10 +25,15 @@ const CROSSING_TIME_S: f64 = 1.5;
 const EXIT_PREVIEW_S: f64 = 3.;
 
 #[derive(Clone, Copy, PartialEq)]
+pub(crate) struct RowPartner {
+    pub index: usize,
+    pub holds_speed: bool,
+}
+
+#[derive(Clone, Copy, PartialEq)]
 enum TrafficSource {
     Local,
-    // Index in this observation batch of the car in the same grid row.
-    ObservedFormation(Option<usize>, f64),
+    ObservedFormation(Option<RowPartner>, f64),
     ObservedDrive,
     LaneChange,
 }
@@ -96,7 +101,7 @@ impl CircuitLine {
         car: &Vehicle,
         progress_m: f64,
         traffic: &[Body],
-        partner: Option<usize>,
+        partner: Option<RowPartner>,
         estimate: f64,
     ) -> f64 {
         if traffic.is_empty() {
@@ -184,10 +189,12 @@ impl Route {
             if let Some(s) = ahead {
                 let gap = s - progress;
                 let partner = match source {
-                    TrafficSource::ObservedFormation(Some(j), rate) if j == index => Some(rate),
+                    TrafficSource::ObservedFormation(Some(p), rate) if p.index == index => {
+                        Some((p, rate))
+                    }
                     _ => None,
                 };
-                let crossing = partner.is_some()
+                let crossing = partner.is_some_and(|(p, _)| p.holds_speed)
                     && self.crossing_at_exit(body, other, progress, state.speed_mps);
                 if gap <= 0. && !crossing {
                     continue;
@@ -256,7 +263,7 @@ impl Route {
                         && self.turns_toward(s, heading, side, along);
                     if outside && !turning_in {
                         let rate = if close_in_formation && toward <= 0. {
-                            forecast_rate(body, other, offset, partner.unwrap_or(0.))
+                            forecast_rate(body, other, offset, partner.map_or(0., |(_, rate)| rate))
                         } else {
                             other.yaw_rate.abs()
                         };
@@ -933,6 +940,11 @@ fn crossing_beside(car: Body, other: Body, heading: f64, previous: f64) -> bool 
 mod tests {
     use super::*;
 
+    const PARTNER: Option<RowPartner> = Some(RowPartner {
+        index: 0,
+        holds_speed: true,
+    });
+
     #[test]
     fn check_the_inside_partner_only_at_the_exit_of_a_bend() {
         let mut car = Vehicle::rolling(18.6, 3).unwrap();
@@ -948,7 +960,7 @@ mod tests {
                     yaw: -side * 0.03,
                     ..car.body()
                 };
-                line.traffic_limit(&car, line.length_m() - 120., &[other], Some(0), 0.)
+                line.traffic_limit(&car, line.length_m() - 120., &[other], PARTNER, 0.)
             };
             let limit = |x, speed| check(&exit, x, speed, 18.);
             assert!(check(&route(0.), -0.2, 0.5, 18.).is_infinite());
@@ -982,16 +994,16 @@ mod tests {
                 ..car.body()
             };
             let limit = |o, partner, rate| line.traffic_limit(&car, 25., &[o], partner, rate);
-            let measured = limit(other, Some(0), 0.);
+            let measured = limit(other, PARTNER, 0.);
             assert!(measured < 10.);
-            assert!(limit(other, Some(0), side * 0.2).is_infinite());
+            assert!(limit(other, PARTNER, side * 0.2).is_infinite());
             assert_eq!(limit(other, None, side * 0.2), measured);
-            assert_eq!(limit(other, Some(0), -side * 0.2), measured);
+            assert_eq!(limit(other, PARTNER, -side * 0.2), measured);
             let across = Body {
                 yaw: -side * 0.03,
                 ..other
             };
-            assert!(limit(across, Some(0), side * 0.2) < 10.);
+            assert!(limit(across, PARTNER, side * 0.2) < 10.);
         }
     }
 
@@ -1017,7 +1029,7 @@ mod tests {
                     [108., side * (bend - 8.)],
                 ])
                 .unwrap();
-                line.traffic_limit(&car, 25., &[other], Some(0), 0.)
+                line.traffic_limit(&car, 25., &[other], PARTNER, 0.)
             };
             assert!(limit(2.) < 10.);
             assert!(limit(-3.).is_infinite());

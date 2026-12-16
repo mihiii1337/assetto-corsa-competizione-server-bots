@@ -423,7 +423,10 @@ impl RollingField {
                 .as_ref()
                 .and_then(|plan| plan.row_partner(self.samples()[i].slot));
             let measured = lane.line.traffic_limit(car, progress, traffic, partner, 0.);
-            let estimate = partner.and_then(|j| rates.get(j)).copied().unwrap_or(0.);
+            let estimate = partner
+                .and_then(|p| rates.get(p.index))
+                .copied()
+                .unwrap_or(0.);
             // The car beside the possible crossing still uses the full
             // brake demand. Do not repeat that demand across all rows
             // if the observed turn keeps the other car in its lane.
