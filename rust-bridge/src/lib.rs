@@ -17,7 +17,6 @@ mod physics_cpu;
 mod platform;
 mod publish;
 mod race_reference;
-mod roster;
 mod sockets;
 mod track;
 mod vehicle;
