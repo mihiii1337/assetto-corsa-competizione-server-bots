@@ -40,6 +40,8 @@ The [session limits](assigned-driver.md#set-a-session-finish) use the local cloc
 
 The [motion samples](assigned-driver.md#read-motion-between-commands) use the same 400 Hz steps as the vehicle model. The [command tests](../rust-bridge/tests/motion_reports.rs) compare intermediate poses and controls with a separate driver. The [height tests](../rust-bridge/tests/motion_height.rs) use a sloped circuit. Two Rust controllers can exchange observations directly. This interface does not encode game packets or connect to a server.
 
+The [relay input](assigned-driver.md#read-server-motion-messages) reads motion messages from a local controller. The [relay tests](../rust-bridge/tests/relay.rs) use synthetic data. They check pit release, formation, time limits and the change of the clock to zero. The controller must select the current reports. This input does not send motion or connect to a server.
+
 ## Windows preview
 
 | Boundary and source | Host responsibility and remaining dependency | Offline acceptance check |
