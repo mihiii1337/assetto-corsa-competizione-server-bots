@@ -137,7 +137,7 @@ The car reports `stage` during practice and qualifying.
 
 | Stage | Meaning |
 | --- | --- |
-| `pit` | The car waits in its box or drives along the lane. The pit speed limit is 60 km/h. |
+| `pit` | The car waits in its box or drives along the lane. The default pit speed limit is 60 km/h. |
 | `outLap` | The car has passed the speed limit line. It checks returning traffic and can slow down before the paths meet. |
 | `timed` | After joining the circuit, the car has crossed the timing line in the forward direction. A valid lap can set a best time only if it meets the [session limits](#set-a-session-finish). |
 
@@ -159,7 +159,7 @@ Car 76 starts at −89 m. Car 6 starts at −12.3 m. Both cars report `pit`. Use
 
 For a recorded circuit, use `driver --field positions.csv 640 --pits pits.json`. Select the crossing for your recording. Supply a layout for that circuit. The origin is the green signal on the local circuit. The simulator uses the circuit slope. It has no separate pit heights or walls.
 
-Use a UTF-8 JSON file without a byte order mark. The maximum file size is 8 MiB. Supply all four fields. Use each field name once.
+Use a UTF-8 JSON file without a byte order mark. The maximum file size is 8 MiB. Supply the four fields below. Use each field name once.
 
 | Field | Required value |
 | --- | --- |
@@ -167,6 +167,8 @@ Use a UTF-8 JSON file without a byte order mark. The maximum file size is 8 MiB.
 | `yieldM` | Station where the car must give way. Leave at least 30 m after the speed limit ends. |
 | `joinM` | Station where the circuit driver takes control. Leave at least 50 m after the yield point. Use a station on the first lap. |
 | `boxes` | List of 1 to 24 boxes. Give each box a unique integer `slot` from 1 to 24 and a list of `points`. |
+
+To set a 50 km/h limit for all boxes, add `"speedLimitKmh": 50` at the same level as `limitEndM`. The car travels at approximately 49.7 km/h on a clear, level straight. For the default 60 km/h limit, omit `speedLimitKmh` or set it to `60`. The driver rejects other values.
 
 1. Give 3 to 4096 pairs of `[station, offset]` for each box. Use metres for the pairs and for all three markers. Measure the station along the circuit from the green signal. A negative station is on the previous lap. A positive offset is to the left.
 2. Start at the centre of the box. The first metre sets the heading. Give the car more than 18 m of travel before the speed limit ends.
