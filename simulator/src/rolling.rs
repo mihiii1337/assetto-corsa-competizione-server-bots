@@ -1,5 +1,6 @@
 //! Two-column formation on a flat reference line. Only the caller can
 //! give the green signal. The field keeps the same vehicles throughout.
+mod crossing;
 mod passing;
 mod schedule;
 use crate::{
@@ -64,7 +65,8 @@ impl Lane {
         })
     }
 
-    // A car on the inside can open its turn while the outside car brakes.
+    // A car on the inside can open its turn while the outside car brakes
+    // or passes the nose of the inside car.
     // Move the steering target within the outside lane only if it is clear.
     fn clearance(
         &self,
@@ -73,6 +75,7 @@ impl Lane {
         speed: f64,
         traffic: &[Body],
         local: impl Iterator<Item = Body>,
+        crossing_behind: bool,
     ) -> f64 {
         let progress = self.distance(s);
         let heading = self.line.heading(progress);
@@ -81,7 +84,7 @@ impl Lane {
         }
         let [x, y] = self.line.point(progress);
         let (sin, cos) = heading.sin_cos();
-        let mut offset = 0.;
+        let mut offset = if crossing_behind { 0.8 } else { 0. };
         for (other, observed) in traffic
             .iter()
             .map(|b| (*b, true))
@@ -110,6 +113,7 @@ impl Lane {
                 return 0.;
             }
             if observed
+                && !crossing_behind
                 && (-1.0..6.0).contains(&gap)
                 && (0.5..2. * OFFSET_M - 0.1).contains(&lateral)
                 && closing > 0.5
@@ -410,12 +414,16 @@ impl RollingField {
         let allowance = if self.approach { 0.25 } else { 0. };
         let mut reductions = [0.; crate::field::MAX_CARS];
         let mut limits = [f64::INFINITY; crate::field::MAX_CARS];
+        let mut steer_out = [false; crate::field::MAX_CARS];
+        let mut front = self.crossing_rows(traffic, &mut steer_out);
+        let mut approach = pace;
         for (i, (pos, car)) in self.positions.iter().zip(self.field.cars()).enumerate() {
             let lane = &self.lanes[pos.lane];
             let ahead = (self.station(pos) + pos.row_m - reference - allowance).max(0.);
             reductions[i] = 3.0 * ahead;
             let progress = lane.distance(pos.s);
-            pace = pace.min(lane.formation_speed(progress));
+            let lane_speed = lane.formation_speed(progress);
+            pace = pace.min(lane_speed);
             // The traffic limit applies to this car after row correction.
             // Convert it to a limit on the shared pace. Otherwise each
             // column applies the inside car's reduction a second time.
@@ -448,6 +456,13 @@ impl RollingField {
             } else {
                 measured
             };
+            if let Some(rows) = &mut front {
+                rows.limit(
+                    pos.row_m,
+                    lane_speed.min(measured).min(limit),
+                    reductions[i],
+                );
+            }
             if limit < 0.01 {
                 pace = 0.;
                 break;
@@ -455,7 +470,8 @@ impl RollingField {
             pace = pace.min(limit + reductions[i]);
         }
         if let Some(plan) = &self.schedule {
-            pace = pace.min(plan.approach(reference, self.samples()[0].tick));
+            approach = approach.min(plan.approach(reference, self.samples()[0].tick));
+            pace = pace.min(approach);
         }
         // Keep the brake on at rest, including on a slope.
         if pace < 0.01 {
@@ -473,7 +489,11 @@ impl RollingField {
             .enumerate()
         {
             let state = car.state();
-            let error = (pace - reductions[i]).max(0.).min(limits[i]) - state.speed_mps;
+            let mut target = pace - reductions[i];
+            if let Some(rows) = &front {
+                target = target.max(rows.target(pos.row_m, reductions[i], approach));
+            }
+            let error = target.max(0.).min(limits[i]) - state.speed_mps;
             // Compensate for the grade with the pedals. On a 20% descent,
             // start to brake 0.02 m/s below the cap. Coasting alone can
             // still accelerate the car. Keep the original check at 70 km/h.
@@ -482,7 +502,10 @@ impl RollingField {
             // Let drag remove small differences between rows.
             let brake = (-error - COAST_MARGIN_MPS).max(-2. * margin).clamp(0., 1.);
             let lane = &self.lanes[pos.lane];
-            let clearance = if brake >= 0.999 && self.schedule.is_some() && !traffic.is_empty() {
+            let crossing_behind = steer_out[i] && brake < 0.01;
+            let clearance = if crossing_behind
+                || (brake >= 0.999 && self.schedule.is_some() && !traffic.is_empty())
+            {
                 let local = self
                     .field
                     .cars()
@@ -496,6 +519,7 @@ impl RollingField {
                     state.speed_mps,
                     traffic,
                     local,
+                    crossing_behind,
                 )
             } else {
                 0.
@@ -540,17 +564,27 @@ mod tests {
                 }
             };
             let inside = at(0., 3., -1., 17.);
-            let offset = |cars: &[Body]| lane.clearance(40., side, 18., cars, std::iter::empty());
+            let offset =
+                |cars: &[Body]| lane.clearance(40., side, 18., cars, std::iter::empty(), false);
             assert_eq!(offset(&[inside]), -side * 0.9);
+            let behind = at(-3., 2., -1., 12.);
+            assert_eq!(
+                lane.clearance(40., side, 18., &[behind], std::iter::empty(), true),
+                -side * 0.8
+            );
             assert_eq!(offset(&[at(0., 3.45, -1., 17.)]), 0.);
             let halfway = offset(&[at(0., 3.325, -1., 17.)]);
             assert!((halfway + side * 0.45).abs() < 1e-8);
             assert_eq!(offset(&[at(0., 3., 0., 17.)]), 0.);
             for third in [at(0., -2.4, 0., 18.), at(-8., -2.4, 0., 27.)] {
+                assert_eq!(
+                    lane.clearance(40., side, 18., &[behind], [third].into_iter(), true),
+                    0.
+                );
                 assert_eq!(offset(&[inside, third]), 0.);
                 assert_eq!(offset(&[third, inside]), 0.);
                 assert_eq!(
-                    lane.clearance(40., side, 18., &[inside], [third].into_iter()),
+                    lane.clearance(40., side, 18., &[inside], [third].into_iter(), false),
                     0.
                 );
             }

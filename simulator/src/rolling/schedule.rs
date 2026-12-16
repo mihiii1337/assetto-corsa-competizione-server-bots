@@ -15,14 +15,28 @@ const ROW_TOLERANCE_M: f64 = 2.;
 struct Partner {
     number: u16,
     slot: usize, // zero-based
+    last_speed: Option<f64>,
     recent_speed: Option<f64>,
     missing_steps: u32,
 }
 
 impl Partner {
+    // Use only consecutive steps for this check. A speed change after
+    // a gap does not give the deceleration over the last step.
+    fn report(&mut self, index: usize, speed: f64) -> Report {
+        Report {
+            index,
+            hard_braking: self
+                .last_speed
+                .replace(speed)
+                .is_some_and(|v| v - speed > 20. / f64::from(HZ)),
+        }
+    }
+
     // Do not act on an absent car. Keep only the speed reference for up
     // to 10 ms so that we can compare it with the next measured speed.
     fn miss_step(&mut self) {
+        self.last_speed = None;
         self.missing_steps = self.missing_steps.saturating_add(1);
         if self.missing_steps > HZ / 100 {
             self.recent_speed = None;
@@ -46,12 +60,19 @@ impl Partner {
     }
 }
 
+#[derive(Clone, Copy)]
+pub(super) struct Report {
+    pub index: usize,
+    pub hard_braking: bool,
+}
+
 pub(super) struct Schedule {
     green: u64,
     pole_m: f64,
     signal_m: f64,
     local: [bool; MAX_CARS],
     partners: Vec<Partner>,
+    reports: [Option<Report>; MAX_CARS],
     observed: [Option<RowPartner>; MAX_CARS],
     active: [bool; MAX_CARS],
     reserve: Vec<f64>,
@@ -95,6 +116,7 @@ impl Schedule {
             signal_m,
             local,
             partners: Vec::with_capacity(MAX_CARS - cars.len()),
+            reports: [None; MAX_CARS],
             observed: [None; MAX_CARS],
             active: [false; MAX_CARS],
             reserve: vec![0.; steps + 1],
@@ -128,6 +150,7 @@ impl Schedule {
                     self.partners.push(Partner {
                         number,
                         slot,
+                        last_speed: None,
                         recent_speed: None,
                         missing_steps: 0,
                     });
@@ -145,6 +168,7 @@ impl Schedule {
         local: f64,
     ) -> (f64, f64) {
         self.identify(lanes, traffic, numbers, local);
+        self.reports.fill(None);
         self.observed.fill(None);
         let mut active = self.local;
         let mut reference = local;
@@ -155,7 +179,9 @@ impl Schedule {
                 continue;
             };
             let car = traffic[j];
-            let holds_speed = partner.holds_speed(car.velocity[0].hypot(car.velocity[1]));
+            let speed = car.velocity[0].hypot(car.velocity[1]);
+            self.reports[partner.slot] = Some(partner.report(j, speed));
+            let holds_speed = partner.holds_speed(speed);
             let row = (partner.slot / 2) as f64 * ROW_M;
             let lane = &lanes[partner.slot % 2];
             let state = State {
@@ -215,6 +241,13 @@ impl Schedule {
         self.observed[usize::from(slot - 1) ^ 1]
     }
 
+    // Use the original slot even after a car leaves its column. Only
+    // use a position from the current report.
+    pub(super) fn partner_report(&self, slot: u8) -> Option<Report> {
+        let pair = usize::from(slot - 1) ^ 1;
+        self.reports[pair]
+    }
+
     // For each metre of the centre line, allow time for the longest
     // lane segment at the lowest speed of the occupied slots. Express
     // the extra time as distance at 70 km/h. An inside lane can save time.
@@ -268,10 +301,29 @@ mod tests {
     use super::*;
 
     #[test]
+    fn reset_the_braking_check_after_one_missing_step() {
+        let mut car = Partner {
+            number: 10,
+            slot: 0,
+            last_speed: None,
+            recent_speed: None,
+            missing_steps: 0,
+        };
+        assert!(!car.report(0, 18.).hard_braking);
+        assert!(!car.report(0, 17.96).hard_braking);
+        let next = car.report(2, 17.90);
+        assert_eq!(next.index, 2);
+        assert!(next.hard_braking);
+        car.miss_step();
+        assert!(!car.report(0, 17.75).hard_braking);
+    }
+
+    #[test]
     fn compare_the_speed_of_the_same_car_after_a_short_gap() {
         let mut car = Partner {
             number: 10,
             slot: 0,
+            last_speed: None,
             recent_speed: None,
             missing_steps: 0,
         };
