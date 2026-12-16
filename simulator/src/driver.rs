@@ -10,7 +10,7 @@ use std::sync::Arc;
 
 const SPACING: f64 = 0.5;
 const MAX_LENGTH: f64 = 100_000.0;
-const BOX_SPEED: f64 = 5.5;
+pub(crate) const BOX_SPEED: f64 = 5.5;
 pub(crate) const YIELD_SPEED: f64 = 1.;
 pub(crate) const LANE_SPEED: f64 = 16.5;
 const CRUISE: f64 = 65.0;

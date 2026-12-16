@@ -1,7 +1,8 @@
 //! Keep a rear row from braking a driver into the path of a car
 //! that is crossing behind it. All distances refer to vehicle centres.
 use super::{Body, Lane, RollingField, OFFSET_M, ROW_M, TARGET_KMH};
-use crate::driver::{LANE_SPEED, STOP_GAP_M};
+use crate::driver::{BOX_SPEED, LANE_SPEED, STOP_GAP_M, YIELD_SPEED};
+use crate::dynamics::HZ;
 use crate::field::MAX_CARS;
 
 // At this speed it takes about two seconds to close the normal side gap.
@@ -23,6 +24,7 @@ struct OutsideCar {
     number: u16,
     gap: f64,
     margin: f64,
+    offset: f64,
     speed: f64,
 }
 
@@ -49,6 +51,7 @@ impl OutsideCar {
             number,
             gap: x * cos + y * sin,
             margin,
+            offset,
             speed: other.velocity[0] * cos + other.velocity[1] * sin,
         })
     }
@@ -69,6 +72,41 @@ impl OutsideCar {
             && (STOP_GAP_M..STOP_GAP_M + 0.1 * (self.speed - speed)).contains(&self.gap)
     }
 
+    // Check a pass on the straight before a bend. Use the lane centre
+    // for side clearance, even after a steering correction.
+    fn needs_room_at_bend(&self, speed: f64, shift: f64, straight: impl Fn(f64) -> bool) -> bool {
+        if self.gap >= 0.
+            || self.speed <= PACE + 2.
+            || self.margin + shift < 0.30
+            || self.offset + shift >= 2. * OFFSET_M
+        {
+            return false;
+        }
+        // Check that the outside car can pass our current position
+        // before we reach the bend. Allow one stop gap. Keep a low
+        // speed if a return to full speed would delay the pass.
+        straight(speed * self.clear_time())
+            && !straight(PACE * (STOP_GAP_M - self.gap) / (self.speed - PACE))
+    }
+
+    fn clear_time(&self) -> f64 {
+        (STOP_GAP_M - self.gap) / self.speed
+    }
+
+    fn pass_order(&self, other: &Self) -> std::cmp::Ordering {
+        self.clear_time()
+            .total_cmp(&other.clear_time())
+            .then(self.number.cmp(&other.number))
+    }
+
+    fn fallback_until(&self, tick: u64) -> u64 {
+        // Our car can move at BOX_SPEED after the row partner clears
+        // us. Allow for this motion if the outside report stops.
+        // Only cars faster than PACE + 2 m/s qualify for this pass.
+        let time = ((STOP_GAP_M - self.gap) / (self.speed - BOX_SPEED)).min(3.);
+        tick.saturating_add((time * f64::from(HZ)).ceil() as u64)
+    }
+
     fn passes_during_correction(&self, restore_s: f64) -> bool {
         if self.gap >= 0. || self.speed <= PACE || self.margin >= 0.30 {
             return false;
@@ -87,9 +125,21 @@ pub(super) enum Clearance {
     Straight,
 }
 
+// A short speed plan for an outside pass already in progress. Do
+// not supply a missing position to the steering or traffic checks.
+#[derive(Clone, Copy)]
+pub(super) struct BendPass {
+    // Race number of the passing car on the outside.
+    number: u16,
+    until: u64,
+    // Distance the row partner must still gain for a full stop gap.
+    remaining_m: f64,
+}
+
 #[derive(Clone, Copy, Default)]
 pub(super) struct Crossing {
     pub brake: bool,
+    pub bend_pass: Option<BendPass>,
     pub shift: f64,
     pub shift_allowed: bool,
     pub outside_pass: OutsidePass,
@@ -100,6 +150,45 @@ pub(super) struct Crossing {
 }
 
 impl Crossing {
+    // Keep only a speed decision when a report is incomplete. A
+    // measurement of the row partner replaces the distance estimate.
+    fn continue_pass(
+        &mut self,
+        mut pass: BendPass,
+        lead: Option<f64>,
+        speed: f64,
+        numbers: &[u16],
+    ) {
+        if let Some(lead) = lead {
+            pass.remaining_m = STOP_GAP_M + lead;
+            if numbers.contains(&pass.number) {
+                // With both reports, let the normal checks decide.
+                // Keep the deadline until the partner clears the car.
+                if pass.remaining_m > 0. {
+                    self.bend_pass = Some(pass);
+                }
+                return;
+            }
+        } else {
+            // The partner exceeded LANE_SPEED at the start of the pass.
+            // Use that lower speed to estimate when to ease the brake.
+            pass.remaining_m += (speed - LANE_SPEED) / f64::from(HZ);
+        }
+        self.brake = true;
+        self.bend_pass = Some(pass);
+    }
+
+    pub fn speed_limit(&self) -> f64 {
+        if !self.brake {
+            f64::INFINITY
+        } else if self.bend_pass.is_some_and(|pass| pass.remaining_m <= 0.) {
+            // The partner has cleared us. Leave room for the outside car.
+            BOX_SPEED
+        } else {
+            YIELD_SPEED
+        }
+    }
+
     pub fn bend(self, brake: f64) -> Option<Clearance> {
         if self.behind && brake < 0.01 {
             Some(Clearance::CrossingBehind)
@@ -191,21 +280,26 @@ impl RollingField {
         crossings: &mut [Crossing; MAX_CARS],
     ) -> Option<FrontRows> {
         let plan = self.schedule.as_ref()?;
-        if traffic.is_empty() {
+        if traffic.is_empty() && self.positions.iter().all(|pos| pos.bend_pass.is_none()) {
             return None;
         }
+        let tick = self.samples().first()?.tick;
         // Extra braking changes when a third car catches this row.
-        // Use the longer yield only for a single observed row partner.
-        // The field still checks every car under local control.
+        // Check the outside pass separately when the bend comes into view.
         let only_partner = traffic.len() == 1;
         let last = self.positions.iter().map(|p| p.row_m).fold(0., f64::max);
         let mut front: Option<FrontRows> = None;
         for (i, pos) in self.positions.iter().enumerate() {
-            let Some(report) = plan.partner_report(self.samples()[i].slot) else {
-                continue;
-            };
+            let partner = plan.partner_report(self.samples()[i].slot);
+            let prior_pass = pos.bend_pass.filter(|pass| tick < pass.until);
             let car = &self.field.cars()[i];
             let speed = car.state().speed_mps;
+            let Some(report) = partner else {
+                if let Some(pass) = prior_pass {
+                    crossings[i].continue_pass(pass, None, speed, numbers);
+                }
+                continue;
+            };
             let body = car.body();
             let other = traffic[report.index];
             let lane = &self.lanes[pos.lane];
@@ -221,6 +315,9 @@ impl RollingField {
             let closing = side * (other.velocity[0] * sin - other.velocity[1] * cos);
             if forward <= 5. {
                 continue;
+            }
+            if let Some(pass) = prior_pass {
+                crossings[i].continue_pass(pass, Some(lead), speed, numbers);
             }
             let outside_cars = || {
                 traffic
@@ -245,6 +342,9 @@ impl RollingField {
                 let dx = x - other.center[0];
                 let dy = y - other.center[1];
                 (dx * cos + dy * sin, side * (dx * sin - dy * cos))
+            };
+            let contact_width = |sin: f64, cos: f64| {
+                body.half_width + other.half_width * cos + other.half_length * sin
             };
             let mut pass = false;
             // If the driver has to slow below 5 m/s, let the faster
@@ -306,8 +406,7 @@ impl RollingField {
                     // axis. Include the angle of both rectangular bodies.
                     let sin = angle.sin().abs();
                     let cos = angle.cos().abs();
-                    let side_at =
-                        body.half_width + other.half_width * cos + other.half_length * sin;
+                    let side_at = contact_width(sin, cos);
                     let front = other.half_length + body.half_length * cos + body.half_width * sin;
                     let ahead_at = ahead + (across - side_at) * gain / closing;
                     // A small change of speed can move the projected nose
@@ -483,6 +582,42 @@ impl RollingField {
                         && !clear(ahead, across + allowance);
                 }
             }
+            // A bend can leave too little straight road for an outside
+            // pass if the driver releases the brake now. Continue only
+            // if the partner's centre can still reach our tail at the
+            // first side contact, even at the formation speed limit.
+            if !only_partner
+                && pos.yielding
+                && closing > MIN_CLOSING_MPS
+                && side * other.yaw_rate <= 0.
+                && forward > LANE_SPEED
+                && lead < body.half_length
+                && lateral > -width
+                && !lane.straight(progress, sin, cos)
+                && lane.straight_for(progress, sin, cos, 2. * speed.max(forward))
+            {
+                let side_at = contact_width(angle.sin().abs(), angle.cos().abs());
+                let time = (lateral - side_at).max(0.) / closing;
+                if lead + (PACE - forward) * time < body.half_length {
+                    let shift = lateral - centre_gaps().1;
+                    let straight = |d| lane.straight_for(progress, sin, cos, d);
+                    if let Some(v) = outside_cars()
+                        .filter(|v| v.needs_room_at_bend(speed, shift, straight))
+                        .min_by(OutsideCar::pass_order)
+                    {
+                        crossings[i].brake = true;
+                        crossings[i].bend_pass = Some(BendPass {
+                            number: v.number,
+                            until: v.fallback_until(tick),
+                            remaining_m: STOP_GAP_M + lead,
+                        });
+                    } else if prior_pass.is_some() && lead > -STOP_GAP_M {
+                        // The outside car can turn away while the partner
+                        // still crosses in front. Keep the original deadline.
+                        crossings[i].brake = true;
+                    }
+                }
+            }
             // Under full braking the partner can cross in front.
             // Steer away without counting this space as a reason
             // to release the brake. Stop when the partner clears us.
@@ -586,11 +721,73 @@ mod tests {
     use crate::{driver::CircuitLine, dynamics::Vehicle};
 
     #[test]
+    fn choose_the_first_car_to_clear_in_either_report_order() {
+        let car = |number, gap, speed| OutsideCar {
+            number,
+            gap,
+            speed,
+            margin: 0.5,
+            offset: 2.5,
+        };
+        let near = car(200, -54., 24.);
+        for (speed, expected) in [(34., 201), (32., 200)] {
+            // At 32 m/s both cars take 2.5 s to clear the gap.
+            let far = car(201, -74., speed);
+            for cars in [[&near, &far], [&far, &near]] {
+                let first = cars.into_iter().min_by(|a, b| a.pass_order(b)).unwrap();
+                assert_eq!(first.number, expected);
+            }
+        }
+    }
+
+    #[test]
+    fn limit_a_missing_outside_report_to_three_seconds() {
+        let mut car = OutsideCar {
+            number: 20,
+            gap: -400.,
+            margin: 0.4,
+            offset: 2.4,
+            speed: 25.,
+        };
+        assert_eq!(car.fallback_until(17), 17 + 3 * u64::from(HZ));
+        // The outside car must gain 19.5 m at 25 - 5.5 m/s.
+        car.gap = -13.5;
+        assert_eq!(car.fallback_until(17), 17 + u64::from(HZ));
+    }
+
+    #[test]
+    fn use_the_measured_gap_as_soon_as_the_partner_returns() {
+        let pass = BendPass {
+            number: 200,
+            until: 800,
+            remaining_m: 0.01,
+        };
+        let mut missing = Crossing::default();
+        missing.continue_pass(pass, None, 5., &[200]);
+        assert_eq!(missing.speed_limit(), BOX_SPEED);
+        // The partner is closer than the estimate. A different car
+        // on the outside must not cancel the speed limit.
+        let mut closer = Crossing::default();
+        closer.continue_pass(missing.bend_pass.unwrap(), Some(-4.), 5., &[100, 201]);
+        assert_eq!(closer.speed_limit(), YIELD_SPEED);
+        assert_eq!(closer.shift, 0.);
+        let held = closer.bend_pass.unwrap();
+        assert_eq!(held.until, 800);
+        assert_eq!(held.remaining_m, 2.);
+        // With both cars back in view, use the normal controls.
+        let mut returned = Crossing::default();
+        returned.continue_pass(held, Some(-7.), 5., &[200, 100]);
+        assert!(!returned.brake);
+        assert!(returned.bend_pass.is_none());
+    }
+
+    #[test]
     fn only_the_car_that_blocked_the_move_can_release_it() {
         let mut car = OutsideCar {
             number: 20,
             gap: STOP_GAP_M - 0.01,
             margin: 0.4,
+            offset: 2.4,
             speed: 25.,
         };
         let blocked = OutsidePass::Blocked(car.number);

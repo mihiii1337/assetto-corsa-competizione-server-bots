@@ -186,6 +186,7 @@ struct Position {
     // The straight crossing requested the brake on the previous step.
     yielding: bool,
     outside_pass: OutsidePass,
+    bend_pass: Option<crossing::BendPass>,
     // Local centre-line distance in the stored geometry.
     s: f64,
     // Shift count includes formation and is independent of the lap clock.
@@ -256,6 +257,7 @@ impl RollingField {
                 brake_shift: false,
                 yielding: false,
                 outside_pass: OutsidePass::default(),
+                bend_pass: None,
             });
         }
         let (field, motion) = start_grid(road, slots, cars)?;
@@ -468,12 +470,14 @@ impl RollingField {
         let mut limits = [f64::INFINITY; crate::field::MAX_CARS];
         let mut crossings = [Crossing::default(); crate::field::MAX_CARS];
         let mut front = self.crossing_rows(traffic, numbers, &mut crossings);
-        // A missing report or the end of a crossing clears these decisions.
+        // Only a committed speed plan can continue if reports stop.
         for (pos, crossing) in self.positions.iter_mut().zip(&crossings) {
             pos.shift_allowed = crossing.shift_allowed;
             pos.brake_shift = crossing.shift != 0. && !crossing.shift_allowed;
             pos.yielding = crossing.brake;
             pos.outside_pass = crossing.outside_pass;
+            // A later omission must not restart a cancelled crossing.
+            pos.bend_pass = crossing.bend_pass.filter(|_| crossing.brake);
         }
         let mut approach = pace;
         for (i, (pos, car)) in self.positions.iter().zip(self.field.cars()).enumerate() {
@@ -500,10 +504,7 @@ impl RollingField {
                     crossings[i].pass_side,
                 )
             };
-            let mut measured = traffic_limit(0.);
-            if crossings[i].brake {
-                measured = measured.min(YIELD_SPEED);
-            }
+            let mut measured = traffic_limit(0.).min(crossings[i].speed_limit());
             // Only extend an existing brake command. Keep a lower
             // limit or a limit that already gives full braking.
             if self.commands[i].brake > 0.

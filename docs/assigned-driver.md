@@ -340,7 +340,21 @@ When a bend comes within 62 m, the driver can finish a correction if the road st
 
 If the other car can cross in front, the driver can apply the brakes. When a rear row sets the pace, a driver on the brake must draw level before it can move ahead of that row. In the last row, the driver checks the expected distance when the other car is 0.7 m from the lane centre.
 
-With space on the outside and no row behind, the driver can let a slower car pass behind it. In this case, the crossing can start a new brake request only if the other car travels faster than 16.5 m/s. The driver checks an active request until the crossing ends. A missing report cancels the request and the steering correction.
+With space on the outside and no row behind, the driver can let a slower car pass behind it. In this case, the crossing can start a new brake request only if the other car travels faster than 16.5 m/s. The driver checks an active request until the crossing ends. If the report omits this car, the driver cancels this request and the steering correction.
+
+### An outside pass before a bend
+
+The driver can already be braking when a bend comes within 62 m. A faster car can approach on the outside while the other car in the row crosses in front. The driver checks whether a return to formation speed would delay the outside pass until the bend. This check can extend braking only if there are at least two seconds of straight road at the higher speed of the two cars in the row.
+
+If several cars can pass, the driver selects the car that will clear the gap first. For equal times, it selects the lower race number.
+
+The driver lets the other car in the row move 6 m ahead. If the outside car turns away, the driver can keep braking while the other car still crosses in front. After the gap reaches 6 m, the driver can accelerate up to 5.5 m/s while the outside car passes. A lower speed limit still applies.
+
+If the report omits either car during this move, the driver can keep the speed limit. It uses the current gap to the car in its row when available. If that car is missing, the driver uses 16.5 m/s for its speed to estimate the gap. It does not use an estimated position to steer. When the driver cancels the limit, a missing report cannot set it again.
+
+The driver estimates how long the outside car needs to move 6 m ahead. For this time limit, it subtracts 5.5 m/s from the speed of the outside car. This allows for movement of the local car. The maximum is 3 s from the last step that confirmed the need for the pass. When both cars return, the driver checks their positions again. If a car disappears before the driver detects the crossing, contact is still possible.
+
+### The inside car at a bend
 
 At a bend entry, the centre of the inside car can fall behind while its nose is still alongside. The outside driver checks for a gradual turn towards its lane. It measures the movement across the straight approach to exclude the effect of the bend. If there is room to match speeds, the driver can include the movement of the nose in its prediction. This can start braking earlier.
 
@@ -354,11 +368,13 @@ The driver compares the two paths at intervals of 0.1 s for up to 1.5 s. It foll
 
 At a bend exit, the driver can check up to three seconds ahead if the inside car in its row moves across the lane. The inside car must travel at least 16.5 m/s along the road. The driver checks the speed of that car separately. If the inside car slows down, the usual brake checks apply.
 
-If a report is missing, the driver does not act on the missing car. It keeps the speed reference for up to 10 ms of missing steps. The next report must include the same car number for the comparison.
+If a report omits the inside car, the driver stops this speed comparison. It keeps the speed reference for up to 10 ms of missing steps. The next report must include the same car number for the comparison.
 
 The driver uses the relative speed to check if the nose of the inside car can stay alongside for 1.5 seconds after the centres pass. If the centres have already passed, the check starts at the current position.
 
 For a partial grid with one-lap timing, the outside driver can steer away during hard braking in a bend. This requires an observed car that moves across from the inside. The driver checks the outside for local and observed traffic first. It can move the steering target up to 0.90 m towards the outside of the lane. A late lane change can still cause contact.
+
+### Row spacing and formation speed
 
 The driver allows 9 m between rows. It uses the progress of the cars and the speed limits of both lanes to keep the rows together. An observed car that stops, leaves its row or disappears from the report cannot set the reference position of the formation.
 
