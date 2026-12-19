@@ -36,12 +36,11 @@ impl Outlines {
             // Bound the work in the file picker, even in a large folder.
             for entry in entries.take(4096).flatten() {
                 let name = entry.file_name();
+                let lower = name.to_string_lossy().to_ascii_lowercase();
                 if name != selected
                     && is_map(Path::new(&name))
-                    && !name
-                        .to_string_lossy()
-                        .to_ascii_lowercase()
-                        .ends_with("-segments.json")
+                    && !lower.ends_with("-segments.json")
+                    && !lower.ends_with(".private.lane.json")
                     && entry.file_type().is_ok_and(|kind| kind.is_file())
                 {
                     // A command line can use different uppercase letters

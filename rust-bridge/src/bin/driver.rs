@@ -26,6 +26,10 @@ fn run() -> io::Result<()> {
         Some("--record-height") => {
             misano_bridge::independent::record_height(&args.collect::<Vec<_>>())
         }
+        #[cfg(windows)]
+        Some("--record-layout") => {
+            misano_bridge::independent::record_layout(&args.collect::<Vec<_>>())
+        }
         Some("--import-height") => {
             misano_bridge::independent::import_height(&args.collect::<Vec<_>>())
         }
@@ -43,7 +47,7 @@ fn run() -> io::Result<()> {
         _ => Err(io::Error::new(
             io::ErrorKind::InvalidInput,
             if cfg!(windows) {
-                "Use driver --field, --record-height, --import-height, --assignment or --self-test."
+                "Use driver --field, --record-height, --record-layout, --import-height, --assignment or --self-test."
             } else {
                 "Use driver --field, --import-height, --assignment or --self-test."
             },

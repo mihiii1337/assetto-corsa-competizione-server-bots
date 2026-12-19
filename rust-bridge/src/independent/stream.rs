@@ -7,7 +7,7 @@ mod practice;
 mod relay;
 mod replay;
 #[cfg(windows)]
-pub use practice::record_height;
+pub use practice::{record_height, record_layout};
 pub use replay::import_height;
 #[path = "../../../track_outline.rs"]
 mod track_outline;

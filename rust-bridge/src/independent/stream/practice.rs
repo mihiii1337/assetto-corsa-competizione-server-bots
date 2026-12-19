@@ -1,6 +1,8 @@
 //! Use the Windows graphics page to collect one timed practice session.
-//! Only the matching positions of one car go to disk.
+//! Store one road profile and, on request, one local pit layout.
+mod layout;
 use super::replay;
+pub use layout::record_layout;
 use server_bots_sim::race::ClosedCourse;
 use std::{
     collections::BTreeMap,
@@ -16,9 +18,12 @@ const CARS: usize = 60;
 const COUNT: usize = 63;
 const XYZ: usize = COUNT + 1;
 const IDS: usize = XYZ + 3 * CARS;
-const WORDS: usize = IDS + CARS;
+const PLAYER: usize = IDS + CARS;
+const WORDS: usize = PLAYER + 1;
 
+#[derive(Clone)]
 struct Frame {
+    player: i32,
     remaining_ms: f64,
     cars: BTreeMap<i32, Point>,
 }
@@ -44,7 +49,11 @@ fn decode(words: &[i32; WORDS]) -> Option<Frame> {
             return None;
         }
     }
-    Some(Frame { remaining_ms, cars })
+    Some(Frame {
+        remaining_ms,
+        cars,
+        player: words[PLAYER],
+    })
 }
 
 fn snapshot() -> Option<Frame> {
@@ -127,7 +136,7 @@ impl Practice {
         Update::Added
     }
 
-    fn select(self, course: &ClosedCourse) -> io::Result<Vec<Point>> {
+    fn select(&self, course: &ClosedCourse) -> io::Result<Vec<Point>> {
         let mut trials = 0;
         for samples in self.drives.values() {
             let mut part = samples.as_slice();
@@ -154,7 +163,7 @@ impl Practice {
     }
 }
 
-fn record(course: &ClosedCourse, seconds: u32) -> io::Result<Vec<Point>> {
+fn record(seconds: u32, mut parking: Option<&mut layout::Garage>) -> io::Result<Practice> {
     eprintln!("Start a timed practice session. Select Drive to start the clock.");
     let begin = Instant::now();
     let mut last = begin;
@@ -176,6 +185,9 @@ fn record(course: &ClosedCourse, seconds: u32) -> io::Result<Vec<Point>> {
         if practice.elapsed_ms == 0. && frame.remaining_ms == 0. {
             continue;
         }
+        if let Some(garage) = parking.as_mut() {
+            garage.check(&frame, begin.elapsed())?;
+        }
         match practice.observe(frame) {
             Update::Stop => break,
             Update::Wait => continue,
@@ -193,14 +205,14 @@ fn record(course: &ClosedCourse, seconds: u32) -> io::Result<Vec<Point>> {
             break;
         }
     }
-    practice.select(course)
+    Ok(practice)
 }
 
-pub fn record_height(args: &[OsString]) -> io::Result<()> {
+fn options<'a>(args: &'a [OsString], command: &str) -> io::Result<(&'a Path, u32)> {
     let usage = || {
-        io::Error::other(
-            "Use driver --record-height track-raceline.csv [seconds]. Use 60 to 1200 seconds.",
-        )
+        io::Error::other(format!(
+            "Use driver {command} track-raceline.csv [seconds]. Use 60 to 1200 seconds."
+        ))
     };
     let (map, seconds) = match args {
         [map] => (map, 300),
@@ -213,7 +225,12 @@ pub fn record_height(args: &[OsString]) -> io::Result<()> {
         ),
         _ => return Err(usage()),
     };
-    replay::write_height(Path::new(map), |course| record(course, seconds))
+    Ok((Path::new(map), seconds))
+}
+
+pub fn record_height(args: &[OsString]) -> io::Result<()> {
+    let (map, seconds) = options(args, "--record-height")?;
+    replay::write_height(map, |course| record(seconds, None)?.select(course))
 }
 
 #[cfg(test)]
@@ -304,6 +321,7 @@ mod tests {
                 };
                 let car = [x, y, z];
                 session.observe(Frame {
+                    player: 5,
                     remaining_ms: 300000. - 40. * i as f64 - skip,
                     cars: BTreeMap::from([(5, car)]),
                 });

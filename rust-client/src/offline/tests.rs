@@ -235,6 +235,8 @@ fn switch_local_maps_without_a_crossing_distance() {
     fs::write(folder.join("skip.csv"), "").unwrap();
     let csv = "Centre-RACELINE.csv";
     let sectors = "Centre-segments.json";
+    let lane = "Centre.private.lane.JSON";
+    fs::write(folder.join(lane), "{}").unwrap();
     let mut rows = String::from("x,z\n");
     for [x, z] in server_bots_sim::mixed_course::mixed_loop() {
         rows.push_str(&format!("{x},{z}\n"));
@@ -273,6 +275,7 @@ fn switch_local_maps_without_a_crossing_distance() {
         assert!(first.bottom() < last.top());
         assert!(screen.label(&mut view, "skip.csv").is_none());
         assert!(screen.label(&mut view, sectors).is_none());
+        assert!(screen.label(&mut view, lane).is_none());
         assert!(screen.label(&mut view, csv).is_some());
         assert!(screen.label(&mut view, "folder.json").is_none());
         screen.click(&mut view, &long_name);
