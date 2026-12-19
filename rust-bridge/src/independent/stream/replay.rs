@@ -88,7 +88,7 @@ fn samples(part: &[(f64, Point)]) -> Vec<Point> {
     out
 }
 
-fn check(
+pub(super) fn check(
     course: &ClosedCourse,
     mut part: &[(f64, Point)],
     trials: &mut usize,
@@ -100,7 +100,9 @@ fn check(
         let distance: f64 = part[..end].windows(2).map(|p| span(p[0].1, p[1].1)).sum();
         if distance > 0.8 * course.length_m() {
             if *trials == MAX_TRIALS {
-                return Err("Too many candidate drives. Use a shorter replay.".into());
+                return Err(
+                    "Too many candidate drives. Use fewer cars or a shorter session.".into(),
+                );
             }
             *trials += 1;
             let positions = samples(&part[..end]);
@@ -185,8 +187,17 @@ pub fn import_height(args: &[OsString]) -> io::Result<()> {
     let [map, replay] = args else {
         return Err(usage());
     };
-    let map = Path::new(map);
-    let prefix = track_outline::line_name(map).ok_or_else(usage)?;
+    write_height(Path::new(map), |course| {
+        read_replay(course, Path::new(replay))
+    })
+}
+
+pub(super) fn write_height(
+    map: &Path,
+    read: impl FnOnce(&ClosedCourse) -> io::Result<Vec<Point>>,
+) -> io::Result<()> {
+    let prefix = track_outline::line_name(map)
+        .ok_or_else(|| io::Error::other("Use a file with the suffix -raceline.csv."))?;
     let path = map.with_file_name(format!("{prefix}-positions.csv"));
     if path.try_exists()? {
         return Err(io::Error::other(
@@ -194,17 +205,7 @@ pub fn import_height(args: &[OsString]) -> io::Result<()> {
         ));
     }
     let course = track_outline::open(map, None).map_err(io::Error::other)?;
-    let file = File::open(replay)?;
-    if file.metadata()?.len() > MAX_BYTES as u64 {
-        return Err(io::Error::other("Use a replay of at most 256 MiB."));
-    }
-    let mut data = Vec::new();
-    file.take(MAX_BYTES as u64 + 1).read_to_end(&mut data)?;
-    if data.len() > MAX_BYTES {
-        return Err(io::Error::other("Use a replay of at most 256 MiB."));
-    }
-    let positions = select(&course, &data).map_err(io::Error::other)?;
-    drop(data);
+    let positions = read(&course)?;
     course
         .with_recorded_heights(&positions)
         .map_err(io::Error::other)?;
@@ -214,4 +215,17 @@ pub fn import_height(args: &[OsString]) -> io::Result<()> {
         positions.len()
     );
     Ok(())
+}
+
+fn read_replay(course: &ClosedCourse, replay: &Path) -> io::Result<Vec<Point>> {
+    let file = File::open(replay)?;
+    if file.metadata()?.len() > MAX_BYTES as u64 {
+        return Err(io::Error::other("Use a replay of at most 256 MiB."));
+    }
+    let mut data = Vec::new();
+    file.take(MAX_BYTES as u64 + 1).read_to_end(&mut data)?;
+    if data.len() > MAX_BYTES {
+        return Err(io::Error::other("Use a replay of at most 256 MiB."));
+    }
+    select(course, &data).map_err(io::Error::other)
 }

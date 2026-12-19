@@ -2,8 +2,12 @@
 //! several ticks per message without losing lap events inside the batch.
 mod drive;
 mod pits;
+#[cfg(windows)]
+mod practice;
 mod relay;
 mod replay;
+#[cfg(windows)]
+pub use practice::record_height;
 pub use replay::import_height;
 #[path = "../../../track_outline.rs"]
 mod track_outline;

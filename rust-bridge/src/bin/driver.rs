@@ -22,6 +22,10 @@ fn run() -> io::Result<()> {
     let mut args = std::env::args_os().skip(1);
     match args.next().as_deref().and_then(OsStr::to_str) {
         Some("--field") => misano_bridge::independent::run(),
+        #[cfg(windows)]
+        Some("--record-height") => {
+            misano_bridge::independent::record_height(&args.collect::<Vec<_>>())
+        }
         Some("--import-height") => {
             misano_bridge::independent::import_height(&args.collect::<Vec<_>>())
         }
@@ -38,7 +42,11 @@ fn run() -> io::Result<()> {
         #[cfg(not(feature = "game"))]
         _ => Err(io::Error::new(
             io::ErrorKind::InvalidInput,
-            "Use driver --field, --import-height, --assignment or --self-test.",
+            if cfg!(windows) {
+                "Use driver --field, --record-height, --import-height, --assignment or --self-test."
+            } else {
+                "Use driver --field, --import-height, --assignment or --self-test."
+            },
         )),
     }
 }
