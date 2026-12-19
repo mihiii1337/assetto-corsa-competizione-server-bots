@@ -93,6 +93,52 @@ fn read_the_estimated_lane_and_check_the_order_and_clearance() {
 }
 
 #[test]
+fn exclude_the_player_box_from_the_graphics_page() {
+    use super::super::{decode, COUNT, IDS, WORDS, XYZ};
+    use std::fmt::Write;
+
+    let mut words = [0; WORDS];
+    words[1] = 2;
+    words[38] = 300000f32.to_bits() as i32;
+    words[COUNT] = 3;
+    words[IDS..IDS + 3].copy_from_slice(&[42, 77, 5]);
+    words[304] = 77;
+    for (i, station) in [-80., -62., -45.].into_iter().enumerate() {
+        for (j, value) in point(station, 18.).into_iter().enumerate() {
+            words[XYZ + 3 * i + j] = (value as f32).to_bits() as i32;
+        }
+    }
+    let first = decode(&words).unwrap();
+    assert_eq!(first.player, 77);
+    let mut practice = Practice::default();
+    practice.observe(first.clone());
+    for i in 1..=360 {
+        let s = f64::from(i);
+        let t = s.min(80.) / 13.6 + (s - 80.).max(0.) / 23.;
+        let mut next = first.clone();
+        next.remaining_ms -= t * 1000.;
+        next.cars
+            .insert(42, point(s - 80., 12. + 6. * (1. - s / 15.).max(0.)));
+        practice.observe(next);
+    }
+
+    let folder = std::env::temp_dir().join(format!("practice-page-{}", std::process::id()));
+    std::fs::create_dir(&folder).unwrap();
+    let map = folder.join("mixed-raceline.csv");
+    let mut csv = String::from("x,z\n");
+    for [x, z] in server_bots_sim::mixed_course::mixed_loop() {
+        writeln!(csv, "{x},{z}").unwrap();
+    }
+    std::fs::write(&map, csv).unwrap();
+    let result = estimate(&first, &practice, &map);
+    std::fs::remove_file(map).unwrap();
+    std::fs::remove_dir(folder).unwrap();
+    let data = result.unwrap();
+    let layout = pits::lane(&data[..]).unwrap();
+    assert_eq!(layout.boxes, [(1, first.cars[&5]), (2, first.cars[&42])]);
+}
+
+#[test]
 fn keep_the_existing_layout() {
     let folder = std::env::temp_dir().join(format!("practice-layout-{}", std::process::id()));
     std::fs::create_dir(&folder).unwrap();
