@@ -45,6 +45,10 @@ fn layout() -> Value {
 }
 
 fn verify(args: &[&str], box_offset: f64) {
+    verify_departures(args, box_offset, -45.);
+}
+
+fn verify_departures(args: &[&str], box_offset: f64, second_station: f64) {
     let mut cmd=vec![
         json!({"op":"pits","session":"qualifying","epoch":1,"releaseMs":2000,"cars":[{"number":5,"slot":19}]}).to_string(),
         json!({"op":"join","epoch":1,"car":{"number":71,"slot":2}}).to_string(),
@@ -61,7 +65,7 @@ fn verify(args: &[&str], box_offset: f64) {
     assert_ne!(rows[0]["cars"][0]["xM"], default[0]["cars"][0]["xM"]);
     assert_eq!(rows[2]["ok"], false);
     assert!(rows[3..].iter().all(|r| r["ok"] == true));
-    for (i, (slot, s)) in [(19, -80.), (2, -45.)].into_iter().enumerate() {
+    for (i, (slot, s)) in [(19, -80.), (2, second_station)].into_iter().enumerate() {
         let [x, y, z] = point(s, box_offset);
         let start = &rows[3]["motion"][0]["cars"][i];
         assert_eq!(start["slot"], slot);
@@ -89,6 +93,23 @@ fn verify(args: &[&str], box_offset: f64) {
 fn start_in_measured_boxes_and_join_the_track() {
     let f = Input::new("lane.json", &layout().to_string());
     verify(&["--pit-lane", f.path(), "--motion", "400"], 18.);
+}
+
+#[test]
+fn use_a_steeper_turn_for_close_boxes_and_reject_blocked_exits() {
+    let mut data = layout();
+    // The standard departure turn cannot clear the adjacent parked car.
+    data["boxes"][1]["position"] = json!(point(-75.8, 18.));
+    let file = Input::new("close.json", &data.to_string());
+    let args = ["--pit-lane", file.path(), "--motion", "400"];
+    verify_departures(&args, 18., -75.8);
+
+    // Neither turn has enough clearance at 3.5 m. At 1.5 m the cars overlap.
+    for station in [-76.5, -78.5] {
+        data["boxes"][1]["position"] = json!(point(station, 18.));
+        fs::write(&file.0, data.to_string()).unwrap();
+        reject(&args);
+    }
 }
 
 #[test]
