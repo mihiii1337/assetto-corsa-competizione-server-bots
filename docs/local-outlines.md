@@ -38,7 +38,9 @@ The last argument is the duration in seconds of practice time. The range is 60 t
 
 The recorder tracks up to 60 cars by ID in memory. It stops if the set of cars changes or the clock resets. After the clock starts, ten seconds without an update also stops the recorder. A stop can still give a file if a complete lap is available.
 
-The recorder tests each car separately. It splits the drive at gaps of more than 0.25 s and speeds above 119 m/s. It uses the same map and height checks as the replay reader. The output contains one continuous pass with a short overlap. It has a new tick count and three coordinates. It contains no car IDs or lap times.
+The recorder tests each car separately. It splits the drive at gaps of more than 0.25 s and speeds above 119 m/s. It uses the same map and height checks as the replay reader. It checks up to 48 candidate sections in total. If it reaches this limit before it finds a lap, use fewer cars or a shorter session.
+
+The output contains one continuous pass with a short overlap. It has a new tick count and three coordinates. It contains no car IDs or lap times.
 
 The example creates `silverstone-positions.csv`. The recorder keeps any existing file. Keep the local measurements private. A height recording does not supply pit boxes or a profile for server sessions.
 
