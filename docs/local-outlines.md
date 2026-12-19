@@ -7,7 +7,7 @@ Build the [Windows viewer](../BUILDING.md#build-the-offline-race) or the [standa
 3. Open a file and select **Start race**. The viewer runs a formation lap and two timed laps with 24 cars.
 4. During setup, select a file and then **Start race**. During playback, select a different file in the list to start a new race immediately.
 
-The menu lists maps in alphabetical order. The viewer checks up to 4,096 folder entries. It skips other CSV files and files with the suffix `-segments.json`. It always includes the file that you selected. **Choose map** lets you open a file from a different folder. The viewer does not save your selection.
+The menu lists maps in alphabetical order. The viewer checks up to 4,096 folder entries. It skips other CSV files and files with the suffix `-segments.json` or `.private.lane.json`. It always includes the file that you selected. **Choose map** lets you open a file from a different folder. The viewer does not save your selection.
 
 ## Use a racing line without conversion
 
@@ -43,6 +43,32 @@ The recorder tests each car separately. It splits the drive at gaps of more than
 The output contains one continuous pass with a short overlap. It has a new tick count and three coordinates. It contains no car IDs or lap times.
 
 The example creates `silverstone-positions.csv`. The recorder keeps any existing file. Keep the local measurements private. A height recording does not supply pit boxes or a profile for server sessions.
+
+## Record pit boxes and height on Windows
+
+Use the standalone driver from the current source. This test estimates one common pit exit for the offline simulator. Use a circuit with a 50 km/h pit limit.
+
+1. Put the racing line and the optional sector file in a local folder. Keep the measurements outside Git.
+2. Start a timed single-player practice session in a custom race weekend on the same circuit. Add 1 to 24 opponents. Use 24 for a full field.
+3. In the garage, start the recorder before you select **Drive**.
+
+```powershell
+.\driver.exe --record-layout ".\tracks\silverstone-raceline.csv" 245
+```
+
+4. Wait two seconds with all cars in their boxes. Select **Drive**. Stay in your box. Let the opponents leave the pits and complete a lap. Use the same time limits as for the height recorder.
+5. Check the messages. The driver requires a complete pass on the selected circuit. It saves `silverstone-positions.csv` if this file is missing. It keeps an existing height file. It can save height even if it cannot make a pit lane.
+6. If a lane passes the checks, open `silverstone.private.lane.json`. Check the box order, the speed limit marker, the point to give way and the path to the circuit. The driver does not replace a pit file.
+7. Test the first slot with the [standalone driver](assigned-driver.md#start-in-the-pits). Check that the reply has `"ok":true`.
+
+```powershell
+'{"op":"pits","session":"practice","epoch":1,"releaseMs":0,"cars":[{"number":6,"slot":1}]}' |
+    .\driver.exe --field --map ".\tracks\silverstone-raceline.csv" --pit-lane ".\tracks\silverstone.private.lane.json" --timing default
+```
+
+The recorder excludes your car from the box list. It assigns local slot numbers from the front of the lane to the rear. It estimates the end of the speed limit from acceleration. It uses the distance to the racing line to estimate where cars must give way. It extends the lane behind the last box and joins the exit to the racing line.
+
+The checks cannot locate barriers or verify the official markers. If no exit passes the checks, use the [manual procedure](measured-pits.md). A local layout does not supply server assignments or a live profile.
 
 ## Import height from a saved replay
 

@@ -56,6 +56,8 @@ For [practice, qualifying and a race in one process](docs/assigned-driver.md#sta
 
 Use [a local pit layout](docs/assigned-driver.md#supply-a-pit-layout) to set the box positions and exit paths for a circuit. The [example for Mixed](rust-bridge/examples/mixed-pits.json) has boxes 2, 7 and 24 on the left. Without a layout, the driver uses 24 boxes on the right.
 
+On Windows, the current source can [record pit boxes and estimate a pit exit](docs/local-outlines.md#record-pit-boxes-and-height-on-windows) during single-player practice. Check the estimated path and markers before you use the layout in the offline simulator.
+
 The standalone driver can also [make a shared pit lane from one recorded exit](docs/measured-pits.md). Supply the box positions and four markers. The driver uses the height of the lane and the assigned box for each car. Local practice and qualifying tests used 24 boxes at Misano and Nürburgring GP. The input files stay on your computer.
 
 The standalone driver can [observe cars from a second controller](docs/assigned-driver.md#observe-other-cars). The local drivers check for traffic before leaving the pits, during formation and on the circuit. [Some lane changes can still cause overlap](https://github.com/mihiii1337/assetto-corsa-competizione-server-bots/issues/51). Only the local cars get results.
