@@ -63,4 +63,6 @@ If you already have a list of positions, use `driver --field --map track-racelin
 - Set each box 3.5 to 12 m from the lane. The turn into the lane must fit in 18 m. Its nearest point on the lane must be at least 0.5 m from the start and at least 18 m before the end of the speed limit.
 - End the lane within 1.5 m of the circuit line and within 0.5 m of its height. The driver corrects small position differences over the last 15 m. Check the final direction and spacing after this correction.
 
+The driver first checks the standard turn for all boxes. If the clearance check fails, the driver tries a steeper turn for all boxes. This turn moves the car towards the lane earlier. The box positions and the clearance limits stay the same. If both turns fail, the driver rejects the layout.
+
 The checks cannot verify the position of every barrier. Test each box and the merge with traffic before you use a new layout.

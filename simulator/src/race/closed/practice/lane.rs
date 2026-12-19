@@ -74,6 +74,7 @@ impl Lane {
         line: &CircuitLine,
         box_pos: Point,
         limit: f64,
+        steep: bool,
     ) -> Result<(Exit, Route), String> {
         let at = self.project(box_pos);
         let foot = self.position(at);
@@ -96,7 +97,10 @@ impl Lane {
             let p = if j == 0 {
                 box_pos
             } else {
-                std::array::from_fn(|k| lane[k] + (box_pos[k] - foot[k]) * (1. - u).powi(2))
+                // A steeper departure gives more space beside the next
+                // parked car. Both curves reach the lane with zero slope.
+                let offset = (1. - u).powi(if steep { 4 } else { 2 });
+                std::array::from_fn(|k| lane[k] + (box_pos[k] - foot[k]) * offset)
             };
             if course
                 .road
@@ -269,19 +273,30 @@ impl ClosedCourse {
             join_m: join,
             routes: vec![],
         };
-        for (slot, position) in boxes {
-            if !(1..=MAX_CARS as u8).contains(&slot)
-                || !valid(position)
-                || pits.routes.iter().any(|v| v.0 == slot)
-            {
-                return Err(format!("Invalid or repeated pit box {slot}."));
+        let build = |pits: &mut PreparedPits, steep| -> Result<(), String> {
+            pits.routes.clear();
+            for &(slot, position) in &boxes {
+                if !(1..=MAX_CARS as u8).contains(&slot)
+                    || !valid(position)
+                    || pits.routes.iter().any(|v| v.0 == slot)
+                {
+                    return Err(format!("Invalid or repeated pit box {slot}."));
+                }
+                let (exit, route) = lane
+                    .route(&self, &line, position, limit, steep)
+                    .map_err(|e| format!("Pit box {slot}. {e}"))?;
+                pits.routes.push((slot, exit, route));
             }
-            let (exit, route) = lane
-                .route(&self, &line, position, limit)
-                .map_err(|e| format!("Pit box {slot}. {e}"))?;
-            pits.routes.push((slot, exit, route));
+            Ok(())
+        };
+        build(&mut pits, false)?;
+        if let Err(first) = pits.check_clearance() {
+            // Keep existing departures if they work. Try one alternative
+            // for the full field before rejecting closely spaced boxes.
+            build(&mut pits, true)
+                .and_then(|()| pits.check_clearance())
+                .map_err(|_| first)?;
         }
-        pits.check_clearance()?;
         self.check_pit_routes(pits)
     }
 }
