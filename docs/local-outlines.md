@@ -19,6 +19,29 @@ You can use the [RaceIQ track folder](https://github.com/SpeedHQ/RaceIQ/tree/36a
 
 Use **Local CSV** for a 400 Hz position recording alone. Use **Track map** for a racing line. Use UTF-8. The maximum size of each map or sector file is 8 MiB.
 
+## Record height during practice on Windows
+
+Use a Windows build of the standalone driver from the current source. This command reads the local graphics data of Assetto Corsa Competizione. Use a single-player session. No server is necessary.
+
+1. Put the racing line and the optional sector file in one folder. Use a folder without a position file for that circuit.
+2. Select the same circuit in the game. Set a timed practice session in a custom race weekend. Add opponents if you want to stay in the garage.
+3. When the garage opens, start the recorder. For example, use this command for Silverstone.
+
+```powershell
+.\driver.exe --record-height ".\tracks\silverstone-raceline.csv" 245
+```
+
+4. Select **Drive** within five minutes to start the clock. Let at least one car complete a lap and 30 m more on the circuit. Allow time to leave the pits.
+5. Wait for the recorder to give the number of positions. Open the racing line in **Track map**. Check the height and the grade.
+
+The last argument is the duration in seconds of practice time. The range is 60 to 1,200 seconds. The default is 300 seconds. Use a longer practice session on a long circuit.
+
+The recorder tracks up to 60 cars by ID in memory. It stops if the set of cars changes or the clock resets. After the clock starts, ten seconds without an update also stops the recorder. A stop can still give a file if a complete lap is available.
+
+The recorder tests each car separately. It splits the drive at gaps of more than 0.25 s and speeds above 119 m/s. It uses the same map and height checks as the replay reader. The output contains one continuous pass with a short overlap. It has a new tick count and three coordinates. It contains no car IDs or lap times.
+
+The example creates `silverstone-positions.csv`. The recorder keeps any existing file. Keep the local measurements private. A height recording does not supply pit boxes or a profile for server sessions.
+
 ## Import height from a saved replay
 
 The standalone Rust driver can make a position file from a local Assetto Corsa Competizione replay. The viewer can then read the height. The game can stay closed.
