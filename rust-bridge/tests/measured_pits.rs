@@ -213,12 +213,7 @@ fn select_measured_pits_by_exact_server_id_without_fallbacks() {
         }
     };
     check(&args);
-    for id in [
-        "spielberg",
-        "Red_Bull_Ring",
-        "../red_bull_ring",
-        "nurburgring_24h",
-    ] {
+    for id in ["spielberg", "Red_Bull_Ring", "../red_bull_ring"] {
         reject(&["--server-track", id, folder]);
     }
     fs::write(&sectors, "{}").unwrap();
@@ -238,14 +233,24 @@ fn select_measured_pits_by_exact_server_id_without_fallbacks() {
         "joinTick":2500,"extendBackM":30,"speedLimitKmh":50});
     fs::write(path("-markers.json"), markers.to_string()).unwrap();
     check(&timing);
-    for suffix in [
+    let files = [
         "-drive.csv",
         "-markers.json",
         "-segments.json",
         "-positions.csv",
         "-raceline.csv",
-    ] {
-        fs::remove_file(path(suffix)).unwrap();
+    ];
+    let gp = |suffix: &str| root.join(format!("nurburgring{suffix}"));
+    for suffix in files {
+        fs::rename(path(suffix), gp(suffix)).unwrap();
+    }
+    let mut variant = timing;
+    variant[1] = "nurburgring";
+    check(&variant);
+    variant[1] = "nurburgring_24h";
+    reject(&variant);
+    for suffix in files {
+        fs::remove_file(gp(suffix)).unwrap();
     }
     fs::remove_dir(root).unwrap();
 }

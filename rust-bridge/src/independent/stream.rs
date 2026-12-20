@@ -651,7 +651,7 @@ fn course(args: &[OsString]) -> io::Result<(ClosedCourse, Reports)> {
     let usage = || {
         io::Error::new(
             io::ErrorKind::InvalidInput,
-            "Use driver --field [positions.csv crossing_m | --map path | --server-track track_id folder] [--pits path.json | --pit-lane path.json | --pit-drive drive.csv markers.json] [--timing default | --timing start_m first_m second_m] [--timing-frames] [--motion ticks [--location-frames]] [--short-green fraction].",
+            "Use driver --field [positions.csv crossing_m | --map path | --server-track track_id folder] [--pits path.json | --pit-lane path.json | --pit-drive drive.csv markers.json] [--timing default | --timing start_m first_m second_m] [--timing-frames] [--motion ticks [--location-frames]] [--short-green fraction]. With --server-track, omit all pit options. The driver reads the pit files from the same folder.",
         )
     };
     let metres = |s: &OsString| {
