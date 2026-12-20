@@ -40,9 +40,15 @@ Divide steering wheel angle by road-wheel angle to estimate the ratio. Use a mag
 
 Only initial speed and gear set the starting state. The model steps at 400 Hz, holding throttle, brake and steering between samples. It shifts independently. Later measurements never reset the vehicle.
 
-By default the model uses generic gear ratios and a fixed upshift speed. For calibration, append a separate recording from the same car and setup. Select a run with steady acceleration in all six gears. The `measure` command rejects a calibration file that contains the exact test speed sequence.
+By default the model uses generic gear ratios and a fixed upshift speed. For calibration, append a separate recording from the same car and setup. Select a run with steady acceleration in gears 1 to 6. If the driver never selected sixth gear, read the limits below. The `measure` command rejects a calibration file that contains the exact test speed sequence.
 
-The tool estimates the upshift speed from shifts at 90% throttle or more in the calibration run. Throttle must stay at this level for the preceding 200 ms and through the first sample in the new gear. The tool needs at least five usable shifts and agreement across at least two gear pairs. If the estimate fails, the tool keeps the calibrated ratios and reports that it uses the default upshift speed.
+Each measured gear needs at least five separate intervals of 200 ms. Gear readings must agree during each interval and for 100 ms on both sides. The median relative deviation of the ratios must be at most 2%. At least 80% must be within 5% of the median.
+
+The normal search checks fixed intervals. If this search fails in first gear, the tool checks for full acceleration. Each interval must start at 20 m/s or more. Use at least 90% throttle throughout. The search advances 50 ms after a rejection and 200 ms after a match. The same count and stability checks apply. Every first gear ratio from the normal search must be within 10% of this estimate.
+
+If the file contains no sixth gear sample, the tool requires valid estimates for all five lower gears. It uses the [model spacing](vehicle-model.md#measured-gearing-for-a-field) for sixth gear. The output identifies this ratio. Do not use this result to validate sixth gear. Even one sixth gear sample disables this option. Use a different recording if the data for that gear are insufficient.
+
+The tool estimates the upshift speed from shifts at 90% throttle or more in the calibration run. Throttle must stay at this level for the preceding 200 ms and through the first sample in the new gear. The tool needs at least five usable shifts and agreement across at least two gear pairs. The model accepts a shift speed from 6,000 to 8,300 rpm. If the estimate fails, the tool keeps the calibrated ratios and reports that it uses the default upshift speed.
 
 ## Check the braking estimate
 

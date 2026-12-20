@@ -106,13 +106,15 @@ To replace a pit path from an earlier version, use a new folder. The recorder ke
 
 ## Use local gearing
 
-This step is optional. The app starts with the model transmission. A recording supplies six effective ratios. It can also supply the engine speed for a shift to a higher gear. This setting changes drive force, engine speed and shift timing. It does not replay the recorded controls.
+This step is optional. The app starts with the model transmission. A recording supplies five or six effective ratios. It can also supply the engine speed for a shift to a higher gear. This setting changes drive force, engine speed and shift timing. It does not replay the recorded controls.
+
+The app requires valid measurements for gears 1–5. If you selected sixth gear, the same checks apply to that gear. The app rejects the recording if any required gear has insufficient or unstable data. If you never selected sixth gear, the app [calculates its ratio](vehicle-model.md#measured-gearing-for-a-field) from the measured fifth gear ratio. It keeps the default model's spacing between fifth and sixth gear.
 
 1. Stop the bots. Select **Load gearing…** in **Circuit sessions**. Select a [55-channel MoTeC recording](recorded-inputs.md) with the extension `.ld`. The file size limit is 128 MiB. Use the same car and setup that you want to simulate. The reader does not check the model name.
-2. Use a recording with straight acceleration in all six gears. Each gear needs at least five separate intervals of 200 ms. Keep the clutch released. Avoid the pit limiter. If the shift data are insufficient, the app uses the measured ratios and the model threshold of 7,900 rpm.
-3. Check **Calibrated gearing** and the shift speed. Move the pointer over the label to see the ratios and the engine speed adjustment under braking. If the load fails, the previous selection stays active.
+2. Use a recording with at least five separate intervals of 200 ms of straight acceleration in each required gear. Keep the clutch released. Avoid the pit limiter. If the shift data are insufficient, the app uses the model threshold of 7,900 rpm.
+3. Check the gearing label and the shift speed. **Calibrated gearing** indicates six measured ratios. **Gears 1–5 measured / Model 6th** indicates a calculated sixth gear ratio. Move the pointer over the label to see the ratios and the engine speed adjustment under braking. If the load fails, the previous selection stays active.
 4. Select **Offline race** to test the setting without a server. Check speed, gear and engine speed. Return to **Circuit sessions** to start a private test. The app applies the same calibration to the pit checks, all drivers, later arrivals and the race grid.
-5. Select **Use model default** to clear the calibration. The app keeps only the ratios and any shift and braking estimates in memory across circuit changes. It does not save the recording, its path or the calibration. When you close the app, the setting expires. Session garage uses its own driver.
+5. Select **Use model default** to clear the calibration. The app keeps the ratios, the source of the sixth gear ratio and any shift and braking estimates in memory across circuit changes. It does not save the recording, its path or the calibration. When you close the app, the setting expires. Session garage uses its own driver.
 
 The app estimates the reduction in engine speed during sustained hard braking from the same `.ld` file. It does not measure wheel slip. The model limits the reduction to 6% and smooths the engine speed for 80 ms during a downshift under braking. If too few samples agree, the model makes no braking adjustment.
 

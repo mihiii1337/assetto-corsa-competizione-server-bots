@@ -28,10 +28,17 @@ const RATIOS: [f64; 6] = [11.2, 8.1, 6.35, 5.15, 4.30, 3.70]; // includes final 
 const IDLE_RPM: f64 = 1000.0;
 const START_TICKS: u32 = HZ * 400 / 1000;
 const UPSHIFT_RPM: f64 = 7900.0;
+pub(crate) const MAX_UPSHIFT_RPM: f64 = 8300.0;
+const TORQUE_FADE_RPM: f64 = 300.0;
 const DOWNSHIFT_RPM: f64 = 4800.0;
 const SHIFT_MARGIN_RPM: f64 = 400.0;
 const SHIFT_TICKS: u32 = HZ * 80 / 1000;
 pub const MAX_STEER_RAD: f64 = 0.45;
+
+/// Keep the model's ratio spacing between fifth and sixth gears.
+pub(crate) fn model_sixth_ratio(fifth: f64) -> f64 {
+    fifth * (RATIOS[5] / RATIOS[4])
+}
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Controls {
@@ -232,8 +239,10 @@ impl Vehicle {
 
     /// Apply one shift threshold from a separate calibration drive.
     pub fn with_upshift_rpm(mut self, rpm: f64) -> Result<Self, String> {
-        if !(6000.0..=8000.0).contains(&rpm) {
-            return Err("expected a shift threshold from 6000 to 8000 rpm".into());
+        if !(6000.0..=MAX_UPSHIFT_RPM).contains(&rpm) {
+            return Err(format!(
+                "expected a shift threshold from 6000 to {MAX_UPSHIFT_RPM} rpm"
+            ));
         }
         self.upshift_rpm = rpm;
         Ok(self)
@@ -316,6 +325,8 @@ impl Vehicle {
     }
 
     fn drive_force(&mut self, throttle: f64, brake: f64) -> f64 {
+        // Keep drive torque available up to the calibrated shift point.
+        let fade_start = self.upshift_rpm.max(8000.0);
         if self.shift_ticks == 0 {
             let old = self.state.gear;
             // Use the lower gear sooner during deceleration. Keep room
@@ -326,7 +337,7 @@ impl Vehicle {
             // downshift. Keep the high-rpm limit and allow acceleration.
             let allow_upshift = brake <= 0.1
                 || (throttle > brake && self.longitudinal_accel > 0.0)
-                || self.state.rpm > 8000.0;
+                || self.state.rpm > fade_start;
             if allow_upshift
                 && self.state.rpm > self.upshift_rpm
                 && (old as usize) < self.ratios.len()
@@ -359,7 +370,8 @@ impl Vehicle {
         } else if rpm < 6000.0 {
             570.0 + (rpm - 3000.0) * 0.01
         } else {
-            (600.0 - (rpm - 6000.0) * 0.06) * ((8300.0 - rpm) / 300.0).clamp(0.0, 1.0)
+            let cutoff = fade_start + TORQUE_FADE_RPM;
+            (600.0 - (rpm - 6000.0) * 0.06) * ((cutoff - rpm) / TORQUE_FADE_RPM).clamp(0.0, 1.0)
         };
         throttle * torque.max(0.0) * self.ratio() * 0.85 / WHEEL_RADIUS
     }
@@ -792,7 +804,7 @@ mod tests {
 
     #[test]
     fn a_downshift_keeps_a_margin_if_the_driver_releases_the_brake() {
-        for threshold in [6000., 7250., 8000.] {
+        for threshold in [6000., 7250., 8000., 8300.] {
             for gear in 2..=6 {
                 let speed =
                     (threshold + 100.) * TAU * WHEEL_RADIUS / (60. * RATIOS[gear as usize - 2]);
@@ -883,12 +895,60 @@ mod tests {
     }
 
     #[test]
+    fn torque_fades_over_300_rpm_above_the_higher_limit() {
+        // Use sixth gear to measure drive force without an upshift.
+        for (threshold, start) in [
+            (7900., 8000.),
+            (8000., 8000.),
+            (8150., 8150.),
+            (8300., 8300.),
+        ] {
+            for (offset, fraction) in [(0., 1.), (150., 0.5), (300., 0.)] {
+                let rpm = start + offset;
+                let speed = rpm * TAU * WHEEL_RADIUS / (60. * RATIOS[5]);
+                let mut car = Vehicle::rolling(speed, 6)
+                    .unwrap()
+                    .with_upshift_rpm(threshold)
+                    .unwrap();
+                let torque = car.drive_force(1., 0.) * WHEEL_RADIUS / (RATIOS[5] * 0.85);
+                let expected = (600. - (rpm - 6000.) * 0.06) * fraction;
+                assert!((torque - expected).abs() < 1e-8, "{threshold} rpm at {rpm}");
+            }
+        }
+    }
+
+    #[test]
+    fn full_throttle_reaches_the_highest_shift_point() {
+        let mut car = Vehicle::rolling(34., 2)
+            .unwrap()
+            .with_upshift_rpm(8300.)
+            .unwrap();
+        assert!(car.state.rpm < 8000.);
+        for _ in 0..HZ {
+            if car.state.rpm > 8300. {
+                break;
+            }
+            car.step(GAS);
+            assert_eq!(car.state.gear, 2);
+        }
+        assert!(car.state.rpm > 8300.);
+        let mut braking = car.clone();
+        car.step(GAS);
+        braking.step(Controls {
+            brake: 1.,
+            ..Controls::default()
+        });
+        assert_eq!(car.state.gear, 3);
+        assert_eq!(braking.state.gear, 3);
+    }
+
+    #[test]
     fn calibrated_shifts_keep_the_rpm_margin_across_a_wide_gap() {
-        for invalid in [f64::NAN, f64::INFINITY, 5999., 8001.] {
+        for invalid in [f64::NAN, f64::INFINITY, 5999., 8301.] {
             assert!(Vehicle::default().with_upshift_rpm(invalid).is_err());
         }
         let ratios = [12., 7., 6., 5., 4., 3.7];
-        for threshold in [6000., 7250., 8000.] {
+        for threshold in [6000., 7250., 8000., 8300.] {
             let mut car = Vehicle::with_ratios(23., 1, ratios)
                 .unwrap()
                 .with_upshift_rpm(threshold)

@@ -3,7 +3,10 @@
 //! A stable estimate is useful for matching rpm at road speed. It cannot
 //! identify individual gear teeth, the final drive or a true rolling radius.
 
-use crate::{dynamics::WHEEL_RADIUS, recording::Recording};
+use crate::{
+    dynamics::{model_sixth_ratio, MAX_UPSHIFT_RPM, WHEEL_RADIUS},
+    recording::Recording,
+};
 use std::f64::consts::TAU;
 
 /// A local six-speed fit for the whole field. Do not keep the recording
@@ -11,20 +14,33 @@ use std::f64::consts::TAU;
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Calibration {
     ratios: [f64; 6],
+    model_sixth: bool,
     upshift_rpm: Option<f64>,
     braking_reduction: Option<f64>,
 }
 
 impl Calibration {
     pub fn from_recording(run: &Recording) -> Result<Self, String> {
-        let ratios = estimate(run)?;
+        if run.gear.iter().any(|&g| !(-1..=6).contains(&g)) {
+            return Err("the model supports up to six forward gears".into());
+        }
+        // Never replace rejected sixth-gear evidence with a model ratio.
+        let model_sixth = !run.gear.contains(&6);
+        let ratios = fit_ratios(run, model_sixth)?;
         // Check the same limits as the single-car comparison.
         crate::dynamics::Vehicle::with_ratios(0., 1, ratios)?;
         Ok(Self {
             ratios,
+            model_sixth,
             upshift_rpm: estimate_upshift_rpm(run, ratios),
             braking_reduction: estimate_braking_reduction(run, ratios),
         })
+    }
+
+    /// True if the recording ends at fifth gear and the model supplies
+    /// the spacing between fifth and sixth.
+    pub fn uses_model_sixth(self) -> bool {
+        self.model_sixth
     }
 
     pub fn ratios(self) -> [f64; 6] {
@@ -109,6 +125,61 @@ fn stable_median(values: &mut [f64]) -> Option<f64> {
 /// Each gear needs one second of non-overlapping, eligible 200 ms windows.
 /// Return only complete, strictly descending sets. No model is modified.
 pub fn estimate(run: &Recording) -> Result<[f64; 6], String> {
+    fit_ratios(run, false)
+}
+
+// First gear often has short acceleration periods. Start a new search
+// every gear sample (50 ms). After a match, skip the full 200 ms.
+// Ignore the launch and differences in wheel speed at partial throttle.
+fn first_at_load(run: &Recording) -> Option<f64> {
+    let mut values = Vec::new();
+    let mut next = 0;
+    for start in (3 * GUARD..=run.speed_mps.len().saturating_sub(WIDTH)).step_by(3) {
+        if start < next {
+            continue;
+        }
+        let Some(gears) = run.gear.get(start / 3 - GUARD..(start + WIDTH) / 3 + GUARD) else {
+            break;
+        };
+        if gears.iter().any(|&g| g != 1)
+            || run.speed_mps[start] < 20.
+            || run.throttle[start..start + WIDTH].iter().any(|&v| v < 0.9)
+        {
+            continue;
+        }
+        if let Some(ratio) = window_ratio(run, start) {
+            values.push(ratio);
+            next = start + WIDTH;
+        }
+    }
+    if values.len() < 5 {
+        return None;
+    }
+    stable_median(&mut values)
+}
+
+fn measured_ratio(gear: usize, values: &mut [f64]) -> Result<f64, String> {
+    if values.len() < 5 {
+        return Err(format!(
+            "gear {gear} has {} usable windows, need at least 5",
+            values.len()
+        ));
+    }
+    stable_median(values)
+        .ok_or_else(|| format!("unstable speed-to-rpm relationship in gear {gear}"))
+}
+
+fn first_ratio(run: &Recording, values: &[f64]) -> Result<f64, String> {
+    // Retain the normal estimate if it passes. For the second search,
+    // check every original observation for a conflicting setup.
+    measured_ratio(1, &mut values.to_vec()).or_else(|error| {
+        first_at_load(run)
+            .filter(|ratio| values.iter().all(|v| (v / ratio - 1.).abs() <= 0.10))
+            .ok_or(error)
+    })
+}
+
+fn fit_ratios(run: &Recording, model_sixth: bool) -> Result<[f64; 6], String> {
     if !aligned(run) {
         return Err("inconsistent channel lengths for gearing".into());
     }
@@ -133,14 +204,15 @@ pub fn estimate(run: &Recording) -> Result<[f64; 6], String> {
     let mut result = [0.0; 6];
     for (i, values) in windows.iter_mut().enumerate() {
         let gear = i + 1;
-        if values.len() < 5 {
-            return Err(format!(
-                "gear {gear} has {} usable windows, need at least 5",
-                values.len()
-            ));
+        if gear == 6 && model_sixth {
+            result[i] = model_sixth_ratio(result[i - 1]);
+            continue;
         }
-        let center = stable_median(values)
-            .ok_or_else(|| format!("unstable speed-to-rpm relationship in gear {gear}"))?;
+        let center = if gear == 1 {
+            first_ratio(run, values)
+        } else {
+            measured_ratio(gear, values)
+        }?;
         if i > 0 && center >= result[i - 1] {
             return Err(format!("estimated ratios do not decrease at gear {gear}"));
         }
@@ -260,9 +332,7 @@ pub fn estimate_upshift_rpm(run: &Recording, ratios: [f64; 6]) -> Option<f64> {
         .iter()
         .filter(|events| events.iter().any(|x| (x / rpm - 1.0).abs() <= 0.05))
         .count();
-    // The generic engine reaches peak torque at 6000 rpm and cuts power
-    // progressively above 8000 rpm.
-    (support >= 2 && (6000.0..=8000.0).contains(&rpm)).then_some(rpm)
+    (support >= 2 && (6000.0..=MAX_UPSHIFT_RPM).contains(&rpm)).then_some(rpm)
 }
 
 #[cfg(test)]
@@ -346,6 +416,60 @@ mod tests {
             run.rpm[shift - 3..=shift].fill(target - 1200.0);
         }
         run
+    }
+
+    #[test]
+    fn only_an_absent_sixth_gear_can_use_the_model_spacing() {
+        let mut run = drive();
+        let full = Calibration::from_recording(&run).unwrap();
+        assert!(!full.uses_model_sixth());
+        assert!((full.ratios()[5] - RATIOS[5]).abs() < 1e-9);
+        run.gear[200..].fill(0);
+        assert!(estimate(&run).is_err());
+        let five = Calibration::from_recording(&run).unwrap();
+        assert!(five.uses_model_sixth());
+        assert_eq!(five.ratios()[..5], full.ratios()[..5]);
+        assert!((five.ratios()[5] - RATIOS[4] * 3.70 / 4.30).abs() < 1e-9);
+        for invalid in [6, 7, 8] {
+            run.gear[200] = invalid;
+            assert!(Calibration::from_recording(&run).is_err());
+        }
+        run.gear[160..].fill(0);
+        assert!(Calibration::from_recording(&run).is_err());
+        let mut unstable = drive();
+        for rpm in &mut unstable.rpm[600..660] {
+            *rpm *= 1.3;
+        }
+        assert!(Calibration::from_recording(&unstable).is_err());
+    }
+
+    #[test]
+    fn first_gear_needs_five_disjoint_intervals_even_after_a_retry() {
+        let mut run = drive();
+        run.throttle[..120].fill(0.);
+        // First gear reaches 20 m/s at index 50. The interval from
+        // index 51 through 110 supplies exactly five windows.
+        run.throttle[51..111].fill(1.);
+        let first = Calibration::from_recording(&run).unwrap();
+        assert!((first.ratios()[0] - RATIOS[0]).abs() < 1e-9);
+        run.throttle[110] = 0.89;
+        assert!(Calibration::from_recording(&run).is_err());
+        run.throttle[110] = 1.;
+        // Two contradictory windows exceed the normal 20% outlier
+        // allowance. A full-load retry must not hide them.
+        run.throttle[6..30].fill(0.6);
+        for rpm in &mut run.rpm[6..30] {
+            *rpm *= 1.3;
+        }
+        assert!(Calibration::from_recording(&run).is_err());
+    }
+
+    #[test]
+    fn accepts_consistent_high_engine_speed_shifts() {
+        let high = upshifts([8240.; 5]);
+        let rpm = estimate_upshift_rpm(&high, RATIOS).unwrap();
+        assert!((rpm - 8240.).abs() < 1e-8);
+        assert_eq!(estimate_upshift_rpm(&upshifts([8301.; 5]), RATIOS), None);
     }
 
     #[test]
