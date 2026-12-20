@@ -61,6 +61,7 @@ impl Heartbeat {
 
 pub(super) struct Peer {
     heartbeat: Heartbeat,
+    pub requested: u16,
     pub car: Assignment,
     pub plan: StartPlan,
     pub grid: Option<Vec<u8>>,
@@ -107,7 +108,7 @@ impl Peer {
         number: u16,
         lap_m: f64,
         group: u64,
-        peers: &[Self],
+        previous: impl Iterator<Item = Assignment>,
     ) -> io::Result<Self> {
         let join = Join {
             host: s.host,
@@ -124,7 +125,7 @@ impl Peer {
         };
         let (tcp, udp, welcome) = join.connect()?;
         let car = Assignment::read(&welcome, &s.track).map_err(io::Error::other)?;
-        check_assignment(&join, car, peers.iter().map(|p| p.car))?;
+        check_assignment(&join, car, previous)?;
         let plan = StartPlan::read(&welcome, &s.track, lap_m).map_err(io::Error::other)?;
         tcp.set_nodelay(true)?;
         tcp.set_write_timeout(Some(Duration::from_secs(1)))?;
@@ -150,6 +151,7 @@ impl Peer {
                 start: None,
                 last: None,
             },
+            requested: number,
             car,
             plan,
             grid: None,
@@ -239,6 +241,16 @@ pub(super) struct Outside {
     cars: BTreeMap<u16, (Instant, Observation)>,
 }
 impl Outside {
+    pub fn set_local(&mut self, local: Vec<LocalCar>) {
+        // A new local car can already have a relay report. The server
+        // can also assign a number that we used for an observed car.
+        self.cars.retain(|id, (_, observed)| {
+            !local
+                .iter()
+                .any(|car| car.car_id == *id || car.number == observed.number)
+        });
+        self.local = local;
+    }
     pub fn len(&self) -> usize {
         self.cars.len()
     }
@@ -427,6 +439,35 @@ mod tests {
             traffic::project(&mut bodies);
         }
         assert!((bodies[0].center[0] - 1.8).abs() < 1e-8);
+    }
+
+    #[test]
+    fn discard_a_relay_echo_and_keep_the_other_drivers_when_a_car_joins() {
+        let mut cache = Outside::default();
+        let now = Instant::now();
+        let mut row = [0; 63];
+        for id in 1001u16..=1003 {
+            row[..2].copy_from_slice(&id.to_le_bytes());
+            cache.store(&row, now).unwrap();
+        }
+        // Remove the echo of car 1001. Release the temporary number
+        // of car 1002 because the server gave that number to 1001.
+        cache.set_local(vec![LocalCar {
+            car_id: 1001,
+            number: 902,
+        }]);
+        assert_eq!(cache.len(), 1);
+        assert_eq!(cache.snapshot(now)[0].number, 903);
+        for id in 1001u16..=1003 {
+            row[..2].copy_from_slice(&id.to_le_bytes());
+            cache.store(&row, now).unwrap();
+        }
+        assert_eq!(cache.len(), 2);
+        assert!(cache.snapshot(now).iter().all(|c| c.number != 902));
+        cache.set_local(Vec::new());
+        row[..2].copy_from_slice(&1001u16.to_le_bytes());
+        cache.store(&row, now).unwrap();
+        assert_eq!(cache.len(), 3);
     }
 
     #[test]

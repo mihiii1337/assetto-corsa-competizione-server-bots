@@ -1,10 +1,11 @@
 //! Separate controls for the independent driver. Do not mix its layout
 //! files or passwords with a game profile.
 use super::*;
-use misano_bridge::independent::{circuit_files, PrivateSession};
+use misano_bridge::independent::{circuit_files, PrivateSession, RosterChange};
 use serde_json::Value;
 use std::sync::{
     atomic::{AtomicBool, Ordering},
+    mpsc::{self, SyncSender},
     Arc, Mutex,
 };
 use std::thread;
@@ -149,7 +150,20 @@ enum Kind {
     Recording,
 }
 
+struct DriverControls {
+    send: SyncSender<RosterChange>,
+    revision: u64,
+}
+impl DriverControls {
+    fn available(&self, state: &Value) -> bool {
+        state["phase"] == "open"
+            && matches!(state["session"].as_str(), Some("practice" | "qualifying"))
+            && state["rosterRevision"] == self.revision
+            && state["epoch"].is_u64()
+    }
+}
 struct Task {
+    controls: Option<DriverControls>,
     kind: Kind,
     stop: Arc<AtomicBool>,
     state: Arc<Mutex<Value>>,
@@ -177,6 +191,7 @@ impl Task {
                 })
             })?;
         Ok(Self {
+            controls: None,
             kind,
             stop,
             state,
@@ -302,10 +317,13 @@ impl Panel {
             .ok_or_else(|| io::Error::other("Check the folder name."))?
             .to_owned();
         save_config(p)?;
-        self.task = Some(Task::spawn(Kind::Session, move |cancel, report| {
-            config.run(cancel, report)?;
+        let (send, changes) = mpsc::sync_channel(1);
+        let mut task = Task::spawn(Kind::Session, move |cancel, report| {
+            config.run_with_roster(cancel, &changes, report)?;
             Ok("Race complete. All cars disconnected.".into())
-        })?);
+        })?;
+        task.controls = Some(DriverControls { send, revision: 0 });
+        self.task = Some(task);
         Ok(())
     }
     pub fn show(
@@ -586,6 +604,33 @@ impl Panel {
                 self.buttons(ui, p, passwords, busy, ready);
             });
     }
+    fn can_change(&self) -> bool {
+        self.task.as_ref().is_some_and(|task| {
+            !task.stop.load(Ordering::Relaxed)
+                && task
+                    .controls
+                    .as_ref()
+                    .is_some_and(|ctrl| ctrl.available(&self.state))
+        })
+    }
+
+    fn change(&mut self, number: Option<u16>) {
+        if !self.can_change() {
+            return;
+        }
+        let Some(ctrl) = self.task.as_mut().and_then(|task| task.controls.as_mut()) else {
+            return;
+        };
+        let epoch = self.state["epoch"].as_u64().unwrap();
+        let request = match number {
+            Some(number) => RosterChange::Remove { epoch, number },
+            None => RosterChange::Add { epoch },
+        };
+        if ctrl.send.try_send(request).is_ok() {
+            ctrl.revision += 1;
+        }
+    }
+
     fn buttons(
         &mut self,
         ui: &mut egui::Ui,
@@ -607,6 +652,9 @@ impl Panel {
                     caption(ui, "Stopping…");
                 } else {
                     let connected = self.state["connected"].as_u64().unwrap_or(0);
+                    if self.can_change() && connected < 24 && ui.button("Add bot").clicked() {
+                        self.change(None);
+                    }
                     let observed = self.state["observed"].as_u64().unwrap_or(0);
                     let session = self.state["session"].as_str().unwrap_or("Waiting");
                     caption(
@@ -629,13 +677,36 @@ impl Panel {
                 }
             }
         });
+        if let Some(ctrl) = self.task.as_ref().and_then(|t| t.controls.as_ref()) {
+            if self.state["rosterRevision"]
+                .as_u64()
+                .is_some_and(|id| id < ctrl.revision)
+            {
+                caption(ui, "Updating the driver list…");
+            } else if let Some(msg) = self.state["rosterMessage"]
+                .as_str()
+                .filter(|s| !s.is_empty())
+            {
+                ui.colored_label(
+                    if self.state["rosterError"] == true {
+                        ALERT
+                    } else {
+                        GREEN
+                    },
+                    msg,
+                );
+            }
+        }
     }
-    fn roster(&self, ui: &mut egui::Ui) {
+    fn roster(&mut self, ui: &mut egui::Ui) {
+        let mut remove = None;
         if let Some(cars) = self.state["cars"].as_array() {
+            let editable = self.can_change() && cars.len() > 1;
             frame(Color32::WHITE, 12)
                 .stroke(Stroke::new(1_f32, LINE))
                 .show(ui, |ui| {
-                    let gap = ((ui.available_width() - 345.) / 5.).clamp(10., 76.);
+                    let (width, gaps) = if editable { (430., 6.) } else { (345., 5.) };
+                    let gap = ((ui.available_width() - width) / gaps).clamp(8., 76.);
                     egui::Grid::new("field-cars")
                         .striped(true)
                         .spacing([gap, 7.])
@@ -653,6 +724,9 @@ impl Panel {
                                 "Best lap",
                             ] {
                                 ui.strong(c);
+                            }
+                            if editable {
+                                ui.strong("Action");
                             }
                             ui.end_row();
                             for car in cars {
@@ -675,10 +749,23 @@ impl Panel {
                                         .map(lap_time)
                                         .unwrap_or_else(|| "–".into()),
                                 );
+                                if editable
+                                    && ui
+                                        .push_id(car["number"].as_u64(), |ui| {
+                                            ui.small_button("Remove").clicked()
+                                        })
+                                        .inner
+                                {
+                                    remove =
+                                        car["number"].as_u64().and_then(|n| u16::try_from(n).ok());
+                                }
                                 ui.end_row();
                             }
                         });
                 });
+            if remove.is_some() {
+                self.change(remove);
+            }
         } else {
             caption(
                 ui,
@@ -691,6 +778,48 @@ impl Panel {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn send_one_change_per_reply_and_only_when_the_pit_session_is_open() {
+        let prefs: Preferences = serde_json::from_str("{}").unwrap();
+        let mut panel = Panel::new(&prefs);
+        let (send, rx) = mpsc::sync_channel(1);
+        let mut task = Task::spawn(Kind::Session, |_, _| Ok(String::new())).unwrap();
+        task.controls = Some(DriverControls { send, revision: 0 });
+        panel.task = Some(task);
+        panel.state =
+            serde_json::json!({"session":"practice","phase":"open","epoch":4,"rosterRevision":0});
+        panel.change(None);
+        assert!(matches!(rx.try_recv(), Ok(RosterChange::Add { epoch: 4 })));
+        panel.change(Some(916));
+        assert!(rx.try_recv().is_err());
+        panel.state["rosterRevision"] = 1.into();
+        panel.state["session"] = "qualifying".into();
+        panel.state["epoch"] = 5.into();
+        panel.change(Some(916));
+        assert!(matches!(
+            rx.try_recv(),
+            Ok(RosterChange::Remove {
+                epoch: 5,
+                number: 916
+            })
+        ));
+        panel.state["rosterRevision"] = 2.into();
+        for (session, phase) in [
+            ("race", "open"),
+            ("race", "green"),
+            ("practice", "hold"),
+            ("qualifying", "flag"),
+            ("qualifying", "ended"),
+        ] {
+            panel.state["session"] = session.into();
+            panel.state["phase"] = phase.into();
+            assert!(!panel.can_change());
+        }
+        panel.state["phase"] = "open".into();
+        panel.stop();
+        assert!(!panel.can_change());
+    }
 
     #[test]
     fn show_all_layouts_in_order_even_if_the_folder_is_empty() {

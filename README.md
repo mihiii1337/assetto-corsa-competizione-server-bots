@@ -86,7 +86,7 @@ The Windows package includes its native runtime. No Python installation or Rust 
 
 [Build the independent Windows ZIP](BUILDING.md#build-the-independent-windows-app) to use **Circuit Sessions.exe** without Session garage. The executable contains the Rust driver and the offline viewer. The package has no game adapter, external worker or Unicorn library. You need local circuit measurements for a server session. To record new measurements, use the game on a Windows computer.
 
-Use [Circuit sessions](docs/circuit-sessions.md) to test the independent Rust driver on a private server. Select a circuit, a folder with local measurements and 1 to 24 cars. The server supplies the pit assignments, grid and start signal. Select **Stop bots** to disconnect the group.
+Use [Circuit sessions](docs/circuit-sessions.md) to test the independent Rust driver on a private server. Select a circuit, a folder with local measurements and 1 to 24 cars. The server supplies the pit assignments, grid and start signal. Use **Add bot** and **Remove** in open practice or qualifying. Select **Stop bots** to disconnect the group.
 
 This mode does not load the game executable or use a Session garage profile. It uses an experimental driving model. Preview 9 does not include this mode.
 

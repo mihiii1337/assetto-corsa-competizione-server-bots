@@ -74,7 +74,17 @@ To replace a pit path from an earlier version, use a new folder. The recorder ke
    - **Circuit Sessions.exe** uses `%LOCALAPPDATA%\ACCD Bot Client\independent\settings.json`.
    - **Server Bots.exe** uses `%LOCALAPPDATA%\ACCD Bot Client\settings.json`. Only this launcher shares the address, ports and group size with Session garage. An address or port change also clears the garage password.
 5. Check the pit boxes and speeds. In the race, check the grid positions. The first crossing after green starts the clock for each car. A car that passed the line before green must cross it again to start its first timed lap. Allow time for two full laps. The table shows the times from the driver. Use the server results to confirm the times.
-6. Select **Stop bots** before you change the circuit or group size. The app waits up to 12 seconds for the first UDP heartbeat from each connection. The group stops if a TCP connection closes or a car receives no heartbeat for 10 seconds. The app does not retry a rejected connection.
+6. Select **Stop bots** to disconnect all drivers before you change the circuit.
+
+### Change the driver list
+
+Use these controls when the pit lane is open in practice or qualifying. They are unavailable from the flag and during the race.
+
+- Select **Add bot** to connect one more driver. The server assigns the number and pit box. The limit is 24 local drivers.
+- Select **Remove** in the row of the assigned race number. To disconnect the last driver, select **Stop bots**.
+- Wait for the result before you change the list again. The **Bots** field keeps the initial count for the next start.
+
+If the server refuses the new connection, the other drivers continue. The app does not retry. It waits up to 12 seconds for the first UDP heartbeat. An unexpected TCP disconnect or a missing heartbeat for 10 seconds on an active car stops the group.
 
 Use one group for one race. The server can end overtime early. If the next session starts before the group has all race results, the app disconnects the group. Check the results on the server. Start a new group in practice or qualifying for the next event.
 
