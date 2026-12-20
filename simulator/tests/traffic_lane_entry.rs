@@ -2041,6 +2041,73 @@ fn recognize_the_outside_car_when_it_returns_beside_the_driver() {
 }
 
 #[test]
+fn leave_room_for_the_tail_before_the_outside_car_turns() {
+    let course = ClosedCourse::mixed().unwrap();
+    for slot in [1, 2] {
+        for (station, change, outside, straighten, turn, interval, phase) in [
+            // The tail passes the second row before the next report.
+            (
+                154.054986,
+                (0.65741, 0.962354, 15.209745, 0.8514),
+                (29.09301, 2.015891, 27.298064),
+                1.865369,
+                (805, 0.202),
+                40,
+                13,
+            ),
+            (
+                147.525409,
+                (0.259329, 1.099624, 12.955299, 0.870127),
+                (38.750927, 2.002081, 28.549382),
+                1.890431,
+                (985, 0.361),
+                8,
+                7,
+            ),
+            // The first row receives every report during the turn.
+            (
+                145.932301,
+                (0.327175, 1.126166, 12.77572, 0.894325),
+                (39.831126, 2.003067, 28.556395),
+                1.887253,
+                (1288, 0.227),
+                1,
+                0,
+            ),
+            // A late steering input would move our tail into the other car.
+            (
+                155.823732,
+                (0.620515, 0.979754, 14.805324, 0.855048),
+                (29.498971, 2.001073, 27.772795),
+                1.917735,
+                (1205, 0.295),
+                1,
+                0,
+            ),
+        ] {
+            let mut field = AssignedField::new(&course, &[slot, 3, 4]).unwrap();
+            let run = simulate_reports(
+                &mut field,
+                slot,
+                station,
+                change,
+                false,
+                Reports {
+                    steps: 14 * HZ,
+                    cancel_after_s: Some(straighten - change.1),
+                    outside_turn: Some(turn),
+                    ..Reports::new(interval, Some(phase))
+                },
+                Some(outside),
+            );
+            let case = format!("slot {slot} at {station} m");
+            assert_eq!(run.contact_ticks, 0, "{case}");
+            assert!(run.min_follow_m > 4.8, "{case}");
+        }
+    }
+}
+
+#[test]
 fn keep_the_row_clear_when_the_outside_car_turns_away() {
     let course = ClosedCourse::mixed().unwrap();
     for slot in [1, 2] {

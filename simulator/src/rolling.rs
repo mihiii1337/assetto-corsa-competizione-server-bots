@@ -3,6 +3,7 @@
 mod crossing;
 mod passing;
 mod schedule;
+mod side;
 use crate::{
     contact::Body,
     driver::{CircuitLine, Driver, STOP_GAP_M, YIELD_SPEED},
@@ -187,6 +188,8 @@ struct Position {
     shift_allowed: bool,
     // The last step used the separate correction under full braking.
     brake_shift: bool,
+    // Only this car can continue the small correction during a close pass.
+    side_pass: Option<u16>,
     // The straight crossing requested the brake on the previous step.
     yielding: bool,
     room_for_partner: bool,
@@ -269,6 +272,7 @@ impl RollingField {
                 shifts: 0,
                 shift_allowed: false,
                 brake_shift: false,
+                side_pass: None,
                 yielding: false,
                 room_for_partner: false,
                 outside_pass: OutsidePass::default(),
@@ -573,12 +577,16 @@ impl RollingField {
         }
         // Keep the brake on at rest, including on a slope.
         if pace < 0.01 {
+            for pos in &mut self.positions {
+                pos.side_pass = None;
+            }
             self.commands.fill(Controls {
                 brake: 1.,
                 ..Controls::default()
             });
             return;
         }
+        let mut passing = [None; crate::field::MAX_CARS];
         for (i, ((pos, car), &grade)) in self
             .positions
             .iter()
@@ -603,9 +611,14 @@ impl RollingField {
             let clearance = if crossings[i].shift != 0. {
                 crossings[i].shift
             } else if self.schedule.is_some() && !traffic.is_empty() {
-                crossings[i]
-                    .bend(brake)
-                    .map_or(0., |mode| self.lateral_space(i, traffic, mode))
+                if let Some(mode) = crossings[i].bend(brake) {
+                    self.lateral_space(i, traffic, mode)
+                } else if let Some((number, offset)) = self.side_room(i, traffic, numbers) {
+                    passing[i] = Some(number);
+                    offset
+                } else {
+                    0.
+                }
             } else {
                 0.
             };
@@ -614,6 +627,9 @@ impl RollingField {
                 brake,
                 steer: formation_steering(&lane.path, state, pos.s, clearance),
             };
+        }
+        for (pos, number) in self.positions.iter_mut().zip(passing) {
+            pos.side_pass = number;
         }
     }
 }
