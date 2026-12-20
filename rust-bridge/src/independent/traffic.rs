@@ -136,6 +136,7 @@ impl EntryHistory {
         let mut turns = [server_bots_sim::rolling::EntryTurn::default(); MAX_OBSERVED];
         let mut next = Vec::with_capacity(reports.len());
         for (turn, &new) in turns.iter_mut().zip(reports) {
+            turn.server_id = new.id;
             let Some(&old) = self
                 .0
                 .iter()

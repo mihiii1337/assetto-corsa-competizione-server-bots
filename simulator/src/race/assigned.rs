@@ -207,7 +207,8 @@ impl<'a> AssignedField<'a> {
 
     /// Keep the group pace estimates separate from lane entry estimates.
     /// A lane entry estimate applies only on the first step of a new report.
-    /// Supply one estimate per car, or an empty slice for no estimates.
+    /// Supply one server ID and estimate per car. Use a zero rate if
+    /// there is no estimate. An empty slice selects direct measurements.
     pub fn step_with_relay_turns(
         &mut self,
         phase: Phase,

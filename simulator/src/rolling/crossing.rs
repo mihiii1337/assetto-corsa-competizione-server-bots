@@ -61,6 +61,9 @@ enum GapMode {
 // A single report cannot increase the target gap.
 #[derive(Clone, Copy)]
 pub(super) struct RearReserve {
+    // Partner first, outside car second. A relay can reuse a race
+    // number before the 200 ms allowance for missing reports ends.
+    server_ids: Option<[u16; 2]>,
     matched_speed: Option<f64>,
     mode: GapMode,
     pair: PassingPair,
@@ -68,6 +71,39 @@ pub(super) struct RearReserve {
 }
 
 impl RearReserve {
+    pub(super) fn same_sources(&self, numbers: &[u16], step: super::TrafficStep<'_>) -> bool {
+        match (self.server_ids, step) {
+            (_, super::TrafficStep::Projected) => true,
+            (None, super::TrafficStep::Measured(_)) => true,
+            (Some(ids), super::TrafficStep::Relay(_, reports)) => {
+                [self.pair.partner, self.pair.outside]
+                    .into_iter()
+                    .zip(ids)
+                    .all(|(number, id)| {
+                        numbers
+                            .iter()
+                            .position(|&n| n == number)
+                            .is_none_or(|i| reports[i].server_id == id)
+                    })
+            }
+            _ => false,
+        }
+    }
+
+    pub(super) fn record_sources(&mut self, numbers: &[u16], step: super::TrafficStep<'_>) {
+        if let super::TrafficStep::Relay(_, reports) = step {
+            let id = |number| {
+                numbers
+                    .iter()
+                    .position(|&n| n == number)
+                    .map(|i| reports[i].server_id)
+            };
+            if let (Some(partner), Some(outside)) = (id(self.pair.partner), id(self.pair.outside)) {
+                self.server_ids = Some([partner, outside]);
+            }
+        }
+    }
+
     // The outside car must be able to draw level within one response
     // interval plus the maximum time between reports (100 ms).
     // The driver must already have the row gap at the partner speed.
@@ -382,6 +418,9 @@ impl OutsideCar {
             _ => return None,
         };
         Some(RearReserve {
+            server_ids: previous
+                .filter(|old| old.pair == pair)
+                .and_then(|old| old.server_ids),
             matched_speed: None,
             pair,
             mode,
@@ -1906,6 +1945,7 @@ mod tests {
     fn require_outward_motion_and_both_reports_on_each_turn_step() {
         let body = Vehicle::default().body();
         let plan = RearReserve {
+            server_ids: None,
             pair: PassingPair {
                 partner: 10,
                 outside: 20,
@@ -1976,6 +2016,7 @@ mod tests {
             offset: 2.06,
         };
         let mut plan = RearReserve {
+            server_ids: None,
             mode: GapMode::FullRow,
             pair: PassingPair {
                 partner: 10,
@@ -2219,10 +2260,14 @@ mod tests {
         let estimates = |age_s| {
             [
                 EntryTurn {
+                    server_id: 12,
                     rate_rps: -0.06,
                     age_s,
                 },
-                EntryTurn::default(),
+                EntryTurn {
+                    server_id: 17,
+                    ..EntryTurn::default()
+                },
             ]
         };
         let delayed = estimates(0.06);
@@ -2241,6 +2286,40 @@ mod tests {
             TrafficStep::Relay(&[], &current)
         ));
         assert!(field.positions[0].rear_reserve.unwrap().mode == GapMode::RelayEntry);
+        // The outside car can miss one batch. Only that car can
+        // resume the pass without a new turn estimate.
+        let zero = [
+            EntryTurn {
+                rate_rps: 0.,
+                ..current[0]
+            },
+            current[1],
+        ];
+        let saved = field.positions[0].rear_reserve;
+        for replacement in [None, Some(0), Some(1)] {
+            field.positions[0].rear_reserve = saved;
+            field.form_commands(
+                &[0.; 3],
+                &[relay],
+                &[2],
+                TrafficStep::Relay(&[], &zero[..1]),
+            );
+            assert!(field.positions[0].rear_reserve.is_some());
+            let mut returned = zero;
+            if let Some(i) = replacement {
+                returned[i].server_id += 100;
+            }
+            field.form_commands(
+                &[0.; 3],
+                &[outside, relay],
+                &[200, 2],
+                TrafficStep::Relay(&[], &[returned[1], returned[0]]),
+            );
+            assert_eq!(
+                field.positions[0].rear_reserve.is_some(),
+                replacement.is_none()
+            );
+        }
         field.positions[0].rear_reserve = None;
         assert!(check(&mut field, partner, outside, measured));
         assert!(check(&mut field, partner, outside, TrafficStep::Projected));

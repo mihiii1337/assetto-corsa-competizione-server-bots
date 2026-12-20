@@ -605,7 +605,7 @@ During formation, the driver can open a gap to the car behind before a close out
 - Match the car ID and race number in two successive reports. Use the original positions and times. A repeated or earlier time cannot give a new turn estimate.
 - Use an interval of 1 to 100 ms. The most recent position must be at most 70 ms old. Check the change in heading against the position and velocity of the car.
 - Use the estimate only on the first step. Allow for the distance that the car has already moved towards the lane since the measurement. Keep the speed and brake limits.
-- If the outside car turns away, keep the gap only while its heading and velocity both point away from the local car. Check the same pair at each step.
+- If the outside car turns away, keep the gap only while its heading and velocity both point away from the local car. Check the same pair at each step. If a different server ID gets either race number, cancel the old gap. This check also applies after a missing report.
 
 An empty list clears the history. A new grid also clears it. These checks do not change the reported vehicle heading or the contact geometry.
 

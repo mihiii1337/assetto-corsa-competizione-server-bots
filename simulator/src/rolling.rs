@@ -31,6 +31,8 @@ pub enum Phase {
 /// during formation. A zero rate means that no estimate is available.
 #[derive(Clone, Copy, Default)]
 pub struct EntryTurn {
+    /// Supply the server ID even if the turn rate is zero.
+    pub server_id: u16,
     pub rate_rps: f64,
     pub age_s: f64,
 }
@@ -495,6 +497,11 @@ impl RollingField {
         let mut reductions = [0.; crate::field::MAX_CARS];
         let mut limits = [f64::INFINITY; crate::field::MAX_CARS];
         let mut crossings = [Crossing::default(); crate::field::MAX_CARS];
+        for pos in &mut self.positions {
+            pos.rear_reserve = pos
+                .rear_reserve
+                .filter(|plan| plan.same_sources(numbers, step));
+        }
         let mut front = self.crossing_rows(traffic, numbers, &mut crossings);
         // Only a committed speed plan can continue if reports stop.
         for (pos, crossing) in self.positions.iter_mut().zip(&crossings) {
@@ -504,6 +511,9 @@ impl RollingField {
             pos.room_for_partner = crossing.partner_behind_m > 0.;
             pos.outside_pass = crossing.outside_pass;
             pos.rear_reserve = crossing.rear_reserve;
+            if let Some(reserve) = &mut pos.rear_reserve {
+                reserve.record_sources(numbers, step);
+            }
             pos.rear_gap = crossing.rear_gap;
             pos.passing_pair = crossing.passing_pair;
             // A later omission must not restart a cancelled crossing.

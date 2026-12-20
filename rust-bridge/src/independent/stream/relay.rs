@@ -141,6 +141,7 @@ mod tests {
         let b = turn(12, 50, 0., -0.06);
         let first = history.update(&[a, b]);
         assert!(first.iter().all(|t| t.rate_rps == 0.));
+        assert_eq!([first[0].server_id, first[1].server_id], [11, 12]);
         let mut next = turn(11, 15, 0.03, 0.06);
         next.age_s = 0.06;
         let arrived = turn(12, 80, 0.03, -0.06);
