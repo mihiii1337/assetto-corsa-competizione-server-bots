@@ -21,6 +21,7 @@ const DECEL: f64 = 7.0;
 const CIRCUIT_DECEL: f64 = 9.0;
 const BRAKE_PREVIEW_M: f64 = 4.0;
 pub(crate) const STOP_GAP_M: f64 = 6.0;
+pub(crate) const PARALLEL_CLEARANCE_M: f64 = 0.10;
 // Include an outside car up to one metre beyond the next column.
 pub(crate) const FORMATION_REACH_M: f64 = 2. * crate::formation::OFFSET_M + 1.;
 const GAP_RESPONSE_S: f64 = 0.8;
@@ -371,7 +372,7 @@ impl Route {
                                 && a.abs() < 1e-6
                                 && b > 0.
                                 && closing.abs() <= 1e-6
-                                && space > 0.10;
+                                && space > PARALLEL_CLEARANCE_M;
                             if normal || parallel {
                                 let mut end = s + along * CROSSING_TIME_S;
                                 let protect_rear = pass.rear_guard != RearGuard::None;

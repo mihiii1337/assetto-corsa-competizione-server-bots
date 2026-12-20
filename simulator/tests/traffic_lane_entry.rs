@@ -1456,9 +1456,37 @@ fn keep_the_rear_gap_if_the_partner_can_cross_before_the_bend() {
 }
 
 #[test]
+fn keep_the_normal_gap_when_the_partner_continues_across_the_lane() {
+    let course = ClosedCourse::mixed().unwrap();
+    let mut field = AssignedField::new(&course, &[2, 4, 3]).unwrap();
+    let run = timed_reports(
+        &mut field,
+        2,
+        147.74995,
+        (0.31183, 1.30237, 11.78807, 1.39295),
+        false,
+        (8, None),
+        Some((17.99603, 2.09792, 27.31657)),
+    );
+    assert_eq!(run.contact_ticks, 0);
+    assert!(run.min_follow_m > 4.8);
+}
+
+#[test]
 fn keep_the_same_pair_clear_as_the_rear_gap_and_distance_to_the_bend_change() {
     let course = ClosedCourse::mixed().unwrap();
     for (slot, station, change, outside, turn_s, interval, phase) in [
+        // Only 65 mm separate the cars during the pass. The driver
+        // must open a rear gap before braking for the outside car.
+        (
+            2,
+            154.22031,
+            (0.573, 0.98499, 15.04082, 0.84775),
+            (29.31952, 2.065, 27.47922),
+            1.899413,
+            8,
+            1,
+        ),
         // The outside car draws level as the partner turns away from
         // our lane. The rear gap is sufficient for both cars to turn.
         (
@@ -1588,6 +1616,35 @@ fn keep_the_same_pair_clear_as_the_rear_gap_and_distance_to_the_bend_change() {
         );
         assert_eq!(run.contact_ticks, 0, "slot {slot}, station {station}");
         assert!(run.min_follow_m > 4.8, "slot {slot}, station {station}");
+        if outside.1 < 2.10 {
+            // The outside car draws level after three seconds.
+            assert!(run.brakes.iter().any(|t| (3 * HZ..4 * HZ).contains(t)));
+        }
+    }
+}
+
+#[test]
+fn check_the_same_pair_after_two_missing_outside_reports() {
+    let course = ClosedCourse::mixed().unwrap();
+    for slot in [1, 2] {
+        let mut field = AssignedField::new(&course, &[slot, 3, 4]).unwrap();
+        let run = simulate_reports(
+            &mut field,
+            slot,
+            154.22031,
+            (0.573, 0.98499, 15.04082, 0.84775),
+            false,
+            Reports {
+                steps: 14 * HZ,
+                cancel_after_s: Some(1.899413 - 0.98499),
+                // Each missing report removes the car for 40 steps.
+                missing_outside: 840..920,
+                ..Reports::new(40, Some(39))
+            },
+            Some((29.31952, 2.065, 27.47922)),
+        );
+        assert_eq!(run.contact_ticks, 0, "slot {slot}");
+        assert!(run.min_follow_m > 4.8);
     }
 }
 
@@ -1595,6 +1652,17 @@ fn keep_the_same_pair_clear_as_the_rear_gap_and_distance_to_the_bend_change() {
 fn keep_space_at_the_bend_after_a_break_in_the_outside_pass() {
     let course = ClosedCourse::mixed().unwrap();
     for (station, change, outside, turn_s, reports) in [
+        // One position report omits the partner during a close pass.
+        (
+            154.22031,
+            (0.573, 0.98499, 15.04082, 0.84775),
+            (29.31952, 2.065, 27.47922),
+            1.899413,
+            Reports {
+                missing_partner: 1140..1200,
+                ..Reports::new(40, Some(39))
+            },
+        ),
         // The partner report stops for 150 ms after the outside pass.
         (
             160.73638,
