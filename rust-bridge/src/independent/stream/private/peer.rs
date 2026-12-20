@@ -15,14 +15,22 @@ use std::{
 };
 
 struct Heartbeat {
-    start: Instant,
+    start: Option<Instant>,
     last: Option<Instant>,
 }
 
 impl Heartbeat {
+    fn register(&mut self, now: Instant) {
+        // Later TCP joins do not count against this car's UDP deadline.
+        // A retry must not extend the deadline.
+        self.start.get_or_insert(now);
+    }
     fn ready(&self, now: Instant) -> io::Result<bool> {
         match self.last {
-            None if now.duration_since(self.start) >= Duration::from_secs(12) => {
+            None if self
+                .start
+                .is_some_and(|first| now.duration_since(first) >= Duration::from_secs(12)) =>
+            {
                 Err(io::Error::other("No UDP heartbeat. Check the server port."))
             }
             Some(last) if now.duration_since(last) >= Duration::from_secs(10) => {
@@ -112,7 +120,7 @@ impl Peer {
             })?;
         Ok(Self {
             heartbeat: Heartbeat {
-                start: Instant::now(),
+                start: None,
                 last: None,
             },
             car,
@@ -136,6 +144,7 @@ impl Peer {
         if ping && self.heartbeat.last.is_none() {
             let [lo, hi] = self.car.connection_id.to_le_bytes();
             self.udp.send(&[0x13, lo, hi])?;
+            self.heartbeat.register(Instant::now());
         }
         for _ in 0..64 {
             match self.incoming.try_recv() {
@@ -244,10 +253,31 @@ impl Outside {
 mod tests {
     use super::*;
     #[test]
+    fn count_the_initial_timeout_from_the_first_registration() {
+        let mut h = Heartbeat {
+            start: None,
+            last: None,
+        };
+        let now = Instant::now();
+        let delayed = now + Duration::from_secs(20);
+        assert!(!h.ready(delayed).unwrap());
+        h.register(delayed);
+        h.register(delayed + Duration::from_secs(10));
+        assert!(!h.ready(delayed + Duration::from_secs(11)).unwrap());
+        assert!(h.ready(delayed + Duration::from_secs(12)).is_err());
+    }
+
+    #[test]
     fn require_a_live_heartbeat_on_each_connection() {
         let start = Instant::now();
-        let mut a = Heartbeat { start, last: None };
-        let b = Heartbeat { start, last: None };
+        let mut a = Heartbeat {
+            start: Some(start),
+            last: None,
+        };
+        let b = Heartbeat {
+            start: Some(start),
+            last: None,
+        };
         assert_eq!(a.acknowledge(&[0x14, 0], 3, 42, start), None);
         assert!(!a.ready(start).unwrap());
         assert_eq!(
