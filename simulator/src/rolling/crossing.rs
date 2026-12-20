@@ -31,15 +31,40 @@ pub(super) struct PassingPair {
     outside: u16,
 }
 
-// Keep only the car numbers for up to 0.2 s if one report stops.
+#[derive(Clone, Copy, PartialEq)]
+enum GapMode {
+    FullRow,
+    EarlyEntry,
+}
+
+// Keep the pair and its mode for up to 0.2 s if one report stops.
 // A single report cannot increase the target gap.
 #[derive(Clone, Copy)]
 pub(super) struct RearReserve {
+    mode: GapMode,
     pair: PassingPair,
     until: u64,
 }
 
 impl RearReserve {
+    // After the pass, reduce the extra gap only for the same pair.
+    // Stop when the outside car gains one second of travel beyond
+    // the stop gap. Require both reports on each subsequent step.
+    fn release(self, car: &OutsideCar, partner: u16, tick: u64) -> Option<Self> {
+        (self.mode == GapMode::EarlyEntry
+            && self.pair.partner == partner
+            && self.pair.outside == car.number
+            && tick <= self.until
+            && car.gap >= STOP_GAP_M
+            && car.gap < STOP_GAP_M + car.speed
+            && car.margin <= PARALLEL_CLEARANCE_M
+            && car.can_cause_braking())
+        .then_some(Self {
+            until: tick.saturating_add(1),
+            ..self
+        })
+    }
+
     fn keep(self, numbers: &[u16], tick: u64) -> bool {
         matches!(numbers, [n] if *n == self.pair.partner || *n == self.pair.outside)
             && tick < self.until
@@ -200,6 +225,21 @@ impl OutsideCar {
         level * closing < space && space < (finish + RESPONSE_S) * closing
     }
 
+    // The partner can enter before the outside car draws level.
+    // At formation speed, require time to open a full row gap before
+    // entry. At the partner speed, allow one second for the outside
+    // car to pass from one stop gap behind to one ahead. Require
+    // the same pass within two seconds at formation speed.
+    fn enters_first(&self, lead: f64, forward: f64, space: f64, closing: f64) -> bool {
+        let gain = self.speed - forward;
+        if gain < 2. * STOP_GAP_M || self.speed - PACE < STOP_GAP_M || closing <= 0. {
+            return false;
+        }
+        let entry = space / closing;
+        let finish = (STOP_GAP_M - self.gap) / gain;
+        lead + (PACE - forward) * entry > ROW_M && entry < finish + RESPONSE_S
+    }
+
     // A close outside pass requires braking. Start to open a row gap
     // only if we can gain that distance at the formation speed before
     // the outside car draws level. Then check both cars on each step.
@@ -208,7 +248,7 @@ impl OutsideCar {
         partner: u16,
         lead: f64,
         forward: f64,
-        allow_start: bool,
+        start: Option<GapMode>,
         previous: Option<RearReserve>,
         tick: u64,
     ) -> Option<RearReserve> {
@@ -226,11 +266,14 @@ impl OutsideCar {
             outside: self.number,
         };
         let level_s = -self.gap / (self.speed - PACE);
-        let can_start =
-            allow_start && self.gap < -STOP_GAP_M && lead + (PACE - forward) * level_s >= ROW_M;
-        let same_pair = previous.is_some_and(|old| old.pair == pair && tick <= old.until);
-        (can_start || same_pair).then_some(RearReserve {
+        let mode = match previous {
+            Some(old) if old.pair == pair && tick <= old.until => old.mode,
+            _ if self.gap < -STOP_GAP_M && lead + (PACE - forward) * level_s >= ROW_M => start?,
+            _ => return None,
+        };
+        Some(RearReserve {
             pair,
+            mode,
             // Count missing steps from the next step. At 400 Hz the
             // pair can return after 80 consecutive missing steps.
             until: tick.saturating_add(1 + u64::from(HZ) / 5),
@@ -1057,80 +1100,92 @@ impl RollingField {
                     }
                 }
             }
-            // The row partner can turn back and still reach our lane
-            // within two response intervals. Keep space behind us before
-            // the outside car causes braking. All speed limits still apply.
+            // A second brake demand for a close outside pass can put
+            // the tail of this car in the path of the row partner.
+            // Keep the extra gap for the same pair while both cars
+            // approach. Continue to apply all traffic speed limits.
             if traffic.len() == 2
                 && clear
                 && lead > length + 0.30
                 && forward < LANE_SPEED
-                && (width - 0.5..2. * OFFSET_M).contains(&lateral)
-                && lateral < width + closing.max(0.) * 2. * RESPONSE_S
-                && closing >= -PARALLEL_MPS
-                && side * other.yaw_rate >= 0.
-                && (brake == 0. || lead > STOP_GAP_M)
                 && lane.straight_for(progress, sin, cos, 2. * forward)
             {
-                crossings[i].rear_reserve = outside_cars().find_map(|car| {
-                    // When the partner gains on us, we can still open
-                    // the gap after braking. Require a full stop gap
-                    // behind us. For a new pass, keep the outside car
-                    // a stop gap behind us for one response interval.
+                let near = (width - 0.5..2. * OFFSET_M).contains(&lateral)
+                    && lateral < width + closing.max(0.) * 2. * RESPONSE_S
+                    && closing >= -PARALLEL_MPS
+                    && side * other.yaw_rate >= 0.;
+                // Keep the normal speed control for a fast lane change.
+                let crossing = closing > MIN_CLOSING_MPS
+                    && closing * 2. < width
+                    && other.yaw_rate == 0.
+                    && lateral > width;
+                // Keep the same pair while the partner straightens. A turn
+                // away reduces closing speed before the side gap opens.
+                let straightening = pos.rear_reserve.is_some()
+                    && lateral > width
+                    && closing > 0.
+                    && side * other.yaw_rate > 0.;
+                if near || crossing || straightening {
                     let along = body.velocity[0] * cos + body.velocity[1] * sin;
-                    let opening = along > forward || lead > STOP_GAP_M + body.half_length;
-                    if !opening && (brake > 0. || lead < STOP_GAP_M) {
-                        return None;
-                    }
-                    let time_to_respond = car.gap + (car.speed - along) * RESPONSE_S < -STOP_GAP_M;
-                    let turns_back = (opening || time_to_respond)
-                        && side * other.yaw_rate > 0.
-                        && lane.straight(progress, sin, cos);
-                    car.rear_reserve(
-                        numbers[report.index],
-                        lead,
-                        forward,
-                        turns_back,
-                        pos.rear_reserve,
-                        tick,
-                    )
-                });
-                if crossings[i].rear_reserve.is_some() {
-                    gap = ROW_M;
-                }
-            }
-            // The driver can brake to wait for the rear row and then
-            // brake again for a close outside pass. If the partner is
-            // still moving across on a steady heading, start to open
-            // the gap before the second brake demand.
-            if traffic.len() == 2
-                && clear
-                && lead > length + 0.30
-                && lead < ROW_M
-                && forward < LANE_SPEED
-                && closing > MIN_CLOSING_MPS
-                // If the partner can cross the full side gap for
-                // contact within the two-second preview, keep the
-                // usual speed control for a fast lane change.
-                && closing * 2. < width
-                && other.yaw_rate == 0.
-                && lateral > width
-                && lane.straight(progress, sin, cos)
-            {
-                if let Some(car) = outside_cars().find(|c| c.gap < 0. && c.can_cause_braking()) {
-                    let along = body.velocity[0] * cos + body.velocity[1] * sin;
-                    let start = along > forward
-                        && car.overlaps_entry(forward, lateral - width, closing)
-                        && lane.straight(progress + forward * RESPONSE_S, sin, cos);
-                    if let Some(plan) = car.rear_reserve(
-                        numbers[report.index],
-                        lead,
-                        forward,
-                        start,
-                        pos.rear_reserve,
-                        tick,
-                    ) {
-                        crossings[i].rear_reserve = Some(plan);
-                        gap = ROW_M;
+                    if let Some(car) = outside_cars().next() {
+                        let opening = along > forward || lead > STOP_GAP_M + body.half_length;
+                        let time_to_respond =
+                            car.gap + (car.speed - along) * RESPONSE_S < -STOP_GAP_M;
+                        let turns_back = near
+                            && side * other.yaw_rate > 0.
+                            && (brake == 0. || lead > STOP_GAP_M)
+                            && (opening || (brake == 0. && lead >= STOP_GAP_M && time_to_respond));
+                        let space = lateral - width;
+                        let moves_across = crossing
+                            && lead < ROW_M
+                            && along > forward
+                            && lane.straight(progress + forward * RESPONSE_S, sin, cos);
+                        // Start only on a full straight. Keep the initial
+                        // mode for the pair as the partner straightens.
+                        let start = if !(turns_back || moves_across)
+                            || !lane.straight(progress, sin, cos)
+                        {
+                            None
+                        } else if turns_back || car.overlaps_entry(forward, space, closing) {
+                            Some(GapMode::FullRow)
+                        } else if car.enters_first(lead, forward, space, closing) {
+                            Some(GapMode::EarlyEntry)
+                        } else {
+                            None
+                        };
+                        let reserve = car.rear_reserve(
+                            numbers[report.index],
+                            lead,
+                            forward,
+                            start,
+                            pos.rear_reserve,
+                            tick,
+                        );
+                        if let Some(plan) = reserve {
+                            // Allow for the distance we gain as we match the
+                            // partner speed over one response interval.
+                            gap = match plan.mode {
+                                GapMode::FullRow => ROW_M,
+                                GapMode::EarlyEntry => {
+                                    gap.max(ROW_M - gain.max(0.) * RESPONSE_S * 0.5)
+                                }
+                            };
+                            crossings[i].rear_reserve = reserve;
+                        } else if other.yaw_rate == 0.
+                            && closing.abs() <= PARALLEL_MPS
+                            && lateral < width
+                        {
+                            // Both cars now travel along the lane. A sudden
+                            // return to the normal gap can cause too much
+                            // braking. Allow for 0.3 s of closing distance.
+                            let release = pos
+                                .rear_reserve
+                                .and_then(|old| old.release(&car, numbers[report.index], tick));
+                            if release.is_some() && lead > gap && gain < 0. {
+                                gap += (-gain * RESPONSE_S * 1.5).min(lead - gap);
+                            }
+                            crossings[i].rear_reserve = release;
+                        }
                     }
                 }
             }
@@ -1370,6 +1425,27 @@ mod tests {
     }
 
     #[test]
+    fn allow_time_for_the_rear_gap_and_for_the_outside_pass() {
+        let mut car = OutsideCar {
+            number: 20,
+            speed: PACE + STOP_GAP_M,
+            gap: -10.,
+            margin: 0.06,
+            offset: 2.06,
+        };
+        // At the formation speed we can gain 4 m before entry.
+        // The outside car needs 1 s to gain two stop gaps at the partner speed.
+        let speed = car.speed - 2. * STOP_GAP_M;
+        assert!(car.enters_first(6., speed, 0.6, 0.9));
+        assert!(!car.enters_first(6., speed, 0.4, 0.9));
+        assert!(!car.enters_first(6., speed, 1.5, 0.9));
+        assert!(!car.enters_first(6., speed, 0.6, 0.));
+        assert!(!car.enters_first(6., speed + 0.1, 0.6, 0.9));
+        car.speed = car.speed.next_down();
+        assert!(!car.enters_first(6., speed - 1., 0.6, 0.9));
+    }
+
+    #[test]
     fn keep_the_rear_reserve_only_for_the_same_close_pass() {
         let mut car = OutsideCar {
             number: 20,
@@ -1379,9 +1455,13 @@ mod tests {
             speed: PACE + 8.,
         };
         // The first partner leaves too little time to open a full row gap.
-        assert!(car.rear_reserve(10, 5.5, 16.4, true, None, 100).is_none());
-        assert!(car.rear_reserve(10, 5.5, 15., false, None, 100).is_none());
-        let plan = car.rear_reserve(10, 5.5, 15., true, None, 100).unwrap();
+        assert!(car
+            .rear_reserve(10, 5.5, 16.4, Some(GapMode::FullRow), None, 100)
+            .is_none());
+        assert!(car.rear_reserve(10, 5.5, 15., None, None, 100).is_none());
+        let plan = car
+            .rear_reserve(10, 5.5, 15., Some(GapMode::FullRow), None, 100)
+            .unwrap();
         assert!(plan.keep(&[10], 179));
         assert!(plan.keep(&[20], 179));
         assert!(plan.keep(&[10], 180));
@@ -1393,7 +1473,7 @@ mod tests {
         car.gap = -STOP_GAP_M;
         let keep = |outside: &OutsideCar, partner, tick| {
             outside
-                .rear_reserve(partner, 6.5, 15., false, Some(plan), tick)
+                .rear_reserve(partner, 6.5, 15., None, Some(plan), tick)
                 .is_some()
         };
         assert!(keep(&car, 10, 180));
@@ -1405,6 +1485,32 @@ mod tests {
         car.number = 20;
         car.margin += 0.001;
         assert!(!keep(&car, 10, 160));
+    }
+
+    #[test]
+    fn release_the_gap_only_while_both_reports_confirm_the_same_pass() {
+        let mut car = OutsideCar {
+            number: 20,
+            speed: PACE + 8.,
+            gap: -8.,
+            margin: PARALLEL_CLEARANCE_M,
+            offset: 2.1,
+        };
+        let plan = car
+            .rear_reserve(10, 5.5, 15., Some(GapMode::EarlyEntry), None, 100)
+            .unwrap();
+        assert!(plan.release(&car, 10, 110).is_none());
+        car.gap = STOP_GAP_M + 0.5 * car.speed;
+        let release = plan.release(&car, 10, 110).unwrap();
+        assert!(!release.keep(&[10], 111));
+        assert!(release.release(&car, 10, 111).is_some());
+        assert!(release.release(&car, 10, 112).is_none());
+        assert!(release.release(&car, 11, 111).is_none());
+        car.number = 21;
+        assert!(release.release(&car, 10, 111).is_none());
+        car.number = 20;
+        car.gap = STOP_GAP_M + car.speed;
+        assert!(release.release(&car, 10, 111).is_none());
     }
 
     #[test]
