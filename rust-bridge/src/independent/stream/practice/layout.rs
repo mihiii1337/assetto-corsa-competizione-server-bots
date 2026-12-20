@@ -1,11 +1,14 @@
 //! Estimate local slot order and pit markers from one timed practice.
 //! No registration, player or car identifiers go into the layout.
 use super::super::{pits, track_outline};
-use super::{options, record, replay, Frame, Point, Practice};
+#[cfg(windows)]
+use super::{options, record, replay};
+use super::{Frame, Point, Practice};
 
 use serde_json::json;
+#[cfg(windows)]
+use std::ffi::OsString;
 use std::{
-    ffi::OsString,
     fs::File,
     io::{self, Write},
     path::Path,
@@ -76,6 +79,7 @@ impl Garage {
 pub(super) const ADJUSTED: &str =
     "The app adjusted the pit path. Check the clearance to the walls before use.";
 
+#[cfg(windows)]
 pub fn record_layout(args: &[OsString]) -> io::Result<()> {
     let (map, seconds) = options(args, "--record-layout")?;
     let prefix = track_outline::line_name(map)

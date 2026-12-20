@@ -28,6 +28,43 @@ Use this experimental mode to test the independent Rust driver. The app uses loc
 
    You can replace the lane file with [a drive and its markers](measured-pits.md). Do not keep both sources in one folder. Keep these files outside Git.
 
+## Import a practice file
+
+You can supply your own measured positions and sector crossings. The command needs no game, replay, log or server. Keep the source file and all measurements outside Git.
+
+In **Circuit sessions**, select the circuit and the destination folder. Select **Import practice…** to open a JSONL file. Use **Stop import** to cancel the import before the app saves the files. The app checks the folder again when the import ends.
+
+To use the command line, [build the standalone driver](../BUILDING.md#build-the-standalone-driver) from this source.
+
+1. Select an existing folder. To estimate all four files, start with no files for this circuit. To keep a racing line, put it in this folder. Start the line at the finish. Keep any matching height, sector and pit files with it.
+2. Use the [exact circuit file name](assigned-driver.md#select-a-local-layout-by-server-id) in lowercase, even when the racing line does not yet exist. For example, use this command for circuit ID `barcelona`.
+
+   ```text
+   driver --import-practice tracks/catalunya-raceline.csv session.private.jsonl
+   ```
+
+3. Check the report. The driver tests the complete set in a temporary folder. It adds only the missing files. If a check fails, the driver adds no files. If a disk error interrupts a write, check the folder before you try again.
+4. Select the folder in **Circuit sessions** and select **Refresh**. Verify the pit box order, exit, walls and timing lines against your measurements. The driver cannot verify the circuit ID against real geometry.
+
+### Practice file format
+
+Use UTF-8 without a byte order mark. Put one JSON object on each line. Use up to 16 KiB per line, including the line ending, and 128 MiB per file. This example shows the header and two stationary frames. The [command test](../rust-bridge/tests/import_practice.rs) generates a complete session on a synthetic circuit.
+
+```jsonl
+{"track":"barcelona","player":77}
+{"ms":0,"cars":[[42,10,7,20],[77,20,7,20],[5,30,7,20]]}
+{"ms":40,"cars":[[5,30,7,20],[42,10,7,20],[77,20,7,20]]}
+```
+
+- `track` is the server circuit ID. `player` identifies one car in every frame. Use the same 2 to 25 cars throughout. Give each car a different integer ID from 0 to 2147483647. The order can change.
+- `ms` is elapsed time in whole milliseconds. Start at 0. Use 32 to 100 ms between frames. The recommended interval is 40 ms. The maximum duration is 1200 s.
+- `cars` contains one `[id,x,y,z]` entry per car. Use the centre of the car in metres. X and Z are horizontal. Y is height. Use the same origin and axes as the circuit. Each coordinate must be between −100000 and 100000 m.
+- To add sector crossings, include `"splits":[[42,1,37215]]` in the frame at 37240 ms if the previous frame was at 37200 ms. Car 42 crossed the end of sector 1 at 37215 ms. Each entry is `[id,sector,ms]`. Use sectors 1, 2 and 3 in order. Sector 3 ends at the finish. Use the frame clock. Put each crossing after the previous frame and up to and including the current frame. Include at most one crossing per car per frame. Omit `splits` when there are no crossings or the sector file exists.
+
+To estimate a pit lane, keep all cars parked for the first 500 ms. Include a continuous pit exit with a 50 km/h limit. The importer excludes the player from the box list. It numbers the other boxes from the exit towards the rear of the lane. For the example above, if the lane goes towards increasing X, slot 1 belongs to the box of car 5. Slot 2 belongs to the box of car 42.
+
+To measure sectors, supply crossings of all three lines for at least three cars. To [estimate a racing line](#how-the-recorder-estimates-a-line), supply at least five cars that cross the finish at different times. Include the out lap, a complete lap and at least 30 m more. Use a longer session if the measurements fail the checks.
+
 ## Record missing files on Windows
 
 Use one timed single-player practice. The recorder does not connect to a server. It does not create a Session garage profile.

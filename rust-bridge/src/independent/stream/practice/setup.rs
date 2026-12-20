@@ -1,8 +1,12 @@
 //! Collect the missing circuit files in one practice session.
 //! Use the same loader as a private session before we save any result.
+mod import;
+pub use import::{import_measurements, import_practice};
 mod straight;
 use super::super::{server_track, track_outline};
-use super::{capture, layout, replay, sectors, Frame, Practice};
+#[cfg(windows)]
+use super::capture;
+use super::{layout, replay, sectors, sectors::Events, Frame, Practice};
 use std::{
     fs::{self, File},
     io::{self, Read},
@@ -146,23 +150,23 @@ impl Setup {
         &mut self,
         practice: &Practice,
         first: Option<&Frame>,
-        log: Option<&str>,
+        events: Option<Events<'_>>,
         stop: &AtomicBool,
     ) -> io::Result<()> {
         if !self.outputs.contains(&LINE) {
-            self.measure_lap(practice, log)?;
+            self.measure_lap(practice, events)?;
             return self.finish(practice, first);
         }
-        let log = log.ok_or_else(|| io::Error::other("Cannot read AC2.log."))?;
-        let lines = sectors::estimate_lines(practice, log, self.id)?;
-        self.measure_lines(practice, first, log, &lines, stop)
+        let events = events.ok_or_else(|| io::Error::other("Cannot read AC2.log."))?;
+        let lines = sectors::estimate_lines(practice, events, self.id)?;
+        self.measure_lines(practice, first, events, &lines, stop)
     }
 
     fn measure_lines(
         &mut self,
         practice: &Practice,
         first: Option<&Frame>,
-        log: &str,
+        events: Events<'_>,
         lines: &[Vec<u8>],
         stop: &AtomicBool,
     ) -> io::Result<()> {
@@ -176,7 +180,7 @@ impl Setup {
                 // Each attempt owns its line, sectors, heights and lane.
                 let mut trial = Self::new(&self.path(LINE))?;
                 layout::save_layout(&trial.path(LINE), bytes)?;
-                if let Err(e) = trial.measure_lap(practice, Some(log)) {
+                if let Err(e) = trial.measure_lap(practice, Some(events)) {
                     reason = e.to_string();
                     continue;
                 }
@@ -204,7 +208,7 @@ impl Setup {
                 let mut trial = Self::new(&self.path(LINE))?;
                 layout::save_layout(&trial.path(LINE), &bytes)?;
                 match trial
-                    .measure_lap(practice, Some(log))
+                    .measure_lap(practice, Some(events))
                     .and_then(|_| trial.finish(practice, first))
                 {
                     Ok(()) => {
@@ -237,7 +241,7 @@ impl Setup {
         None
     }
 
-    fn measure_lap(&self, practice: &Practice, log: Option<&str>) -> io::Result<()> {
+    fn measure_lap(&self, practice: &Practice, events: Option<Events<'_>>) -> io::Result<()> {
         let line = self.path(LINE);
         // The finish can change the start of the course. Set the timing
         // lines before we match the recorded heights to the course.
@@ -245,8 +249,8 @@ impl Setup {
             let points =
                 track_outline::line_points(File::open(&line)?).map_err(io::Error::other)?;
             let lap = track_outline::smooth(points).map_err(io::Error::other)?;
-            let log = log.ok_or_else(|| io::Error::other("Cannot read AC2.log."))?;
-            sectors::save(practice, log, self.id, lap, &self.path(SECTORS))?;
+            let events = events.ok_or_else(|| io::Error::other("Cannot read AC2.log."))?;
+            sectors::save(practice, events, self.id, lap, &self.path(SECTORS))?;
         }
         if self.outputs.contains(&HEIGHT) {
             replay::write_height(&line, |course| practice.select(course))?;
@@ -320,6 +324,7 @@ impl Setup {
 
 /// Record one timed practice. Keep all existing files. The callback
 /// receives elapsed practice seconds and the number of cars.
+#[cfg(windows)]
 pub fn record_missing(
     map: &Path,
     seconds: u32,
@@ -342,7 +347,7 @@ pub fn record_missing(
     let first = garage.as_ref().map(layout::Garage::first).transpose()?;
     let bytes = log.map(sectors::read_log).transpose()?;
     let text = bytes.as_deref().map(String::from_utf8_lossy);
-    job.measure(&practice, first, text.as_deref(), stop)?;
+    job.measure(&practice, first, text.as_deref().map(Events::Log), stop)?;
     job.publish(map, stop)
 }
 
@@ -354,7 +359,12 @@ fn save(
     log: Option<&str>,
 ) -> io::Result<String> {
     let mut job = Setup::new(map)?;
-    job.measure(practice, first, log, &AtomicBool::new(false))?;
+    job.measure(
+        practice,
+        first,
+        log.map(Events::Log),
+        &AtomicBool::new(false),
+    )?;
     job.publish(map, &AtomicBool::new(false))
 }
 

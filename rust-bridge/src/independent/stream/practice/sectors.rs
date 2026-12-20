@@ -1,22 +1,22 @@
-//! Match local split events to positions on the graphics page. Keep one
+//! Match local split events to measured positions. Keep one
 //! complete set per car. Only two fractions go into the sector file.
 mod groups;
 mod line;
-use super::super::{server_track::CIRCUITS, track_outline};
-use super::{layout, options, record, Practice};
+use super::super::track_outline;
+#[cfg(windows)]
+use super::{super::server_track::CIRCUITS, options, record};
+use super::{layout, Practice};
 pub(super) use line::estimate as estimate_lines;
-use std::{
-    collections::BTreeMap,
-    ffi::OsString,
-    fs::File,
-    io::{self, Read},
-    path::PathBuf,
-};
+use std::{collections::BTreeMap, io};
+#[cfg(windows)]
+use std::{ffi::OsString, fs::File, io::Read, path::PathBuf};
 
 pub(super) const LINE_BATCH: usize = 6;
+#[cfg(windows)]
 const LOG_LIMIT: u64 = 64 * 1024 * 1024;
 type Point = [f64; 2];
 
+#[cfg(windows)]
 pub fn record_sectors(args: &[OsString]) -> io::Result<()> {
     let (map, seconds) = options(args, "--record-sectors")?;
     let (id, stem) = CIRCUITS
@@ -34,11 +34,18 @@ pub fn record_sectors(args: &[OsString]) -> io::Result<()> {
     let log = open_log()?;
     let practice = record(seconds, None)?;
     let data = read_log(log)?;
-    let count = save(&practice, &String::from_utf8_lossy(&data), id, lap, &output)?;
+    let count = save(
+        &practice,
+        Events::Log(&String::from_utf8_lossy(&data)),
+        id,
+        lap,
+        &output,
+    )?;
     println!("Saved {stem}-segments.json. {count} cars agreed on all three lines.");
     Ok(())
 }
 
+#[cfg(windows)]
 pub(super) fn open_log() -> io::Result<File> {
     let path = PathBuf::from(
         std::env::var_os("LOCALAPPDATA")
@@ -53,6 +60,7 @@ pub(super) fn open_log() -> io::Result<File> {
     })
 }
 
+#[cfg(windows)]
 pub(super) fn read_log(mut log: File) -> io::Result<Vec<u8>> {
     let mut data = Vec::new();
     log.by_ref().take(LOG_LIMIT + 1).read_to_end(&mut data)?;
@@ -66,12 +74,12 @@ pub(super) fn read_log(mut log: File) -> io::Result<Vec<u8>> {
 
 pub(super) fn save(
     practice: &Practice,
-    log: &str,
+    events: Events<'_>,
     id: &str,
     lap: Vec<Point>,
     output: &std::path::Path,
 ) -> io::Result<usize> {
-    let (ends, count) = measure(practice, log, id, &lap)?;
+    let (ends, count) = measure(practice, events, id, &lap)?;
     // Reject lines that cross the course more than once.
     track_outline::prepare_lap(lap, Some(ends), None).map_err(io::Error::other)?;
     let data = serde_json::to_vec(&serde_json::json!({
@@ -142,7 +150,10 @@ fn moving_at(practice: &Practice, car: i32, time: u64, minimum: f64) -> Option<P
     let (t0, a) = samples[i];
     let (t1, b) = samples[j];
     let distance = (b[0] - a[0]).hypot(b[2] - a[2]);
-    if !(0.0..=0.10).contains(&(t1 - t0)) || !(minimum..=119.).contains(&(distance / (t1 - t0))) {
+    // A 100 ms interval can round up when we subtract two sample times.
+    if !(0.0..=0.10 + 1e-9).contains(&(t1 - t0))
+        || !(minimum..=119.).contains(&(distance / (t1 - t0)))
+    {
         return None;
     }
     let f = (time - clock[i]) as f64 / dt as f64;
@@ -160,9 +171,44 @@ fn split(row: &str, msg: &str) -> Option<(i32, u64, usize)> {
     ))
 }
 
+// The clock for each split must match the clock for the positions.
+// Convert sector numbers to zero-based indices at the input boundary.
+pub(super) type Split = (i32, u64, usize);
+
+#[derive(Clone, Copy)]
+pub(super) enum Events<'a> {
+    #[cfg_attr(not(any(windows, test)), allow(dead_code))]
+    Log(&'a str),
+    Measured(&'a [Split]),
+}
+
+impl<'a> Events<'a> {
+    fn named(self, id: &str) -> io::Result<impl Iterator<Item = Split> + 'a> {
+        let (rows, measured): (&str, &[Split]) = match self {
+            Self::Measured(events) => ("", events),
+            Self::Log(log) => {
+                // Only the final track selection belongs to the capture.
+                let (_, tail) = log
+                    .rsplit_once("]LogKsPhysics: Selected Track : ")
+                    .unwrap_or_default();
+                let (track, rows) = tail.split_once('\n').unwrap_or((tail, ""));
+                if track.trim() != id {
+                    return Err(io::Error::other("Check the circuit ID in the game log."));
+                }
+                (rows, &[])
+            }
+        };
+        let named = rows.lines().filter_map(|row| {
+            let (_, msg) = row.split_once("]LogKsPhysics: ")?;
+            split(row, msg)
+        });
+        Ok(named.chain(measured.iter().copied()))
+    }
+}
+
 fn measure(
     practice: &Practice,
-    log: &str,
+    events: Events<'_>,
     id: &str,
     lap: &[Point],
 ) -> io::Result<([f64; 2], usize)> {
@@ -170,22 +216,7 @@ fn measure(
         return Err(io::Error::other("The system clock changed. Record again."));
     }
     let mut cars = BTreeMap::<i32, Vec<Point>>::new();
-    let mut active = false;
-    for row in log.lines() {
-        let Some((_, msg)) = row.split_once("]LogKsPhysics: ") else {
-            continue;
-        };
-        if let Some(name) = msg.strip_prefix("Selected Track : ") {
-            active = name.trim() == id;
-            cars.clear();
-            continue;
-        }
-        if !active {
-            continue;
-        }
-        let Some((car, t, k)) = split(row, msg) else {
-            continue;
-        };
+    for (car, t, k) in events.named(id)? {
         if k > 2 || !practice.drives.contains_key(&car) {
             continue;
         }
@@ -202,16 +233,15 @@ fn measure(
             }
         }
     }
-    if !active {
-        return Err(io::Error::other("Check the circuit ID in the game log."));
-    }
     let observations: Vec<[Point; 3]> = cars
         .into_values()
         .filter_map(|v| v.try_into().ok())
         .collect();
     if observations.len() < 3 {
-        if let Some(lines) = groups::estimate(practice, log, id, lap) {
-            return Ok(lines);
+        if let Events::Log(log) = events {
+            if let Some(lines) = groups::estimate(practice, log, id, lap) {
+                return Ok(lines);
+            }
         }
     }
     fit(lap, &observations)
@@ -321,24 +351,30 @@ mod tests {
     fn interpolate_events_and_match_the_selected_track() {
         let (p, log) = drive(&[3, 17, 8]);
         assert_eq!(
-            measure(&p, &log, "example", &SQUARE).unwrap(),
+            measure(&p, Events::Log(&log), "example", &SQUARE).unwrap(),
             ([0.2, 0.55], 3)
         );
-        assert!(measure(&p, &log, "other", &SQUARE).is_err());
+        assert!(measure(&p, Events::Log(&log), "other", &SQUARE).is_err());
         let reset = log + "[0]LogKsPhysics: Selected Track : example\n";
-        assert!(measure(&p, &reset, "example", &SQUARE).is_err());
+        assert!(measure(&p, Events::Log(&reset), "example", &SQUARE).is_err());
     }
 
     #[test]
     fn reject_stale_events_duplicates_and_missing_samples() {
         let (mut p, log) = drive(&[1, 2, 3]);
         let stale = log.replace("1970.01.01", "1970.01.02");
-        assert!(measure(&p, &stale, "example", &SQUARE).is_err());
-        assert!(measure(&p, &log.replace("CarID 3", "CarID 1"), "example", &SQUARE).is_err());
+        assert!(measure(&p, Events::Log(&stale), "example", &SQUARE).is_err());
+        assert!(measure(
+            &p,
+            Events::Log(&log.replace("CarID 3", "CarID 1")),
+            "example",
+            &SQUARE
+        )
+        .is_err());
         p.utc_ms[1] += 150;
-        assert!(measure(&p, &log, "example", &SQUARE).is_err());
+        assert!(measure(&p, Events::Log(&log), "example", &SQUARE).is_err());
         p.utc_ms[1] = 100;
-        assert!(measure(&p, &log, "example", &SQUARE).is_err());
+        assert!(measure(&p, Events::Log(&log), "example", &SQUARE).is_err());
     }
 
     #[test]

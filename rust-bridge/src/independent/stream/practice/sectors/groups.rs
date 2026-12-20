@@ -194,7 +194,7 @@ mod tests {
     fn use_times_without_ids_only_in_the_current_session() {
         let (p, log) = session(&[(0, 0.), (1, 0.), (2, 0.)]);
         assert_eq!(
-            super::super::measure(&p, &log, "test", &LAP).unwrap(),
+            super::super::measure(&p, super::super::Events::Log(&log), "test", &LAP).unwrap(),
             ([0.2, 0.55], 6)
         );
         assert!(estimate(&p, &log, "other", &LAP).is_none());
@@ -203,7 +203,8 @@ mod tests {
         incomplete.push_str("[0]LogKsPhysics: Selected Track : test\n");
         assert!(estimate(&p, &incomplete, "test", &LAP).is_none());
         let short = log.replace("split: 2", "split: 1");
-        let err = super::super::measure(&p, &short, "test", &LAP).unwrap_err();
+        let err =
+            super::super::measure(&p, super::super::Events::Log(&short), "test", &LAP).unwrap_err();
         assert!(err.to_string().contains("at least five cars"));
     }
 

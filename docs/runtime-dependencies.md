@@ -10,7 +10,7 @@ The Windows preview launches `engine/driver.exe` to run a shared simulation for 
 
 The [circuit app](../rust-client/src/circuit_main.rs) uses [PrivateSession](../rust-client/src/circuits.rs) in the same process. The bridge dependency in the client manifest has no default features. The application does not load the game executable, search for a game installation or start the garage worker. The independent Rust model controls the cars and calculates their motion. The driver still needs a compatible server and local measurements for the selected circuit.
 
-Use **Record** only when you want to create local measurements. That operation reads the running game on Windows. The [independent build](../BUILDING.md#build-the-independent-windows-app) contains no circuit files. It keeps the controller settings separate from Session garage.
+The [standalone importer](circuit-sessions.md#import-a-practice-file) can build the circuit files from local positions and split times. The [command tests](../rust-bridge/tests/import_practice.rs) use synthetic data. The optional **Record** command reads the running game on Windows. The [independent build](../BUILDING.md#build-the-independent-windows-app) contains no circuit files. It keeps the controller settings separate from Session garage.
 
 ## Offline race
 

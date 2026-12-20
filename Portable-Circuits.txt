@@ -16,8 +16,11 @@ Circuit sessions
    setting before you start. The application does not check it for you.
 2. Select the same circuit as the server. Select Folder and choose the
    directory with your local measurements. Select Refresh after changes.
-   The ZIP contains no circuit data. To use Record, run the game on this
-   computer. You can also copy an existing set of measurements.
+   The ZIP contains no circuit data. Use Import practice to add missing
+   files from local JSONL measurements. See the practice file format at
+   https://github.com/mihiii1337/assetto-corsa-competizione-server-bots/blob/main/docs/circuit-sessions.md#practice-file-format
+   To use Record, run the game on this computer. You can also copy an
+   existing set of measurements.
 3. Enter the private IPv4 address and the TCP and UDP ports.
    Enter the driver password only if the server requires it.
 4. Start with one bot in practice or qualifying. For a race, use short
