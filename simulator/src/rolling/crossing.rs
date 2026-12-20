@@ -741,13 +741,15 @@ impl RollingField {
                             && lateral <= width
                             && lateral > (duration(limit) + CROSSING_TIME_S) * closing
                     };
-                    // If both cars hold the stop gap at low speed, limit
-                    // the target speed during the pass. Check the relative
-                    // speed and the speed correction for the current gap.
+                    // Use the lower limit only on the approach to a bend.
+                    // On a long straight the partner can cross the centre
+                    // before the bend and meet us again as the road turns.
+                    // Check the relative speed and the gap correction.
                     let guard = if speed.max(forward) <= LANE_SPEED - COAST_MARGIN_MPS
                         && gain.abs() <= COAST_MARGIN_MPS
                         && (lead - STOP_GAP_M).abs() <= RESPONSE_S * COAST_MARGIN_MPS
                         && protect(LANE_SPEED)
+                        && !lane.straight_between(progress, progress + STRAIGHT_M, sin, cos)
                     {
                         RearGuard::Lane
                     } else if protect(PACE) {
@@ -841,6 +843,17 @@ impl RollingField {
 mod tests {
     use super::*;
     use crate::{driver::CircuitLine, dynamics::Vehicle};
+
+    #[test]
+    fn reserve_the_coast_margin_only_for_the_low_speed_pass() {
+        let mut crossing = Crossing::default();
+        crossing.pass.rear_guard = RearGuard::Formation;
+        assert!(crossing.speed_limit().is_infinite());
+        crossing.pass.rear_guard = RearGuard::Lane;
+        assert_eq!(crossing.speed_limit(), LANE_SPEED - COAST_MARGIN_MPS);
+        crossing.brake = true;
+        assert_eq!(crossing.speed_limit(), YIELD_SPEED);
+    }
 
     #[test]
     fn choose_the_first_car_to_clear_in_either_report_order() {
