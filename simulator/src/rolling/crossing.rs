@@ -73,7 +73,7 @@ enum GapMode {
 }
 
 impl GapMode {
-    fn from_relay(self) -> bool {
+    fn is_relay(self) -> bool {
         matches!(self, Self::RelayEntry | Self::LimitedRelay(_))
     }
 }
@@ -96,7 +96,7 @@ impl RearReserve {
     // supply a missing position for a steering correction.
     pub(super) fn relay_pair(&self, numbers: &[u16]) -> Option<(u16, u16)> {
         let PassingPair { partner, outside } = self.pair;
-        (self.mode.from_relay()
+        (self.mode.is_relay()
             && self.server_ids.is_some()
             && numbers.len() == 2
             && numbers.contains(&partner)
@@ -281,7 +281,7 @@ impl OutsideCar {
         // A relay has no measured rate. Only continue a reserve
         // that started with a relay estimate. Both directions must
         // be outside the tolerance for a parallel car.
-        let relay = mode.from_relay()
+        let relay = mode.is_relay()
             && other.yaw_rate == 0.
             && across.abs() > 1e-6
             && outward > PARALLEL_MPS;
