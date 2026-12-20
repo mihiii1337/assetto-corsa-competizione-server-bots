@@ -60,6 +60,12 @@ To replace a pit path from an earlier version, use a new folder. The recorder ke
 5. Check the pit boxes and speeds. In the race, check the grid positions. The first crossing after green starts the clock for each car. A car that passed the line before green must cross it again to start its first timed lap. Allow time for two full laps. The table shows the times from the driver. Use the server results to confirm the times.
 6. Select **Stop bots** before you change the circuit or group size. The app waits up to 12 seconds for the first UDP heartbeat from each connection. The group stops if a TCP connection closes or a car receives no heartbeat for 10 seconds. The app does not retry a rejected connection.
 
+### Check the countdown
+
+The driver waits for all clients to receive the same grid. The session clock continues during this wait. If the grid arrives 0.8 seconds after the start of a 30-second countdown, 29.2 seconds remain.
+
+Use the start zone and the green signal from the server to check the start. The front row can pass the start of the zone before the server gives green. An offline test with a fixed approach distance and time can give a different position.
+
 ## Check all 25 local circuits
 
 Use the [sector recorder](local-outlines.md#measure-sector-positions-on-windows) if you need to measure the sector lines. Keep the measurements on your computer. This test requires two sector positions for each circuit. It does not accept the default estimates for the 24-hour circuit.
