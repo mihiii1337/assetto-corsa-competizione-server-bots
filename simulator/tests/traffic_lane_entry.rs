@@ -2041,6 +2041,40 @@ fn recognize_the_outside_car_when_it_returns_beside_the_driver() {
 }
 
 #[test]
+fn keep_the_matched_row_clear_when_one_report_stops() {
+    let course = ClosedCourse::mixed().unwrap();
+    for slot in [1, 2] {
+        // Two reports can omit one car for a total of 80 steps.
+        for phase in [35, 39] {
+            for (partner, outside) in [(1200..1260, 0..0), (0..0, 1200..1260)] {
+                let mut field = AssignedField::new(&course, &[slot, 3, 4]).unwrap();
+                let run = simulate_reports(
+                    &mut field,
+                    slot,
+                    154.22031,
+                    (0.573, 0.98499, 15.04082, 0.84775),
+                    false,
+                    Reports {
+                        steps: 14 * HZ,
+                        cancel_after_s: Some(1.899413 - 0.98499),
+                        missing_partner: partner.clone(),
+                        missing_outside: outside,
+                        ..Reports::new(40, Some(phase))
+                    },
+                    Some((29.31952, 2.065, 27.47922)),
+                );
+                let case = format!("slot {slot}, phase {phase}, partner gap {partner:?}");
+                assert_eq!(run.contact_ticks, 0, "{case}");
+                assert!(run.min_follow_m > 4.8, "{case}");
+                assert!(!run.brakes.contains(&1205), "{case}");
+                // The outside car still needs space when it draws level.
+                assert!(run.brakes.contains(&1350), "{case}");
+            }
+        }
+    }
+}
+
+#[test]
 fn check_the_same_pass_when_the_row_partner_returns() {
     let course = ClosedCourse::mixed().unwrap();
     for slot in [1, 2] {

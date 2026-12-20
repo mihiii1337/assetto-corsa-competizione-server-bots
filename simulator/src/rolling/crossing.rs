@@ -56,16 +56,41 @@ enum GapMode {
     EarlyEntry,
 }
 
-// Keep the pair and its mode for up to 0.2 s if one report stops.
+// Keep the pair, its mode and any matched speed for up to 0.2 s if one report stops.
 // A single report cannot increase the target gap.
 #[derive(Clone, Copy)]
 pub(super) struct RearReserve {
+    matched_speed: Option<f64>,
     mode: GapMode,
     pair: PassingPair,
     until: u64,
 }
 
 impl RearReserve {
+    // The outside car must be able to draw level within one response
+    // interval plus the maximum time between reports (100 ms).
+    // The driver must already have the row gap at the partner speed.
+    fn match_pace(&mut self, car: &OutsideCar, lead: f64, speed: f64, forward: f64) {
+        // Allow for the loss of speed while the driver coasts.
+        let gain = car.speed - (speed - COAST_MARGIN_MPS);
+        let level = car.gap + gain * (RESPONSE_S + 0.1);
+        self.matched_speed = (car.gap < 0.
+            && level >= 0.
+            && (lead - ROW_M).abs() <= RESPONSE_S * COAST_MARGIN_MPS
+            && (speed - forward).abs() <= COAST_MARGIN_MPS)
+            .then_some(forward);
+    }
+
+    // If the partner is still visible, use its current speed as an
+    // additional limit. Allow for one interval of relative travel.
+    fn partner_limit(&self, number: u16, lead: f64, speed: f64, forward: f64) -> Option<f64> {
+        let limit = self.matched_speed?;
+        (self.pair.partner == number
+            && (lead - ROW_M).abs() <= 2. * RESPONSE_S * COAST_MARGIN_MPS
+            && (speed - forward).abs() <= COAST_MARGIN_MPS)
+            .then_some(limit.min(forward))
+    }
+
     // After the pass, reduce the extra gap only for the same pair.
     // Stop when the outside car gains one second of travel beyond
     // the stop gap. Require both reports on each subsequent step.
@@ -291,6 +316,7 @@ impl OutsideCar {
             _ => return None,
         };
         Some(RearReserve {
+            matched_speed: None,
             pair,
             mode,
             // Count missing steps from the next step. At 400 Hz the
@@ -510,6 +536,16 @@ pub(super) struct FrontRows {
 }
 
 impl FrontRows {
+    fn request(front: &mut Option<Self>, row_m: f64, request: f64) {
+        if request > 0. && front.as_ref().is_none_or(|f| row_m > f.last_row_m) {
+            *front = Some(Self {
+                last_row_m: row_m,
+                request,
+                correction: f64::INFINITY,
+            });
+        }
+    }
+
     // Keep the speed limits and the relative spacing of the front rows.
     // Only the demand to wait for a row behind the crossing can change.
     pub fn limit(&mut self, row_m: f64, cap: f64, correction: f64) {
@@ -566,6 +602,12 @@ impl RollingField {
         for (i, pos) in self.positions.iter().enumerate() {
             let partner = plan.partner_report(self.samples()[i].slot);
             crossings[i].rear_reserve = pos.rear_reserve.filter(|plan| plan.keep(numbers, tick));
+            // Keep the old limit only if the visible car still qualifies
+            // on this step. An early exit cancels the limit.
+            let previous = crossings[i].rear_reserve;
+            if let Some(reserve) = &mut crossings[i].rear_reserve {
+                reserve.matched_speed = None;
+            }
             let prior_pass = pos.bend_pass.filter(|pass| tick < pass.until);
             let car = &self.field.cars()[i];
             let speed = car.state().speed_mps;
@@ -574,9 +616,39 @@ impl RollingField {
                     crossings[i].continue_pass(pass, None, speed, numbers);
                     continue;
                 }
+                let side = if pos.lane == 0 { -1. } else { 1. };
+                // Both checks below require one outside report.
+                let outside = || {
+                    let lane = &self.lanes[pos.lane];
+                    let heading = lane.line.heading(lane.distance(pos.s));
+                    OutsideCar::parallel(
+                        &car.body(),
+                        &traffic[0],
+                        numbers[0],
+                        side,
+                        heading,
+                        heading.sin_cos(),
+                    )
+                };
                 let Some(gap) = pos.rear_gap else {
-                    // Keep only the identity of the pair. A single outside
-                    // report cannot give us a rear gap or release the brake.
+                    // The rear row can demand full braking when the partner
+                    // disappears. Keep at most our speed while the same
+                    // outside car passes. All traffic limits still apply.
+                    if let Some(mut reserve) = previous {
+                        reserve.matched_speed = reserve.matched_speed.filter(|_| {
+                            numbers == [reserve.pair.outside]
+                                && outside().is_some_and(|v| {
+                                    v.can_cause_braking()
+                                        && v.margin <= PARALLEL_CLEARANCE_M
+                                        && v.gap.abs() < STOP_GAP_M
+                                })
+                        });
+                        if let Some(limit) = reserve.matched_speed {
+                            crossings[i].rear_reserve = Some(reserve);
+                            FrontRows::request(&mut front, pos.row_m, speed.min(limit));
+                        }
+                    }
+                    // A pass record alone cannot release the brake.
                     // Check both cars again when the partner returns.
                     crossings[i].passing_pair = pos
                         .passing_pair
@@ -587,30 +659,12 @@ impl RollingField {
                     continue;
                 };
                 crossings[i].rear_gap = Some(gap);
-                let request = gap.request(lead);
-                if request > 0. && front.as_ref().is_none_or(|f| pos.row_m > f.last_row_m) {
-                    front = Some(FrontRows {
-                        last_row_m: pos.row_m,
-                        request,
-                        correction: f64::INFINITY,
-                    });
-                }
+                FrontRows::request(&mut front, pos.row_m, gap.request(lead));
                 let Some(record) = pos.passing_pair.filter(|p| p.keep(numbers, tick)) else {
                     continue;
                 };
-                let lane = &self.lanes[pos.lane];
-                let heading = lane.line.heading(lane.distance(pos.s));
-                let side = if pos.lane == 0 { -1. } else { 1. };
-                // The gap estimate requires exactly one outside report.
-                if let Some(outside) = OutsideCar::parallel(
-                    &car.body(),
-                    &traffic[0],
-                    numbers[0],
-                    side,
-                    heading,
-                    heading.sin_cos(),
-                )
-                .filter(|v| gap.can_continue(record.pair, v, lead, speed))
+                if let Some(outside) =
+                    outside().filter(|v| gap.can_continue(record.pair, v, lead, speed))
                 {
                     crossings[i].passing_pair = Some(record);
                     if outside.gap >= 0. {
@@ -657,6 +711,10 @@ impl RollingField {
             let width = body.half_width + other.half_width;
             let angle = other.yaw - heading;
             let gain = speed - forward;
+            let parallel = closing.abs() <= PARALLEL_MPS
+                && other.yaw_rate == 0.
+                && angle.sin().abs() <= 1e-6
+                && angle.cos() > 0.;
             let centre_gaps = || {
                 let [x, y] = lane.line.point(progress);
                 let dx = x - other.center[0];
@@ -1070,10 +1128,6 @@ impl RollingField {
                     .as_ref()
                     .filter(|v| (-STOP_GAP_M..0.).contains(&v.gap))
                 {
-                    let parallel = closing.abs() <= PARALLEL_MPS
-                        && other.yaw_rate == 0.
-                        && angle.sin().abs() <= 1e-6
-                        && angle.cos() > 0.;
                     if nearby && (parallel || (closing > 0. && side * other.yaw_rate >= 0.)) {
                         crossings[i].passing_pair = Some(PassRecord {
                             pair: pair_for(car),
@@ -1321,7 +1375,7 @@ impl RollingField {
                             pos.rear_reserve,
                             tick,
                         );
-                        if let Some(plan) = reserve {
+                        if let Some(mut plan) = reserve {
                             // Allow for the distance we gain as we match the
                             // partner speed over one response interval.
                             gap = match plan.mode {
@@ -1330,7 +1384,10 @@ impl RollingField {
                                     gap.max(ROW_M - gain.max(0.) * RESPONSE_S * 0.5)
                                 }
                             };
-                            crossings[i].rear_reserve = reserve;
+                            if parallel && brake == 0. {
+                                plan.match_pace(&car, lead, speed, forward);
+                            }
+                            crossings[i].rear_reserve = Some(plan);
                         } else if other.yaw_rate == 0.
                             && closing.abs() <= PARALLEL_MPS
                             && lateral < width
@@ -1349,7 +1406,17 @@ impl RollingField {
                     }
                 }
             }
-            let request = forward + (gap - lead) / RESPONSE_S;
+            let mut request = forward + (gap - lead) / RESPONSE_S;
+            if only_partner && parallel {
+                if let Some(reserve) = previous {
+                    if let Some(limit) =
+                        reserve.partner_limit(numbers[report.index], lead, speed, forward)
+                    {
+                        crossings[i].rear_reserve = Some(reserve);
+                        request = request.max(limit);
+                    }
+                }
+            }
             // A slower partner can stay on the inside after it cancels
             // a lane change. On a straight, waiting for a speed advantage
             // can keep the cars side by side up to the bend. Start to open
@@ -1370,12 +1437,8 @@ impl RollingField {
                 && (closing.abs() <= PARALLEL_MPS || (lead > length && closing > 0.))
                 && progress + STRAIGHT_M + 1. <= lane.line.length_m()
                 && side * (lane.line.heading(progress + STRAIGHT_M) - heading).sin() > 0.02;
-            if (clear || early || pass || inner) && request > 0. {
-                front = Some(FrontRows {
-                    last_row_m: pos.row_m,
-                    request,
-                    correction: f64::INFINITY,
-                });
+            if clear || early || pass || inner {
+                FrontRows::request(&mut front, pos.row_m, request);
             }
         }
         front
@@ -1685,6 +1748,49 @@ mod tests {
         assert!(!car.enters_first(6., speed + 0.1, 0.6, 0.9));
         car.speed = car.speed.next_down();
         assert!(!car.enters_first(6., speed - 1., 0.6, 0.9));
+    }
+
+    #[test]
+    fn keep_a_matched_speed_only_for_the_same_close_pass() {
+        let mut car = OutsideCar {
+            number: 20,
+            speed: 28.,
+            gap: -3.,
+            margin: 0.06,
+            offset: 2.06,
+        };
+        let mut plan = RearReserve {
+            mode: GapMode::FullRow,
+            pair: PassingPair {
+                partner: 10,
+                outside: 20,
+            },
+            until: 181,
+            matched_speed: None,
+        };
+        plan.match_pace(&car, ROW_M, 15., 15.);
+        assert_eq!(plan.partner_limit(10, ROW_M, 15., 15.1), Some(15.));
+        assert_eq!(plan.partner_limit(10, ROW_M, 15., 14.9), Some(14.9));
+        assert_eq!(plan.partner_limit(11, ROW_M, 15., 15.), None);
+        assert_eq!(plan.partner_limit(10, ROW_M - 0.2, 15., 15.), None);
+        assert_eq!(plan.partner_limit(10, ROW_M, 15., 14.), None);
+        for number in [10, 20] {
+            assert!(plan.keep(&[number], 180));
+            assert!(!plan.keep(&[number], 181));
+        }
+        assert!(!plan.keep(&[21], 110));
+        assert!(!plan.keep(&[10, 20], 110));
+        assert!(!plan.keep(&[], 110));
+
+        plan.match_pace(&car, ROW_M - 0.1, 15., 15.);
+        assert_eq!(plan.matched_speed, None);
+        plan.match_pace(&car, ROW_M, 14., 15.);
+        assert_eq!(plan.matched_speed, None);
+        for gap in [-5., 0., 1.] {
+            car.gap = gap;
+            plan.match_pace(&car, ROW_M, 15., 15.);
+            assert_eq!(plan.matched_speed, None);
+        }
     }
 
     #[test]
