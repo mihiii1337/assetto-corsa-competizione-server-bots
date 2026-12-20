@@ -21,7 +21,7 @@ impl Approach {
     // Use the range of the bend check. A distant car or a car moving
     // away from the lane must not cancel the gap during full braking.
     fn crosses_ahead(&self, speed: f64, other: &Body) -> bool {
-        if self.gap < STOP_GAP_M || self.closing <= 0. || self.inside < 0. {
+        if self.gap < STOP_GAP_M || self.closing < PARALLEL || self.inside < 0. {
             return false;
         }
         let range = STOP_GAP_M + PREVIEW_S * (speed + other.velocity[0].hypot(other.velocity[1]));
@@ -384,6 +384,42 @@ mod tests {
                     }
                 }
                 assert!(checked);
+            }
+        }
+    }
+    #[test]
+    fn keep_the_gap_with_parallel_traffic_on_a_rotated_straight() {
+        let yaw = 0.4_f64;
+        let (sin, cos) = yaw.sin_cos();
+        let line = [[0., 0.], [500. * cos, 500. * sin]];
+        let road = Road::new(&line, 6.).unwrap();
+        for (slot, side) in [(1, -1.), (2, 1.)] {
+            let mut field = RollingField::new(&[slot], &line, 120., &road).unwrap();
+            for _ in 0..3 * crate::dynamics::HZ {
+                field.step(Phase::Formation).unwrap();
+            }
+            field.positions[0].side_pass = Some(20);
+            let car = field.field.cars()[0].body();
+            let at = |gap: f64, offset: f64, speed: f64| Body {
+                center: [
+                    car.center[0] + gap * cos - side * offset * sin,
+                    car.center[1] + gap * sin + side * offset * cos,
+                ],
+                velocity: [speed * cos, speed * sin],
+                yaw,
+                yaw_rate: 0.,
+                ..car
+            };
+            let outside = at(0., -2.02, 27.);
+            assert!(field.side_room(0, &[outside], &[20], true).is_some());
+            for speed in 18..=25 {
+                let ahead = at(10., 1.8, f64::from(speed));
+                assert!(
+                    field
+                        .side_room(0, &[outside, ahead], &[20, 30], true)
+                        .is_some(),
+                    "slot {slot} speed {speed}"
+                );
             }
         }
     }
