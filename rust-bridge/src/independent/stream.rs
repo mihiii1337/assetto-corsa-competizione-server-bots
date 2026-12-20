@@ -6,6 +6,7 @@ mod pits;
 mod practice;
 mod relay;
 mod replay;
+mod server_track;
 #[cfg(windows)]
 pub use practice::{record_height, record_layout};
 pub use replay::import_height;
@@ -645,11 +646,12 @@ fn course(args: &[OsString]) -> io::Result<(ClosedCourse, Reports)> {
     enum Source<'a> {
         Recording(&'a OsStr, f64),
         Map(&'a OsStr),
+        ServerTrack(&'a OsStr, &'a OsStr),
     }
     let usage = || {
         io::Error::new(
             io::ErrorKind::InvalidInput,
-            "Use driver --field [positions.csv crossing_m | --map path] [--pits path.json | --pit-lane path.json | --pit-drive drive.csv markers.json] [--timing default | --timing start_m first_m second_m] [--timing-frames] [--motion ticks [--location-frames]] [--short-green fraction].",
+            "Use driver --field [positions.csv crossing_m | --map path | --server-track track_id folder] [--pits path.json | --pit-lane path.json | --pit-drive drive.csv markers.json] [--timing default | --timing start_m first_m second_m] [--timing-frames] [--motion ticks [--location-frames]] [--short-green fraction].",
         )
     };
     let metres = |s: &OsString| {
@@ -665,6 +667,7 @@ fn course(args: &[OsString]) -> io::Result<(ClosedCourse, Reports)> {
             || s == "--timing"
             || s == "--motion"
             || s == "--map"
+            || s == "--server-track"
             || s == "--short-green"
             || s == "--timing-frames"
             || s == "--location-frames"
@@ -696,6 +699,17 @@ fn course(args: &[OsString]) -> io::Result<(ClosedCourse, Reports)> {
                 if flag == "--map" && source.is_none() && !option(path) && !path.is_empty() =>
             {
                 source = Some(Source::Map(path));
+                tail
+            }
+            [flag, id, folder, tail @ ..]
+                if flag == "--server-track"
+                    && source.is_none()
+                    && !id.is_empty()
+                    && !option(id)
+                    && !folder.is_empty()
+                    && !option(folder) =>
+            {
+                source = Some(Source::ServerTrack(id, folder));
                 tail
             }
             [flag, fraction, tail @ ..] if flag == "--short-green" && short_green.is_none() => {
@@ -760,6 +774,12 @@ fn course(args: &[OsString]) -> io::Result<(ClosedCourse, Reports)> {
         (Some(Source::Recording(path, crossing)), gates) => recording(path, crossing, gates)?,
         (Some(Source::Map(path)), gates) => {
             track_outline::open(std::path::Path::new(path), gates).map_err(io::Error::other)?
+        }
+        (Some(Source::ServerTrack(id, folder)), gates) => {
+            if layout.is_some() {
+                return Err(usage());
+            }
+            server_track::load(id, folder.as_ref(), gates)?
         }
         (None, Some(lines)) => ClosedCourse::mixed()
             .and_then(|c| c.with_timing(lines))
@@ -827,6 +847,13 @@ mod tests {
             &["--map", ""],
             &["--map", "--motion", "1"],
             &["--map", "a.json", "--map", "b.json"],
+            &["--server-track", "spa"],
+            &["--server-track", "spa", "--timing"],
+            &["--server-track", "spa", "folder", "--map", "a.json"],
+            &["--map", "a.json", "--server-track", "spa", "folder"],
+            &["--server-track", "spa", "a", "--server-track", "spa", "b"],
+            &["--server-track", "spa", "a", "--pit-lane", "b"],
+            &["--pit-drive", "a", "b", "--server-track", "spa", "c"],
             &["positions.csv", "600", "--map", "a.json"],
             &["--map", "a.json", "positions.csv", "600"],
             &["--motion", "0"],
