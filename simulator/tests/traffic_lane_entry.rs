@@ -2809,7 +2809,7 @@ fn brake_before_the_centres_draw_level_with_a_delayed_relay_report() {
 #[test]
 fn open_the_row_gap_during_a_fast_pass_without_changing_slower_passes() {
     let course = ClosedCourse::mixed().unwrap();
-    for (station, change, outside, cancel, turn, phase, max_missing) in [
+    for (station, change, outside, cancel, turn, phase) in [
         // The outside car draws level before the lead can reach 9 m.
         (
             152.425525,
@@ -2818,7 +2818,6 @@ fn open_the_row_gap_during_a_fast_pass_without_changing_slower_passes() {
             1.943141,
             (1255, 0.117),
             16,
-            4,
         ),
         // An earlier correction caused contact with the partner or
         // with the outside car if it also applied to slower passes.
@@ -2829,7 +2828,6 @@ fn open_the_row_gap_during_a_fast_pass_without_changing_slower_passes() {
             1.933698,
             (1197, 0.084),
             2,
-            2,
         ),
         (
             158.325933,
@@ -2838,12 +2836,11 @@ fn open_the_row_gap_during_a_fast_pass_without_changing_slower_passes() {
             1.910548,
             (1140, 0.360),
             10,
-            4,
         ),
     ] {
         // One report interval is 50 ms. The rear row can cause
         // full braking when reports from the same row stop.
-        for count in 0..=max_missing {
+        for count in 0..=4 {
             let missing = 720..720 + 20 * count;
             for slot in [1, 2] {
                 let mut field = AssignedField::new(&course, &[slot, 3, 4]).unwrap();
