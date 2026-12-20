@@ -7,7 +7,7 @@ Build the [Windows viewer](../BUILDING.md#build-the-offline-race) or the [standa
 3. Open a file and select **Start race**. The viewer runs a formation lap and two timed laps with 24 cars.
 4. During setup, select a file and then **Start race**. During playback, select a different file in the list to start a new race immediately.
 
-The menu lists maps in alphabetical order. The viewer checks up to 4,096 folder entries. It skips other CSV files and files with the suffix `-segments.json` or `.private.lane.json`. It always includes the file that you selected. **Choose map** lets you open a file from a different folder. The viewer does not save your selection.
+The menu lists maps in alphabetical order. The viewer checks up to 4,096 folder entries. It skips other CSV files and files with the suffix `-segments.json`, `-markers.json` or `.private.lane.json`. It always includes the file that you selected. **Choose map** lets you open a file from a different folder. The viewer does not save your selection.
 
 ## Use a racing line without conversion
 
