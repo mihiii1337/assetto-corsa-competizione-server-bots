@@ -389,11 +389,14 @@ impl OutsideCar {
         level * closing < space && space < (finish + RESPONSE_S) * closing
     }
 
-    // Estimate the lead at the formation speed when the outside car
+    // Estimate the lead at constant speed when the outside car
     // reaches a specified distance ahead of us.
-    fn can_open_row(&self, lead: f64, forward: f64, ahead: f64) -> bool {
-        let time = (ahead - self.gap) / (self.speed - PACE);
-        lead + (PACE - forward) * time >= ROW_M
+    fn can_open_row(&self, lead: f64, forward: f64, ahead: f64, speed: f64) -> bool {
+        if self.speed <= speed {
+            return false;
+        }
+        let time = (ahead - self.gap) / (self.speed - speed);
+        lead + (speed - forward) * time >= ROW_M
     }
 
     // At the partner speed, allow one second for the outside car to
@@ -416,7 +419,7 @@ impl OutsideCar {
         if entry >= finish + RESPONSE_S {
             return false;
         }
-        if self.can_open_row(lead, forward, 0.) {
+        if self.can_open_row(lead, forward, 0., PACE) {
             return lead + (PACE - forward) * entry > ROW_M;
         }
         // A fast outside car can draw level before we open the full
@@ -424,7 +427,13 @@ impl OutsideCar {
         // ahead. Require 6 m at lane entry at our actual speed.
         self.speed - PACE >= STOP_GAP_M / (3. * RESPONSE_S)
             && unbraked_speed.is_some_and(|speed| {
-                speed >= PACE - COAST_MARGIN_MPS && lead + (speed - forward) * entry > STOP_GAP_M
+                // A missing report can cause a short brake input. When
+                // both cars are visible again, use the actual speed
+                // below the coast margin. Do not assume acceleration.
+                let at_pace = speed >= PACE - COAST_MARGIN_MPS;
+                lead + (speed - forward) * entry > STOP_GAP_M
+                    && (at_pace
+                        || (speed > forward && self.can_open_row(lead, forward, STOP_GAP_M, speed)))
             })
     }
 
@@ -500,7 +509,8 @@ impl OutsideCar {
                 } else {
                     0.
                 };
-                self.can_open_row(lead, forward, ahead).then_some(mode)?
+                self.can_open_row(lead, forward, ahead, PACE)
+                    .then_some(mode)?
             }
             _ => return None,
         };
@@ -2110,11 +2120,12 @@ mod tests {
         };
         let forward = PACE - 4.;
         // The lead is 8 m at 0.7 s and 10.4 m at 1.3 s.
-        assert!(!car.can_open_row(5.2, forward, 0.));
-        assert!(car.can_open_row(5.2, forward, STOP_GAP_M));
+        assert!(!car.can_open_row(5.2, forward, 0., PACE));
+        assert!(car.can_open_row(5.2, forward, STOP_GAP_M, PACE));
         let entry = |space, speed| car.enters_first(5.2, forward, space, 0.8, speed);
         assert!(entry(0.4, Some(PACE - COAST_MARGIN_MPS)));
-        assert!(!entry(0.4, Some(PACE - COAST_MARGIN_MPS - 0.01)));
+        assert!(entry(0.4, Some(PACE - COAST_MARGIN_MPS - 0.01)));
+        assert!(!entry(0.4, Some(PACE - 0.9)));
         assert!(!entry(0.4, None));
         assert!(!entry(0.15, Some(PACE)));
         assert!(!entry(1., Some(PACE)));
@@ -2126,6 +2137,26 @@ mod tests {
         assert!(reserve(GapMode::EarlyEntry, PACE - 2.5).is_none());
         car.speed -= 0.01;
         assert!(!car.enters_first(5.2, forward, 0.4, 0.8, Some(PACE)));
+    }
+
+    #[test]
+    fn do_not_count_on_acceleration_after_braking_for_a_missing_report() {
+        let car = OutsideCar {
+            number: 20,
+            speed: 30.,
+            gap: -7.75,
+            margin: 0.03,
+            offset: 2.03,
+        };
+        // At 19 m/s the outside car reaches 6 m ahead in 1.25 s.
+        // We gain exactly the missing 3.75 m on the partner.
+        let entry = |space, speed| car.enters_first(5.25, 16., space, 0.8, speed);
+        assert!(entry(0.4, Some(19.)));
+        assert!(!entry(0.4, Some(18.99)));
+        assert!(!entry(0.4, None));
+        // At entry after 0.25 s the lead must exceed 6 m.
+        assert!(!entry(0.2, Some(19.)));
+        assert!(!car.can_open_row(5.25, 16., STOP_GAP_M, car.speed));
     }
 
     #[test]
