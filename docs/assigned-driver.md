@@ -319,6 +319,8 @@ The clock can return to zero. Keep each time less than half a clock cycle from e
 
 Use the standalone driver from the current source. The local controller supplies the data. The driver opens no network connection.
 
+The server can send the grid before it sets the race times. Keep the grid for the next race. If the first race schedule has no times, wait for a schedule with the countdown start and release. Check the session index before you send `race`. Discard the grid if the circuit changes or the connection ends.
+
 1. Set `startMs` to the client's 32-bit clock at entry. Use the same clock for all messages. Start before release or at release.
 2. Give the server car ID and race number for each local car in `local`. Use each ID only once.
 3. Supply each complete message as an array of bytes. Include the type byte. Omit the transport length.
