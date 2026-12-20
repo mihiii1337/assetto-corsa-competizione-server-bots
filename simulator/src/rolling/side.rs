@@ -18,6 +18,16 @@ struct Approach {
 }
 
 impl Approach {
+    // Use the range of the bend check. A distant car or a car moving
+    // away from the lane must not cancel the gap during full braking.
+    fn crosses_ahead(&self, speed: f64, other: &Body) -> bool {
+        if self.gap < STOP_GAP_M || self.closing < PARALLEL || self.inside < 0. {
+            return false;
+        }
+        let range = STOP_GAP_M + PREVIEW_S * (speed + other.velocity[0].hypot(other.velocity[1]));
+        self.gap <= range && self.inside <= range
+    }
+
     // Other traffic must stay clear during the steering input.
     // On the inside, also allow for rotation of the body.
     fn clear(&self, other: &Body) -> bool {
@@ -30,11 +40,40 @@ impl Approach {
         side > self.width + 0.30 + swing
     }
 
-    // Do not move into a gap beside a reported car. A car behind us
-    // must already be in our lane. It must stay behind the stop gap.
-    fn in_line(&self) -> bool {
-        self.gap >= STOP_GAP_M
-            || (self.gap < -STOP_GAP_M && self.inside.abs() < self.width - PARALLEL_CLEARANCE_M)
+    // Do not move towards a car beside us. A car behind the stop gap
+    // can already be in our lane or still be moving into it.
+    fn in_line(&self, forward: f64, rate: f64, half_length: f64) -> bool {
+        if self.gap >= STOP_GAP_M {
+            return true;
+        }
+        if self.gap >= -STOP_GAP_M {
+            return false;
+        }
+        let limit = self.width - PARALLEL_CLEARANCE_M;
+        if self.inside.abs() < limit {
+            return true;
+        }
+        // For an entry, require extra room behind us. The other car
+        // must not be gaining on us at the time of the check.
+        if self.gap >= -STOP_GAP_M - half_length * 0.5
+            || self.gain > 0.
+            || self.inside <= 0.
+            || self.closing <= 0.
+            || forward <= 0.
+            || rate <= 0.
+        {
+            return false;
+        }
+
+        // At constant speed and turn rate the lateral travel until the
+        // heading is parallel is (speed - forward) / rate. The other
+        // car must enter within the steering time and stay in our lane
+        // when it straightens. Stop the prediction at that heading.
+        let speed = forward.hypot(self.closing);
+        let travel = self.closing.powi(2) / ((speed + forward) * rate);
+        let turn = (rate * STEER_S).min(self.closing.atan2(forward));
+        let entry = (self.closing * turn.sin() - 2. * forward * (turn * 0.5).sin().powi(2)) / rate;
+        self.inside - entry < self.width && (self.inside - travel).abs() < limit
     }
 }
 
@@ -44,11 +83,12 @@ impl RollingField {
         i: usize,
         traffic: &[Body],
         numbers: &[u16],
+        braking: bool,
     ) -> Option<(u16, f64)> {
         let pos = &self.positions[i];
         let car = &self.field.cars()[i];
         let speed = car.state().speed_mps;
-        if speed < 5. || traffic.len() != numbers.len() {
+        if speed < 5. || traffic.len() != numbers.len() || (braking && pos.side_pass.is_none()) {
             return None;
         }
 
@@ -73,6 +113,8 @@ impl RollingField {
             }
         };
         let mut pass = None;
+        let mut crossing_ahead = false;
+        let mut clears_gap = false;
         for (other, &number) in traffic.iter().zip(numbers) {
             let a = relative(other);
             let margin = -a.inside - a.width;
@@ -86,7 +128,15 @@ impl RollingField {
                 || (other.yaw - heading).sin().abs() >= PARALLEL
                 || (other.yaw - heading).cos() <= 0.
             {
-                if !a.in_line() || !a.clear(other) {
+                if braking && a.crosses_ahead(speed, other) {
+                    if a.inside < a.width - PARALLEL_CLEARANCE_M {
+                        return None;
+                    }
+                    crossing_ahead = true;
+                }
+                if !a.in_line(speed + a.gain, side * other.yaw_rate, other.half_length)
+                    || !a.clear(other)
+                {
                     return None;
                 }
                 continue;
@@ -94,13 +144,20 @@ impl RollingField {
             // The first steering input moves our own tail out. Do not
             // start when the other car can reach us during this input.
             if pass.is_some()
-                || (a.gap + STEER_S * a.gain >= -STOP_GAP_M && pos.side_pass != Some(number))
+                || ((braking || a.gap + STEER_S * a.gain >= -STOP_GAP_M)
+                    && pos.side_pass != Some(number))
             {
                 return None;
             }
+            clears_gap = a.gap + PREVIEW_S * a.gain >= STOP_GAP_M;
             pass = Some((number, side * (ROOM_M - margin)));
         }
         let pass = pass?;
+        // Do not keep steering towards a crossing car if the outside
+        // car needs more than the preview time to complete the pass.
+        if crossing_ahead && !clears_gap {
+            return None;
+        }
         if !lane.straight_for(progress, sin, cos, 2. * speed) {
             return None;
         }
@@ -144,7 +201,7 @@ mod tests {
             let beside = at(1., -2.02);
             let inside = at(0., 2.1);
             let front = at(12., 1.);
-            let check = |f: &RollingField, b: Body, n: u16| f.side_room(0, &[b], &[n]);
+            let check = |f: &RollingField, b: Body, n: u16| f.side_room(0, &[b], &[n], false);
             let (number, target) = check(&field, far, 20).unwrap();
             assert_eq!(number, 20);
             assert!((target - side * 0.04).abs() < 1e-9);
@@ -153,9 +210,15 @@ mod tests {
             field.positions[0].side_pass = Some(20);
             assert!(check(&field, near, 20).is_some());
             assert!(check(&field, beside, 21).is_none());
-            assert!(field.side_room(0, &[beside, inside], &[20, 30]).is_none());
-            assert!(field.side_room(0, &[beside, far], &[20, 21]).is_none());
-            assert!(field.side_room(0, &[front, beside], &[30, 20]).is_some());
+            assert!(field
+                .side_room(0, &[beside, inside], &[20, 30], false)
+                .is_none());
+            assert!(field
+                .side_room(0, &[beside, far], &[20, 21], false)
+                .is_none());
+            assert!(field
+                .side_room(0, &[front, beside], &[30, 20], false)
+                .is_some());
             assert!(check(&field, at(6.1, -2.02), 20).is_none());
             assert!(check(&field, at(1., -2.09), 20).is_none());
             assert!(check(
@@ -178,6 +241,186 @@ mod tests {
             .is_none());
             field.step(Phase::Formation).unwrap();
             assert_eq!(field.positions[0].side_pass, None);
+        }
+    }
+
+    #[test]
+    fn hold_the_gap_under_braking_only_for_a_pass_that_can_finish_in_time() {
+        let line = [[0., 0.], [500., 0.]];
+        let road = Road::new(&line, 6.).unwrap();
+        for (slot, side) in [(1, -1.), (2, 1.)] {
+            let mut field = RollingField::new(&[slot], &line, 120., &road).unwrap();
+            for _ in 0..3 * crate::dynamics::HZ {
+                field.step(Phase::Formation).unwrap();
+            }
+            let car = field.field.cars()[0].body();
+            let outside = |gap: f64| Body {
+                center: [car.center[0] + gap, car.center[1] - side * 2.02],
+                velocity: [car.velocity[0] + 14., 0.],
+                ..car
+            };
+            let crossing = |offset: f64| Body {
+                center: [car.center[0] + 8., car.center[1] + side * offset],
+                velocity: [car.velocity[0], -side * 0.5],
+                ..car
+            };
+            let far = outside(-12.);
+            assert!(field.side_room(0, &[far], &[20], false).is_some());
+            assert!(field.side_room(0, &[far], &[20], true).is_none());
+            field.positions[0].side_pass = Some(20);
+            assert!(field.side_room(0, &[far], &[21], true).is_none());
+            let distant = Body {
+                center: [car.center[0] + 100., car.center[1] + side * 1.8],
+                ..crossing(1.8)
+            };
+            let slow_pass = outside(-1.01);
+            for other in [distant, crossing(100.), crossing(-1.8)] {
+                assert!(field
+                    .side_room(0, &[slow_pass, other], &[20, 30], true)
+                    .is_some());
+            }
+            for (gap, offset, hold) in
+                [(-0.99, 2.3, true), (-1.01, 2.3, false), (-0.99, 1.8, false)]
+            {
+                let a = outside(gap);
+                let b = crossing(offset);
+                let result = field.side_room(0, &[a, b], &[20, 30], true);
+                assert_eq!(result.is_some(), hold);
+                assert_eq!(result, field.side_room(0, &[b, a], &[30, 20], true));
+            }
+        }
+    }
+
+    #[test]
+    fn check_the_gap_and_the_end_of_a_lane_entry() {
+        let mut car = Approach {
+            gap: -8.,
+            inside: 2.05,
+            gain: -3.,
+            closing: 0.6,
+            width: 2.,
+        };
+        // A 0.05 rad/s turn gives about 0.24 m of lateral travel.
+        assert!(car.in_line(15., 0.05, 2.4));
+        assert!(!car.in_line(15., -0.05, 2.4));
+        assert!(!car.in_line(15., 0., 2.4));
+        // A faster turn keeps the car outside the lane.
+        assert!(!car.in_line(15., 0.3, 2.4));
+        // At 0.02 rad/s the car moves 0.1665 m in 0.30 s.
+        car.inside = 2.16;
+        assert!(car.in_line(15., 0.02, 2.4));
+        car.inside = 2.17;
+        assert!(!car.in_line(15., 0.02, 2.4));
+        car.inside = 2.05;
+        car.gain = 0.1;
+        assert!(!car.in_line(15., 0.05, 2.4));
+        car.gain = -3.;
+        car.gap = -7.2;
+        assert!(!car.in_line(15., 0.05, 2.4));
+    }
+
+    #[test]
+    fn do_not_start_again_at_close_range_after_a_missing_report() {
+        use crate::dynamics::HZ;
+        use crate::rolling::{schedule::Schedule, Circuit, TrafficStep};
+        let line = [[0., 0.], [500., 0.]];
+        let road = Road::new(&line, 6.).unwrap();
+        for (slot, side) in [(1, -1.), (2, 1.)] {
+            for lost in [false, true] {
+                let mut field = RollingField::new(&[slot], &line, 120., &road).unwrap();
+                field.schedule = Some(Schedule::new(
+                    None,
+                    Circuit {
+                        shift_at_m: 480.,
+                        lap_m: 240.,
+                    },
+                    field.samples(),
+                    &field.lanes,
+                    Some(220.),
+                    0.,
+                ));
+                for _ in 0..3 * HZ {
+                    field.step(Phase::Formation).unwrap();
+                }
+                let base = field.field.cars()[0].body();
+                let mut reached = false;
+                let mut checked = false;
+                for tick in 0..3 * HZ {
+                    let other = Body {
+                        center: [
+                            base.center[0] - 16. + 27. * f64::from(tick) / f64::from(HZ),
+                            base.center[1] - side * 2.02,
+                        ],
+                        velocity: [27., 0.],
+                        yaw: 0.,
+                        yaw_rate: 0.,
+                        ..base
+                    };
+                    let gap = other.center[0] - field.field.cars()[0].body().center[0];
+                    let first = gap > -7. && !reached;
+                    if first {
+                        assert_eq!(field.positions[0].side_pass, Some(20));
+                        reached = true;
+                    }
+                    if lost && first {
+                        field.step(Phase::Formation).unwrap();
+                    } else {
+                        field
+                            .step_with(
+                                Phase::Formation,
+                                None,
+                                &[other],
+                                &[20],
+                                TrafficStep::Measured(&[0.]),
+                            )
+                            .unwrap();
+                    }
+                    if reached {
+                        assert_eq!(field.positions[0].side_pass, (!lost).then_some(20));
+                        if gap >= -5. {
+                            checked = true;
+                            break;
+                        }
+                    }
+                }
+                assert!(checked);
+            }
+        }
+    }
+    #[test]
+    fn keep_the_gap_with_parallel_traffic_on_a_rotated_straight() {
+        let yaw = 0.4_f64;
+        let (sin, cos) = yaw.sin_cos();
+        let line = [[0., 0.], [500. * cos, 500. * sin]];
+        let road = Road::new(&line, 6.).unwrap();
+        for (slot, side) in [(1, -1.), (2, 1.)] {
+            let mut field = RollingField::new(&[slot], &line, 120., &road).unwrap();
+            for _ in 0..3 * crate::dynamics::HZ {
+                field.step(Phase::Formation).unwrap();
+            }
+            field.positions[0].side_pass = Some(20);
+            let car = field.field.cars()[0].body();
+            let at = |gap: f64, offset: f64, speed: f64| Body {
+                center: [
+                    car.center[0] + gap * cos - side * offset * sin,
+                    car.center[1] + gap * sin + side * offset * cos,
+                ],
+                velocity: [speed * cos, speed * sin],
+                yaw,
+                yaw_rate: 0.,
+                ..car
+            };
+            let outside = at(0., -2.02, 27.);
+            assert!(field.side_room(0, &[outside], &[20], true).is_some());
+            for speed in 18..=25 {
+                let ahead = at(10., 1.8, f64::from(speed));
+                assert!(
+                    field
+                        .side_room(0, &[outside, ahead], &[20, 30], true)
+                        .is_some(),
+                    "slot {slot} speed {speed}"
+                );
+            }
         }
     }
 }

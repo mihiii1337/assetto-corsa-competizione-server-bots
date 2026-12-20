@@ -2045,6 +2045,45 @@ fn leave_room_for_the_tail_before_the_outside_car_turns() {
     let course = ClosedCourse::mixed().unwrap();
     for slot in [1, 2] {
         for (station, change, outside, straighten, turn, interval, phase) in [
+            // Full braking while the other car passes the second row.
+            (
+                155.639433,
+                (0.523848, 0.950576, 14.738069, 0.830452),
+                (29.695412, 2.001615, 27.230225),
+                1.83458,
+                (874, 0.349),
+                8,
+                0,
+            ),
+            (
+                155.53903,
+                (0.503032, 0.991877, 15.10567, 0.879483),
+                (28.685588, 2.005082, 27.50957),
+                1.962205,
+                (848, 0.36),
+                40,
+                31,
+            ),
+            // The partner behind the first row will enter the lane.
+            (
+                155.618054,
+                (0.563613, 0.948465, 14.771975, 0.853768),
+                (29.207674, 2.009146, 27.415042),
+                1.935421,
+                (1281, 0.266),
+                8,
+                7,
+            ),
+            // Do not move too early when the partner can stay outside.
+            (
+                155.574663,
+                (0.496757, 0.995395, 15.255826, 0.815624),
+                (29.96515, 2.057864, 27.20154),
+                1.837469,
+                (1353, 0.139),
+                8,
+                0,
+            ),
             // The tail passes the second row before the next report.
             (
                 154.054986,
