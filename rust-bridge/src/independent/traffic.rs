@@ -106,6 +106,69 @@ impl Traffic {
     }
 }
 
+// Keep the raw sample separate from the projected body. The source
+// clock can wrap and need not have the same origin as the field clock.
+#[derive(Clone, Copy)]
+pub(super) struct RelaySample {
+    pub id: u16,
+    pub stamp_ms: u32,
+    pub pose: Observation,
+    pub age_s: f64,
+}
+
+impl RelaySample {
+    pub fn projected(self) -> Observation {
+        let mut car = self.pose;
+        car.x_m += self.age_s * car.vx_mps;
+        car.z_m += self.age_s * car.vz_mps;
+        car
+    }
+}
+
+#[derive(Default)]
+pub(super) struct EntryHistory(Vec<RelaySample>);
+
+impl EntryHistory {
+    pub fn update(
+        &mut self,
+        reports: &[RelaySample],
+    ) -> [server_bots_sim::rolling::EntryTurn; MAX_OBSERVED] {
+        let mut turns = [server_bots_sim::rolling::EntryTurn::default(); MAX_OBSERVED];
+        let mut next = Vec::with_capacity(reports.len());
+        for (turn, &new) in turns.iter_mut().zip(reports) {
+            let Some(&old) = self
+                .0
+                .iter()
+                .find(|p| p.id == new.id && p.pose.number == new.pose.number)
+            else {
+                next.push(new);
+                continue;
+            };
+            let elapsed = new.stamp_ms.wrapping_sub(old.stamp_ms);
+            if elapsed == 0 || elapsed > i32::MAX as u32 {
+                // A second copy or a late packet cannot supply a turn
+                // or move the reference time back.
+                next.push(old);
+                continue;
+            }
+            next.push(new);
+            if elapsed > 100 || new.age_s > 0.07 {
+                continue;
+            }
+            let dt = f64::from(elapsed) / 1000.;
+            // For a small lane correction the normal bend tolerance
+            // can be larger than the turn itself.
+            let rate = checked_rate(&old.pose, &new.pose, dt, |rate| 0.01 + 0.1 * rate.abs());
+            if rate != 0. {
+                turn.rate_rps = rate;
+                turn.age_s = new.age_s;
+            }
+        }
+        self.0 = next;
+        turns
+    }
+}
+
 // Hold the angle during a short gap in turn rate data. Each report
 // must still give a consistent position, velocity and heading. Require
 // low nonzero readings on both sides before we count this angle.
@@ -278,6 +341,15 @@ fn turns_away(car: &Observation, rate: f64, local: &[AssignedCar]) -> bool {
 }
 
 fn turn_rate(old: &Observation, car: &Observation, dt: f64) -> f64 {
+    checked_rate(old, car, dt, |_| 0.20)
+}
+
+fn checked_rate(
+    old: &Observation,
+    car: &Observation,
+    dt: f64,
+    tolerance: impl FnOnce(f64) -> f64,
+) -> f64 {
     // Reject small heading changes and large rotations. Use the short
     // angle so that crossing the boundary at +/- pi preserves the sign.
     let angle = car.yaw_rad - old.yaw_rad;
@@ -297,7 +369,7 @@ fn turn_rate(old: &Observation, car: &Observation, dt: f64) -> f64 {
     let turn = cross.atan2(dot) / dt;
     let dx = car.x_m - old.x_m - (car.vx_mps + old.vx_mps) * dt * 0.5;
     let dz = car.z_m - old.z_m - (car.vz_mps + old.vz_mps) * dt * 0.5;
-    if turn * rate <= 0. || (turn - rate).abs() > 0.20 || dx.hypot(dz) > 0.05 {
+    if turn * rate <= 0. || (turn - rate).abs() > tolerance(rate) || dx.hypot(dz) > 0.05 {
         return 0.;
     }
     rate

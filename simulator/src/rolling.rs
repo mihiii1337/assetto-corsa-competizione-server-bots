@@ -27,10 +27,19 @@ pub enum Phase {
     Green,
 }
 
+/// Estimate from two position reports. Use only to open a rear gap
+/// during formation. A zero rate means that no estimate is available.
+#[derive(Clone, Copy, Default)]
+pub struct EntryTurn {
+    pub rate_rps: f64,
+    pub age_s: f64,
+}
+
 /// Only a new report supplies speed measurements and optional turn estimates.
 #[derive(Clone, Copy)]
 pub(crate) enum TrafficStep<'a> {
     Measured(&'a [f64]),
+    Relay(&'a [f64], &'a [EntryTurn]),
     Projected,
 }
 
@@ -479,7 +488,7 @@ impl RollingField {
             (reference, pace) = plan.limit(&self.lanes, traffic, numbers, reference, step);
         }
         let rates: &[f64] = match step {
-            TrafficStep::Measured(rates) => rates,
+            TrafficStep::Measured(rates) | TrafficStep::Relay(rates, _) => rates,
             TrafficStep::Projected => &[],
         };
         let allowance = self.row_allowance_m;

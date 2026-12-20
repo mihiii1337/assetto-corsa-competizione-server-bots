@@ -594,11 +594,20 @@ Build the current source. A local controller can supply server motion messages t
 
 1. Set `relay.tick` to the tick in the last reply. Use the same circuit, world axes and receiver clock.
 2. Set `relay.observed` to a list of 1 to 24 objects. Give each car a unique `carId` and a unique race `number`. Keep the same number for the same car. Exclude local cars. Only a session started with `race` keeps the local server IDs for this check. All sessions check the local race numbers.
-3. Put one or more byte arrays in `relay.packets`. Include the message type. Use type 30 with one 63-byte report. For type 57, include the count byte and 1 to 8 reports. Supply exactly one report per listed ID. Select the latest reports before you send the command. The driver does not retain a packet history.
+3. Put one or more byte arrays in `relay.packets`. Include the message type. Use type 30 with one 63-byte report. For type 57, include the count byte and 1 to 8 reports. Supply exactly one report per listed ID. Select the latest reports before you send the command. The formation driver keeps one source observation for each car in the current list.
 4. Check the time of each report. The server adjusts each time to the receiver clock. The age of a report plus the duration of the command must not exceed 100 ms. For example, a report that is 25 ms old permits 30 steps. A future time is invalid.
 5. To remove all observations, use `traffic` with the current tick and an empty `cars` list. If a command fails validation, correct it and try again at the same tick.
 
-The driver uses the X and Z positions and velocities. It projects each position to the start of the command at constant velocity. It adds a quarter turn to the reported heading. It uses zero for the initial turn rate. The [formation checks](#formation-with-more-than-one-controller) still apply.
+The driver uses the X and Z positions and velocities. It projects each position to the start of the command at constant velocity. It adds a quarter turn to the reported heading. The initial turn rate of the vehicle body stays at zero. The [formation checks](#formation-with-more-than-one-controller) still apply.
+
+During formation, the driver can open a gap to the car behind before a close outside pass. The private session and the relay input use the same check.
+
+- Match the car ID and race number in two successive reports. Use the original positions and times. A repeated or earlier time cannot give a new turn estimate.
+- Use an interval of 1 to 100 ms. The most recent position must be at most 70 ms old. Check the change in heading against the position and velocity of the car.
+- Use the estimate only on the first step. Allow for the distance that the car has already moved towards the lane since the measurement. Keep the speed and brake limits.
+- If the outside car turns away, keep the gap only while its heading and velocity both point away from the local car. Check the same pair at each step.
+
+An empty list clears the history. A new grid also clears it. These checks do not change the reported vehicle heading or the contact geometry.
 
 This example puts a stationary car at the world origin. It uses a synthetic report with ID 260 and time zero.
 

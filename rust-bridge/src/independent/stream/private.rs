@@ -159,12 +159,13 @@ impl PrivateSession {
                 break;
             }
             let advancing = cmd["op"] == "advance";
-            let Response::Once(reply) = handle(
+            let Response::Once(reply) = handle_input(
                 course,
                 reports,
                 &mut field,
                 &mut locations,
                 &serde_json::to_vec(&cmd)?,
+                &outside.samples,
             )
             .map_err(io::Error::other)?
             else {

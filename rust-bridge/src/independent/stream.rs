@@ -391,6 +391,17 @@ fn handle<'a, 'b>(
     locations: &mut updates::Locations,
     line: &[u8],
 ) -> Result<Response<'a, 'b>, String> {
+    handle_input(course, reports, field, locations, line, &[])
+}
+
+fn handle_input<'a, 'b>(
+    course: &'a ClosedCourse,
+    reports: Reports,
+    field: &'b mut Option<Active<'a>>,
+    locations: &mut updates::Locations,
+    line: &[u8],
+    private: &[super::traffic::RelaySample],
+) -> Result<Response<'a, 'b>, String> {
     // An internally tagged enum also accepts positional arrays. Check
     // the outer JSON type before the decoder can interpret the command.
     if line.trim_ascii_start().first() != Some(&b'{') {
@@ -552,12 +563,20 @@ fn handle<'a, 'b>(
             let destinations = updates
                 .map(|list| updates::validate(active, list, relay.as_ref().map(|r| &r.0)))
                 .transpose()?;
-            let snapshot = match (traffic, relay) {
+            let decoded;
+            let (snapshot, samples) = match (traffic, relay) {
                 (Some(_), Some(_)) => return Err("Supply either traffic or relay.".into()),
-                (None, Some(Named(input))) => Some(input.decode(active, ticks)?),
-                (traffic, None) => traffic,
+                (None, Some(Named(input))) => {
+                    let (snapshot, raw) = input.decode(active, ticks)?;
+                    decoded = raw;
+                    (Some(snapshot), decoded.as_slice())
+                }
+                (traffic, None) => (traffic, private),
             };
-            active.advance(epoch, ticks, snapshot.as_ref())?;
+            match active {
+                Active::Race(w) => w.advance_reports(epoch, ticks, snapshot.as_ref(), samples)?,
+                Active::Pits(_, w) => w.advance_with_traffic(epoch, ticks, snapshot.as_ref())?,
+            }
             let mut reply = active.reply(reports);
             if let Some(destinations) = destinations {
                 if reports.location_frames {

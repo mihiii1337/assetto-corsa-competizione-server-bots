@@ -271,6 +271,7 @@ pub struct Worker<'a> {
     formation_m: Option<f64>,
     phase: Phase,
     turns: traffic::FormationTurns,
+    entry_history: traffic::EntryHistory,
 }
 
 impl<'a> Worker<'a> {
@@ -337,6 +338,7 @@ impl<'a> Worker<'a> {
             formation_m,
             phase: Phase::Hold,
             turns: traffic::FormationTurns::default(),
+            entry_history: traffic::EntryHistory::default(),
         })
     }
 
@@ -408,6 +410,7 @@ impl<'a> Worker<'a> {
         }
         self.field = place_grid(self.course, &entries, self.tick(), self.formation_m)?;
         set_formation(&mut self.field, self.session.start_ms, &self.schedule);
+        self.entry_history = traffic::EntryHistory::default();
         self.session.entries = entries;
         self.session.clear_reports();
         Ok(())
@@ -427,7 +430,33 @@ impl<'a> Worker<'a> {
         ticks: u32,
         snapshot: Option<&Traffic>,
     ) -> Result<(), String> {
+        self.advance_reports(epoch, ticks, snapshot, &[])
+    }
+
+    fn advance_reports(
+        &mut self,
+        epoch: u64,
+        ticks: u32,
+        snapshot: Option<&Traffic>,
+        samples: &[traffic::RelaySample],
+    ) -> Result<(), String> {
+        if !samples.is_empty()
+            && snapshot.is_none_or(|t| {
+                t.cars.len() != samples.len()
+                    || t.cars
+                        .iter()
+                        .zip(samples)
+                        .any(|(car, sample)| car.number != sample.pose.number)
+            })
+        {
+            return Err("Match each source report to its observed car.".into());
+        }
         let (ticks, mut observed) = self.session.begin(epoch, self.tick(), ticks, snapshot)?;
+        let entry = if self.phase == Phase::Green {
+            None
+        } else {
+            Some(self.entry_history.update(samples))
+        };
         // Projection keeps the order of the current batch. The next
         // snapshot can list the same drivers in a different order.
         let mut numbers = [0; traffic::MAX_OBSERVED];
@@ -453,8 +482,12 @@ impl<'a> Worker<'a> {
             let ids = &numbers[..observed.len()];
             let tick = self.field.tick() + 1;
             let state = if age == 0 {
+                let turns = match &entry {
+                    Some(estimates) if phase == Phase::Formation => &estimates[..samples.len()],
+                    _ => &[],
+                };
                 self.field
-                    .step_with_turn_estimates(phase, &observed, ids, rates)
+                    .step_with_relay_turns(phase, &observed, ids, rates, turns)
             } else {
                 self.field
                     .step_with_projected_traffic(phase, &observed, ids)
