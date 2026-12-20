@@ -332,6 +332,7 @@ pub(super) struct Crossing {
     pub shift_allowed: bool,
     pub outside_pass: OutsidePass,
     pub rear_reserve: Option<RearReserve>,
+    pub rear_gap: Option<RearGap>,
     pub passing_pair: Option<PassingPair>,
     // Distance behind the leader to reserve for a row partner in a bend.
     pub partner_behind_m: f64,
@@ -437,6 +438,28 @@ impl Lane {
     }
 }
 
+// When the partner stops sending reports, keep the speed correction
+// for at most one response interval. Do not add a car to the traffic.
+#[derive(Clone, Copy)]
+pub(super) struct RearGap {
+    outside: u16,
+    tick: u64,
+    station: f64,
+    lead: f64,
+    forward: f64,
+}
+
+impl RearGap {
+    fn request(self, numbers: &[u16], tick: u64, station: f64) -> Option<f64> {
+        let elapsed = tick.checked_sub(self.tick)? as f64 / f64::from(HZ);
+        if numbers != [self.outside] || elapsed > RESPONSE_S {
+            return None;
+        }
+        let lead = self.lead + (station - self.station) - self.forward * elapsed;
+        Some(self.forward + (STOP_GAP_M - lead).min(0.) / RESPONSE_S)
+    }
+}
+
 pub(super) struct FrontRows {
     last_row_m: f64,
     request: f64,
@@ -506,6 +529,17 @@ impl RollingField {
             let Some(report) = partner else {
                 if let Some(pass) = prior_pass {
                     crossings[i].continue_pass(pass, None, speed, numbers);
+                } else if let Some(gap) = pos.rear_gap {
+                    if let Some(request) = gap.request(numbers, tick, self.station(pos)) {
+                        crossings[i].rear_gap = Some(gap);
+                        if request > 0. && front.as_ref().is_none_or(|f| pos.row_m > f.last_row_m) {
+                            front = Some(FrontRows {
+                                last_row_m: pos.row_m,
+                                request,
+                                correction: f64::INFINITY,
+                            });
+                        }
+                    }
                 }
                 continue;
             };
@@ -1141,6 +1175,25 @@ impl RollingField {
                 if near || crossing || straightening {
                     let along = body.velocity[0] * cos + body.velocity[1] * sin;
                     if let Some(car) = outside_cars().next() {
+                        // The outside car has passed. The partner is now
+                        // parallel and can catch us if we wait for the rows
+                        // behind it. Use only the normal stop gap.
+                        if near
+                            && closing.abs() <= PARALLEL_MPS
+                            && other.yaw_rate == 0.
+                            && lead <= ROW_M
+                            && gain < 0.
+                            && car.gap >= STOP_GAP_M
+                            && car.can_cause_braking()
+                        {
+                            crossings[i].rear_gap = Some(RearGap {
+                                outside: car.number,
+                                tick,
+                                station: self.station(pos),
+                                lead,
+                                forward,
+                            });
+                        }
                         let opening = along > forward || lead > STOP_GAP_M + body.half_length;
                         let time_to_respond =
                             car.gap + (car.speed - along) * RESPONSE_S < -STOP_GAP_M;
@@ -1239,6 +1292,27 @@ impl RollingField {
 mod tests {
     use super::*;
     use crate::{driver::CircuitLine, dynamics::Vehicle};
+
+    #[test]
+    fn limit_the_gap_correction_to_the_same_pass_and_one_response_interval() {
+        let gap = RearGap {
+            outside: 200,
+            tick: 100,
+            station: 120.,
+            lead: 8.,
+            forward: 13.,
+        };
+        // We travel 0.7 m while the partner gains 0.6 m on us.
+        let request = gap.request(&[200], 140, 120.7).unwrap();
+        assert!((request - 6.).abs() < 1e-9);
+        // Even if the partner closes the gap, do not exceed its speed.
+        assert_eq!(gap.request(&[200], 180, 120.5), Some(13.));
+        assert_eq!(gap.request(&[200], 181, 120.5), None);
+        assert_eq!(gap.request(&[200], 99, 120.), None);
+        for numbers in [&[][..], &[201], &[100, 200]] {
+            assert_eq!(gap.request(numbers, 140, 120.7), None);
+        }
+    }
 
     #[test]
     fn reserve_space_for_each_row_in_either_slot_order() {

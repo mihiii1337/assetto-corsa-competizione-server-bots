@@ -891,6 +891,37 @@ fn finish_the_yield_when_a_report_omits_cars_before_the_bend() {
 }
 
 #[test]
+fn keep_the_rear_gap_when_the_partner_report_stops_after_a_pass() {
+    let course = ClosedCourse::mixed().unwrap();
+    for slot in [1, 2] {
+        for interval in [1, 8, 40] {
+            for missing_partner in [0..0, 1380..1440, 1380..1460] {
+                let mut field = AssignedField::new(&course, &[slot, 3, 4]).unwrap();
+                let run = simulate_reports(
+                    &mut field,
+                    slot,
+                    161.62883,
+                    (0.43733, 1.01196, 13.2532, 0.89275),
+                    false,
+                    Reports {
+                        steps: 14 * HZ,
+                        cancel_after_s: Some(1.842307 - 1.01196),
+                        missing_partner: missing_partner.clone(),
+                        ..Reports::new(interval, Some(interval - 1))
+                    },
+                    Some((27.81998, 2.065, 32.62775)),
+                );
+                assert_eq!(
+                    run.contact_ticks, 0,
+                    "slot {slot}, interval {interval}, missing {missing_partner:?}"
+                );
+                assert!(run.min_follow_m > 4.8);
+            }
+        }
+    }
+}
+
+#[test]
 fn keep_room_for_the_row_partner_when_the_outside_car_turns_away() {
     let course = ClosedCourse::mixed().unwrap();
     for (station, change, outside, straighten_s, turn, interval, phase) in [
