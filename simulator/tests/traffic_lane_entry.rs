@@ -1202,6 +1202,18 @@ fn keep_clear_of_a_crossing_during_an_outside_pass() {
             (-0.60596, 1.3639, 13.2013, 1.44013),
             (23.96984, 2.31317, 27.63566),
         ),
+        // The bend is near the end of the pass. Braking for the
+        // outside car puts the tail in the path of the row partner.
+        (
+            126.26869,
+            (0.545414, 0.997729, 12.708604, 0.653788),
+            (20.886287, 2.370136, 22.881409),
+        ),
+        (
+            123.7972,
+            (-0.507229, 0.766802, 14.083467, 0.760574),
+            (23.599343, 2.123632, 23.256954),
+        ),
     ] {
         for slot in [1, 2] {
             for slots in [[slot, 3, 4], [4, 3, slot]] {

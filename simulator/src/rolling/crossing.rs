@@ -1,13 +1,16 @@
 //! Keep a rear row from braking a driver into the path of a car
 //! that is crossing behind it. All distances refer to vehicle centres.
 use super::{Body, Lane, RollingField, OFFSET_M, ROW_M, TARGET_KMH};
-use crate::driver::{FormationPass, BOX_SPEED, LANE_SPEED, STOP_GAP_M, YIELD_SPEED};
+use crate::driver::{
+    FormationPass, BOX_SPEED, CROSSING_TIME_S, LANE_SPEED, STOP_GAP_M, YIELD_SPEED,
+};
 use crate::dynamics::HZ;
 use crate::field::MAX_CARS;
 
 // At this speed it takes about two seconds to close the normal side gap.
 const MIN_CLOSING_MPS: f64 = 0.65;
 const PACE: f64 = TARGET_KMH / 3.6;
+const STRAIGHT_M: f64 = 62.;
 const RESPONSE_S: f64 = 0.2;
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
@@ -219,18 +222,32 @@ impl Lane {
     // Check every segment, including short bends
     // that end parallel to the original heading. Allow 1 cm per metre.
     fn straight(&self, s: f64, sin: f64, cos: f64) -> bool {
-        self.straight_for(s, sin, cos, 62.)
+        self.straight_for(s, sin, cos, STRAIGHT_M)
     }
 
     fn straight_for(&self, s: f64, sin: f64, cos: f64, look_m: f64) -> bool {
-        let end = s + look_m;
-        if s < look_m || end > self.line.length_m() {
+        self.straight_between(s - look_m, s + look_m, sin, cos)
+    }
+
+    fn straight_for_pass(&self, finish: f64, speed: f64, sin: f64, cos: f64) -> bool {
+        // At the end of the pass the outside car is one stop gap ahead.
+        // Use its traffic preview if that distance is shorter than the
+        // normal check. Keep the full distance behind the pair.
+        let preview = STOP_GAP_M + speed * CROSSING_TIME_S;
+        self.straight_between(
+            finish - STRAIGHT_M,
+            finish + preview.min(STRAIGHT_M),
+            sin,
+            cos,
+        )
+    }
+
+    fn straight_between(&self, from: f64, end: f64, sin: f64, cos: f64) -> bool {
+        if from < 0. || end > self.line.length_m() {
             return false;
         }
         let path = self.line.path();
-        let start = path
-            .partition_point(|p| p.s <= s - look_m)
-            .saturating_sub(1);
+        let start = path.partition_point(|p| p.s <= from).saturating_sub(1);
         path[start..]
             .windows(2)
             .take_while(|p| p[0].s < end)
@@ -714,9 +731,10 @@ impl RollingField {
                 if let Some(car) = outside_cars().find(|v| v.blocks_move(PACE)) {
                     // At the speed limit the pass takes the longest.
                     let time = (STOP_GAP_M - car.gap) / (car.speed - PACE);
+                    let finish = progress + PACE * time;
                     if lateral > time * closing
-                        && lead + time.max(1.5) * gain > length + 0.30
-                        && lane.straight(progress + PACE * time, sin, cos)
+                        && lead + time.max(CROSSING_TIME_S) * gain > length + 0.30
+                        && lane.straight_for_pass(finish, car.speed, sin, cos)
                     {
                         crossings[i].pass.parallel_side = -side;
                     }
@@ -890,6 +908,17 @@ mod tests {
         assert!(!lane.straight(70., 0., 1.));
         assert!(!lane.straight(105., 0., 1.));
         assert!(lane.straight(160., 0., 1.));
+    }
+
+    #[test]
+    fn reserve_the_traffic_preview_after_a_parallel_pass() {
+        let line = CircuitLine::new(&[[0., 0.], [140., 0.], [160., 5.]]).unwrap();
+        let lane = Lane::new(&line, 0.).unwrap();
+        // The pass ends 42 m before the bend. At 22 m/s the outside
+        // car needs 39 m. At 26 m/s it needs 45 m.
+        assert!(lane.straight_for_pass(98., 22., 0., 1.));
+        assert!(!lane.straight_for_pass(98., 26., 0., 1.));
+        assert!(!lane.straight_for_pass(60., 22., 0., 1.));
     }
 
     #[test]
