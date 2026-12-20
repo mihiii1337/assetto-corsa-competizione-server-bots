@@ -1,10 +1,16 @@
 # Runtime dependencies and offline checks
 
-The Windows offline viewer and standalone driver can read [local JSON outlines and CSV racing lines](local-outlines.md) with the [same Rust reader](../track_outline.rs). The reader builds a circuit in memory. It can add height to a racing line from a local position recording. The live driver needs a separate profile.
+The Windows offline viewer and standalone driver can read [local JSON outlines and CSV racing lines](local-outlines.md) with the [same Rust reader](../track_outline.rs). The reader builds a circuit in memory. It can add height to a racing line from a local position recording. Session garage needs a separate profile.
 
 The Windows worker also accepts a [Nürburgring GP profile](gp-profile.md). This option requires its own cache and measured pit and grid references. The previous C interfaces keep the Misano defaults.
 
 The Windows preview launches `engine/driver.exe` to run a shared simulation for the connected cars. Here, **host** means the Rust application and its worker. **Game** means routines or data from the user's installed copy of Assetto Corsa Competizione. The checks below are criteria for replacing each dependency. They do not imply that a replacement has passed.
+
+## Independent Windows app
+
+The [circuit app](../rust-client/src/circuit_main.rs) uses [PrivateSession](../rust-client/src/circuits.rs) in the same process. The bridge dependency in the client manifest has no default features. The application does not load the game executable, search for a game installation or start the garage worker. The independent Rust model controls the cars and calculates their motion. The driver still needs a compatible server and local measurements for the selected circuit.
+
+Use **Record** only when you want to create local measurements. That operation reads the running game on Windows. The [independent build](../BUILDING.md#build-the-independent-windows-app) contains no circuit files. It keeps the controller settings separate from Session garage.
 
 ## Offline race
 

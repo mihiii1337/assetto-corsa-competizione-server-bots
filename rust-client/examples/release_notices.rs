@@ -54,9 +54,13 @@ fn license_files(package: &Package) -> io::Result<Vec<PathBuf>> {
     files.sort();
     Ok(files)
 }
-fn generate(root: &Path, dest: &Path) -> io::Result<()> {
+fn generate(root: &Path, dest: &Path, independent: bool) -> io::Result<()> {
     let mut packages = BTreeMap::new();
     for name in ["rust-bridge", "rust-client"] {
+        // The client manifest already includes the bridge without the game feature.
+        if independent && name == "rust-bridge" {
+            continue;
+        }
         let command = Command::new(env::var_os("CARGO").unwrap_or_else(|| OsString::from("cargo")))
             .args([
                 "metadata",
@@ -81,11 +85,13 @@ fn generate(root: &Path, dest: &Path) -> io::Result<()> {
         }
     }
     let mut lines = vec!["Third-party notices".to_owned(), String::new()];
-    lines.extend([
-        "Unicorn Engine 2.1.4 (Windows x64) | See engine/UNICORN-COPYING.txt".to_owned(),
-        "Upstream source: https://github.com/unicorn-engine/unicorn/tree/2.1.4".to_owned(),
-        String::new(),
-    ]);
+    if !independent {
+        lines.extend([
+            "Unicorn Engine 2.1.4 (Windows x64) | See engine/UNICORN-COPYING.txt".to_owned(),
+            "Upstream source: https://github.com/unicorn-engine/unicorn/tree/2.1.4".to_owned(),
+            String::new(),
+        ]);
+    }
     let mut notices: Vec<(String, Vec<String>)> = vec![];
     let mut known = BTreeMap::new();
     for p in packages.values() {
@@ -121,16 +127,18 @@ fn generate(root: &Path, dest: &Path) -> io::Result<()> {
     fs::write(dest, lines.join("\n"))
 }
 fn main() -> io::Result<()> {
-    let mut args = env::args_os().skip(1);
+    let mut args = env::args_os().skip(1).peekable();
     let destination = args
         .next()
         .map(PathBuf::from)
         .ok_or_else(|| io::Error::other("Expected the notice destination"))?;
+    let independent = args.next_if(|a| a == "--independent").is_some();
     if args.next().is_some() {
         return Err(io::Error::other("Expected one destination"));
     }
     generate(
         Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap(),
         &destination,
+        independent,
     )
 }

@@ -10,13 +10,13 @@ Use this experimental mode to test the independent Rust driver. The app uses loc
 
 ## Prepare the files
 
-1. [Build the Windows app](../BUILDING.md) from source. To open the page directly, run this command from the project folder.
+1. [Build the independent Windows app](../BUILDING.md#build-the-independent-windows-app). Extract the ZIP and start **Circuit Sessions.exe**. You can also open the same page in the full launcher. For the full launcher, run this command from the project folder.
 
    ```powershell
    cargo run --locked --release --manifest-path rust-client/Cargo.toml --bin assetto-corsa-competizione-server-bots -- --circuits
    ```
 
-2. Find the [file name for the circuit](assigned-driver.md#select-a-local-layout-by-server-id). Put the files in one local folder. The default folder is `%LOCALAPPDATA%\ACCD Bot Client\circuits`. If you have an earlier test folder under `offline-layouts\server-tracks-93`, the app can use it when the default folder is absent.
+2. Find the [file name for the circuit](assigned-driver.md#select-a-local-layout-by-server-id). Put the files in one local folder. For **Circuit Sessions.exe**, the default folder is `%LOCALAPPDATA%\ACCD Bot Client\independent\circuits`. Its settings file is `%LOCALAPPDATA%\ACCD Bot Client\independent\settings.json`. Use **Folder** to select existing measurements. The app saves the selection when you start the bots. It does not save the password or modify the settings of Session garage. For the full launcher, the default folder is `%LOCALAPPDATA%\ACCD Bot Client\circuits`. If you have an earlier test folder under `offline-layouts\server-tracks-93`, the app can use it when the default folder is absent.
 3. Supply the racing line, recorded heights, sector positions and one source for the pit lane. For example, use these files for the Red Bull Ring.
 
    | File | Function |
@@ -70,7 +70,9 @@ To replace a pit path from an earlier version, use a new folder. The recorder ke
 1. Select **Circuit sessions**. Select **Folder** to change the folder. Use **Refresh** after you add a file.
 2. Select the circuit on the server. The count shows how many sets of files the app found. The app checks the contents of the selected set at start.
 3. Enter the private IPv4 address or loopback address. Enter the TCP and UDP ports. Select 1 to 24 bots. Enter the driver password only if the server requires it.
-4. Select **Start bots**. The app saves the circuit ID, folder, address, ports and group size in `%LOCALAPPDATA%\ACCD Bot Client\settings.json`. Session garage uses the same address, ports and group size. The app does not save the password. A change to the address or a port clears both password fields.
+4. Select **Start bots**. Both applications save the circuit ID, folder, address, ports and group size. They do not save passwords. A change to the address or a port clears the password.
+   - **Circuit Sessions.exe** uses `%LOCALAPPDATA%\ACCD Bot Client\independent\settings.json`.
+   - **Server Bots.exe** uses `%LOCALAPPDATA%\ACCD Bot Client\settings.json`. Only this launcher shares the address, ports and group size with Session garage. An address or port change also clears the garage password.
 5. Check the pit boxes and speeds. In the race, check the grid positions. The first crossing after green starts the clock for each car. A car that passed the line before green must cross it again to start its first timed lap. Allow time for two full laps. The table shows the times from the driver. Use the server results to confirm the times.
 6. Select **Stop bots** before you change the circuit or group size. The app waits up to 12 seconds for the first UDP heartbeat from each connection. The group stops if a TCP connection closes or a car receives no heartbeat for 10 seconds. The app does not retry a rejected connection.
 

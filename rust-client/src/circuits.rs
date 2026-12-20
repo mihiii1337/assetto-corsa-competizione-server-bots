@@ -201,7 +201,9 @@ impl Drop for Panel {
 }
 impl Panel {
     pub fn new(p: &Preferences) -> Self {
-        let folder = folder(p);
+        Self::with_folder(p, folder(p))
+    }
+    pub(super) fn with_folder(p: &Preferences, folder: PathBuf) -> Self {
         Self {
             layouts: Vec::new(),
             folder,
@@ -354,7 +356,10 @@ impl Panel {
         );
         ui.add_space(6.);
         if blocked {
-            ui.colored_label(ALERT,"Wait for the current session to stop. Use Session garage to stop the game profiles.");
+            ui.colored_label(
+                ALERT,
+                "Wait for the active task to stop before you start a new session.",
+            );
             return;
         }
         let busy = self.running();
@@ -667,7 +672,7 @@ impl Panel {
                                 ui.monospace(
                                     car["bestMs"]
                                         .as_i64()
-                                        .map(session::lap_time)
+                                        .map(lap_time)
                                         .unwrap_or_else(|| "–".into()),
                                 );
                                 ui.end_row();
