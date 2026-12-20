@@ -1456,6 +1456,59 @@ fn keep_the_rear_gap_if_the_partner_can_cross_before_the_bend() {
 }
 
 #[test]
+fn leave_room_when_the_partner_gains_on_us_after_braking() {
+    let course = ClosedCourse::mixed().unwrap();
+    for (station, change, outside, turn_s, timing) in [
+        // The partner turns away as the outside car draws level.
+        // Both cars have room to rotate after the outside car passes.
+        (
+            158.70469,
+            (-0.45196, 0.30846, 9.02128, 0.92542),
+            (25.80035, 2.29575, 25.83374),
+            1.639498,
+            (12, 6),
+        ),
+        // We can open the rear gap after braking. The outside car
+        // still has more than one response interval before it is close.
+        (
+            146.7262,
+            (0.27359, 1.143, 13.02372, 0.8865),
+            (39.20267, 2.065, 28.90596),
+            1.856227,
+            (1, 0),
+        ),
+    ] {
+        for slot in [1, 2] {
+            for (interval, phase) in [timing, (40, 39)] {
+                let mut field = AssignedField::new(&course, &[slot, 3, 4]).unwrap();
+                let run = simulate_reports(
+                    &mut field,
+                    slot,
+                    station,
+                    change,
+                    false,
+                    Reports {
+                        steps: 14 * HZ,
+                        cancel_after_s: Some(turn_s - change.1),
+                        ..Reports::new(interval, Some(phase))
+                    },
+                    Some(outside),
+                );
+                assert_eq!(
+                    run.contact_ticks, 0,
+                    "slot {slot}, station {station}, interval {interval}"
+                );
+                assert!(run.min_follow_m > 4.8);
+                assert!(run.brakes.iter().any(|t| *t < 2 * HZ));
+                if outside.1 < 2.10 {
+                    assert!(run.brakes.iter().any(|t| (3 * HZ..4 * HZ).contains(t)));
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn keep_the_normal_gap_when_the_partner_continues_across_the_lane() {
     let course = ClosedCourse::mixed().unwrap();
     let mut field = AssignedField::new(&course, &[2, 4, 3]).unwrap();

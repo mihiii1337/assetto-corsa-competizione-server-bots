@@ -60,6 +60,12 @@ fn minimum_lead(
     lead + (dx * cos + dy * sin).min(0.) * time
 }
 
+// The radius from each centre to the farthest corner allows any heading.
+fn turn_clearance(driver: &Body, partner: &Body) -> f64 {
+    let radius = |car: &Body| car.half_length.hypot(car.half_width);
+    radius(driver) + radius(partner) + 0.30
+}
+
 impl PassingPair {
     fn can_straighten(
         self,
@@ -72,14 +78,13 @@ impl PassingPair {
     ) -> bool {
         // Reject a turn towards our path. A steady heading can continue.
         // For more than 0.30 m of nose movement, check the space for
-        // both cars at any heading. Each radius reaches the farthest corner.
-        let radius = |car: &Body| car.half_length.hypot(car.half_width);
+        // both cars at any heading.
         previous == Some(self)
             // Projection can give parallel motion a small negative speed.
             && closing >= -PARALLEL_MPS
             && side * partner.yaw_rate >= 0.
             && (partner.half_length * partner.yaw_rate.abs() * time <= 0.30
-                || min_lead > radius(driver) + radius(partner) + 0.30)
+                || min_lead > turn_clearance(driver, partner))
     }
 }
 
@@ -894,14 +899,23 @@ impl RollingField {
                     // limit for the latest end and the road length check.
                     let enters =
                         crossing && lateral <= width + duration(speed.min(forward)) * closing;
-                    // Use the time at the lane speed limit if the
-                    // partner gains on us.
+                    // At the partner speed the outside car needs this
+                    // much time to gain the rest of a stop gap. If the
+                    // pass takes longer, our lead must then be at least
+                    // as large as it is now. Allow the shorter turn check
+                    // only if that lead gives both cars room to rotate.
+                    // Keep the full time for the minimum lead and road.
+                    let turn_time = if lead > turn_clearance(&body, &other) {
+                        duration(forward)
+                    } else {
+                        lane_time
+                    };
                     let continues = pair.can_straighten(
                         pos.passing_pair,
                         (&body, &other),
                         side,
                         closing,
-                        lane_time,
+                        turn_time,
                         minimum_lead(&body, &other, (sin, cos), lead, lane_time),
                     );
                     let slow = |time| {
@@ -1032,8 +1046,6 @@ impl RollingField {
                 && clear
                 && lead > length + 0.30
                 && forward < LANE_SPEED
-                && (body.velocity[0] * cos + body.velocity[1] * sin > forward
-                    || lead > STOP_GAP_M + body.half_length)
                 && (width - 0.5..2. * OFFSET_M).contains(&lateral)
                 && lateral < width + closing.max(0.) * 2. * RESPONSE_S
                 && closing >= -PARALLEL_MPS
@@ -1042,11 +1054,19 @@ impl RollingField {
                 && lane.straight_for(progress, sin, cos, 2. * forward)
             {
                 crossings[i].rear_reserve = outside_cars().find_map(|car| {
-                    // A steady crossing needs the normal gap. Start only
-                    // when the partner turns away on a long straight.
-                    // The same pair can continue as the bend gets nearer.
-                    let turns_back =
-                        side * other.yaw_rate > 0. && lane.straight(progress, sin, cos);
+                    // When the partner gains on us, we can still open
+                    // the gap after braking. Require a full stop gap
+                    // behind us. For a new pass, keep the outside car
+                    // a stop gap behind us for one response interval.
+                    let along = body.velocity[0] * cos + body.velocity[1] * sin;
+                    let opening = along > forward || lead > STOP_GAP_M + body.half_length;
+                    if !opening && (brake > 0. || lead < STOP_GAP_M) {
+                        return None;
+                    }
+                    let time_to_respond = car.gap + (car.speed - along) * RESPONSE_S < -STOP_GAP_M;
+                    let turns_back = (opening || time_to_respond)
+                        && side * other.yaw_rate > 0.
+                        && lane.straight(progress, sin, cos);
                     car.rear_reserve(
                         numbers[report.index],
                         lead,
