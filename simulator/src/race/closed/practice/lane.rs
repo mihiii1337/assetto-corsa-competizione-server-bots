@@ -81,16 +81,23 @@ impl Lane {
         let width = distance(box_pos, foot);
         let merge = at + 12.;
         if !(3.5 - LENGTH_TOLERANCE_M..=12. + LENGTH_TOLERANCE_M).contains(&width) {
-            return Err(format!("The box offset is {width:.3} m. Use 3.5 to 12 m."));
+            let reason = if width < 3.5 {
+                "below the minimum of 3.5 m"
+            } else {
+                "above the maximum of 12 m"
+            };
+            return Err(format!(
+                "The box offset is {width:.3} m (rounded). The measured offset is {reason}."
+            ));
         }
         if at < 0.5 {
             return Err(format!(
-                "The lane starts {at:.3} m before the box. Allow at least 0.5 m."
+                "The lane starts {at:.3} m before the box (rounded). The measured distance is below the minimum of 0.5 m."
             ));
         }
         if limit - merge < 6. {
             return Err(format!(
-                "The distance from the box along the lane to the speed limit marker is {:.3} m. Allow at least 18 m.",
+                "The distance from the box along the lane to the speed limit marker is {:.3} m (rounded). The measured distance is below the minimum of 18 m.",
                 limit - at
             ));
         }
@@ -134,7 +141,7 @@ impl Lane {
             let rise = (w[0][1] - w[1][1]).abs();
             if rise > 0.2 * step {
                 return Err(format!(
-                    "The departure grade is {:.2}% at {length:.3} m. The maximum is 20%. Check the heights.",
+                    "The departure grade is {:.2}% (rounded) at {length:.3} m. The grade is above the maximum of 20%. Check the heights.",
                     100. * rise / step
                 ));
             }

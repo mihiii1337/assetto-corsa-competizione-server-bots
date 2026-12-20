@@ -582,6 +582,54 @@ fn identify_the_failed_box_measurement() {
 }
 
 #[test]
+fn compare_box_distances_before_rounding() {
+    let check = |at: f64, width: f64| {
+        let mut layout = parallel_lane(12.);
+        let (sin, cos) = 0.37_f64.sin_cos();
+        let [x, y, z] = layout.lane[0];
+        let pos = [x + at * cos - width * sin, y, z + at * sin + width * cos];
+        layout.boxes = vec![(7, pos)];
+        ClosedCourse::mixed().unwrap().with_pit_lane(layout)
+    };
+    // The speed limit marker is 90 m from the start of the lane.
+    for (at, width, rounded, reason) in [
+        (30., 3.4999, "3.500 m", "below the minimum of 3.5 m"),
+        (30., 12.0001, "12.000 m", "above the maximum of 12 m"),
+        (0.4999, 5., "0.500 m", "below the minimum of 0.5 m"),
+        (72.0001, 5., "18.000 m", "below the minimum of 18 m"),
+    ] {
+        let e = check(at, width).err().unwrap();
+        assert!(
+            e.starts_with("Pit box 7.") && e.contains(rounded) && e.contains(reason),
+            "{e}"
+        );
+    }
+    check(30., 3.5001).unwrap();
+    check(30., 11.9999).unwrap();
+    check(0.5001, 5.).unwrap();
+    check(71.9999, 5.).unwrap();
+}
+
+#[test]
+fn compare_departure_grade_before_rounding() {
+    // The first step of the turn has the maximum grade. The offset
+    // decreases from 6 m to 6 * (23/24)^2 in the first 0.5 m.
+    let fraction = 1. - (23_f64 / 24.).powi(2);
+    let step = 0.5_f64.hypot(6. * fraction);
+    let check = |percent: f64| {
+        let mut layout = parallel_lane(12.);
+        layout.boxes[0].1[1] = step * percent / (100. * fraction);
+        ClosedCourse::mixed().unwrap().with_pit_lane(layout)
+    };
+    check(19.996).unwrap();
+    let e = check(20.004).err().unwrap();
+    assert!(
+        e.contains("20.00%") && e.contains("above the maximum of 20%"),
+        "{e}"
+    );
+}
+
+#[test]
 fn give_the_grade_and_the_distance_from_the_box() {
     let mut lane = parallel_lane(12.);
     lane.boxes[0].1[1] += 3.;
