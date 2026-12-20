@@ -1,7 +1,7 @@
 //! Transport for one car. Dropping the connection stops its reader.
 use super::{relay, PrivateSession};
 use crate::{
-    independent::{Assignment, Observation, StartPlan},
+    independent::{traffic::MAX_OBSERVED, Assignment, LocalCar, Observation, StartPlan},
     join::Join,
     schedule::Schedule,
 };
@@ -76,8 +76,39 @@ impl Drop for Peer {
     }
 }
 
+// Assignment::read checks the number and slot ranges. The server can
+// give this car a different number if the requested number is in use.
+fn check_assignment(
+    join: &Join,
+    car: Assignment,
+    mut previous: impl Iterator<Item = Assignment>,
+) -> io::Result<()> {
+    if (car.model, car.udp_port) != (join.model, join.udp) {
+        return Err(io::Error::other(
+            "Check the car model and UDP port on the server.",
+        ));
+    }
+    if previous.any(|p| {
+        p.number == car.number
+            || p.car_id == car.car_id
+            || p.connection_id == car.connection_id
+            || p.slot == car.slot
+    }) {
+        return Err(io::Error::other(
+            "The server repeated a race number, car ID, connection ID or pit box.",
+        ));
+    }
+    Ok(())
+}
+
 impl Peer {
-    pub fn open(s: &PrivateSession, number: u16, lap_m: f64, group: u64) -> io::Result<Self> {
+    pub fn open(
+        s: &PrivateSession,
+        number: u16,
+        lap_m: f64,
+        group: u64,
+        peers: &[Self],
+    ) -> io::Result<Self> {
         let join = Join {
             host: s.host,
             tcp: s.tcp,
@@ -93,11 +124,7 @@ impl Peer {
         };
         let (tcp, udp, welcome) = join.connect()?;
         let car = Assignment::read(&welcome, &s.track).map_err(io::Error::other)?;
-        if (car.number, car.model, car.udp_port) != (join.number, join.model, join.udp) {
-            return Err(io::Error::other(
-                "Check the car number, car model and UDP port on the server.",
-            ));
-        }
+        check_assignment(&join, car, peers.iter().map(|p| p.car))?;
         let plan = StartPlan::read(&welcome, &s.track, lap_m).map_err(io::Error::other)?;
         tcp.set_nodelay(true)?;
         tcp.set_write_timeout(Some(Duration::from_secs(1)))?;
@@ -105,7 +132,7 @@ impl Peer {
         let mut input = tcp.try_clone()?;
         let (tx, incoming) = mpsc::sync_channel(64);
         thread::Builder::new()
-            .name(format!("field-{number}"))
+            .name(format!("field-{}", car.number))
             .spawn(move || {
                 let mut length = [0; 2];
                 while input.read_exact(&mut length).is_ok() {
@@ -208,7 +235,7 @@ impl Peer {
 // into itself. Keep a stable observation number for each other car.
 #[derive(Default)]
 pub(super) struct Outside {
-    pub local: Vec<u16>,
+    pub local: Vec<LocalCar>,
     cars: BTreeMap<u16, (Instant, Observation)>,
 }
 impl Outside {
@@ -220,12 +247,16 @@ impl Outside {
     }
     fn store(&mut self, row: &[u8; 63], now: Instant) -> io::Result<()> {
         let id = u16::from_le_bytes([row[0], row[1]]);
-        if self.local.contains(&id) {
+        if self.local.iter().any(|car| car.car_id == id) {
             return Ok(());
         }
         let number = match self.cars.get(&id) {
             Some((_, car)) => car.number,
-            None => (901..=924)
+            // Keep the same capacity if the server gives one or more
+            // numbers in this range to local cars.
+            None => (901..=999)
+                .filter(|&n| self.local.iter().all(|car| car.number != n))
+                .take(MAX_OBSERVED)
                 .find(|&n| self.cars.values().all(|(_, car)| car.number != n))
                 .ok_or_else(|| io::Error::other("More than 24 other cars."))?,
         };
@@ -252,6 +283,87 @@ impl Outside {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn accept_a_new_number_and_reject_conflicting_assignments() {
+        let join = Join {
+            host: std::net::Ipv4Addr::LOCALHOST,
+            tcp: 49632,
+            udp: 49631,
+            password: String::new(),
+            identity: "Test".into(),
+            team: "Test".into(),
+            first: "Test".into(),
+            last: "Car".into(),
+            short: "TST".into(),
+            number: 101,
+            model: 35,
+        };
+        let first = Assignment {
+            udp_port: join.udp,
+            connection_id: 1,
+            car_id: 1001,
+            number: 1,
+            slot: 1,
+            model: join.model,
+        };
+        check_assignment(&join, first, std::iter::empty()).unwrap();
+        let next = Assignment {
+            connection_id: 2,
+            car_id: 1002,
+            number: 901,
+            slot: 2,
+            ..first
+        };
+        let check = |car| check_assignment(&join, car, std::iter::once(first));
+        check(next).unwrap();
+        for conflict in [
+            Assignment { number: 1, ..next },
+            Assignment {
+                car_id: 1001,
+                ..next
+            },
+            Assignment {
+                connection_id: 1,
+                ..next
+            },
+            Assignment { slot: 1, ..next },
+            Assignment { model: 36, ..next },
+            Assignment {
+                udp_port: 49630,
+                ..next
+            },
+        ] {
+            assert!(check(conflict).is_err());
+        }
+    }
+
+    #[test]
+    fn reserve_assigned_numbers_for_local_cars_across_sessions() {
+        let mut cache = Outside::default();
+        for id in 1..=24 {
+            cache.local.push(LocalCar {
+                car_id: id,
+                number: 900 + id,
+            });
+        }
+        let now = Instant::now();
+        let mut row = [0; 63];
+        for _ in 0..2 {
+            for id in 1001u16..=1024 {
+                row[..2].copy_from_slice(&id.to_le_bytes());
+                cache.store(&row, now).unwrap();
+            }
+            let other = cache.snapshot(now);
+            assert_eq!(other.len(), MAX_OBSERVED);
+            for (car, number) in other.iter().zip(925..=948) {
+                assert_eq!(car.number, number);
+            }
+            row[..2].copy_from_slice(&1025u16.to_le_bytes());
+            assert!(cache.store(&row, now).is_err());
+            cache.reset();
+        }
+    }
     #[test]
     fn count_the_initial_timeout_from_the_first_registration() {
         let mut h = Heartbeat {
@@ -320,7 +432,10 @@ mod tests {
     #[test]
     fn skip_local_cars_and_expire_other_cars() {
         let mut cache = Outside::default();
-        cache.local.push(1001);
+        cache.local.push(LocalCar {
+            car_id: 1001,
+            number: 1,
+        });
         let now = Instant::now();
         let mut row = [0; 63];
         row[..2].copy_from_slice(&1001u16.to_le_bytes());

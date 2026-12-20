@@ -548,7 +548,7 @@ impl Panel {
                     ui,
                     "Join during practice or qualifying. Use short formation type 3.",
                 );
-                caption(ui, "Reserve numbers 101 to 124 for the bots.");
+                caption(ui, "The server can assign different race numbers.");
                 ui.add_enabled_ui(!busy, |ui| {
                     ui.horizontal_wrapped(|ui| {
                         ui.vertical(|ui| {

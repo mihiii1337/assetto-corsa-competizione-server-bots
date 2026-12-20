@@ -11,7 +11,7 @@ use std::{
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
-/// Use one fresh group of car numbers. No connection starts until the
+/// Use the race numbers that the server assigns. No connection starts until the
 /// layout, timing lines and pit lane have loaded.
 pub struct PrivateSession {
     pub track: String,
@@ -59,15 +59,10 @@ impl PrivateSession {
                 return Ok(());
             }
             report(json!({"phase":"Connecting","connected":peers.len()}));
-            let peer = Peer::open(self, n, road.length_m(), group)?;
-            if peers.iter().any(|p| {
-                p.car.car_id == peer.car.car_id
-                    || p.car.connection_id == peer.car.connection_id
-                    || p.car.slot == peer.car.slot
-                    || p.plan != peer.plan
-            }) {
+            let peer = Peer::open(self, n, road.length_m(), group, &peers)?;
+            if peers.iter().any(|p| p.plan != peer.plan) {
                 return Err(io::Error::other(
-                    "The server gave inconsistent assignments or start zones.",
+                    "The server gave inconsistent start zones.",
                 ));
             }
             peers.push(peer);
@@ -83,7 +78,7 @@ impl PrivateSession {
             lines: false,
         };
         let mut outside = Outside::default();
-        outside.local = peers.iter().map(|p| p.car.car_id).collect();
+        outside.local = peers.iter().map(|p| p.car.local_car()).collect();
         let mut field = None;
         let mut locations = updates::Locations::default();
         let mut state = Run::default();

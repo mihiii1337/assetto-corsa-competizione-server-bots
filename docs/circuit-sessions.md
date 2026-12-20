@@ -6,7 +6,7 @@ Use this experimental mode to test the independent Rust driver. The app uses loc
 
 1. Use a test server that you control. Set `registerToLobby` to `0` in the active ACCD configuration. Check this setting before you start the bots. The server can send valid lap times to the public lobby. A private IP address does not prevent this.
 2. Select practice or qualifying before the race. Set `shortFormationLap` to `1` and `formationLapType` to `3` in the server settings. The tests used a 30-second countdown.
-3. Reserve car numbers 101 to 124. Permit car model 35. Allow one connection and one free pit box for each bot. The grid can have a maximum of 24 slots. Include human drivers and empty slots in this count.
+3. The app requests race numbers 101 to 124. If the server assigns a different number, use that number to find the car in the results. The driver name still shows the requested number. Permit car model 35. Allow one connection and one free pit box for each bot. The grid can have a maximum of 24 slots. Include human drivers and empty slots in this count.
 
 ## Prepare the files
 
