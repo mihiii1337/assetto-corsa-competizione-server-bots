@@ -1459,6 +1459,26 @@ fn keep_the_rear_gap_if_the_partner_can_cross_before_the_bend() {
 fn keep_the_same_pair_clear_as_the_rear_gap_and_distance_to_the_bend_change() {
     let course = ClosedCourse::mixed().unwrap();
     for (slot, station, change, outside, turn_s, interval, phase) in [
+        // The outside car gets clear before the partner can close the
+        // rear gap. Braking for the outside car causes rear contact.
+        (
+            1,
+            165.23175,
+            (-1.1327, 0.75503, 9.68349, 0.9413),
+            (26.8378, 2.32906, 26.96345),
+            1.738882,
+            40,
+            8,
+        ),
+        (
+            2,
+            162.7109,
+            (0.09874, 1.10457, 12.26784, 0.88959),
+            (29.63916, 2.43438, 31.77565),
+            1.778901,
+            12,
+            4,
+        ),
         (
             2,
             163.48212,
