@@ -60,6 +60,8 @@ To replace a pit path from an earlier version, use a new folder. The recorder ke
 5. Check the pit boxes and speeds. In the race, check the grid positions. The first crossing after green starts the clock for each car. A car that passed the line before green must cross it again to start its first timed lap. Allow time for two full laps. The table shows the times from the driver. Use the server results to confirm the times.
 6. Select **Stop bots** before you change the circuit or group size. The app waits up to 12 seconds for the first UDP heartbeat from each connection. The group stops if a TCP connection closes or a car receives no heartbeat for 10 seconds. The app does not retry a rejected connection.
 
+Use one group for one race. The server can end overtime early. If the next session starts before the group has all race results, the app disconnects the group. Check the results on the server. Start a new group in practice or qualifying for the next event.
+
 ### Check the countdown
 
 The driver waits for all clients to receive the same grid. The session clock continues during this wait. If the grid arrives 0.8 seconds after the start of a 30-second countdown, 29.2 seconds remain.
