@@ -91,6 +91,32 @@ impl RearReserve {
             .then_some(limit.min(forward))
     }
 
+    // Allow for the distance we gain as we match the partner speed
+    // over one response interval.
+    fn target_gap(self, gap: f64, gain: f64) -> f64 {
+        match self.mode {
+            GapMode::FullRow => ROW_M,
+            GapMode::EarlyEntry => gap.max(ROW_M - gain.max(0.) * RESPONSE_S * 0.5),
+        }
+    }
+
+    // A turn can end the parallel approach before the car passes.
+    // Keep the extra row gap only while both cars are in the report.
+    // Do not use the previous speed or give permission to pass.
+    fn during_turn(self, car: &OutsideCar, partner: u16, tick: u64) -> Option<Self> {
+        (self.pair.partner == partner
+            && self.pair.outside == car.number
+            && tick <= self.until
+            && car.can_cause_braking()
+            && car.gap > -2. * (car.speed - PACE)
+            && car.gap < STOP_GAP_M)
+            .then_some(Self {
+                matched_speed: None,
+                until: tick.saturating_add(1),
+                ..self
+            })
+    }
+
     // After the pass, reduce the extra gap only for the same pair.
     // Stop when the outside car gains one second of travel beyond
     // the stop gap. Require both reports on each subsequent step.
@@ -182,6 +208,33 @@ impl OutsideCar {
         {
             return None;
         }
+        Self::relative(body, other, number, side, (sin, cos))
+    }
+
+    fn turning_away(
+        body: &Body,
+        other: &Body,
+        number: u16,
+        side: f64,
+        heading: f64,
+        (sin, cos): (f64, f64),
+    ) -> Option<Self> {
+        // Check the heading and velocity independently. A car can slide.
+        let (across, along) = (other.yaw - heading).sin_cos();
+        let outward = side * (other.velocity[0] * sin - other.velocity[1] * cos);
+        if side * other.yaw_rate >= 0. || side * across >= 0. || along <= 0. || outward <= 0. {
+            return None;
+        }
+        Self::relative(body, other, number, side, (sin, cos))
+    }
+
+    fn relative(
+        body: &Body,
+        other: &Body,
+        number: u16,
+        side: f64,
+        (sin, cos): (f64, f64),
+    ) -> Option<Self> {
         let x = other.center[0] - body.center[0];
         let y = other.center[1] - body.center[1];
         let offset = side * (x * sin - y * cos);
@@ -1376,14 +1429,7 @@ impl RollingField {
                             tick,
                         );
                         if let Some(mut plan) = reserve {
-                            // Allow for the distance we gain as we match the
-                            // partner speed over one response interval.
-                            gap = match plan.mode {
-                                GapMode::FullRow => ROW_M,
-                                GapMode::EarlyEntry => {
-                                    gap.max(ROW_M - gain.max(0.) * RESPONSE_S * 0.5)
-                                }
-                            };
+                            gap = plan.target_gap(gap, gain);
                             if parallel && brake == 0. {
                                 plan.match_pace(&car, lead, speed, forward);
                             }
@@ -1402,6 +1448,35 @@ impl RollingField {
                                 gap += (-gain * RESPONSE_S * 1.5).min(lead - gap);
                             }
                             crossings[i].rear_reserve = release;
+                        }
+                    } else if let Some(old) = pos.rear_reserve.filter(|_| {
+                        // At the current turn rate the partner can move across
+                        // by (speed - forward) / rate before it straightens.
+                        let rate = side * other.yaw_rate;
+                        lateral < width
+                            || (closing > 0.
+                                && forward.hypot(closing) - forward > rate * (lateral - width))
+                    }) {
+                        // There are exactly two cars. Keep the row gap
+                        // separate from the clearance and brake checks.
+                        let outside = 1 - report.index;
+                        let turning = OutsideCar::turning_away(
+                            &body,
+                            &traffic[outside],
+                            numbers[outside],
+                            side,
+                            heading,
+                            (sin, cos),
+                        );
+                        if let Some(plan) =
+                            turning.and_then(|v| old.during_turn(&v, numbers[report.index], tick))
+                        {
+                            let target = plan.target_gap(gap, gain);
+                            // Do not accelerate to make a larger gap.
+                            // Limit this correction to the higher of the
+                            // two current speeds.
+                            gap = gap.max(target.min(lead + gain.max(0.) * RESPONSE_S));
+                            crossings[i].rear_reserve = Some(plan);
                         }
                     }
                 }
@@ -1748,6 +1823,53 @@ mod tests {
         assert!(!car.enters_first(6., speed + 0.1, 0.6, 0.9));
         car.speed = car.speed.next_down();
         assert!(!car.enters_first(6., speed - 1., 0.6, 0.9));
+    }
+
+    #[test]
+    fn require_outward_motion_and_both_reports_on_each_turn_step() {
+        let body = Vehicle::default().body();
+        let plan = RearReserve {
+            pair: PassingPair {
+                partner: 10,
+                outside: 20,
+            },
+            mode: GapMode::FullRow,
+            matched_speed: Some(15.),
+            until: 180,
+        };
+        for side in [-1., 1.] {
+            let mut other = Body {
+                center: [body.center[0] - 3., body.center[1] - side * 2.065],
+                velocity: [27., -side * 0.27],
+                yaw: -side * 0.01,
+                yaw_rate: -side * 0.12,
+                ..body
+            };
+            let turn = |car: &Body| OutsideCar::turning_away(&body, car, 20, side, 0., (0., 1.));
+            let mut car = turn(&other).unwrap();
+            let next = plan.during_turn(&car, 10, 110).unwrap();
+            assert_eq!(next.matched_speed, None);
+            assert!(!next.keep(&[10], 111));
+            assert!(!next.keep(&[20], 111));
+            assert!(next.during_turn(&car, 10, 111).is_some());
+            assert!(next.during_turn(&car, 10, 112).is_none());
+            assert!(plan.during_turn(&car, 11, 110).is_none());
+            car.number = 21;
+            assert!(plan.during_turn(&car, 10, 110).is_none());
+            car.number = 20;
+            car.gap = STOP_GAP_M;
+            assert!(plan.during_turn(&car, 10, 110).is_none());
+            other.velocity[1] *= -1.;
+            assert!(turn(&other).is_none());
+            other.velocity[1] *= -1.;
+            other.yaw *= -1.;
+            assert!(turn(&other).is_none());
+            other.yaw *= -1.;
+            other.yaw_rate = 0.;
+            assert!(turn(&other).is_none());
+            other.yaw_rate = side * 0.12;
+            assert!(turn(&other).is_none());
+        }
     }
 
     #[test]

@@ -2041,6 +2041,100 @@ fn recognize_the_outside_car_when_it_returns_beside_the_driver() {
 }
 
 #[test]
+fn keep_the_row_clear_when_the_outside_car_turns_away() {
+    let course = ClosedCourse::mixed().unwrap();
+    for slot in [1, 2] {
+        for (station, change, outside, straighten, starts) in [
+            (
+                154.22031,
+                (0.573, 0.98499, 15.04082, 0.84775),
+                (29.31952, 2.065, 27.47922),
+                1.899413,
+                &[1080, 1140, 1200][..],
+            ),
+            (
+                146.7262,
+                (0.27359, 1.143, 13.02372, 0.8865),
+                (39.20267, 2.065, 28.90596),
+                1.856227,
+                &[1080, 1140, 1200],
+            ),
+            (
+                158.10698,
+                (0.23552, 1.00399, 14.31324, 0.73257),
+                (32.39575, 2.074127, 30.45179),
+                2.144547,
+                &[900],
+            ),
+        ] {
+            for &start in starts {
+                let mut field = AssignedField::new(&course, &[slot, 3, 4]).unwrap();
+                let run = simulate_reports(
+                    &mut field,
+                    slot,
+                    station,
+                    change,
+                    false,
+                    Reports {
+                        steps: 14 * HZ,
+                        cancel_after_s: Some(straighten - change.1),
+                        outside_turn: Some((start, 0.12)),
+                        ..Reports::new(1, Some(0))
+                    },
+                    Some(outside),
+                );
+                let case = format!("slot {slot} at {station} m, turn at {start}");
+                assert_eq!(run.contact_ticks, 0, "{case}");
+                assert!(run.min_follow_m > 4.8, "{case}");
+            }
+        }
+    }
+}
+
+#[test]
+fn check_a_slow_partner_and_a_partner_that_stays_in_its_lane() {
+    let course = ClosedCourse::mixed().unwrap();
+    for slot in [1, 2] {
+        for (station, change, outside, straighten, turn, phase) in [
+            (
+                156.7964,
+                (-0.13635, 0.47859, 9.27084, 0.92605),
+                (37.18815, 2.029679, 26.05816),
+                1.735808,
+                (843, 0.233),
+                32,
+            ),
+            (
+                152.517808,
+                (0.534393, 0.951979, 14.880567, 0.811492),
+                (29.514612, 2.077698, 27.440171),
+                1.845455,
+                (1086, 0.177),
+                28,
+            ),
+        ] {
+            let mut field = AssignedField::new(&course, &[slot, 3, 4]).unwrap();
+            let run = simulate_reports(
+                &mut field,
+                slot,
+                station,
+                change,
+                false,
+                Reports {
+                    steps: 14 * HZ,
+                    cancel_after_s: Some(straighten - change.1),
+                    outside_turn: Some(turn),
+                    ..Reports::new(40, Some(phase))
+                },
+                Some(outside),
+            );
+            assert_eq!(run.contact_ticks, 0, "slot {slot} at {station} m");
+            assert!(run.min_follow_m > 4.8);
+        }
+    }
+}
+
+#[test]
 fn keep_the_matched_row_clear_when_one_report_stops() {
     let course = ClosedCourse::mixed().unwrap();
     for slot in [1, 2] {
