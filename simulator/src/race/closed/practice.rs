@@ -688,12 +688,26 @@ mod merge_tests {
         };
         // At entry, the two estimates are 73.5 m and 87 m.
         assert!(window.conflict(0., 20., |_| 60.));
-        // Only the faster estimate has passed the exit at entry.
+        // Only the slower estimate puts the car in the merge zone.
         assert!(window.conflict(30., 20., |_| 60.));
         // Both estimates put the car ahead or safely behind.
         assert!(!window.conflict(50., 20., |_| 60.));
         assert!(!window.conflict(-60., 20., |_| 60.));
         // A slow bend stops the approaching car from closing the gap.
         assert!(!window.conflict(0., 20., |_| 20.));
+    }
+
+    #[test]
+    fn yield_when_the_two_estimates_straddle_the_exit() {
+        let window = MergeWindow {
+            entry: 5.,
+            end: 5.5,
+            overlap: 100.,
+            join: 140.,
+            speed: 30.,
+        };
+        // At entry the estimates are 82.5 m and 120 m. Both are
+        // outside the 16 m margin. A car between them can hit the exit.
+        assert!(window.conflict(-55., 20., |_| 60.));
     }
 }
