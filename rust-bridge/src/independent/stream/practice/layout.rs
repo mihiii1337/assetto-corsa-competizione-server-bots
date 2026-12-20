@@ -14,7 +14,10 @@ use std::{
 
 #[derive(Default)]
 pub(super) struct Garage {
+    // Keep the reference fixed to detect slow drift. Save the latest
+    // stable frame for both the box centres and the start of each drive.
     parked: Option<(Duration, Frame)>,
+    latest: Option<Frame>,
     started: bool,
 }
 
@@ -27,10 +30,9 @@ fn blend(a: Point, b: Point, u: f64) -> Point {
 
 impl Garage {
     pub(super) fn first(&self) -> io::Result<&Frame> {
-        self.parked
+        self.latest
             .as_ref()
             .filter(|_| self.started)
-            .map(|(_, frame)| frame)
             .ok_or_else(|| io::Error::other("The practice clock did not start."))
     }
 
@@ -61,9 +63,11 @@ impl Garage {
             if frame.cars.iter().all(|(id, &p)| {
                 distance(p, first.cars[id]) < 0.15 && (p[1] - first.cars[id][1]).abs() < 0.15
             }) {
+                self.latest = Some(frame.clone());
                 return Ok(());
             }
         }
+        self.latest = Some(frame.clone());
         self.parked = Some((now, frame.clone()));
         Ok(())
     }
@@ -230,7 +234,22 @@ fn adjust_lane(
     if *offsets.last()? > 0. {
         return None;
     }
-    for (p, offset) in lane.iter_mut().zip(offsets) {
+    // If a segment crosses the line, its length is at least the sum
+    // of the two nearest distances. Test both paths during the taper.
+    let stays_clear = |lane: &[Point]| {
+        lane[wait..]
+            .windows(2)
+            .zip(&offsets[wait..])
+            .take_while(|(_, c)| **c > 0.)
+            .all(|(pair, _)| {
+                let (a, b) = (pair[0], pair[1]);
+                distance(a, nearest(line, a)) + distance(b, nearest(line, b)) > distance(a, b)
+            })
+    };
+    if !stays_clear(lane) {
+        return None;
+    }
+    for (p, &offset) in lane.iter_mut().zip(&offsets) {
         if offset > 0. {
             let q = nearest(line, *p);
             let gap = distance(*p, q);
@@ -242,7 +261,7 @@ fn adjust_lane(
             *p = blend(*p, q, -offset / gap);
         }
     }
-    Some(limit)
+    stays_clear(lane).then_some(limit)
 }
 
 // Use an exit with a sustained speed near 50 km/h. Find the first

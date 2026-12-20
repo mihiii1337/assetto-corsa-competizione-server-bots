@@ -142,7 +142,19 @@ fn exclude_the_player_box_from_the_graphics_page() {
         writeln!(csv, "{x},{z}").unwrap();
     }
     std::fs::write(&map, csv).unwrap();
-    let result = estimate(&first, &practice, &map);
+    let mut garage = Garage::default();
+    let mut early = first.clone();
+    early.cars.get_mut(&42).unwrap()[0] -= 0.14;
+    garage.check(&early, Duration::ZERO).unwrap();
+    garage.check(&first, Duration::from_millis(600)).unwrap();
+    let mut next = first.clone();
+    next.remaining_ms -= 400.;
+    next.cars.get_mut(&42).unwrap()[0] += 0.02;
+    garage.check(&next, Duration::from_secs(1)).unwrap();
+    let parked = garage.first().unwrap();
+    let after_gap = Drive::new(parked.cars[&42], &[(0.4, next.cars[&42])]);
+    assert_eq!(after_gap.0[0].0, 0.4);
+    let result = estimate(parked, &practice, &map);
     std::fs::remove_file(map).unwrap();
     std::fs::remove_dir(folder).unwrap();
     let (data, adjusted) = result.unwrap();
@@ -217,4 +229,32 @@ fn keep_the_merge_and_reject_paths_across_the_track() {
     assert_eq!(lane.last(), Some(&end));
     lane[15][2] = 3.8;
     assert!(adjust_lane(&mut lane, &boxes, &line, 32, 60).is_none());
+}
+
+#[test]
+fn slow_drift_must_reset_the_stability_timer() {
+    let mut garage = Garage::default();
+    for i in 0..=2 {
+        let mut frame = page(10000.);
+        frame.cars.get_mut(&15).unwrap()[0] += i as f64 * 0.1;
+        garage
+            .check(&frame, Duration::from_millis(i * 300))
+            .unwrap();
+    }
+    assert!(garage
+        .check(&page(9900.), Duration::from_millis(700))
+        .is_err());
+}
+
+#[test]
+fn reject_a_crossing_between_samples_in_the_taper() {
+    let line = [[0., 0.], [300., 0.]];
+    let mut lane: Vec<_> = (0..100).map(|i| [f64::from(i), 1., 9.]).collect();
+    for (i, z) in [7., 5.72, 4.44, 3.16, 1.88, 0.60, -0.68]
+        .into_iter()
+        .enumerate()
+    {
+        lane[60 + i][2] = z;
+    }
+    assert!(adjust_lane(&mut lane, &[], &line, 32, 60).is_none());
 }
