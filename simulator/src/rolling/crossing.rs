@@ -21,6 +21,32 @@ pub(super) enum OutsidePass {
     Resuming,
 }
 
+// Only the same two reports can continue a pass when the row partner
+// stops moving across the lane. Use numbers because report order can change.
+#[derive(Clone, Copy, PartialEq)]
+pub(super) struct PassingPair {
+    partner: u16,
+    outside: u16,
+}
+
+impl PassingPair {
+    fn can_straighten(
+        self,
+        previous: Option<Self>,
+        partner: &Body,
+        side: f64,
+        closing: f64,
+        time: f64,
+    ) -> bool {
+        // Keep the gap only while the partner turns away from our path.
+        // Allow at most 0.30 m of nose movement before the outside car clears.
+        previous == Some(self)
+            && closing >= 0.
+            && side * partner.yaw_rate >= 0.
+            && partner.half_length * partner.yaw_rate.abs() * time <= 0.30
+    }
+}
+
 // A parallel car on the side opposite the crossing. The gap is
 // positive in front. The margin is the distance between the sides.
 struct OutsideCar {
@@ -161,6 +187,7 @@ pub(super) struct Crossing {
     pub shift: f64,
     pub shift_allowed: bool,
     pub outside_pass: OutsidePass,
+    pub passing_pair: Option<PassingPair>,
     pub pass: FormationPass,
     behind: bool,
 }
@@ -722,10 +749,8 @@ impl RollingField {
             // outside car clears us. Require a single outside report.
             if traffic.len() == 2
                 && clear
-                && closing > 0.3
                 && brake == 0.
                 && lateral < width + 0.5
-                && other.yaw_rate == 0.
                 && forward < LANE_SPEED
                 && lead > length + 0.30
                 && crossings[i].shift == 0.
@@ -734,25 +759,47 @@ impl RollingField {
             {
                 if let Some(car) = outside_cars().find(|v| v.blocks_move(PACE)) {
                     let duration = |limit| (STOP_GAP_M - car.gap) / (car.speed - limit);
-                    // The partner must stay on the same side of the lane
-                    // centre for one traffic preview after the pass.
-                    let protect = |limit| {
-                        closing <= MIN_CLOSING_MPS
-                            && lateral <= width
-                            && lateral > (duration(limit) + CROSSING_TIME_S) * closing
+                    let pair = PassingPair {
+                        partner: numbers[report.index],
+                        outside: car.number,
                     };
-                    // Use the lower limit only on the approach to a bend.
-                    // On a long straight the partner can cross the centre
-                    // before the bend and meet us again as the road turns.
-                    // Check the relative speed and the gap correction.
-                    let guard = if speed.max(forward) <= LANE_SPEED - COAST_MARGIN_MPS
+                    let crossing = closing > 0.3 && other.yaw_rate == 0.;
+                    let lane_time = duration(LANE_SPEED);
+                    // Check for entry before the cars overlap. Use the lower
+                    // speed for the earliest end of the pass. Use the speed
+                    // limit for the latest end and the road length check.
+                    let enters =
+                        crossing && lateral <= width + duration(speed.min(forward)) * closing;
+                    let continues =
+                        pair.can_straighten(pos.passing_pair, &other, side, closing, lane_time);
+                    let slow = |time| {
+                        closing <= MIN_CLOSING_MPS && lateral > (time + CROSSING_TIME_S) * closing
+                    };
+                    // A faster crossing can continue into the bend. Keep
+                    // 0.5 m to the lane centre until the pass ends. Check
+                    // that the road turns before the partner's centre can
+                    // cross the far side of our car on the original heading.
+                    let crossing_at_bend = || {
+                        closing > 0.
+                            && lateral > lane_time * closing + 0.5
+                            && !lane.straight_between(
+                                progress,
+                                progress + forward * (lateral + body.half_width) / closing,
+                                sin,
+                                cos,
+                            )
+                    };
+                    // Limit the speed only when both cars hold the stop
+                    // gap on the approach to a bend.
+                    let guard = if (enters || continues)
+                        && speed.max(forward) <= LANE_SPEED - COAST_MARGIN_MPS
                         && gain.abs() <= COAST_MARGIN_MPS
                         && (lead - STOP_GAP_M).abs() <= RESPONSE_S * COAST_MARGIN_MPS
-                        && protect(LANE_SPEED)
                         && !lane.straight_between(progress, progress + STRAIGHT_M, sin, cos)
+                        && (slow(lane_time) || crossing_at_bend())
                     {
                         RearGuard::Lane
-                    } else if protect(PACE) {
+                    } else if lateral <= width && slow(duration(PACE)) {
                         RearGuard::Formation
                     } else {
                         RearGuard::None
@@ -765,12 +812,16 @@ impl RollingField {
                     } else {
                         lane.straight_for_pass(finish, car.speed, sin, cos)
                     };
-                    if lateral > time * closing
+                    if (crossing || guard == RearGuard::Lane)
+                        && lateral > time * closing
                         && lead + time.max(CROSSING_TIME_S) * gain > length + 0.30
                         && straight
                     {
                         crossings[i].pass.parallel_side = -side;
                         crossings[i].pass.rear_guard = guard;
+                        if guard == RearGuard::Lane {
+                            crossings[i].passing_pair = Some(pair);
+                        }
                     }
                 }
             }
@@ -843,6 +894,47 @@ impl RollingField {
 mod tests {
     use super::*;
     use crate::{driver::CircuitLine, dynamics::Vehicle};
+
+    #[test]
+    fn only_continue_the_same_pass_while_the_partner_straightens() {
+        let pair = PassingPair {
+            partner: 21,
+            outside: 32,
+        };
+        let allow = |previous, side, turn, closing| {
+            let body = Body {
+                yaw_rate: turn,
+                ..Vehicle::default().body()
+            };
+            pair.can_straighten(previous, &body, side, closing, 1.)
+        };
+        for side in [1., -1.] {
+            let turn = 0.06 * side;
+            assert!(allow(Some(pair), side, turn, 0.1));
+            assert!(!allow(None, side, turn, 0.1));
+            assert!(!allow(
+                Some(PassingPair {
+                    partner: 22,
+                    ..pair
+                }),
+                side,
+                turn,
+                0.1
+            ));
+            assert!(!allow(
+                Some(PassingPair {
+                    outside: 33,
+                    ..pair
+                }),
+                side,
+                turn,
+                0.1
+            ));
+            assert!(!allow(Some(pair), side, -turn, 0.1));
+            assert!(!allow(Some(pair), side, turn, -0.1));
+            assert!(!allow(Some(pair), side, 0.2 * side, 0.1));
+        }
+    }
 
     #[test]
     fn reserve_the_coast_margin_only_for_the_low_speed_pass() {

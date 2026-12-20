@@ -190,6 +190,7 @@ struct Position {
     // The straight crossing requested the brake on the previous step.
     yielding: bool,
     outside_pass: OutsidePass,
+    passing_pair: Option<crossing::PassingPair>,
     bend_pass: Option<crossing::BendPass>,
     // Local centre-line distance in the stored geometry.
     s: f64,
@@ -267,6 +268,7 @@ impl RollingField {
                 brake_shift: false,
                 yielding: false,
                 outside_pass: OutsidePass::default(),
+                passing_pair: None,
                 bend_pass: None,
             });
         }
@@ -481,6 +483,7 @@ impl RollingField {
             pos.brake_shift = crossing.shift != 0. && !crossing.shift_allowed;
             pos.yielding = crossing.brake;
             pos.outside_pass = crossing.outside_pass;
+            pos.passing_pair = crossing.passing_pair;
             // A later omission must not restart a cancelled crossing.
             pos.bend_pass = crossing.bend_pass.filter(|_| crossing.brake);
         }

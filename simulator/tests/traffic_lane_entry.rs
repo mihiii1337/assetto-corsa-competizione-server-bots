@@ -926,7 +926,7 @@ fn a_missing_report_cannot_restart_braking_after_a_cancelled_crossing() {
                 (0.03956, 0.5156, 17.60898, 1.3111),
                 false,
                 Reports {
-                    cancel_crossing: true,
+                    cancel_after_s: Some(0.),
                     missing_outside,
                     ..Reports::new(1, None)
                 },
@@ -1172,7 +1172,7 @@ fn limit_the_whole_rear_row_when_the_leader_brakes() {
                 (-0.507436, 0.696992, 14.970757, 0.515882),
                 false,
                 Reports {
-                    cancel_crossing: true,
+                    cancel_after_s: Some(0.),
                     ..Reports::new(1, None)
                 },
                 Some((16.085931, 2.101508, 22.117068)),
@@ -1307,6 +1307,85 @@ fn hold_the_gap_at_low_speed_while_the_outside_car_passes() {
 }
 
 #[test]
+fn check_the_rear_gap_before_the_partner_enters_the_lane() {
+    let course = ClosedCourse::mixed().unwrap();
+    for slot in [1, 2] {
+        for (interval, phase) in [
+            (1, None),
+            (8, None),
+            (40, None),
+            (8, Some(5)),
+            (40, Some(7)),
+        ] {
+            for slots in [[slot, 3, 4], [4, 3, slot]] {
+                // The outside car draws level after 3.06 s. The partner
+                // can continue or start to straighten during the pass.
+                for cancel_after_s in [None, Some(3.3 - 0.626546)] {
+                    let mut field = AssignedField::new(&course, &slots).unwrap();
+                    let run = simulate_reports(
+                        &mut field,
+                        slot,
+                        167.584902,
+                        (0.446035, 0.626546, 14.502797, 0.479369),
+                        false,
+                        Reports {
+                            steps: 14 * HZ,
+                            cancel_after_s,
+                            ..Reports::new(interval, phase)
+                        },
+                        Some((18.799882, 2.286086, 23.263332)),
+                    );
+                    assert_eq!(
+                        run.contact_ticks, 0,
+                        "{slots:?} {interval} {phase:?} {cancel_after_s:?}"
+                    );
+                    assert!(!run.brakes.iter().any(|t| (3 * HZ..4 * HZ).contains(t)));
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn keep_the_front_row_clear_of_a_faster_lane_change_before_the_bend() {
+    let course = ClosedCourse::mixed().unwrap();
+    for (station, change, outside) in [
+        (
+            169.674316,
+            (0.993203, 0.5015, 13.284048, 0.676398),
+            (24.326953, 2.252537, 23.439461),
+        ),
+        (
+            162.832099,
+            (-0.079644, 0.517837, 14.635641, 0.747867),
+            (21.41917, 2.312014, 23.359567),
+        ),
+    ] {
+        for slot in [1, 2] {
+            for (interval, phase) in [(1, None), (8, Some(1)), (40, None), (40, Some(32))] {
+                let mut field = AssignedField::new(&course, &[slot, 3, 4]).unwrap();
+                let run = simulate_reports(
+                    &mut field,
+                    slot,
+                    station,
+                    change,
+                    false,
+                    Reports {
+                        steps: 14 * HZ,
+                        ..Reports::new(interval, phase)
+                    },
+                    Some(outside),
+                );
+                assert_eq!(
+                    run.contact_ticks, 0,
+                    "{station} {slot} {interval} {phase:?}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn keep_the_normal_pass_check_if_the_partner_reaches_the_lane_centre() {
     let course = ClosedCourse::mixed().unwrap();
     for slot in [1, 2] {
@@ -1430,7 +1509,8 @@ struct Reports {
     missing_outside: std::ops::Range<u32>,
     // Last straight step and outward turn rate in rad/s.
     outside_turn: Option<(u32, f64)>,
-    cancel_crossing: bool,
+    // Time at full lateral speed before the partner starts to straighten.
+    cancel_after_s: Option<f64>,
 }
 
 impl Reports {
@@ -1442,7 +1522,7 @@ impl Reports {
             missing_partner: 0..0,
             missing_outside: 0..0,
             outside_turn: None,
-            cancel_crossing: false,
+            cancel_after_s: None,
         }
     }
 }
@@ -1483,7 +1563,7 @@ fn simulate_reports(
         missing_partner,
         missing_outside,
         outside_turn,
-        cancel_crossing,
+        cancel_after_s,
     } = reports;
     let (lead, ramp, speed, drift) = change;
     let side = if slot.is_multiple_of(2) { 1. } else { -1. };
@@ -1579,11 +1659,11 @@ fn simulate_reports(
         let elapsed = fraction * (time - 0.5 * ramp * fraction);
         let x = start + initial * time + (speed - initial) * elapsed;
         let forward = initial + (speed - initial) * fraction;
-        if cancel_crossing && time >= ramp {
+        if let Some(delay) = cancel_after_s.filter(|&delay| time >= ramp + delay) {
             // Reduce the lateral speed to zero with the same acceleration
             // as at the start of the move. Keep the forward speed.
-            let t = (time - ramp).min(ramp);
-            let y = side * 3.5 - drift * (0.5 * ramp + t * (1. - 0.5 * t / ramp));
+            let t = (time - (ramp + delay)).min(ramp);
+            let y = side * 3.5 - drift * (0.5 * ramp + delay + t * (1. - 0.5 * t / ramp));
             let across = -drift * (1. - t / ramp);
             let mut body = partner(origin, x, y, forward, across);
             if t < ramp {
