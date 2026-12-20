@@ -38,6 +38,9 @@ pub(crate) struct FormationPass {
     pub side: f64,
     // Only for a straight pass with the row partner behind us.
     pub parallel_side: f64,
+    // A brake command can put the rear of the local car in the
+    // path of the other car in its row.
+    pub tail_at_risk: bool,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -350,15 +353,23 @@ impl Route {
                                 && b > 0.
                                 && closing.abs() <= 1e-6
                                 && space > 0.10;
-                            let time = if parallel && !normal {
-                                CROSSING_TIME_S.max((STOP_GAP_M - gap) / (along - TARGET_KMH / 3.6))
-                            } else {
-                                CROSSING_TIME_S
-                            };
-                            if (normal || parallel)
-                                && self.straight_ahead(body, progress, s + along * time)
-                            {
-                                continue;
+                            if normal || parallel {
+                                let mut end = s + along * CROSSING_TIME_S;
+                                if parallel && (!normal || pass.tail_at_risk) {
+                                    let time = (STOP_GAP_M - gap) / (along - TARGET_KMH / 3.6);
+                                    let clear = s + along * time;
+                                    // When the row partner crosses behind us, check
+                                    // the straight up to the nose at full clearance.
+                                    // Do not brake for a bend beyond that point.
+                                    end = if pass.tail_at_risk {
+                                        clear + other.half_length
+                                    } else {
+                                        end.max(clear)
+                                    };
+                                }
+                                if self.straight_ahead(body, progress, end) {
+                                    continue;
+                                }
                             }
                         }
                     }
@@ -1272,6 +1283,41 @@ mod tests {
             assert_eq!(limit(&[stopped, outside]), stop);
             assert_eq!(limit(&[outside, stopped]), stop);
         }
+    }
+
+    #[test]
+    fn keep_the_outside_cars_nose_on_the_straight_during_a_crossing() {
+        let mut car = Vehicle::rolling(14., 3).unwrap();
+        car.place(0., 0., 0.);
+        let outside = Body {
+            center: [1., 2.2],
+            velocity: [26., 0.],
+            ..car.body()
+        };
+        let limit = |bend, tail_at_risk, other| {
+            let line = CircuitLine::new(&[[-25., 0.], [bend, 0.], [100., 15.]]).unwrap();
+            let pass = FormationPass {
+                parallel_side: 1.,
+                tail_at_risk,
+                ..Default::default()
+            };
+            line.traffic_limit(&car, 25., &[other], None, 0., pass)
+        };
+        // The outside car must gain 5 m. At full formation speed
+        // its centre clears us at about 21 m and its nose at 23 m.
+        assert!(limit(22., true, outside) < 14.);
+        assert!(limit(25., true, outside).is_infinite());
+        assert!(limit(25., false, outside) < 14.);
+        let longer = Body {
+            half_length: 5.,
+            ..outside
+        };
+        assert!(limit(25., true, longer) < 14.);
+        let turning = Body {
+            yaw_rate: -0.1,
+            ..outside
+        };
+        assert!(limit(25., true, turning) < 14.);
     }
 
     #[test]

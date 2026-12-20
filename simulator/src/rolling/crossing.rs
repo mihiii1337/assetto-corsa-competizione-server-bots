@@ -732,11 +732,25 @@ impl RollingField {
                     // At the speed limit the pass takes the longest.
                     let time = (STOP_GAP_M - car.gap) / (car.speed - PACE);
                     let finish = progress + PACE * time;
+                    // Only a slow crossing can use this check. The partner
+                    // must already overlap our path. Its centre must stay
+                    // on the same side of our lane centre through the pass
+                    // and for one traffic preview after the pass.
+                    let tail_at_risk = closing <= MIN_CLOSING_MPS
+                        && lateral <= width
+                        && lateral > (time + CROSSING_TIME_S) * closing;
+                    let straight = if tail_at_risk {
+                        // The driver also checks the nose of the outside car.
+                        lane.straight_between(finish - STRAIGHT_M, finish + STOP_GAP_M, sin, cos)
+                    } else {
+                        lane.straight_for_pass(finish, car.speed, sin, cos)
+                    };
                     if lateral > time * closing
                         && lead + time.max(CROSSING_TIME_S) * gain > length + 0.30
-                        && lane.straight_for_pass(finish, car.speed, sin, cos)
+                        && straight
                     {
                         crossings[i].pass.parallel_side = -side;
+                        crossings[i].pass.tail_at_risk = tail_at_risk;
                     }
                 }
             }
