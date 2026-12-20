@@ -21,7 +21,7 @@ pub(super) enum OutsidePass {
     Resuming,
 }
 
-// Only the same two reports can continue a pass when the row partner
+// Only the same two cars can continue a pass when the row partner
 // stops moving across the lane. Use numbers because report order can change.
 #[derive(Clone, Copy, PartialEq)]
 pub(super) struct PassingPair {
@@ -41,7 +41,8 @@ impl PassingPair {
         // Keep the gap only while the partner turns away from our path.
         // Allow at most 0.30 m of nose movement before the outside car clears.
         previous == Some(self)
-            && closing >= 0.
+            // Projection can give parallel motion a small negative speed.
+            && closing >= -1e-6
             && side * partner.yaw_rate >= 0.
             && partner.half_length * partner.yaw_rate.abs() * time <= 0.30
     }
@@ -779,12 +780,30 @@ impl RollingField {
                 && !crossings[i].behind
                 && !crossings[i].brake
             {
-                if let Some(car) = outside_cars().find(|v| v.blocks_move(PACE)) {
+                let outside = outside_cars().next();
+                let pair_for = |car: &OutsideCar| PassingPair {
+                    partner: numbers[report.index],
+                    outside: car.number,
+                };
+                // The partner can start to turn away before the outside
+                // car draws level. Remember the two numbers over the last
+                // stop gap. Do not change the controls on the approach.
+                if let Some(car) = outside
+                    .as_ref()
+                    .filter(|v| (-STOP_GAP_M..0.).contains(&v.gap))
+                {
+                    if car.passing(PACE)
+                        && closing > 0.
+                        && lateral > 0.
+                        && side * other.yaw_rate > 0.
+                        && (lead - STOP_GAP_M).abs() <= RESPONSE_S * COAST_MARGIN_MPS
+                    {
+                        crossings[i].passing_pair = Some(pair_for(car));
+                    }
+                }
+                if let Some(car) = outside.filter(|v| v.blocks_move(PACE)) {
                     let duration = |limit| (STOP_GAP_M - car.gap) / (car.speed - limit);
-                    let pair = PassingPair {
-                        partner: numbers[report.index],
-                        outside: car.number,
-                    };
+                    let pair = pair_for(&car);
                     let crossing = closing > 0.3 && other.yaw_rate == 0.;
                     let lane_time = duration(LANE_SPEED);
                     // Check for entry before the cars overlap. Use the lower
@@ -1001,6 +1020,7 @@ mod tests {
                 0.1
             ));
             assert!(!allow(Some(pair), side, -turn, 0.1));
+            assert!(allow(Some(pair), side, 0., -1e-12));
             assert!(!allow(Some(pair), side, turn, -0.1));
             assert!(!allow(Some(pair), side, 0.2 * side, 0.1));
         }
