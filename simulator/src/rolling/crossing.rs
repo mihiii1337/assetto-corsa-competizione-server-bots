@@ -86,6 +86,7 @@ pub(super) struct RearReserve {
     // number before the 200 ms allowance for missing reports ends.
     server_ids: Option<[u16; 2]>,
     matched_speed: Option<f64>,
+    coast: bool,
     mode: GapMode,
     pair: PassingPair,
     until: u64,
@@ -167,6 +168,7 @@ impl RearReserve {
             && car.gap < STOP_GAP_M)
             .then_some(Self {
                 matched_speed: None,
+                coast: false,
                 until: tick.saturating_add(1),
                 ..self
             })
@@ -399,6 +401,35 @@ impl OutsideCar {
         lead + (speed - forward) * time >= ROW_M
     }
 
+    // The outside car will be within one stop gap in at most
+    // one response interval. Stop coasting when it draws level.
+    fn close_approach(&self, speed: f64) -> bool {
+        speed >= PACE - 2. * COAST_MARGIN_MPS
+            && self.can_cause_braking()
+            && self.speed - PACE >= STOP_GAP_M / (3. * RESPONSE_S)
+            && self.margin <= PARALLEL_CLEARANCE_M
+            && self.gap < 0.
+            && self.gap + (self.speed - speed) * RESPONSE_S >= -STOP_GAP_M
+    }
+
+    // Allow for speed loss while coasting. Require the normal tail
+    // clearance before the outside car is one stop gap behind and
+    // a full row of clearance when it is one stop gap ahead.
+    fn can_coast(&self, lead: f64, length: f64, speed: f64, forward: f64) -> bool {
+        let coast = speed - COAST_MARGIN_MPS;
+        if speed < PACE - COAST_MARGIN_MPS
+            || !self.close_approach(speed)
+            || self.gap >= -STOP_GAP_M
+            || coast <= forward
+            || self.speed <= coast
+        {
+            return false;
+        }
+        let time = (-STOP_GAP_M - self.gap) / (self.speed - coast);
+        lead + (coast - forward) * time > length + 0.30
+            && self.can_open_row(lead, forward, STOP_GAP_M, coast)
+    }
+
     // At the partner speed, allow one second for the outside car to
     // pass from one stop gap behind to one ahead. Require the same
     // pass within two seconds at the formation speed.
@@ -517,6 +548,7 @@ impl OutsideCar {
         Some(RearReserve {
             server_ids: None,
             matched_speed: None,
+            coast: false,
             pair,
             mode,
             // Count missing steps from the next step. At 400 Hz the
@@ -861,6 +893,7 @@ impl RollingField {
             let previous = crossings[i].rear_reserve;
             if let Some(reserve) = &mut crossings[i].rear_reserve {
                 reserve.matched_speed = None;
+                reserve.coast = false;
             }
             let prior_pass = pos.bend_pass.filter(|pass| tick < pass.until);
             let car = &self.field.cars()[i];
@@ -889,6 +922,16 @@ impl RollingField {
                     // disappears. Keep at most our speed while the same
                     // outside car passes. All traffic limits still apply.
                     if let Some(mut reserve) = previous {
+                        // Only continue a speed plan. The missing car
+                        // cannot supply a steering or passing target.
+                        if reserve.coast
+                            && numbers == [reserve.pair.outside]
+                            && self.commands[i].brake == 0.
+                            && outside().is_some_and(|v| v.close_approach(speed))
+                        {
+                            crossings[i].rear_reserve = Some(reserve);
+                            FrontRows::request(&mut front, pos.row_m, speed);
+                        }
                         reserve.matched_speed = reserve.matched_speed.filter(|_| {
                             numbers == [reserve.pair.outside]
                                 && outside().is_some_and(|v| {
@@ -1543,13 +1586,15 @@ impl RollingField {
             // the tail of this car in the path of the row partner.
             // Keep the extra gap for the same pair while both cars
             // approach. Continue to apply all traffic speed limits.
+            let tail_clear = lead > length + 0.30;
             if traffic.len() == 2
                 && clear
-                && lead > length + 0.30
+                && lead > length
                 && forward < LANE_SPEED
                 && lane.straight_for(progress, sin, cos, 2. * forward)
             {
-                let near = (width - 0.5..2. * OFFSET_M).contains(&lateral)
+                let near = tail_clear
+                    && (width - 0.5..2. * OFFSET_M).contains(&lateral)
                     && lateral < width + closing.max(0.) * 2. * RESPONSE_S
                     && closing >= -PARALLEL_MPS
                     && side * other.yaw_rate >= 0.;
@@ -1560,11 +1605,12 @@ impl RollingField {
                     && lateral > width;
                 // Keep the same pair while the partner straightens. A turn
                 // away reduces closing speed before the side gap opens.
-                let straightening = pos.rear_reserve.is_some()
+                let straightening = tail_clear
+                    && pos.rear_reserve.is_some()
                     && lateral > width
                     && closing > 0.
                     && side * other.yaw_rate > 0.;
-                if gain < 0. && lead <= ROW_M {
+                if tail_clear && gain < 0. && lead <= ROW_M {
                     if let Some(car) = outside_cars().find(OutsideCar::can_cause_braking) {
                         // After the pass, keep the normal gap for a parallel partner.
                         let after_pass = near
@@ -1711,7 +1757,17 @@ impl RollingField {
                             pos.rear_reserve,
                             tick,
                         );
-                        if let Some(mut plan) = reserve {
+                        // A fast pass can require a decision just before
+                        // the tail clears. Check both distances at the
+                        // lower speed before we allow this early start.
+                        let coast = start == Some(GapMode::EarlyEntry)
+                            && moves_across
+                            && brake == 0.
+                            && car.can_coast(lead, length, along, forward);
+                        if let Some(mut plan) = reserve
+                            .filter(|p| tail_clear || (coast && p.mode == GapMode::EarlyEntry))
+                        {
+                            plan.coast = coast && plan.mode == GapMode::EarlyEntry;
                             gap = plan.target_gap(gap, gain);
                             if parallel && brake == 0. {
                                 plan.match_pace(&car, lead, speed, forward);
@@ -1733,6 +1789,9 @@ impl RollingField {
                             crossings[i].rear_reserve = release;
                         }
                     } else if let Some(old) = pos.rear_reserve.filter(|_| {
+                        if !tail_clear {
+                            return false;
+                        }
                         // At the current turn rate the partner can move across
                         // by (speed - forward) / rate before it straightens.
                         let rate = side * other.yaw_rate;
@@ -2170,6 +2229,7 @@ mod tests {
             },
             mode: GapMode::FullRow,
             matched_speed: Some(15.),
+            coast: false,
             until: 180,
         };
         for side in [-1., 1.] {
@@ -2242,6 +2302,7 @@ mod tests {
             },
             until: 181,
             matched_speed: None,
+            coast: false,
         };
         plan.match_pace(&car, ROW_M, 15., 15.);
         assert_eq!(plan.partner_limit(10, ROW_M, 15., 15.1), Some(15.));
@@ -2266,6 +2327,39 @@ mod tests {
             plan.match_pace(&car, ROW_M, 15., 15.);
             assert_eq!(plan.matched_speed, None);
         }
+    }
+
+    #[test]
+    fn require_both_distances_before_coasting_for_a_fast_pass() {
+        let mut car = OutsideCar {
+            number: 20,
+            speed: 30.,
+            gap: -7.4,
+            margin: PARALLEL_CLEARANCE_M,
+            offset: 2.05,
+        };
+        let coast = |car: &OutsideCar, partner| car.can_coast(4.9, 4.8, 19.4, partner);
+        assert!(coast(&car, 15.4));
+        // The tail clears, but the lead stays below 9 m.
+        assert!(!coast(&car, 16.));
+        // The lead reaches 9 m, but the tail clears too late.
+        car.gap = -6.4;
+        assert!(!coast(&car, 15.4));
+        car.gap = -8.2;
+        assert!(!coast(&car, 15.4));
+        // Only continue an existing plan inside the stop gap.
+        car.gap = -5.;
+        assert!(!coast(&car, 15.4));
+        assert!(car.close_approach(19.3));
+        assert!(!car.close_approach(18.8));
+        car.margin += 0.01;
+        assert!(!car.close_approach(19.3));
+        car.margin = PARALLEL_CLEARANCE_M;
+        car.speed = 29.;
+        assert!(!car.close_approach(19.3));
+        car.speed = 30.;
+        car.gap = 0.;
+        assert!(!car.close_approach(19.3));
     }
 
     #[test]
@@ -2455,9 +2549,11 @@ mod tests {
             server_id,
             ..EntryTurn::default()
         });
+        // At this speed the outside car cannot start the earlier
+        // coasting plan. The first projected step clears the tail.
         let mut outside = Body {
             center: [x - 6.15, y + 2.05],
-            velocity: [30., 0.],
+            velocity: [29., 0.],
             ..Vehicle::default().body()
         };
         partner.center = [x - 5.08, y - 2.56];
@@ -2471,7 +2567,7 @@ mod tests {
         let project = |partner: &mut Body, outside: &mut Body, dt: f64| {
             partner.center[0] += (10.5 - PACE) * dt;
             partner.center[1] += 0.8 * dt;
-            outside.center[0] += (30. - PACE) * dt;
+            outside.center[0] += (outside.velocity[0] - PACE) * dt;
         };
         project(&mut partner, &mut outside, 0.005);
         let plan = command(&mut field, partner, outside, TrafficStep::Projected).unwrap();
@@ -2488,6 +2584,49 @@ mod tests {
             TrafficStep::Relay(&[], &changed)
         )
         .is_none());
+    }
+
+    #[test]
+    fn cancel_coasting_if_the_outside_report_changes_source_or_direction() {
+        use crate::rolling::{EntryTurn, TrafficStep};
+        let (mut field, mut partner) = straight_with_a_rear_row(320.);
+        let [x, y] = field.samples()[0].center;
+        let ids = [12, 17].map(|server_id| EntryTurn {
+            server_id,
+            ..EntryTurn::default()
+        });
+        let outside = Body {
+            center: [x - 6.15, y + 2.05],
+            velocity: [30., 0.],
+            ..Vehicle::default().body()
+        };
+        partner.center = [x - 5.08, y - 2.56];
+        partner.velocity = [10.5, 0.8];
+        partner.yaw = 0.8_f64.atan2(10.5);
+        field.form_commands(
+            &[0.; 3],
+            &[partner, outside],
+            &[2, 200],
+            TrafficStep::Relay(&[], &ids),
+        );
+        let plan = field.positions[0].rear_reserve.unwrap();
+        assert!(plan.coast);
+        let check = |field: &mut RollingField, car, source| {
+            field.form_commands(&[0.; 3], &[car], &[200], TrafficStep::Relay(&[], &[source]));
+            field.positions[0].rear_reserve.is_some_and(|r| r.coast)
+        };
+        assert!(check(&mut field, outside, ids[1]));
+        assert!(!check(
+            &mut field,
+            Body {
+                yaw_rate: 0.05,
+                ..outside
+            },
+            ids[1]
+        ));
+        assert!(!check(&mut field, outside, ids[1]));
+        field.positions[0].rear_reserve = Some(plan);
+        assert!(!check(&mut field, outside, ids[0]));
     }
 
     #[test]
