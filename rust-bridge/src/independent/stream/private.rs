@@ -197,6 +197,23 @@ struct Run {
     grid: Option<Vec<u8>>,
 }
 impl Run {
+    // The server can end overtime early. Its next session can arrive
+    // before our final tick. A group must not enter a second event.
+    fn needs_start(&self, index: u8, kind: u8) -> io::Result<bool> {
+        if self.epoch == 0 {
+            return Ok(true);
+        }
+        if self.index == index && self.kind == kind {
+            return Ok(false);
+        }
+        if self.kind == 10 {
+            return Err(io::Error::other(
+                "The server changed the session before the group finished the race. Check the server results.",
+            ));
+        }
+        Ok(true)
+    }
+
     // The server projects the schedule onto the clock used for UDP
     // replies. The hold can start before all peers receive the grid.
     // Use the same instant for the first timestamp and the step timer.
@@ -251,7 +268,7 @@ impl Run {
             return Ok(None);
         }
         let race = kind == 10;
-        let new = self.epoch == 0 || self.index != index || self.kind != kind;
+        let new = self.needs_start(index, kind)?;
         let grid = peers[0].grid.as_ref();
         if race && (grid.is_none() || peers.iter().any(|p| p.grid.as_ref() != grid)) {
             return Ok(None);
@@ -338,6 +355,26 @@ impl Run {
 #[cfg(test)]
 mod trials {
     use super::*;
+
+    #[test]
+    fn stop_at_a_new_session_after_the_race_flag() {
+        let mut run = Run::default();
+        assert!(run.needs_start(0, 0).unwrap());
+        run.epoch = 1;
+        assert!(run.needs_start(1, 4).unwrap());
+        run.kind = 4;
+        run.index = 1;
+        assert!(run.needs_start(2, 10).unwrap());
+        run.kind = 10;
+        run.index = 2;
+        run.seen = 63;
+        assert!(!run.needs_start(2, 10).unwrap());
+        for (index, kind) in [(0, 0), (0, 4), (2, 4), (3, 10)] {
+            let error = run.needs_start(index, kind).unwrap_err();
+            assert!(error.to_string().contains("Check the server results"));
+        }
+    }
+
     #[test]
     fn a_late_grid_uses_only_the_remaining_countdown() {
         let origin = Instant::now();
