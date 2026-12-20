@@ -389,19 +389,43 @@ impl OutsideCar {
         level * closing < space && space < (finish + RESPONSE_S) * closing
     }
 
-    // The partner can enter before the outside car draws level.
-    // At formation speed, require time to open a full row gap before
-    // entry. At the partner speed, allow one second for the outside
-    // car to pass from one stop gap behind to one ahead. Require
-    // the same pass within two seconds at formation speed.
-    fn enters_first(&self, lead: f64, forward: f64, space: f64, closing: f64) -> bool {
+    // Estimate the lead at the formation speed when the outside car
+    // reaches a specified distance ahead of us.
+    fn can_open_row(&self, lead: f64, forward: f64, ahead: f64) -> bool {
+        let time = (ahead - self.gap) / (self.speed - PACE);
+        lead + (PACE - forward) * time >= ROW_M
+    }
+
+    // At the partner speed, allow one second for the outside car to
+    // pass from one stop gap behind to one ahead. Require the same
+    // pass within two seconds at the formation speed.
+    fn enters_first(
+        &self,
+        lead: f64,
+        forward: f64,
+        space: f64,
+        closing: f64,
+        unbraked_speed: Option<f64>,
+    ) -> bool {
         let gain = self.speed - forward;
         if gain < 2. * STOP_GAP_M || self.speed - PACE < STOP_GAP_M || closing <= 0. {
             return false;
         }
         let entry = space / closing;
         let finish = (STOP_GAP_M - self.gap) / gain;
-        lead + (PACE - forward) * entry > ROW_M && entry < finish + RESPONSE_S
+        if entry >= finish + RESPONSE_S {
+            return false;
+        }
+        if self.can_open_row(lead, forward, 0.) {
+            return lead + (PACE - forward) * entry > ROW_M;
+        }
+        // A fast outside car can draw level before we open the full
+        // row gap. Allow at most three response intervals to get 6 m
+        // ahead. Require 6 m at lane entry at our actual speed.
+        self.speed - PACE >= STOP_GAP_M / (3. * RESPONSE_S)
+            && unbraked_speed.is_some_and(|speed| {
+                speed >= PACE - COAST_MARGIN_MPS && lead + (speed - forward) * entry > STOP_GAP_M
+            })
     }
 
     // Try to get a full row gap when the outside car draws level.
@@ -442,9 +466,9 @@ impl OutsideCar {
         })
     }
 
-    // A close outside pass requires braking. Start to open a row gap
-    // only if we can gain that distance at the formation speed before
-    // the outside car draws level. Then check both cars on each step.
+    // Start only if we can open the row gap by the time the outside
+    // car draws level. For an early entry, allow until it is one
+    // stop gap ahead. Check both cars on each subsequent step.
     fn rear_reserve(
         &self,
         partner: u16,
@@ -467,10 +491,17 @@ impl OutsideCar {
             partner,
             outside: self.number,
         };
-        let level_s = -self.gap / (self.speed - PACE);
         let mode = match previous {
             Some(old) if old.pair == pair && tick <= old.until => old.mode,
-            _ if self.gap < -STOP_GAP_M && lead + (PACE - forward) * level_s >= ROW_M => start?,
+            _ if self.gap < -STOP_GAP_M => {
+                let mode = start?;
+                let ahead = if mode == GapMode::EarlyEntry {
+                    STOP_GAP_M
+                } else {
+                    0.
+                };
+                self.can_open_row(lead, forward, ahead).then_some(mode)?
+            }
             _ => return None,
         };
         Some(RearReserve {
@@ -1651,7 +1682,13 @@ impl RollingField {
                             Some(GapMode::RelayEntry)
                         } else if confirmed || car.overlaps_entry(forward, space, closing) {
                             Some(GapMode::FullRow)
-                        } else if car.enters_first(lead, forward, space, closing) {
+                        } else if car.enters_first(
+                            lead,
+                            forward,
+                            space,
+                            closing,
+                            (moves_across && brake == 0.).then_some(along),
+                        ) {
                             Some(GapMode::EarlyEntry)
                         } else {
                             None
@@ -2053,13 +2090,42 @@ mod tests {
         // At the formation speed we can gain 4 m before entry.
         // The outside car needs 1 s to gain two stop gaps at the partner speed.
         let speed = car.speed - 2. * STOP_GAP_M;
-        assert!(car.enters_first(6., speed, 0.6, 0.9));
-        assert!(!car.enters_first(6., speed, 0.4, 0.9));
-        assert!(!car.enters_first(6., speed, 1.5, 0.9));
-        assert!(!car.enters_first(6., speed, 0.6, 0.));
-        assert!(!car.enters_first(6., speed + 0.1, 0.6, 0.9));
+        assert!(car.enters_first(6., speed, 0.6, 0.9, None));
+        assert!(!car.enters_first(6., speed, 0.4, 0.9, None));
+        assert!(!car.enters_first(6., speed, 1.5, 0.9, None));
+        assert!(!car.enters_first(6., speed, 0.6, 0., None));
+        assert!(!car.enters_first(6., speed + 0.1, 0.6, 0.9, None));
         car.speed = car.speed.next_down();
-        assert!(!car.enters_first(6., speed - 1., 0.6, 0.9));
+        assert!(!car.enters_first(6., speed - 1., 0.6, 0.9, None));
+    }
+
+    #[test]
+    fn require_room_at_lane_entry_and_at_the_end_of_a_fast_pass() {
+        let mut car = OutsideCar {
+            number: 20,
+            speed: PACE + 10.,
+            gap: -7.,
+            margin: 0.03,
+            offset: 2.03,
+        };
+        let forward = PACE - 4.;
+        // The lead is 8 m at 0.7 s and 10.4 m at 1.3 s.
+        assert!(!car.can_open_row(5.2, forward, 0.));
+        assert!(car.can_open_row(5.2, forward, STOP_GAP_M));
+        let entry = |space, speed| car.enters_first(5.2, forward, space, 0.8, speed);
+        assert!(entry(0.4, Some(PACE - COAST_MARGIN_MPS)));
+        assert!(!entry(0.4, Some(PACE - COAST_MARGIN_MPS - 0.01)));
+        assert!(!entry(0.4, None));
+        assert!(!entry(0.15, Some(PACE)));
+        assert!(!entry(1., Some(PACE)));
+
+        let reserve = |mode, speed| car.rear_reserve(10, 5.2, speed, Some(mode), None, 1);
+        assert!(reserve(GapMode::EarlyEntry, forward).is_some());
+        assert!(reserve(GapMode::FullRow, forward).is_none());
+        assert!(reserve(GapMode::RelayEntry, forward).is_none());
+        assert!(reserve(GapMode::EarlyEntry, PACE - 2.5).is_none());
+        car.speed -= 0.01;
+        assert!(!car.enters_first(5.2, forward, 0.4, 0.8, Some(PACE)));
     }
 
     #[test]

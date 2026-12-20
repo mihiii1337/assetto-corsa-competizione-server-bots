@@ -680,6 +680,13 @@ The driver can then release the crossing brake and steer away from the other car
 
 With a row behind, a second brake input can put the local car in the path of a car that passes on the outside. The driver compares the time to restore the usual 6 m gap with the time until the outside car draws level. For a close pass 1 to 2 s after the correction starts, the driver can temporarily request a 9 m gap. The speed limits still apply.
 
+The outside car can draw level before the local driver can get a 9 m lead over the other car in its row. On a straight, the driver can try to get this lead by the time the outside car is 6 m ahead. The following conditions apply.
+
+- The local driver must be off the brake and within 0.3 m/s of the formation speed limit. The other car in the row must be moving towards the local lane.
+- At the current speeds, the local car must have more than 6 m of lead when the other car enters its lane.
+- The outside car must gain at least 12 m/s on the other car in the row. At the formation speed limit, the outside car must go from level to 6 m ahead in 0.6 s or less.
+- The driver checks the estimated 9 m lead at the formation speed limit. It keeps the other speed and brake limits. The estimate does not guarantee the actual gap.
+
 If the other car moves slowly across the lane, the driver can request up to 2.4 m of extra space. It checks that the road stays straight at the point where the local car can fit between the two observed cars. The extra space applies only during a close pass on the outside.
 
 Each local car also checks the nearest local car ahead in its column on the grid. At the usual 9 m distance between centres, the speed target permits a closing speed of 5 m/s. At 6 m, the target is at most the speed of the car ahead. Both cars in a row use the lower of their two limits. The check continues if a report omits an observed car. It cannot prevent all contact with observed cars.

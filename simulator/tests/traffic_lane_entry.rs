@@ -2807,6 +2807,61 @@ fn brake_before_the_centres_draw_level_with_a_delayed_relay_report() {
 }
 
 #[test]
+fn open_the_row_gap_during_a_fast_pass_without_changing_slower_passes() {
+    let course = ClosedCourse::mixed().unwrap();
+    for (station, change, outside, cancel, turn, phase) in [
+        // The outside car draws level before the lead can reach 9 m.
+        (
+            152.425525,
+            (0.529163, 0.909527, 15.365188, 0.782819),
+            (26.377202, 2.031575, 29.978931),
+            1.943141,
+            (1255, 0.117),
+            16,
+        ),
+        // An earlier correction caused contact with the partner or
+        // with the outside car if it also applied to slower passes.
+        (
+            145.422300,
+            (0.498961, 0.971392, 14.454023, 0.805617),
+            (27.352718, 2.073193, 26.690717),
+            1.933698,
+            (1197, 0.084),
+            2,
+        ),
+        (
+            158.325933,
+            (0.593818, 1.072270, 14.153010, 0.831478),
+            (27.877227, 2.010234, 27.686120),
+            1.910548,
+            (1140, 0.360),
+            10,
+        ),
+    ] {
+        for slot in [1, 2] {
+            let mut field = AssignedField::new(&course, &[slot, 3, 4]).unwrap();
+            let run = simulate_reports(
+                &mut field,
+                slot,
+                station,
+                change,
+                false,
+                Reports {
+                    relay_age_steps: Some(12),
+                    steps: 14 * HZ,
+                    cancel_after_s: Some(cancel - change.1),
+                    outside_turn: Some(turn),
+                    ..Reports::new(20, Some(phase))
+                },
+                Some(outside),
+            );
+            assert_eq!(run.contact_ticks, 0, "slot {slot}, station {station}");
+            assert!(run.min_follow_m > 8., "slot {slot}, station {station}");
+        }
+    }
+}
+
+#[test]
 fn keep_room_for_the_outside_car_when_a_turn_report_arrives_late() {
     let course = ClosedCourse::mixed().unwrap();
     // The car in the same row starts to straighten. A faster car
