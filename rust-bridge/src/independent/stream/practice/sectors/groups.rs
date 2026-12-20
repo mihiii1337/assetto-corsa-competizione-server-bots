@@ -78,12 +78,7 @@ fn crossings(cars: BTreeMap<i32, Vec<(usize, Sample)>>) -> Vec<[Point; 3]> {
     rows
 }
 
-pub(super) fn estimate(
-    practice: &Practice,
-    log: &str,
-    id: &str,
-    lap: &[Point],
-) -> Option<([f64; 2], usize)> {
+pub(super) fn events(practice: &Practice, log: &str, id: &str) -> Option<[BTreeSet<u64>; 3]> {
     let start = *practice.utc_ms.first()?;
     let end = *practice.utc_ms.last()?;
     let mut events: [BTreeSet<u64>; 3] = Default::default();
@@ -114,6 +109,16 @@ pub(super) fn estimate(
             events[k].insert(t);
         }
     }
+    active.then_some(events)
+}
+
+pub(super) fn estimate(
+    practice: &Practice,
+    log: &str,
+    id: &str,
+    lap: &[Point],
+) -> Option<([f64; 2], usize)> {
+    let events = events(practice, log, id)?;
     if events.iter().any(|e| e.len() < 5) {
         return None;
     }

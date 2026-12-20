@@ -5,20 +5,23 @@ use server_bots_sim::{driver::CircuitLine, mixed_course::mixed_loop};
 use std::{ffi::OsStr, fmt::Write as _, fs};
 
 fn drive(line: &CircuitLine) -> (Practice, Frame, String) {
+    field(line, &[(42, 150), (77, 125), (5, 100)])
+}
+fn field(line: &CircuitLine, cars: &[(i32, i32)]) -> (Practice, Frame, String) {
     let mut practice = Practice::default();
     let mut log = String::from("[0]LogKsPhysics: Selected Track : barcelona\n");
     let mut first = None;
     let (sin, cos) = line.heading(0.).sin_cos();
     let lap = line.length_m().round() as i32;
     // One sample each 40 ms. Drive at 13.6 m/s in the lane, then 1 m per sample.
-    for tick in 0..=lap + 400 {
+    for tick in 0..=lap + 600 {
         let ms = tick * 40;
         let mut frame = Frame {
             player: 77,
             remaining_ms: 300_000. - f64::from(ms),
             cars: Default::default(),
         };
-        for (id, exit) in [(42, 150), (77, 125), (5, 100)] {
+        for &(id, exit) in cars {
             let after_exit = tick - exit;
             let s = f64::from(after_exit) * if after_exit < 0 { 13.6 * 0.04 } else { 1. };
             let [x, z] = line.point(s.rem_euclid(line.length_m()));
@@ -123,6 +126,41 @@ fn save_one_practice_and_create_only_missing_files_on_retry() {
     }
     for path in [&map, &height, &sectors, &lane] {
         fs::remove_file(path).unwrap();
+    }
+    fs::remove_dir(folder).unwrap();
+}
+
+#[test]
+fn record_all_four_files_in_an_empty_circuit_folder() {
+    let folder = std::env::temp_dir().join(format!("empty-layout-test-{}", std::process::id()));
+    fs::create_dir(&folder).unwrap();
+    let map = folder.join("catalunya-raceline.csv");
+    let line = CircuitLine::new(&mixed_loop()).unwrap();
+    let (practice, first, log) = field(
+        &line,
+        &[
+            (42, 150),
+            (77, 125),
+            (5, 100),
+            (6, 175),
+            (7, 200),
+            (8, 225),
+            (9, 250),
+        ],
+    );
+    let height = folder.join("catalunya-positions.csv");
+    fs::write(&height, "previous").unwrap();
+    assert!(Setup::new(&map).is_err());
+    assert_eq!(fs::read_to_string(&height).unwrap(), "previous");
+    fs::remove_file(&height).unwrap();
+    assert!(save(&map, &practice, Some(&first), Some("")).is_err());
+    assert_eq!(fs::read_dir(&folder).unwrap().count(), 0);
+    let result = save(&map, &practice, Some(&first), Some(&log)).unwrap();
+    assert!(result.contains("Estimated racing line"));
+    assert_eq!(fs::read_dir(&folder).unwrap().count(), 4);
+    server_track::load(OsStr::new("barcelona"), &folder, None).unwrap();
+    for tail in [LINE, SECTORS, HEIGHT, LANE] {
+        fs::remove_file(folder.join(format!("catalunya{tail}"))).unwrap();
     }
     fs::remove_dir(folder).unwrap();
 }

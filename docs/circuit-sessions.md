@@ -30,22 +30,34 @@ Use this experimental mode to test the independent Rust driver. The app uses loc
 
 ## Record missing files on Windows
 
-Use one timed single-player practice to measure the height, pit lane and sectors. The recorder does not connect to a server. It needs your own [racing line](local-outlines.md#use-a-racing-line-without-conversion). It does not create a racing line or a Session garage profile.
+Use one timed single-player practice. The recorder does not connect to a server. It does not create a Session garage profile.
 
-1. Use a new local folder. Copy the racing line into it. Use the exact [file name for the circuit](assigned-driver.md#select-a-local-layout-by-server-id), for example `misano-raceline.csv`. The first point must be at the finish.
-2. In **Circuit sessions**, select the circuit and the folder. The **Record** button appears if the racing line is present and a measurement file is absent. Correct a file conflict before you start.
-3. In Assetto Corsa Competizione, start a timed single-player practice on that circuit. Use a custom race weekend. Set 3 to 24 opponents. Use at least 5 if the log has no car IDs. Use 24 for a full field. Use a pit speed limit of 50 km/h.
+1. Select an existing local folder. Choose one method.
+   - **Estimate a racing line (experimental).** Use a folder with no files for the selected circuit. You can keep the files for other circuits in this folder.
+   - **Use your own [racing line](local-outlines.md#use-a-racing-line-without-conversion).** Copy it to the folder. Use the exact [file name for the circuit](assigned-driver.md#select-a-local-layout-by-server-id), for example `misano-raceline.csv`. Start the line at the finish.
+2. In **Circuit sessions**, select the circuit and the folder. Select **Refresh** if you changed the files. If measurements exist without a racing line, supply the matching line or select an empty folder.
+3. In Assetto Corsa Competizione, start a timed single-player practice on that circuit. Use a custom race weekend. Use 24 opponents to estimate a line. With your own line, use 3 to 24 opponents. Use at least 5 if the log has no car IDs. Use 24 for a full field. Use a pit speed limit of 50 km/h.
 4. In the garage, select **Record** in the app. Wait two seconds with all cars in their boxes. Select **Drive** in the game. Stay in your pit box. Keep the practice session open.
-5. Let the opponents leave the pits and drive a complete lap and at least 30 m more. The app shows the practice time and car count. The default duration is 300 seconds or 900 seconds on the 24-hour circuit. You can set 60 to 1,200 seconds before you start.
+5. Allow time for the out lap, a full lap and at least 30 m more. The app shows the practice time and car count. The default duration is 300 seconds or 900 seconds on the 24-hour circuit. You can set 60 to 1,200 seconds before you start.
 6. Wait for the file check. To cancel the capture, select **Stop recording**. Check the box order, pit exit and sector lines before you start the bots.
 
 The app checks the complete set in a temporary folder. If a measurement fails, it adds no files to your circuit folder. It keeps existing files. If a disk error interrupts the final writes, check which files were saved. Select **Refresh** and record the missing files again. To replace a measurement, use a new folder.
 
 The recorder uses the local graphics data. To find missing timing lines, it also reads the [practice log](local-outlines.md#measure-sector-positions-on-windows). It does not copy the log to the circuit folder. Keep all measurements private.
 
+### How the recorder estimates a line
+
+The recorder looks for the finish at the times of sector 3 events. It excludes speeds below 18 m/s to remove pit traffic. At least five different cars and five different times must agree. If the log has too few events with car IDs, the recorder checks the times without IDs. It rejects two locations with similar support.
+
+The recorder looks for a continuous drive that returns to the same position and direction. A gap above 0.25 s or a speed above 119 m/s breaks the drive. On the 24-hour circuit the recorder excludes the short GP loop. At least three cars must have similar lap lengths. The recorder tests up to three lines. It starts each line at the finish. It checks the sectors, elevation and pit lane together before it saves any files.
+
+If all attempts fail, allow more time for practice or supply a racing line. An estimated line follows one car. Check the line in **Offline race** before you use a private server. Check the walls, track limits and pit exit in the game.
+
 ### Recording test limits
 
-The recorder created all 25 file sets from local practice recordings and matching racing lines. In the offline practice test, each of 24 cars completed a valid lap on each circuit. This test used archived positions and log events. The test reconstructed the recording times from the local files. It did not test a new live capture or a server connection on each circuit.
+With an empty folder, the recorder created four files for each of 24 circuits from local practice recordings. At Spa it rejected the pit exit. It saved no files for Spa. The app does not move the racing line to make a pit exit pass.
+
+With matching racing lines, the recorder created all 25 file sets from the same recordings. In the offline practice test, each of 24 cars completed a valid lap on each circuit. This test used archived positions and log events. The test reconstructed the recording times from the local files. It did not test a new live capture or a server connection on each circuit.
 
 The recorder [adjusted the pit path](local-outlines.md#record-pit-boxes-and-height-on-windows) at Brands Hatch, Donington, Laguna Seca, Valencia and Zolder. It also filtered a short height change at Laguna Seca. Check the pit walls, speed limit and merge point in the game. The simulator cannot identify barriers from the racing line.
 

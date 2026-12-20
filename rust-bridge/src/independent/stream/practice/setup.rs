@@ -99,9 +99,12 @@ impl Setup {
         }
         let has = |suffix| job.inputs.contains(&suffix);
         if !has(LINE) {
-            return Err(io::Error::other(format!(
-                "Add {stem}{LINE} to the circuit folder."
-            )));
+            if !job.inputs.is_empty() {
+                return Err(io::Error::other(format!(
+                    "Add {stem}{LINE} to the circuit folder or use an empty folder."
+                )));
+            }
+            job.outputs.push(LINE);
         }
         if has(SECTORS) {
             if track_outline::read_sectors(&job.path(SECTORS))
@@ -130,11 +133,43 @@ impl Setup {
                 "All circuit files exist. Use a new folder to record again.",
             ));
         }
-        track_outline::open(&job.path(LINE), None).map_err(io::Error::other)?;
+        if !job.outputs.contains(&LINE) {
+            track_outline::open(&job.path(LINE), None).map_err(io::Error::other)?;
+        }
         Ok(job)
     }
 
     fn measure(
+        &mut self,
+        practice: &Practice,
+        first: Option<&Frame>,
+        log: Option<&str>,
+    ) -> io::Result<()> {
+        if !self.outputs.contains(&LINE) {
+            return self.measure_files(practice, first, log);
+        }
+        let log = log.ok_or_else(|| io::Error::other("Cannot read AC2.log."))?;
+        let lines = sectors::estimate_lines(practice, log, self.id)?;
+        let mut reason = String::new();
+        for bytes in lines {
+            // Each attempt has its own empty folder. Never combine a new
+            // line with the measurements from a different drive.
+            let mut trial = Self::new(&self.path(LINE))?;
+            layout::save_layout(&trial.path(LINE), &bytes)?;
+            match trial.measure_files(practice, first, Some(log)) {
+                Ok(()) => {
+                    *self = trial;
+                    return Ok(());
+                }
+                Err(e) => reason = e.to_string(),
+            }
+        }
+        Err(io::Error::other(format!(
+            "No recorded line passed all checks. {reason} Supply a racing line or record again."
+        )))
+    }
+
+    fn measure_files(
         &mut self,
         practice: &Practice,
         first: Option<&Frame>,
@@ -197,7 +232,11 @@ impl Setup {
             })?;
             saved.push(format!("{}{suffix}", self.stem));
         }
-        let check = if self.adjusted {
+        let check = if self.outputs.contains(&LINE) && self.adjusted {
+            "Estimated racing line and adjusted pit path. Check the walls and timing lines."
+        } else if self.outputs.contains(&LINE) {
+            "Estimated racing line. Check the track limits, pit boxes and timing lines."
+        } else if self.adjusted {
             layout::ADJUSTED
         } else {
             "Check the pit boxes and timing lines."
