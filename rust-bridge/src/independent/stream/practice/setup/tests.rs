@@ -76,7 +76,7 @@ fn save_one_practice_and_create_only_missing_files_on_retry() {
     let stopped = AtomicBool::new(true);
     let error = record_missing(&map, 300, &stopped, |_, _| unreachable!()).unwrap_err();
     assert_eq!(error.kind(), std::io::ErrorKind::Interrupted);
-    let job = Setup::new(&map).unwrap();
+    let mut job = Setup::new(&map).unwrap();
     job.measure(&practice, Some(&first), Some(&log)).unwrap();
     assert_eq!(
         job.publish(&map, &stopped).unwrap_err().kind(),

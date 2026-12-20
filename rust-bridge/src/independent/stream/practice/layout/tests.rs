@@ -41,7 +41,7 @@ fn discard_samples_after_a_gap_or_a_jump() {
         let d = Drive::new(a, &[(0., a), (0.04, b), bad, (0.36, b)]);
         assert_eq!(d.0.len(), 2);
         assert_eq!(d.at(0.5), [0.5, 0., 0.]);
-        assert!(candidate(&d, &[], &[a]).is_none());
+        assert!(candidate(&d, &[], &[a], false).is_none());
     }
 }
 
@@ -68,7 +68,7 @@ fn read_the_estimated_lane_and_check_the_order_and_clearance() {
         trace.push((t, point(s - 80., 12. + 6. * (1. - s / 15.).max(0.))));
     }
     let d = Drive::new(boxes[0], &trace);
-    let (_, _, bytes) = candidate(&d, course.outline(), &boxes).unwrap();
+    let (_, _, bytes) = candidate(&d, course.outline(), &boxes, false).unwrap();
     let result = pits::lane(&bytes[..]).unwrap();
     assert_eq!(result.speed_limit_kmh, 50.);
     for (i, p) in boxes.into_iter().rev().enumerate() {
@@ -84,12 +84,24 @@ fn read_the_estimated_lane_and_check_the_order_and_clearance() {
         .map(|(i, &(t, p))| (t, blend(point(i as f64 - 80., 0.), p, 0.5)))
         .collect();
     let short = Drive::new(early[0].1, &early);
-    assert!(candidate(&short, ClosedCourse::mixed().unwrap().outline(), &boxes).is_none());
+    assert!(candidate(
+        &short,
+        ClosedCourse::mixed().unwrap().outline(),
+        &boxes,
+        false
+    )
+    .is_none());
     for (i, row) in trace.iter_mut().enumerate() {
         row.0 = i as f64 / 13.6;
     }
     let slow = Drive::new(boxes[0], &trace);
-    assert!(candidate(&slow, ClosedCourse::mixed().unwrap().outline(), &boxes).is_none());
+    assert!(candidate(
+        &slow,
+        ClosedCourse::mixed().unwrap().outline(),
+        &boxes,
+        false
+    )
+    .is_none());
 }
 
 #[test]
@@ -130,10 +142,23 @@ fn exclude_the_player_box_from_the_graphics_page() {
         writeln!(csv, "{x},{z}").unwrap();
     }
     std::fs::write(&map, csv).unwrap();
-    let result = estimate(&first, &practice, &map);
+    let mut garage = Garage::default();
+    let mut early = first.clone();
+    early.cars.get_mut(&42).unwrap()[0] -= 0.14;
+    garage.check(&early, Duration::ZERO).unwrap();
+    garage.check(&first, Duration::from_millis(600)).unwrap();
+    let mut next = first.clone();
+    next.remaining_ms -= 400.;
+    next.cars.get_mut(&42).unwrap()[0] += 0.02;
+    garage.check(&next, Duration::from_secs(1)).unwrap();
+    let parked = garage.first().unwrap();
+    let after_gap = Drive::new(parked.cars[&42], &[(0.4, next.cars[&42])]);
+    assert_eq!(after_gap.0[0].0, 0.4);
+    let result = estimate(parked, &practice, &map);
     std::fs::remove_file(map).unwrap();
     std::fs::remove_dir(folder).unwrap();
-    let data = result.unwrap();
+    let (data, adjusted) = result.unwrap();
+    assert!(!adjusted);
     let layout = pits::lane(&data[..]).unwrap();
     assert_eq!(layout.boxes, [(1, first.cars[&5]), (2, first.cars[&42])]);
 }
@@ -161,4 +186,75 @@ fn reject_bad_arguments_before_capture() {
     ] {
         assert!(record_layout(&args).is_err());
     }
+}
+
+#[test]
+fn keep_the_final_box_position_until_the_clock_starts() {
+    let mut practice = Practice::default();
+    let mut initial = page(10000.);
+    initial.cars.insert(15, [0.; 3]);
+    practice.observe(initial);
+    practice.observe(page(10000.));
+    let mut moving = page(9900.);
+    moving.cars.insert(15, [8., 0., 0.]);
+    practice.observe(moving);
+    practice.observe(page(9900.));
+    assert_eq!(
+        practice.drives[&15],
+        [(0., [7., 0., 0.]), (0.1, [8., 0., 0.])]
+    );
+}
+
+#[test]
+fn ignore_only_gaps_before_departure() {
+    let a = [0.; 3];
+    let b = [1., 0., 0.];
+    let samples = [(0.4, a), (0.5, b), (0.6, a), (1.2, a), (1.3, b)];
+    let drive = Drive::new(a, &samples);
+    assert_eq!(drive.0.first().unwrap().0, 0.4);
+    assert_eq!(drive.0.last().unwrap().0, 0.6);
+    assert_eq!(drive.0.len(), 3);
+}
+
+#[test]
+fn keep_the_merge_and_reject_paths_across_the_track() {
+    let line = [[0., 0.], [300., 0.]];
+    let mut lane: Vec<_> = (0..100).map(|i| [f64::from(i) * 1.7, 1., 7.5]).collect();
+    let boxes = [[5., 1., 13.]];
+    let end = *lane.last().unwrap();
+    assert_eq!(adjust_lane(&mut lane, &boxes, &line, 32, 60), Some(32));
+    assert!(lane[..=60]
+        .iter()
+        .all(|p| p[2] >= 8. && p[2] < 8.3 && p[1] == 1.));
+    assert_eq!(lane.last(), Some(&end));
+    lane[15][2] = 3.8;
+    assert!(adjust_lane(&mut lane, &boxes, &line, 32, 60).is_none());
+}
+
+#[test]
+fn slow_drift_must_reset_the_stability_timer() {
+    let mut garage = Garage::default();
+    for i in 0..=2 {
+        let mut frame = page(10000.);
+        frame.cars.get_mut(&15).unwrap()[0] += i as f64 * 0.1;
+        garage
+            .check(&frame, Duration::from_millis(i * 300))
+            .unwrap();
+    }
+    assert!(garage
+        .check(&page(9900.), Duration::from_millis(700))
+        .is_err());
+}
+
+#[test]
+fn reject_a_crossing_between_samples_in_the_taper() {
+    let line = [[0., 0.], [300., 0.]];
+    let mut lane: Vec<_> = (0..100).map(|i| [f64::from(i), 1., 9.]).collect();
+    for (i, z) in [7., 5.72, 4.44, 3.16, 1.88, 0.60, -0.68]
+        .into_iter()
+        .enumerate()
+    {
+        lane[60 + i][2] = z;
+    }
+    assert!(adjust_lane(&mut lane, &[], &line, 32, 60).is_none());
 }

@@ -14,7 +14,7 @@ struct Sample {
     distance: f64,
 }
 
-fn group(mut samples: Vec<Sample>, minimum: usize) -> Option<BTreeMap<i32, Sample>> {
+fn group(mut samples: Vec<Sample>, minimum: usize) -> Option<Vec<Sample>> {
     samples.sort_by(|a, b| a.distance.total_cmp(&b.distance));
     let mut best = 0;
     let mut centre = 0.;
@@ -48,17 +48,34 @@ fn group(mut samples: Vec<Sample>, minimum: usize) -> Option<BTreeMap<i32, Sampl
     {
         return None;
     }
-    let mut cars = BTreeMap::new();
-    let mut times = BTreeSet::new();
-    for p in samples {
-        if (p.distance - centre).abs() <= WINDOW_M
-            && !cars.contains_key(&p.car)
-            && times.insert(p.time)
-        {
-            cars.insert(p.car, p);
+    samples.retain(|s| (s.distance - centre).abs() <= WINDOW_M);
+    Some(samples)
+}
+
+// The lowest distance at each line can come from a different lap.
+// Select the first complete set in time order. Reserve the times only
+// after the car passes all three lines.
+fn crossings(cars: BTreeMap<i32, Vec<(usize, Sample)>>) -> Vec<[Point; 3]> {
+    let mut rows = Vec::new();
+    let mut used: [BTreeSet<u64>; 3] = Default::default();
+    for mut events in cars.into_values() {
+        events.sort_by_key(|(_, s)| s.time);
+        events.retain(|(k, s)| !used[*k].contains(&s.time));
+        events.dedup_by_key(|(k, _)| *k);
+        for set in events.windows(3) {
+            let [(0, a), (1, b), (2, c)] = set else {
+                continue;
+            };
+            if a.time < b.time && b.time < c.time {
+                rows.push([a.point, b.point, c.point]);
+                for (k, s) in set {
+                    used[*k].insert(s.time);
+                }
+                break;
+            }
         }
     }
-    Some(cars)
+    rows
 }
 
 pub(super) fn estimate(
@@ -100,7 +117,7 @@ pub(super) fn estimate(
     if events.iter().any(|e| e.len() < 5) {
         return None;
     }
-    let mut groups = Vec::new();
+    let mut cars = BTreeMap::<i32, Vec<_>>::new();
     for (k, times) in events.into_iter().enumerate() {
         // Some drivers do not reach the finish before the clock stops.
         // Limit the possible votes by the car count and the split count.
@@ -125,16 +142,11 @@ pub(super) fn estimate(
                 });
             }
         }
-        groups.push(group(samples, minimum)?);
-    }
-    let mut rows = Vec::new();
-    for (car, a) in &groups[0] {
-        if let (Some(b), Some(c)) = (groups[1].get(car), groups[2].get(car)) {
-            if a.time < b.time && b.time < c.time {
-                rows.push([a.point, b.point, c.point]);
-            }
+        for sample in group(samples, minimum)? {
+            cars.entry(sample.car).or_default().push((k, sample));
         }
     }
+    let rows = crossings(cars);
     fit(lap, &rows).ok().filter(|(_, n)| *n >= 5)
 }
 
@@ -145,12 +157,13 @@ mod tests {
 
     const LAP: [Point; 4] = [[0., 0.], [100., 0.], [100., 100.], [0., 100.]];
 
-    fn session() -> (Practice, String) {
+    fn session(lines: &[(usize, f64)]) -> (Practice, String) {
         let mut practice = Practice::default();
         let mut log = String::from("[0]LogKsPhysics: Selected Track : test\n");
-        for (k, [x, z]) in [[80., 0.], [80., 100.], [0., 0.]].into_iter().enumerate() {
+        for (i, &(k, shift)) in lines.iter().enumerate() {
+            let [x, z] = [[80., 0.], [80., 100.], [0., 0.]][k];
             for car in 0..6 {
-                let t = 1 + k as u64 * 10 + car as u64;
+                let t = 1 + i as u64 * 8 + car as u64;
                 practice.utc_ms.extend([t * 1000 - 20, t * 1000 + 20]);
                 for id in 0..6 {
                     let offset = if car == id { 0. } else { 200. };
@@ -159,7 +172,7 @@ mod tests {
                             .drives
                             .entry(id)
                             .or_default()
-                            .push((t as f64 + dt, [x + dt * 25., 0., z + offset]));
+                            .push((t as f64 + dt, [x + shift + dt * 25., 0., z + offset]));
                     }
                 }
                 writeln!(
@@ -174,7 +187,7 @@ mod tests {
 
     #[test]
     fn use_times_without_ids_only_in_the_current_session() {
-        let (p, log) = session();
+        let (p, log) = session(&[(0, 0.), (1, 0.), (2, 0.)]);
         assert_eq!(
             super::super::measure(&p, &log, "test", &LAP).unwrap(),
             ([0.2, 0.55], 6)
@@ -185,7 +198,25 @@ mod tests {
         incomplete.push_str("[0]LogKsPhysics: Selected Track : test\n");
         assert!(estimate(&p, &incomplete, "test", &LAP).is_none());
         let short = log.replace("split: 2", "split: 1");
-        assert!(estimate(&p, &short, "test", &LAP).is_none());
+        let err = super::super::measure(&p, &short, "test", &LAP).unwrap_err();
+        assert!(err.to_string().contains("at least five cars"));
+    }
+
+    #[test]
+    fn count_each_car_once_when_the_first_split_moves_back_on_lap_two() {
+        let (p, log) = session(&[(0, 0.), (1, 0.), (2, 0.), (0, -1.), (1, -1.), (2, 1.)]);
+        assert_eq!(estimate(&p, &log, "test", &LAP), Some(([0.2, 0.55], 6)));
+        let (p, log) = session(&[(2, 0.), (1, 0.), (0, 0.)]);
+        assert!(estimate(&p, &log, "test", &LAP).is_none());
+    }
+
+    #[test]
+    fn one_split_time_cannot_count_for_two_cars() {
+        let (mut p, log) = session(&[(0, 0.), (1, 0.), (2, 0.)]);
+        p.drives.insert(5, p.drives[&0].clone());
+        assert_eq!(estimate(&p, &log, "test", &LAP), Some(([0.2, 0.55], 5)));
+        p.drives.insert(4, p.drives[&1].clone());
+        assert!(estimate(&p, &log, "test", &LAP).is_none());
     }
 
     #[test]

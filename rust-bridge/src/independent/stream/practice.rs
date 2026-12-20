@@ -126,6 +126,16 @@ impl Practice {
             }
             // Bound storage even if the frame rate is high.
             let delta = last - frame.remaining_ms;
+            // The first graphics page can contain zero positions while
+            // the garage loads. Keep the last parked sample for each car.
+            if delta == 0. && self.elapsed_ms == 0. {
+                for (id, position) in frame.cars {
+                    if let Some(sample) = self.drives.get_mut(&id).and_then(|v| v.first_mut()) {
+                        sample.1 = position;
+                    }
+                }
+                return Update::Wait;
+            }
             if delta < 32. {
                 return Update::Wait;
             }
@@ -143,6 +153,7 @@ impl Practice {
 
     fn select(&self, course: &ClosedCourse) -> io::Result<Vec<Point>> {
         let mut trials = 0;
+        let mut grade = replay::GradeRetry::default();
         for samples in self.drives.values() {
             let mut part = samples.as_slice();
             while !part.is_empty() {
@@ -155,16 +166,15 @@ impl Practice {
                     })
                     .map_or(part.len(), |i| i + 1);
                 if let Some(points) =
-                    replay::check(course, &part[..split], &mut trials).map_err(io::Error::other)?
+                    replay::check(course, &part[..split], &mut trials, Some(&mut grade))
+                        .map_err(io::Error::other)?
                 {
                     return Ok(points);
                 }
                 part = &part[split..];
             }
         }
-        Err(io::Error::other(
-            "No continuous lap matched this map. Record a complete lap and at least 30 m more.",
-        ))
+        grade.finish()
     }
 }
 

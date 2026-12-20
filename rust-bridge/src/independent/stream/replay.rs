@@ -1,6 +1,8 @@
 //! Read position samples from a local replay. Only a continuous pass
 //! through every gate in the map can supply the height of the road.
+mod grade;
 use super::track_outline;
+pub(super) use grade::GradeRetry;
 use server_bots_sim::{dynamics::HZ, race::ClosedCourse, trajectory};
 use std::{
     ffi::OsString,
@@ -92,6 +94,7 @@ pub(super) fn check(
     course: &ClosedCourse,
     mut part: &[(f64, Point)],
     trials: &mut usize,
+    mut retry: Option<&mut GradeRetry>,
 ) -> Result<Option<Vec<Point>>, String> {
     while part.len() > 1 {
         let t = part[0].0;
@@ -100,6 +103,9 @@ pub(super) fn check(
         let distance: f64 = part[..end].windows(2).map(|p| span(p[0].1, p[1].1)).sum();
         if distance > 0.8 * course.length_m() {
             if *trials == MAX_TRIALS {
+                if let Some(pass) = retry.and_then(GradeRetry::take_pass) {
+                    return Ok(Some(pass));
+                }
                 return Err(
                     "Too many candidate drives. Use fewer cars or a shorter session.".into(),
                 );
@@ -107,7 +113,16 @@ pub(super) fn check(
             *trials += 1;
             let positions = samples(&part[..end]);
             let mut remaining = positions.as_slice();
-            while let Ok(range) = course.recorded_height_span(remaining) {
+            loop {
+                let range = match course.recorded_height_span(remaining) {
+                    Ok(range) => range,
+                    Err(error) => {
+                        if let Some(retry) = retry.as_deref_mut() {
+                            retry.consider(course, remaining, &error);
+                        }
+                        break;
+                    }
+                };
                 if range.len() <= MAX_SAMPLES {
                     return Ok(Some(remaining[range].to_vec()));
                 }
@@ -147,7 +162,7 @@ fn select(course: &ClosedCourse, mut data: &[u8]) -> Result<Vec<Point>, String> 
                 // Split at a reset, a gap or a discontinuity. Never join
                 // separate cars or connect a trip back to the garage.
                 if !valid || dt <= 0. || dt > 0.25 || span(q, p).hypot(p[1] - q[1]) > 119. * dt {
-                    if let Some(points) = check(course, &part, &mut trials)? {
+                    if let Some(points) = check(course, &part, &mut trials, None)? {
                         return Ok(points);
                     }
                     part.clear();
@@ -157,7 +172,7 @@ fn select(course: &ClosedCourse, mut data: &[u8]) -> Result<Vec<Point>, String> 
                 part.push((t, p));
             }
         }
-        if let Some(points) = check(course, &part, &mut trials)? {
+        if let Some(points) = check(course, &part, &mut trials, None)? {
             return Ok(points);
         }
     }

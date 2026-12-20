@@ -269,7 +269,11 @@ fn fit(lap: &[Point], observations: &[[Point; 3]]) -> io::Result<([f64; 2], usiz
             return Ok(([a / length, b / length], rows.len()));
         }
     }
-    Err(io::Error::other("No agreement on three lines. Check the first point of the map. Record at least three cars to the finish."))
+    Err(io::Error::other(
+        "No agreement on three lines. Check the first point of the map. \
+         Record at least three cars to the finish if the split times include car IDs. \
+         Without IDs, record at least five cars to the finish.",
+    ))
 }
 
 #[cfg(test)]
