@@ -1019,6 +1019,38 @@ fn keep_room_for_the_row_partner_when_the_outside_car_turns_away() {
 }
 
 #[test]
+fn allow_for_the_tail_when_the_outside_car_starts_to_turn_away() {
+    let course = ClosedCourse::mixed().unwrap();
+    for slot in [1, 2] {
+        for rate in [0.01, 0.12, 0.31] {
+            for missing_outside in [0..0, 720..780] {
+                let mut field = AssignedField::new(&course, &[slot, 3, 4]).unwrap();
+                let run = simulate_reports(
+                    &mut field,
+                    slot,
+                    158.70469,
+                    (-0.45196, 0.30846, 9.02128, 0.92542),
+                    false,
+                    Reports {
+                        steps: 14 * HZ,
+                        cancel_after_s: Some(1.639498 - 0.30846),
+                        missing_outside: missing_outside.clone(),
+                        outside_turn: Some((780, rate)),
+                        ..Reports::new(1, Some(0))
+                    },
+                    Some((25.80035, 2.29575, 25.83374)),
+                );
+                assert_eq!(
+                    run.contact_ticks, 0,
+                    "slot {slot}, rate {rate}, missing {missing_outside:?}"
+                );
+                assert!(run.min_follow_m > 4.8);
+            }
+        }
+    }
+}
+
+#[test]
 fn keep_braking_if_the_outside_car_turns_away_during_the_crossing() {
     let course = ClosedCourse::mixed().unwrap();
     for slot in [1, 2] {
