@@ -9,7 +9,6 @@ mod garage;
 mod heap;
 mod installation;
 pub use installation::drive;
-mod join;
 mod model;
 mod pacer;
 mod pages;

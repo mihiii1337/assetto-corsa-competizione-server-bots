@@ -2,6 +2,31 @@
 
 Use `driver --field` to test a start and timed laps with 1 to 24 cars. A local program supplies the grid and requests steps. It can also ask the driver to [run in real time](#read-replies-in-real-time). The driver uses the same Rust vehicle model as the offline viewer. The command does not open a network connection or send results to a lobby.
 
+## Check qualifying on a local server
+
+The optional Rust test opens TCP and UDP connections to `127.0.0.1`. It uses the independent vehicle model. It does not need a game installation. The test stops when the server sends the race grid.
+
+> [!WARNING]
+> Use an isolated test server. Do not use a server that is registered with the public lobby. The test sends valid lap times.
+
+1. Prepare the [local circuit files](#select-a-local-layout-by-server-id). Use the same network namespace for the test and the server.
+2. Start a new ACCD test server. Set `registerToLobby` and `lanDiscovery` to 0. Set TCP port 49632 and UDP port 49631. Leave the driver password empty. Allow car model 35. Keep other clients off this server.
+3. Start with qualifying. Set a race as the next session. For the example, use 8 slots or more, 5 minutes of qualifying and a short wait after qualifying. Allow time for the last car to leave the pits, complete the out lap and set a time. For a larger field or a longer circuit, increase the session duration. Keep the end of qualifying within 40 minutes of entry.
+4. From the repository root, run these commands in PowerShell. Set the folder to the location of your files. Use 2 to 24 cars.
+
+```powershell
+$env:BOT_TEST_TRACK = 'brands_hatch'
+$env:BOT_TEST_LAYOUTS = '.\tracks'
+$env:BOT_TEST_CARS = '8'
+cargo test --manifest-path rust-bridge/Cargo.toml --lib --locked --no-default-features --profile release-test independent::stream::loopback::private_qualifying -- --exact --ignored --nocapture
+```
+
+Use an absolute path for `BOT_TEST_LAYOUTS` if the files are outside the `rust-bridge` folder. If the circuit has no sector positions, set `BOT_TEST_DISTANCES` to the three [timing distances](#select-a-local-layout-by-server-id) in metres. Use spaces between the numbers. Remove the variable before you change circuits.
+
+Check that one test ran. Each car must leave the pit lane and receive motion from all the other cars. The server must send the same grid to each client. The grid must give the best time for each car in ascending order. A car without a valid lap causes a test failure. Check the saved results separately if you set `dumpLeaderboards` to 1.
+
+The test uses one Rust field for all cars. It checks the relay of motion. It does not use the relayed positions to control the same cars a second time. Check the physical pit positions and the display in the game separately.
+
 ## Read a pit assignment
 
 Build the current source to use `driver --assignment track_id`. A local controller can read the assignment from a server welcome. This command does not join a server.

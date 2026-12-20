@@ -7,6 +7,15 @@ use std::f64::consts::FRAC_PI_2;
 
 const SIZE: usize = 63;
 
+pub(super) fn rows(packet: &[u8]) -> Result<&[[u8; SIZE]], String> {
+    let body = match packet {
+        [0x1e, body @ ..] if body.len() == SIZE => body,
+        [0x39, count @ 1..=8, body @ ..] if body.len() == usize::from(*count) * SIZE => body,
+        _ => return Err("Supply a complete server motion message.".into()),
+    };
+    Ok(body.as_chunks::<SIZE>().0)
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Relay {
@@ -35,14 +44,7 @@ impl Relay {
         let now = active.session().stamp_ms(self.tick);
         let mut cars = vec![None; n];
         for packet in &self.packets {
-            let body = match packet.as_slice() {
-                [0x1e, body @ ..] if body.len() == SIZE => body,
-                [0x39, count @ 1..=8, body @ ..] if body.len() == usize::from(*count) * SIZE => {
-                    body
-                }
-                _ => return Err("Supply a complete server motion message.".into()),
-            };
-            for row in body.as_chunks::<SIZE>().0 {
+            for row in rows(packet)? {
                 let id = u16::from_le_bytes([row[0], row[1]]);
                 let slot = self
                     .observed
