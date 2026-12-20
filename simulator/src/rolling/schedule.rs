@@ -18,6 +18,7 @@ struct SpeedReport {
     speed: f64,
     age: u32,
     hard_braking: bool,
+    entry_turn: super::EntryTurn,
 }
 
 struct Partner {
@@ -32,6 +33,10 @@ impl Partner {
     // Projected steps repeat the last velocity. They do not show that
     // braking has ended. Use the interval between actual measurements.
     fn report(&mut self, index: usize, speed: f64, step: TrafficStep<'_>) -> Report {
+        let entry_turn = match step {
+            TrafficStep::Relay(_, turns) => turns[index],
+            _ => super::EntryTurn::default(),
+        };
         let slowing = match step {
             TrafficStep::Measured(_) | TrafficStep::Relay(_, _) => {
                 let (drop, steps) = self
@@ -41,6 +46,7 @@ impl Partner {
                 self.last_speed = Some(SpeedReport {
                     speed,
                     age: 0,
+                    entry_turn,
                     hard_braking: drop > HARD_BRAKING_MPS2 * f64::from(steps) / f64::from(HZ),
                 });
                 // Keep the immediate response to a measured drop. Only
@@ -61,11 +67,24 @@ impl Partner {
             index,
             slowing,
             measured: !matches!(step, TrafficStep::Projected),
-            entry_turn: match step {
-                TrafficStep::Relay(_, turns) => turns[index],
-                _ => super::EntryTurn::default(),
-            },
+            entry_turn,
         }
+    }
+
+    // Use only the angle lost before the report arrived. A projected
+    // step does not confirm that the car continues to turn.
+    fn missed_turn_rad(&self) -> f64 {
+        let Some(last) = &self.last_speed else {
+            return 0.;
+        };
+        let turn = last.entry_turn;
+        if turn.age_s < 1. / f64::from(HZ)
+            || turn.age_s > 0.07
+            || turn.age_s >= f64::from(HZ / 10 - last.age) / f64::from(HZ)
+        {
+            return 0.;
+        }
+        turn.rate_rps * turn.age_s
     }
 
     // Do not act on an absent car. Keep only the speed reference for up
@@ -269,6 +288,7 @@ impl Schedule {
             self.observed[partner.slot] = Some(RowPartner {
                 index: j,
                 holds_speed,
+                missed_turn_rad: partner.missed_turn_rad(),
             });
             // Do not slow down to stay beside a car on a straight.
             // In a bend, correct for different lane lengths. A report
@@ -432,6 +452,52 @@ mod tests {
                 );
             }
             assert!(!car.report(1, speed, measured).slowing);
+        }
+    }
+
+    #[test]
+    fn keep_only_the_angle_before_arrival_until_the_measurement_expires() {
+        let mut car = partner();
+        let turn = super::super::EntryTurn {
+            server_id: 7,
+            rate_rps: -0.08,
+            age_s: 0.025,
+        };
+        let turns = [turn];
+        let relay = TrafficStep::Relay(&[], &turns);
+        car.report(0, 18., relay);
+        for _ in 0..30 {
+            assert_eq!(car.missed_turn_rad(), turn.rate_rps * turn.age_s);
+            let projected = car.report(0, 18., TrafficStep::Projected);
+            assert_eq!(projected.entry_turn.rate_rps, 0.);
+        }
+        assert_eq!(car.missed_turn_rad(), 0.);
+
+        car.report(0, 18., relay);
+        car.miss_step();
+        assert_eq!(car.missed_turn_rad(), 0.);
+        car.report(0, 18., relay);
+        car.report(0, 18., TrafficStep::Measured(&[]));
+        assert_eq!(car.missed_turn_rad(), 0.);
+        // A sum in seconds can round down at the 100 ms boundary.
+        let short = super::super::EntryTurn {
+            age_s: 0.010,
+            ..turn
+        };
+        car.report(0, 18., TrafficStep::Relay(&[], &[short]));
+        for _ in 0..36 {
+            assert_eq!(car.missed_turn_rad(), short.rate_rps * short.age_s);
+            car.report(0, 18., TrafficStep::Projected);
+        }
+        assert_eq!(car.missed_turn_rad(), 0.);
+        for age_s in [0., 0.002, 0.071] {
+            car.report(0, 18., relay);
+            car.report(
+                0,
+                18.,
+                TrafficStep::Relay(&[], &[super::super::EntryTurn { age_s, ..turn }]),
+            );
+            assert_eq!(car.missed_turn_rad(), 0.);
         }
     }
 

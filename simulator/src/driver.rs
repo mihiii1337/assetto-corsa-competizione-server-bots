@@ -33,6 +33,31 @@ const EXIT_PREVIEW_S: f64 = 3.;
 pub(crate) struct RowPartner {
     pub index: usize,
     pub holds_speed: bool,
+    pub missed_turn_rad: f64,
+}
+
+impl RowPartner {
+    // Apply the correction to the brake check only. Keep the original
+    // body for contact, steering and the other speed limits.
+    fn enters_lane(
+        self,
+        other: Body,
+        yaw: f64,
+        offset: f64,
+        margin: f64,
+        along: f64,
+        closing: f64,
+    ) -> bool {
+        let side = offset.signum();
+        let turn = -side * self.missed_turn_rad;
+        if turn <= 0. || yaw.cos() <= 0. || side * yaw.sin() >= 0. {
+            return false;
+        }
+        let (sin, cos) = (yaw + self.missed_turn_rad).sin_cos();
+        let width = other.half_length * sin.abs() + other.half_width * cos.abs();
+        let approach = closing * turn.cos() + along * turn.sin();
+        offset.abs() - width - margin < 2. * approach
+    }
 }
 
 #[derive(Clone, Copy, Default, PartialEq)]
@@ -479,6 +504,31 @@ impl Route {
                     // Predict the lateral movement for up to one second.
                     let toward = -other.yaw_rate * side;
                     let gain = state.speed_mps - along;
+                    // The relay moves the position to the report arrival
+                    // time but leaves the heading and velocity unchanged.
+                    // If we will draw level within one report window, we
+                    // may lose the last chance to brake for the partner.
+                    if close_in_formation
+                        && gap > 0.
+                        && gap < gain * 0.1
+                        && along > LANE_SPEED
+                        && closing > 0.3
+                        && entry >= 2. * closing
+                        && other.yaw_rate == 0.
+                        && partner.is_some_and(|(p, _)| {
+                            p.enters_lane(
+                                other,
+                                other.yaw - heading,
+                                offset,
+                                margin,
+                                along,
+                                closing,
+                            )
+                        })
+                        && self.straight_ahead(body, progress, s + 2. * along)
+                    {
+                        target = target.min(YIELD_SPEED);
+                    }
                     // Normally the prediction ends when the centres draw
                     // level. At a bend entry the nose can still swing into
                     // our lane. Allow for this only for a gradual turn and
@@ -1247,7 +1297,59 @@ mod tests {
     const PARTNER: Option<RowPartner> = Some(RowPartner {
         index: 0,
         holds_speed: true,
+        missed_turn_rad: 0.,
     });
+
+    #[test]
+    fn use_the_turn_before_arrival_only_for_an_inward_move_on_a_straight() {
+        let mut car = Vehicle::rolling(19., 3).unwrap();
+        car.place(0., 0., 0.);
+        let other = Body {
+            center: [0.09, 3.4],
+            velocity: [17., -0.4],
+            yaw: -0.024,
+            ..car.body()
+        };
+        let limit = |angle, bend, body| {
+            let line = CircuitLine::new(&[[-25., 0.], [20., 0.], [100., bend]]).unwrap();
+            let partner = RowPartner {
+                missed_turn_rad: angle,
+                ..PARTNER.unwrap()
+            };
+            line.traffic_limit(
+                &car,
+                25.,
+                &[body],
+                Some(partner),
+                0.,
+                FormationPass::default(),
+            )
+        };
+        assert_eq!(limit(-0.003, 0., other), YIELD_SPEED);
+        assert!(limit(0., 0., other) > YIELD_SPEED);
+        assert!(limit(0.003, 0., other) > YIELD_SPEED);
+        assert!(limit(-0.003, 5., other) > YIELD_SPEED);
+        assert!(
+            limit(
+                -0.003,
+                0.,
+                Body {
+                    yaw: 0.024,
+                    ..other
+                }
+            ) > YIELD_SPEED
+        );
+        assert!(
+            limit(
+                -0.003,
+                0.,
+                Body {
+                    center: [0.3, 3.4],
+                    ..other
+                }
+            ) > YIELD_SPEED
+        );
+    }
 
     #[test]
     fn keep_the_formation_speed_while_a_car_passes_clear_of_the_lane() {

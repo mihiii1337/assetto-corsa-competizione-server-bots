@@ -604,8 +604,14 @@ During formation, the driver can open a gap to the car behind before a close out
 
 - Match the car ID and race number in two successive reports. Use the original positions and times. A repeated or earlier time cannot give a new turn estimate.
 - Use an interval of 1 to 100 ms. The most recent position must be at most 70 ms old. Check the change in heading against the position and velocity of the car.
-- Use the estimate only on the first step. Allow for the distance that the car has already moved towards the lane since the measurement. Keep the speed and brake limits.
+- To open the rear gap, use the estimate only on the first step. Allow for the distance that the car has already moved towards the lane since the measurement. Keep the speed and brake limits.
 - If the outside car turns away, keep the gap only while its heading and velocity both point away from the local car. Check the same pair at each step. If a different server ID gets either race number, cancel the old gap. This check also applies after a missing report.
+
+On a straight, the driver can also use the estimate to apply the brakes before the two cars in a row come level. The other car must be slightly ahead. Its heading, velocity and turn must all point towards the local lane. At the current speeds, the centres must come level in less than 0.1 s.
+
+- Use a report that was 2.5 to 70 ms old on arrival. Multiply the turn rate by this age to estimate the change in direction before arrival.
+- Check if the other car can reach the lane margin in less than 2 s with this correction. Apply the usual low speed limit for a crossing car. Keep the original position, heading and velocity for all other checks.
+- Keep the same angle between reports. Discard it at the next measurement, when the report is missing or when the total age reaches 100 ms.
 
 When the rear gap is active, the driver can move the steering target by up to 0.06 m to give the outside car more space. The tail of that car can move inwards when it turns away. Both cars must still be in the report. A different server ID cannot continue the steering correction for the same race number.
 
