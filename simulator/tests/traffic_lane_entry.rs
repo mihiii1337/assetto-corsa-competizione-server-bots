@@ -1423,7 +1423,14 @@ fn keep_the_rear_gap_if_the_partner_can_cross_before_the_bend() {
     // request when the outside car draws level would close the rear gap.
     for slot in [1, 2] {
         for (interval, phase) in [(1, None), (8, Some(5)), (40, Some(23))] {
-            for cancel_after_s in [None, Some(2.6 - 0.67583)] {
+            // At 2.1 and 2.4 s the partner already turns away before
+            // the outside car draws level. At 2.6 s it turns later.
+            for cancel_after_s in [
+                None,
+                Some(2.1 - 0.67583),
+                Some(2.4 - 0.67583),
+                Some(2.6 - 0.67583),
+            ] {
                 let mut field = AssignedField::new(&course, &[slot, 3, 4]).unwrap();
                 let run = simulate_reports(
                     &mut field,
