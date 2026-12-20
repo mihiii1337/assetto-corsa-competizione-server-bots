@@ -1430,6 +1430,10 @@ impl RollingField {
                     && closing >= -PARALLEL_MPS
                     && (closing > PARALLEL_MPS || lateral < width)
                     && lead > length + 0.30 + match_distance
+                    // Without an outside turn rate, allow one more report
+                    // interval at the current closing speed before we match.
+                    && (traffic[1 - report.index].yaw_rate != 0.
+                        || lead + gain * REPORT_S > length + 0.30 + match_distance)
                 {
                     crossings[i].pass.outward_side = -side;
                 }

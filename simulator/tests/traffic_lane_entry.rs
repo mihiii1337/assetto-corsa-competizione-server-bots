@@ -2874,6 +2874,49 @@ fn open_the_row_gap_during_a_fast_pass_without_changing_slower_passes() {
 }
 
 #[test]
+fn keep_the_lead_when_the_outside_car_moves_away_without_a_body_turn_rate() {
+    let course = ClosedCourse::mixed().unwrap();
+    let change = (
+        0.4963324837852269,
+        0.988336883764714,
+        16.38929644115269,
+        0.7827313830703497,
+    );
+    let outside = (26.322222106857225, 2.009482025188394, 29.452045620651916);
+    // A second brake input lets the partner catch up before the bend.
+    // The relay supplies turn estimates separately from the bodies.
+    for slot in [1, 2] {
+        for count in 0..=3 {
+            for require_previous_report in [false, true] {
+                let mut field = AssignedField::new(&course, &[slot, 3, 4]).unwrap();
+                let run = simulate_reports(
+                    &mut field,
+                    slot,
+                    149.9989172462374,
+                    change,
+                    false,
+                    Reports {
+                        missing_partner: 825..825 + 20 * count,
+                        relay_age_steps: Some(8),
+                        require_previous_report,
+                        steps: 14 * HZ,
+                        cancel_after_s: Some(1.9508090764091461 - change.1),
+                        outside_turn: Some((948, 0.359)),
+                        ..Reports::new(20, Some(12))
+                    },
+                    Some(outside),
+                );
+                let case = format!(
+                    "slot {slot}, missing {count}, require previous {require_previous_report}"
+                );
+                assert_eq!(run.contact_ticks, 0, "{case}");
+                assert!(run.min_follow_m > 8., "{case}");
+            }
+        }
+    }
+}
+
+#[test]
 fn keep_room_for_the_outside_car_when_a_turn_report_arrives_late() {
     let course = ClosedCourse::mixed().unwrap();
     // The car in the same row starts to straighten. A faster car
