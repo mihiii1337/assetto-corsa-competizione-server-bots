@@ -801,6 +801,10 @@ impl Route {
         self.path_clear(car, other, 0., self.merge_m)
     }
 
+    pub(crate) fn departure_clear_of_box(&self, other: &Self) -> bool {
+        self.exit_clear(self.vehicle().body(), other.vehicle().body())
+    }
+
     /// Another driver can occupy a box after the initial release.
     /// Keep that parking space clear along the rest of the pit lane.
     pub(crate) fn lane_clear_of_box(&self, other: &Self, end: f64) -> bool {

@@ -561,6 +561,40 @@ fn parallel_lane(gap: f64) -> PitLane {
 }
 
 #[test]
+fn leave_a_close_box_beside_a_parked_player() {
+    let mut lane = parallel_lane(12.);
+    let (sn, cs) = 0.37_f64.sin_cos();
+    let [x, y, z] = lane.boxes[0].1;
+    for slot in 2..=5 {
+        let d = 5.7 * f64::from(slot - 1);
+        lane.boxes.push((slot, [x - cs * d, y, z - sn * d]));
+    }
+    let course = ClosedCourse::mixed().unwrap().with_pit_lane(lane).unwrap();
+    let mut player = straight(&course, -170., 18., 0.);
+    player.yaw -= 0.84;
+    player.velocity = [0.001 * player.yaw.cos(), 0.001 * player.yaw.sin()];
+    let mut field = PracticeField::new_at(&course, &[2, 3, 4, 5], 0).unwrap();
+    let start = field.cars().to_vec();
+    for _ in 0..35 * HZ {
+        field.step_with_traffic(true, &[player]).unwrap();
+        for car in field.cars() {
+            let mut body = Vehicle::default().body();
+            body.center = car.motion.center;
+            body.yaw = car.motion.yaw_rad;
+            let mut other = player;
+            assert!(resolve(&mut body, &mut other).unwrap().is_none());
+        }
+    }
+    for (car, initial) in field.cars().iter().zip(start) {
+        assert!(
+            car.station_m > initial.station_m + 21.,
+            "slot {}",
+            car.motion.slot
+        );
+    }
+}
+
+#[test]
 fn identify_the_failed_box_measurement() {
     for (index, width, message) in [
         (15, 3.25, "box offset is 3.250 m"),

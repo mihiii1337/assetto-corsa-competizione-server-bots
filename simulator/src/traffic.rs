@@ -209,7 +209,12 @@ pub fn clear_to_merge(
         let speed = vx.hypot(vy);
         // Sweep the entire segment up to v*t + a*t²/2. A car at rest
         // occupies only its current position, including in adjacent boxes.
-        let extra = if speed > 0.0 {
+        // A parked car can report a drift of 1 mm/s. Keep its measured
+        // sweep and rotation. Do not project a new departure from this
+        // drift alone (90 m of extra travel over six seconds).
+        // Preserve the acceleration allowance for traffic in the lane.
+        let adjacent = y.abs() > HALF_WIDTH + car.half_width;
+        let extra = if speed > 0. && (!adjacent || speed > 0.002) {
             0.5 * ACCEL_MPS2 * horizon * horizon / speed
         } else {
             0.0
@@ -280,6 +285,14 @@ mod tests {
         assert!(clear([passed, parked, car(-12.0, -4.5, 0.0, 0.0)]));
         assert!(!clear([passed, parked, car(-15.0, 0.0, 0.0, 0.0)]));
         assert!(!clear([car(6.0, 0.0, -12.0, 0.0)]));
+    }
+
+    #[test]
+    fn keep_the_measured_sweep_for_a_parked_car() {
+        assert!(clear([car(-12., 5., 0., -0.001)]));
+        assert!(!clear([car(-12., 2.754, 0., -0.001)]));
+        assert!(!clear([car(-12., 5., 0., -0.003)]));
+        assert!(!clear([car(-40., 0., 0.001, 0.)]));
     }
 
     #[test]

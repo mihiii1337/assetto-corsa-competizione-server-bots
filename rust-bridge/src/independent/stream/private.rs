@@ -149,11 +149,24 @@ impl PrivateSession {
                 }
                 report(row);
             }
+            if cmd["op"] == "pitclock" {
+                wait_for_traffic(&mut field);
+            }
             if state.finished && state.kind == 10 {
                 break;
             }
         }
         Ok(())
+    }
+}
+
+// Send stationary updates for the first 250 ms while the first traffic
+// reports arrive. Keep any later release time from the server.
+fn wait_for_traffic(field: &mut Option<Active<'_>>) {
+    if let Some(Active::Pits(_, pits)) = field {
+        pits.release_tick = pits
+            .release_tick
+            .max(u64::from(server_bots_sim::dynamics::HZ) / 4);
     }
 }
 
@@ -350,6 +363,24 @@ impl Run {
 #[cfg(test)]
 mod trials {
     use super::*;
+
+    #[test]
+    fn wait_for_pit_traffic_and_keep_a_later_release() {
+        let course = ClosedCourse::mixed().unwrap();
+        for (ms, tick) in [(0, 100), (500, 200)] {
+            let entries = vec![Entry { slot: 2, number: 7 }];
+            let pits = Pits::new(&course, entries, 1, 0, ms).unwrap();
+            let mut field = Some(Active::Pits("practice".into(), Box::new(pits)));
+            wait_for_traffic(&mut field);
+            let pits = field.as_mut().unwrap().pits().unwrap();
+            assert_eq!(pits.release_tick, tick);
+            let before = pits.field.cars()[0].motion.center;
+            pits.advance_with_traffic(1, tick as u32, None).unwrap();
+            assert_eq!(pits.field.cars()[0].motion.center, before);
+            pits.advance_with_traffic(1, 100, None).unwrap();
+            assert_ne!(pits.field.cars()[0].motion.center, before);
+        }
+    }
 
     #[test]
     fn stop_at_a_new_session_after_the_race_flag() {

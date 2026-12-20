@@ -155,12 +155,17 @@ impl ClosedCourse {
     }
 
     pub(super) fn check_pit_routes(mut self, pits: PreparedPits) -> Result<Self, String> {
+        self.install_pit_routes(pits)?;
+        Ok(self)
+    }
+
+    pub(super) fn install_pit_routes(&mut self, pits: PreparedPits) -> Result<(), String> {
         let (join_m, yield_m) = (pits.join_m, pits.yield_m);
         let slots: Vec<_> = pits.routes.iter().map(|r| r.0).collect();
         self.pits = Some(pits);
         // Use the same driver, slope and steering as the actual session.
         // Reuse the circuit line. Keep all trial times out of the session.
-        let mut trial = PracticeField::new_at(&self, &slots[..1], 0)?;
+        let mut trial = PracticeField::new_at(self, &slots[..1], 0)?;
         let mut plans = Vec::with_capacity(slots.len());
         for (index, slot) in slots.into_iter().enumerate() {
             if index > 0 {
@@ -177,7 +182,7 @@ impl ClosedCourse {
                 exit.merge = Some(plan);
             }
         }
-        Ok(self)
+        Ok(())
     }
 }
 
