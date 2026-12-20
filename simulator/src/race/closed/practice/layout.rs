@@ -60,7 +60,7 @@ impl PreparedPits {
             .any(|(_, exit, _)| exit.heights.is_some())
     }
 
-    pub(super) fn check_clearance(&self) -> Result<(), String> {
+    pub(super) fn check_clearance(&self) -> Result<bool, String> {
         let join_m = self.join_m;
         let mut field = PitField::empty(vec![], 0)?;
         for (slot, _, route) in &self.routes {
@@ -70,7 +70,7 @@ impl PreparedPits {
                 stalled: false,
             })?;
         }
-        field.check_release_order()?;
+        let independent = field.check_release_order()?;
         // A driver can stop beyond the initial reservation and block a
         // parked car. Check the full lane even for an unassigned box.
         for (slot, exit, route) in &self.routes {
@@ -82,7 +82,7 @@ impl PreparedPits {
                 }
             }
         }
-        Ok(())
+        Ok(independent)
     }
 
     pub(super) fn exit(&self, slot: u8) -> Result<(Exit, Route), String> {

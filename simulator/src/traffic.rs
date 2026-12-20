@@ -181,7 +181,8 @@ pub(crate) fn crossing(car: &Vehicle, own: Body, other: Body) -> Option<(f64, f6
 /// reach lane speed near `merge`. Invalid input prevents release.
 ///
 /// Project moving traffic along its current velocity. Allow for acceleration
-/// and one extra second of travel. This cannot predict a change of course
+/// and one extra second of travel. For drift up to 2 mm/s outside the lane,
+/// use the measured sweep only. This cannot predict a change of course
 /// or a new departure from rest.
 pub fn clear_to_merge(
     merge: [f64; 2],

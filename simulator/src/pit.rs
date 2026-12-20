@@ -192,7 +192,10 @@ impl PitField {
 
     /// Check a trial field before accepting a set of box positions.
     /// Removing a parked car can only remove constraints on other cars.
-    pub(crate) fn check_release_order(mut self) -> Result<(), String> {
+    /// Return true if every car can leave first. Return false if a
+    /// sequence works but at least one car must wait for another car.
+    pub(crate) fn check_release_order(mut self) -> Result<bool, String> {
+        let mut independent = true;
         while !self.order.is_empty() {
             // The driver also checks the merge reservation. Two clear
             // departure paths can still cross each other's merge area.
@@ -205,9 +208,17 @@ impl PitField {
                         .throttle
                         > 0.
                 {
-                    next = Some(i);
+                    next.get_or_insert(i);
+                } else {
+                    independent = false;
+                }
+                if !independent && next.is_some() {
                     break;
                 }
+            }
+            // All cars passed with all other cars still in place.
+            if independent {
+                return Ok(true);
             }
             let Some(index) = next else {
                 return Err(format!(
@@ -217,7 +228,7 @@ impl PitField {
             };
             self.remove(index);
         }
-        Ok(())
+        Ok(false)
     }
 
     fn can_clear_queue(&self, index: usize, traffic: &[Body]) -> bool {

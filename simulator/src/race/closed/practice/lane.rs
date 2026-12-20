@@ -372,31 +372,22 @@ impl ClosedCourse {
             Ok(())
         };
         build(&mut pits, 2)?;
-        if let Err(first) = pits.check_clearance() {
-            // Keep existing departures if they work. Try one alternative
-            // for the full field before rejecting closely spaced boxes.
-            build(&mut pits, 4)
+        let independent = match pits.check_clearance() {
+            Ok(all) => all,
+            Err(first) => build(&mut pits, 4)
                 .and_then(|()| pits.check_clearance())
-                .map_err(|_| first)?;
-        }
-        // A valid sequence can still require a player to leave first.
-        // Prefer a turn that clears all parked neighbours. Keep the
-        // original routes if the alternative fails any test.
-        let independent = |p: &PreparedPits| {
-            p.routes.iter().all(|(slot, _, route)| {
-                p.routes
-                    .iter()
-                    .all(|(other, _, parked)| slot == other || route.departure_clear_of_box(parked))
-            })
+                .map_err(|_| first)?,
         };
-        if !independent(&pits) {
+        // A valid sequence can still require a player to leave first.
+        // Test the turn and merge for each car with all boxes occupied.
+        // Keep the original routes if the alternative fails any test.
+        if !independent {
             let mut candidate = PreparedPits {
                 routes: Vec::new(),
                 ..pits
             };
             if build(&mut candidate, 6).is_ok()
-                && independent(&candidate)
-                && candidate.check_clearance().is_ok()
+                && candidate.check_clearance() == Ok(true)
                 && self.install_pit_routes(candidate).is_ok()
             {
                 return Ok(self);
