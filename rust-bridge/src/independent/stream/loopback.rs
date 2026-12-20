@@ -17,7 +17,7 @@ struct Peer {
     sequence: u8,
     best: Option<u64>,
     moving: BTreeSet<u16>,
-    exited: bool,
+    location: Option<u8>,
     grid: Option<Vec<u8>>,
 }
 
@@ -73,7 +73,7 @@ impl Peer {
             sequence: 0,
             best: None,
             moving: BTreeSet::new(),
-            exited: false,
+            location: None,
             grid: None,
         }
     }
@@ -221,11 +221,18 @@ fn private_qualifying() {
                     p.udp.send(&bytes).unwrap();
                     p.sequence = p.sequence.wrapping_add(1);
                 } else {
-                    p.tcp.write_all(&bytes).unwrap();
-                    if key == "locationFrames" && bytes.last() == Some(&1) {
-                        p.exited = true;
-                        println!("Car {number} left the pit lane at {} ms.", tick * 5 / 2);
+                    if key == "locationFrames" {
+                        let [lo, hi] = p.car.car_id.to_le_bytes();
+                        let next = match p.location {
+                            None => 2,
+                            Some(2) => 1,
+                            _ => panic!("Unexpected location change for car {number}."),
+                        };
+                        assert_eq!(bytes, [4, 0, 0x32, lo, hi, next]);
+                        p.location = Some(next);
+                        println!("Car {number} location {next} at {} ms.", tick * 5 / 2);
                     }
+                    p.tcp.write_all(&bytes).unwrap();
                 }
             }
         }
@@ -256,7 +263,7 @@ fn private_qualifying() {
             row.slot,
             row.qualifying_ms
         );
-        assert!(peer.exited);
+        assert_eq!(peer.location, Some(1));
         for other in peers.values().filter(|p| p.car != peer.car) {
             assert!(
                 peer.moving.contains(&other.car.car_id),
@@ -265,7 +272,10 @@ fn private_qualifying() {
                 other.car.number
             );
         }
-        assert_eq!(Some(row.qualifying_ms as u64), peer.best);
+        let best = peer
+            .best
+            .expect("Allow more time for the last car to set a lap.");
+        assert_eq!(u64::from(row.qualifying_ms), best);
     }
     assert!(rows
         .windows(2)

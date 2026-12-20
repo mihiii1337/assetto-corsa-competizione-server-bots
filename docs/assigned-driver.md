@@ -16,12 +16,12 @@ The optional Rust test opens TCP and UDP connections to `127.0.0.1`. It uses the
 
 ```powershell
 $env:BOT_TEST_TRACK = 'brands_hatch'
-$env:BOT_TEST_LAYOUTS = '.\tracks'
+$env:BOT_TEST_LAYOUTS = Join-Path $HOME 'tracks'
 $env:BOT_TEST_CARS = '8'
 cargo test --manifest-path rust-bridge/Cargo.toml --lib --locked --no-default-features --profile release-test independent::stream::loopback::private_qualifying -- --exact --ignored --nocapture
 ```
 
-Use an absolute path for `BOT_TEST_LAYOUTS` if the files are outside the `rust-bridge` folder. If the circuit has no sector positions, set `BOT_TEST_DISTANCES` to the three [timing distances](#select-a-local-layout-by-server-id) in metres. Use spaces between the numbers. Remove the variable before you change circuits.
+Use an absolute path for `BOT_TEST_LAYOUTS`. Keep the files outside Git. If the circuit has no sector positions, set `BOT_TEST_DISTANCES` to the three [timing distances](#select-a-local-layout-by-server-id) in metres. Use spaces between the numbers. Remove the variable before you change circuits.
 
 Check that one test ran. Each car must leave the pit lane and receive motion from all the other cars. The server must send the same grid to each client. The grid must give the best time for each car in ascending order. A car without a valid lap causes a test failure. Check the saved results separately if you set `dumpLeaderboards` to 1.
 
