@@ -4,7 +4,7 @@
 use crate::contact::Body;
 use crate::dynamics::{Controls, Vehicle, HZ};
 use crate::formation::TARGET_KMH;
-use crate::guidance::{project, project_near, steering, Point};
+use crate::guidance::{exit_steering, project, project_near, steering, Point};
 use crate::traffic::{clear_to_merge, crossing};
 use std::sync::Arc;
 
@@ -76,6 +76,7 @@ pub struct Route {
     speeds: Vec<f64>,
     merge_m: f64,
     pit_end_m: f64,
+    measured_exit: bool,
 }
 
 /// One lane for a rolling start. Distances increase along the lane.
@@ -626,6 +627,13 @@ impl Route {
         Self::build(points, Some((merge_m, pit_end_m)), MAX_ROUTE_KM)
     }
 
+    // The circuit driver takes over at the end of the measured lane.
+    pub(crate) fn measured_exit(points: &[[f64; 2]], pit_end_m: f64) -> Result<Self, String> {
+        let mut route = Self::new(points, 18., pit_end_m)?;
+        route.measured_exit = true;
+        Ok(route)
+    }
+
     fn build(points: &[[f64; 2]], pit: Option<(f64, f64)>, max_km: u32) -> Result<Self, String> {
         let mut raw: Vec<Point> = Vec::new();
         let mut length = 0.0;
@@ -672,6 +680,7 @@ impl Route {
             speeds: vec![0.; n + 1],
             merge_m,
             pit_end_m,
+            measured_exit: false,
         };
         // Set a corner speed from lateral acceleration.
         for i in 0..=n {
@@ -1063,17 +1072,20 @@ impl Driver {
         }
         let delta = target - state.speed_mps;
         self.launch_requested = delta > 0.;
-        // Increase the steering response as the car accelerates away
-        // from pit speed. This also helps in short, alternating turns.
-        let blend = if self.route.on_circuit(self.progress) {
-            ((state.speed_mps - LANE_SPEED) / 5.).clamp(0., 1.)
+        let steer = if self.route.measured_exit {
+            exit_steering(path, state, self.progress, self.route.pit_end_m)
         } else {
-            0.
+            let blend = if self.route.on_circuit(self.progress) {
+                ((state.speed_mps - LANE_SPEED) / 5.).clamp(0., 1.)
+            } else {
+                0.
+            };
+            steering(path, state, self.progress, blend)
         };
         Ok(Controls {
             throttle: (delta * 1.4).clamp(0., 1.),
             brake: (-delta * 0.5).clamp(0., 1.),
-            steer: steering(path, state, self.progress, blend),
+            steer,
         })
     }
 }

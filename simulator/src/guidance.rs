@@ -88,6 +88,17 @@ pub(crate) fn steering(path: &[Point], state: State, progress: f64, blend: f64) 
     steer_towards(path, state, target, blend, 0.)
 }
 
+/// A tight exit can slow the car below pit speed again. Use distance
+/// from the limit marker to keep the short preview through the turn.
+pub(crate) fn exit_steering(path: &[Point], state: State, progress: f64, limit_end: f64) -> f64 {
+    let blend = ((progress - limit_end) / 12.).clamp(0., 1.);
+    // Increase the preview from 0.25 s to 0.55 s between 40 and 60 m/s.
+    let slow = ((60. - state.speed_mps) / 20.).clamp(0., 1.);
+    let preview = 0.65 - (0.10 + 0.30 * slow) * blend;
+    let target = progress + 3. + preview * state.speed_mps;
+    steer_towards(path, state, target, blend, 0.)
+}
+
 /// In formation the next turn can start before the car leaves the
 /// previous turn. Use the shorter preview only below the formation cap.
 pub(crate) fn formation_steering(

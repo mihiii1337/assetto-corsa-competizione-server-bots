@@ -165,7 +165,7 @@ impl Lane {
             samples.push([length, s]);
             heights.push(course.profile_at(s).0);
         }
-        let route = Route::new(&ground, 18., end)?;
+        let route = Route::measured_exit(&ground, end)?;
         Ok((
             Exit {
                 samples,
