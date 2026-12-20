@@ -9,6 +9,16 @@ use crate::{
 const MAX_GRADE: f64 = 0.20;
 const MAX_OVERLAP_M: f64 = 0.5;
 const RADIUS: usize = 12;
+const WIDE_RADIUS: usize = 16;
+const RETRY_GRADE: f64 = 0.21;
+const MAX_RETRY_DISTANCE_M: f64 = 8.;
+
+#[derive(Clone, Copy, PartialEq)]
+enum Profile {
+    Recording,
+    Map,
+    WideMap,
+}
 
 #[derive(Clone, Copy, Debug, Default)]
 struct Station {
@@ -79,13 +89,13 @@ fn heights(points: &[[f64; 3]], start: f64, length: f64, n: usize) -> Result<Vec
     Ok(lap)
 }
 
-// A symmetric triangular filter over 25 samples (about 24 m) reduces
-// suspension motion. Wrap both ends to keep the slope through the line.
-fn smooth(lap: &[f64], i: usize) -> f64 {
+// A symmetric triangular filter reduces suspension motion.
+// Wrap both ends to keep the slope through the line.
+fn smooth(lap: &[f64], i: usize, radius: usize) -> f64 {
     let n = lap.len();
-    let peak = RADIUS + 1;
+    let peak = radius + 1;
     let mut sum = peak as f64 * lap[i];
-    for d in 1..=RADIUS {
+    for d in 1..=radius {
         sum += (peak - d) as f64 * (lap[(i + n - d) % n] + lap[(i + d) % n]);
     }
     sum / (peak * peak) as f64
@@ -111,12 +121,18 @@ impl Elevation {
         }
         let mut lap = heights(points, start_m, length_m, n)?;
         lap.rotate_left(rotation);
-        Self::from_lap(&lap, outline)
+        Self::from_lap(&lap, outline, Profile::Recording)
     }
 
-    fn from_lap(lap: &[f64], outline: &[[f64; 2]]) -> Result<Self, String> {
+    fn from_lap(lap: &[f64], outline: &[[f64; 2]], profile: Profile) -> Result<Self, String> {
         let n = lap.len();
-        let green_y_m = smooth(lap, 0);
+        let radius = if profile == Profile::WideMap {
+            WIDE_RADIUS
+        } else {
+            RADIUS
+        };
+        let green_y_m = smooth(lap, 0, radius);
+        let mut excess_m = 0.;
         let mut stations = vec![Station::default(); n + 1];
         for (i, pair) in outline.windows(2).enumerate() {
             // The overlap can change the horizontal distance between samples.
@@ -124,10 +140,17 @@ impl Elevation {
             if !run.is_finite() || run < 1e-6 {
                 return Err("invalid horizontal step in the elevation profile".into());
             }
-            let height_m = smooth(lap, (i + 1) % n) - green_y_m;
+            let height_m = smooth(lap, (i + 1) % n, radius) - green_y_m;
             let grade = (height_m - stations[i].height_m) / run;
             if grade.abs() > MAX_GRADE + 1e-9 {
-                return Err("road grade exceeds 20%".into());
+                excess_m += run;
+                if profile != Profile::Map
+                    || n <= 2 * WIDE_RADIUS
+                    || grade.abs() > RETRY_GRADE
+                    || excess_m > MAX_RETRY_DISTANCE_M
+                {
+                    return Err("road grade exceeds 20%".into());
+                }
             }
             // Average the incoming and outgoing slopes at each vertex.
             stations[i].grade += grade * 0.5;
@@ -136,6 +159,11 @@ impl Elevation {
                 height_m,
                 grade: grade * 0.5,
             };
+        }
+        if excess_m > 0. {
+            // The car can take a tighter line than the map in a steep turn.
+            // Use one window for the entire lap. Check each slope again.
+            return Self::from_lap(lap, outline, Profile::WideMap);
         }
         stations[0].grade += stations[n].grade;
         stations[n].grade = stations[0].grade;
@@ -266,6 +294,48 @@ mod tests {
         for grade in [-0.21, 0.21] {
             let steep = recording(|s| grade * hill(s));
             assert!(build(&steep).unwrap_err().contains("20%"));
+        }
+    }
+
+    #[test]
+    fn widen_only_for_a_short_peak_on_a_map() {
+        // A short descent and a gradual return to the initial height.
+        let descent = |amplitude: f64| -> Vec<_> {
+            (0..600)
+                .map(|i| {
+                    let x = f64::from(i) - 300.;
+                    amplitude * (x / 300. - (x / 16.).tanh())
+                })
+                .collect()
+        };
+        let line = outline();
+        let short = descent(3.84);
+        assert!(Elevation::from_lap(&short, &line, Profile::Recording).is_err());
+        for shift in [0, 300] {
+            let mut lap = short.clone();
+            lap.rotate_left(shift);
+            let road = Elevation::from_lap(&lap, &line, Profile::Map).unwrap();
+            let peak = road
+                .stations
+                .iter()
+                .map(|s| s.grade.abs())
+                .fold(0., f64::max);
+            assert!((0.19..=MAX_GRADE).contains(&peak));
+            assert_eq!(road.sample(0.), road.sample(600.));
+        }
+
+        // Two peaks exceed the distance budget even if each one is short.
+        let one = descent(3.61);
+        let twice: Vec<_> = (0..600).map(|i| one[i] - one[(i + 300) % 600]).collect();
+        assert!(Elevation::from_lap(&twice, &line, Profile::WideMap).is_ok());
+        assert!(Elevation::from_lap(&twice, &line, Profile::Map).is_err());
+        assert!(Elevation::from_lap(&descent(4.5), &line, Profile::Map).is_err());
+
+        let ordinary = descent(3.);
+        let map = Elevation::from_lap(&ordinary, &line, Profile::Map).unwrap();
+        let fixed = Elevation::from_lap(&ordinary, &line, Profile::Recording).unwrap();
+        for i in 0..600 {
+            assert_eq!(map.sample(f64::from(i)), fixed.sample(f64::from(i)));
         }
     }
 

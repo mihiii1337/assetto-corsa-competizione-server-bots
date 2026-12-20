@@ -102,7 +102,9 @@ The output has a new tick count and three coordinates. It contains the matching 
 3. Put the recording beside the racing line. For example, use `misano-positions.csv` with `misano-raceline.csv`. Select the racing line in **Track map**. The standalone driver reads the same files with `--field --map misano-raceline.csv`.
 4. Start the race. Select a car. Check **Grade** and the height relative to the green signal. To test the flat road again, move the position file to a different folder and start a new race.
 
-The reader estimates the height at each metre of the racing line. It uses successive crossings within 10 m of the line. It checks that the two passes agree within 0.5 m in height over approximately 20 m. It smooths the height over approximately 24 m. The maximum slope after this step is 20%. If a position file fails a check, the app shows an error.
+The reader estimates the height at each metre of the racing line. It uses successive crossings within 10 m of the line. It checks that the two passes agree within 0.5 m in height over approximately 20 m. It first smooths the height over approximately 24 m.
+
+The maximum slope is 20% in each direction. If the first estimate exceeds 20%, the reader can try a 32 m interval for the full lap. This second check is possible only if the peak is at most 21% and the total distance above 20% is at most 8 m. The reader rejects the pass if any slope still exceeds 20%. If a position file fails a check, the app shows an error.
 
 The simulation uses the slope for vehicle motion. It keeps the original horizontal map, grid and sector positions. The recording supplies no steering, speed or pedal inputs. Kerbs, suspension movement and differences between driving lines can affect the estimate.
 
