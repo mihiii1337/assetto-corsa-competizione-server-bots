@@ -561,6 +561,42 @@ fn parallel_lane(gap: f64) -> PitLane {
 }
 
 #[test]
+fn follow_a_tight_bend_after_the_pit_speed_limit() {
+    let mut lane = parallel_lane(12.);
+    let (sn, cs) = 0.37_f64.sin_cos();
+    // The first bend starts 20 m after the speed limit ends.
+    let offset = |s: f64| {
+        let u = ((s + 90.) / 90.).clamp(0., 1.);
+        5. * (1. - (std::f64::consts::TAU * u).cos())
+    };
+    for (i, p) in lane.lane.iter_mut().enumerate() {
+        let d = offset(2. * i as f64 - 200.);
+        p[0] -= sn * d;
+        p[2] += cs * d;
+    }
+    let course = ClosedCourse::mixed().unwrap().with_pit_lane(lane).unwrap();
+    let mut field = PracticeField::new_at(&course, &[1], 0).unwrap();
+    let mut peak = 0_f64;
+    let mut samples = 0;
+    for _ in 0..40 * HZ {
+        let car = &field.step(true).unwrap()[0];
+        let [x, z] = car.motion.center;
+        let s = cs * (x - 140.) + sn * (z + 230.);
+        if (-90.0..=20.).contains(&s) {
+            let lateral = cs * (z + 230.) - sn * (x - 140.);
+            samples += 1;
+            peak = peak.max((lateral - 12. - offset(s)).abs());
+        }
+        if car.station_m > 205. {
+            assert!(samples > HZ);
+            assert!(peak < 0.5, "peak offset {peak} m");
+            return;
+        }
+    }
+    panic!("The car did not reach the circuit.");
+}
+
+#[test]
 fn keep_the_original_turn_if_the_opposite_box_blocks_the_new_merge() {
     let mut lane = parallel_lane(12.);
     let (sn, cs) = 0.37_f64.sin_cos();
