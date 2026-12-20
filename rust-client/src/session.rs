@@ -295,10 +295,6 @@ pub fn run_worker() -> io::Result<i32> {
     }
     result
 }
-pub fn lap_time(ms: i64) -> String {
-    format!("{}:{:02}.{:03}", ms / 60000, (ms / 1000) % 60, ms % 1000)
-}
-
 /// Start the same managed worker as the GUI, with credentials delivered on stdin.
 pub fn headless() -> io::Result<i32> {
     let settings: Settings = serde_json::from_reader(io::stdin().lock())?;
@@ -331,10 +327,6 @@ mod tests {
         }
     }
 
-    #[test]
-    fn measured_time_is_in_milliseconds() {
-        assert_eq!(lap_time(108106), "1:48.106");
-    }
     #[test]
     fn preflight_and_clock_failures_remain_visible_after_process_exit() {
         assert!(worker_failure(

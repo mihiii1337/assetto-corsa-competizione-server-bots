@@ -10,6 +10,10 @@ default-run = "assetto-corsa-competizione-server-bots"
 name = "offline-race"
 path = "src/offline_main.rs"
 
+[[bin]]
+name = "circuit-sessions"
+path = "src/circuit_main.rs"
+
 [dependencies]
 misano-bridge = { path = "../rust-bridge", default-features = false }
 server-bots-sim = { path = "../simulator" }

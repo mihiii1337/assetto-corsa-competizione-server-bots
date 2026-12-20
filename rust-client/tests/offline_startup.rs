@@ -123,3 +123,21 @@ fn both_offline_entry_points_validate_map_arguments() {
         app.check(&[test, "--unknown", "map.json"], 2);
     }
 }
+
+#[test]
+fn circuit_app_starts_without_a_garage_worker_or_profile() {
+    let app = Install::new(env!("CARGO_BIN_EXE_circuit-sessions"));
+    app.check(&["--self-test"], 0);
+    app.check(&["--run"], 2);
+    app.check(&["--worker"], 2);
+    app.check(&["--offline-self-test", "--map", "missing-raceline.csv"], 1);
+}
+
+#[test]
+#[cfg_attr(
+    debug_assertions,
+    ignore = "Run the two races with cargo test --release."
+)]
+fn circuit_app_completes_the_offline_races() {
+    Install::new(env!("CARGO_BIN_EXE_circuit-sessions")).check(&["--offline-self-test"], 0);
+}

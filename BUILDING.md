@@ -1,6 +1,6 @@
 # Building the Windows preview
 
-You can build the desktop application, run the offline race and run the ordinary unit tests without a game profile. Live sessions require the game and the private reference files described below.
+You can build the desktop application, run the offline race and run the ordinary unit tests without a game profile. Session garage requires the game and private reference files. The independent app can use existing circuit measurements on a computer without the game.
 
 ## Source layout
 
@@ -10,12 +10,24 @@ You can build the desktop application, run the offline race and run the ordinary
 | `rust-bridge/` | Native driver, vehicle roster, timing, traffic, simulation interfaces and tests |
 | `rust-guest/` | Field and race adapters compiled by `rust-bridge/build.rs` |
 | `atomic_file.rs`, `checkpoint_json.rs` | Shared file replacement and save decoding |
-| `Build-Portable.ps1` | Builds both programs, verifies the native dependency, runs self-tests and creates the ZIP |
+| `Build-Portable.ps1` | Builds the selected Windows package, runs self-tests and creates the ZIP |
 | [`simulator/`](simulator/README.md) | Rust model for the offline race in the launcher and the standalone viewer. The crate also provides command-line tests. |
 
 ## Toolchain and native library
 
 Use Windows x64, PowerShell 7, the Microsoft C++ build tools with the Windows SDK, and stable Rust for `x86_64-pc-windows-msvc`. The preview was built with Rust 1.99.1. Run the commands below in the repository root.
+
+### Build the independent Windows app
+
+Use this command to build the circuit controller and the offline viewer in one executable. Give the ZIP a new file name. The script does not replace an existing ZIP.
+
+```powershell
+.\Build-Portable.ps1 -Independent -OutputPath .\dist\Circuit-Sessions.zip
+```
+
+The build uses the client manifest. It disables the game feature of the bridge. It does not build the game worker. The script tests the circuit page and the Rust driver with a limited search path. It then checks the four files in the package.
+
+Extract the ZIP. Start `Circuit Sessions.exe`. Use **Offline race** to check the built-in circuits. For a private server, follow the [circuit instructions](docs/circuit-sessions.md). You need no game installation for existing measurements. The recorder needs the game.
 
 ### Build the offline race
 

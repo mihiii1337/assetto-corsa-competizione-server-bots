@@ -72,7 +72,7 @@ Server Bots is developed independently of ACCD and Assetto Corsa Competizione. N
 
 The Windows preview runs code from `AC2-Win64-Shipping.exe` in your separately installed, licensed copy of the game. The driver uses Unicorn to run the game's AI driving, vehicle physics and network motion encoding routines. This project distributes no game files.
 
-The offline race uses a generic vehicle model. Live sessions still use the existing driver. See the [runtime dependency map](docs/runtime-dependencies.md) for the remaining work.
+The offline race and Circuit sessions use the independent Rust model. Session garage uses the game driver. See the [runtime dependency map](docs/runtime-dependencies.md) for the remaining work.
 
 ## Requirements for Session garage
 
@@ -83,6 +83,8 @@ The offline race uses a generic vehicle model. Live sessions still use the exist
 The Windows package includes its native runtime. No Python installation or Rust toolchain is needed to run it.
 
 ## Circuit sessions (source build)
+
+[Build the independent Windows ZIP](BUILDING.md#build-the-independent-windows-app) to use **Circuit Sessions.exe** without Session garage. The executable contains the Rust driver and the offline viewer. The package has no game adapter, external worker or Unicorn library. You need local circuit measurements for a server session. To record new measurements, use the game on a Windows computer.
 
 Use [Circuit sessions](docs/circuit-sessions.md) to test the independent Rust driver on a private server. Select a circuit, a folder with local measurements and 1 to 24 cars. The server supplies the pit assignments, grid and start signal. Select **Stop bots** to disconnect the group.
 

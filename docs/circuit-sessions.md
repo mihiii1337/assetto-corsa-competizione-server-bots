@@ -10,13 +10,13 @@ Use this experimental mode to test the independent Rust driver. The app uses loc
 
 ## Prepare the files
 
-1. [Build the Windows app](../BUILDING.md) from source. To open the page directly, run this command from the project folder.
+1. [Build the independent Windows app](../BUILDING.md#build-the-independent-windows-app). Extract the ZIP and start **Circuit Sessions.exe**. You can also open the same page in the full launcher. For the full launcher, run this command from the project folder.
 
    ```powershell
    cargo run --locked --release --manifest-path rust-client/Cargo.toml --bin assetto-corsa-competizione-server-bots -- --circuits
    ```
 
-2. Find the [file name for the circuit](assigned-driver.md#select-a-local-layout-by-server-id). Put the files in one local folder. The default folder is `%LOCALAPPDATA%\ACCD Bot Client\circuits`. If you have an earlier test folder under `offline-layouts\server-tracks-93`, the app can use it when the default folder is absent.
+2. Find the [file name for the circuit](assigned-driver.md#select-a-local-layout-by-server-id). Put the files in one local folder. For **Circuit Sessions.exe**, the default folder is `%LOCALAPPDATA%\ACCD Bot Client\independent\circuits`. Its settings file is `%LOCALAPPDATA%\ACCD Bot Client\independent\settings.json`. Use **Folder** to select existing measurements. The app saves the selection when you start the bots. It does not save the password or modify the settings of Session garage. For the full launcher, the default folder is `%LOCALAPPDATA%\ACCD Bot Client\circuits`. If you have an earlier test folder under `offline-layouts\server-tracks-93`, the app can use it when the default folder is absent.
 3. Supply the racing line, recorded heights, sector positions and one source for the pit lane. For example, use these files for the Red Bull Ring.
 
    | File | Function |

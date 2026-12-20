@@ -1,8 +1,10 @@
 #![windows_subsystem = "windows"]
 use assetto_corsa_competizione_server_bots::{icon, native_options, offline, ICON};
+mod appearance;
 mod circuits;
 mod profile;
 mod session;
+use appearance::*;
 
 use eframe::egui::{self, Align, Color32, FontId, Layout, Pos2, RichText, Stroke, Vec2};
 use profile::Track;
@@ -15,13 +17,6 @@ use std::{
     time::Duration,
 };
 
-const INK: Color32 = Color32::from_rgb(20, 37, 44);
-const PAPER: Color32 = Color32::from_rgb(244, 247, 245);
-const MUTED: Color32 = Color32::from_rgb(79, 100, 101);
-const LINE: Color32 = Color32::from_rgb(209, 221, 217);
-const MINT: Color32 = Color32::from_rgb(113, 239, 186);
-const GREEN: Color32 = Color32::from_rgb(20, 97, 74);
-const ALERT: Color32 = Color32::from_rgb(148, 60, 28);
 const TITLE: &str = "Assetto Corsa Competizione Server Bots";
 const VERSION: &str = "0.1.0-dev";
 
@@ -65,7 +60,7 @@ fn roster(ui: &mut egui::Ui, state: &serde_json::Value, nums: &[serde_json::Valu
                 ui.monospace(
                     car["lastMeasuredLap"]["lapMs"]
                         .as_i64()
-                        .map(session::lap_time)
+                        .map(lap_time)
                         .unwrap_or_else(|| "—".into()),
                 );
                 ui.label(car["lastMeasuredVerdict"][0].as_str().unwrap_or("Pending"));
@@ -180,15 +175,6 @@ fn runtime_ready(p: &Preferences) -> bool {
             .join("drivers.private.json")
             .is_file()
 }
-fn frame(fill: Color32, pad: i8) -> egui::Frame {
-    egui::Frame::new()
-        .fill(fill)
-        .corner_radius(12)
-        .inner_margin(pad)
-}
-fn title(ui: &mut egui::Ui, s: &str) {
-    ui.label(RichText::new(s).size(22.).strong().color(INK));
-}
 fn profile_selector(ui: &mut egui::Ui, heading: &str, track: &mut Track, idle: bool) {
     ui.horizontal(|ui| {
         title(ui, heading);
@@ -206,37 +192,6 @@ fn profile_selector(ui: &mut egui::Ui, heading: &str, track: &mut Track, idle: b
         });
     });
 }
-fn caption(ui: &mut egui::Ui, s: &str) {
-    ui.label(RichText::new(s).size(13.).color(MUTED));
-}
-fn primary(ui: &mut egui::Ui, s: &str) -> bool {
-    ui.add(
-        egui::Button::new(RichText::new(s).size(15.).strong().color(INK))
-            .fill(MINT)
-            .stroke(Stroke::NONE)
-            .corner_radius(6)
-            .min_size(Vec2::new(130., 37.)),
-    )
-    .clicked()
-}
-fn edit(ui: &mut egui::Ui, label: &str, value: &mut String, width: f32) -> bool {
-    caption(ui, label);
-    ui.add(
-        egui::TextEdit::singleline(value)
-            .desired_width(width)
-            .margin(egui::Margin::symmetric(9, 6)),
-    )
-    .changed()
-}
-fn smallbtn(ui: &mut egui::Ui, s: &str) -> bool {
-    ui.add(
-        egui::Button::new(s)
-            .min_size(Vec2::new(0., 30.))
-            .corner_radius(5),
-    )
-    .clicked()
-}
-
 #[derive(PartialEq, Clone, Copy)]
 enum Page {
     Session,
@@ -277,23 +232,7 @@ struct Garage {
 impl Garage {
     fn new(cc: &eframe::CreationContext<'_>) -> Self {
         let ctx = &cc.egui_ctx;
-        let mut style = (*ctx.style()).clone();
-        style.visuals = egui::Visuals::light();
-        style.visuals.override_text_color = Some(INK);
-        style.visuals.panel_fill = PAPER;
-        style.visuals.extreme_bg_color = Color32::from_rgb(240, 245, 242);
-        style
-            .text_styles
-            .insert(egui::TextStyle::Body, FontId::proportional(14.5));
-        style
-            .text_styles
-            .insert(egui::TextStyle::Button, FontId::proportional(14.5));
-        style.visuals.widgets.inactive.weak_bg_fill = Color32::from_rgb(234, 241, 237);
-        style.visuals.widgets.inactive.bg_stroke = Stroke::new(1.0_f32, LINE);
-        style.visuals.selection.bg_fill = MINT;
-        style.spacing.item_spacing = Vec2::new(9., 7.);
-        style.spacing.button_padding = Vec2::new(11., 5.);
-        ctx.set_style(style);
+        apply_style(ctx);
         let logo = ctx.load_texture(
             "Server Bots",
             egui::ColorImage::from_rgba_unmultiplied([64, 64], ICON),

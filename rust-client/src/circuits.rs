@@ -354,7 +354,10 @@ impl Panel {
         );
         ui.add_space(6.);
         if blocked {
-            ui.colored_label(ALERT,"Wait for the current session to stop. Use Session garage to stop the game profiles.");
+            ui.colored_label(
+                ALERT,
+                "Wait for the active task to stop before you start a new session.",
+            );
             return;
         }
         let busy = self.running();
@@ -667,7 +670,7 @@ impl Panel {
                                 ui.monospace(
                                     car["bestMs"]
                                         .as_i64()
-                                        .map(session::lap_time)
+                                        .map(lap_time)
                                         .unwrap_or_else(|| "–".into()),
                                 );
                                 ui.end_row();
