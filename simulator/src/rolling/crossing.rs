@@ -184,6 +184,7 @@ impl OutsideCar {
         partner: u16,
         lead: f64,
         forward: f64,
+        turns_back_on_straight: bool,
         previous: Option<RearReserve>,
         tick: u64,
     ) -> Option<RearReserve> {
@@ -201,7 +202,9 @@ impl OutsideCar {
             outside: self.number,
         };
         let level_s = -self.gap / (self.speed - PACE);
-        let can_start = self.gap < -STOP_GAP_M && lead + (PACE - forward) * level_s >= ROW_M;
+        let can_start = turns_back_on_straight
+            && self.gap < -STOP_GAP_M
+            && lead + (PACE - forward) * level_s >= ROW_M;
         let same_pair = previous.is_some_and(|old| old.pair == pair && tick <= old.until);
         (can_start || same_pair).then_some(RearReserve {
             pair,
@@ -1037,7 +1040,19 @@ impl RollingField {
                 && lane.straight_for(progress, sin, cos, 2. * forward)
             {
                 crossings[i].rear_reserve = outside_cars().find_map(|car| {
-                    car.rear_reserve(numbers[report.index], lead, forward, pos.rear_reserve, tick)
+                    // A steady crossing needs the normal gap. Start only
+                    // when the partner turns away on a long straight.
+                    // The same pair can continue as the bend gets nearer.
+                    let turns_back =
+                        side * other.yaw_rate > 0. && lane.straight(progress, sin, cos);
+                    car.rear_reserve(
+                        numbers[report.index],
+                        lead,
+                        forward,
+                        turns_back,
+                        pos.rear_reserve,
+                        tick,
+                    )
                 });
                 if crossings[i].rear_reserve.is_some() {
                     gap = ROW_M;
@@ -1262,8 +1277,9 @@ mod tests {
             speed: PACE + 8.,
         };
         // The first partner leaves too little time to open a full row gap.
-        assert!(car.rear_reserve(10, 5.5, 16.4, None, 100).is_none());
-        let plan = car.rear_reserve(10, 5.5, 15., None, 100).unwrap();
+        assert!(car.rear_reserve(10, 5.5, 16.4, true, None, 100).is_none());
+        assert!(car.rear_reserve(10, 5.5, 15., false, None, 100).is_none());
+        let plan = car.rear_reserve(10, 5.5, 15., true, None, 100).unwrap();
         assert!(plan.keep(&[10], 179));
         assert!(plan.keep(&[20], 179));
         assert!(!plan.keep(&[10], 180));
@@ -1274,7 +1290,7 @@ mod tests {
         car.gap = -STOP_GAP_M;
         let keep = |outside: &OutsideCar, partner, tick| {
             outside
-                .rear_reserve(partner, 6.5, 15., Some(plan), tick)
+                .rear_reserve(partner, 6.5, 15., false, Some(plan), tick)
                 .is_some()
         };
         assert!(keep(&car, 10, 180));

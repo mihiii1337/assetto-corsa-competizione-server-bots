@@ -1456,6 +1456,23 @@ fn keep_the_rear_gap_if_the_partner_can_cross_before_the_bend() {
 }
 
 #[test]
+fn keep_the_normal_gap_when_the_partner_continues_across_the_lane() {
+    let course = ClosedCourse::mixed().unwrap();
+    let mut field = AssignedField::new(&course, &[2, 4, 3]).unwrap();
+    let run = timed_reports(
+        &mut field,
+        2,
+        147.74995,
+        (0.31183, 1.30237, 11.78807, 1.39295),
+        false,
+        (8, None),
+        Some((17.99603, 2.09792, 27.31657)),
+    );
+    assert_eq!(run.contact_ticks, 0);
+    assert!(run.min_follow_m > 4.8);
+}
+
+#[test]
 fn keep_the_same_pair_clear_as_the_rear_gap_and_distance_to_the_bend_change() {
     let course = ClosedCourse::mixed().unwrap();
     for (slot, station, change, outside, turn_s, interval, phase) in [
@@ -1599,6 +1616,10 @@ fn keep_the_same_pair_clear_as_the_rear_gap_and_distance_to_the_bend_change() {
         );
         assert_eq!(run.contact_ticks, 0, "slot {slot}, station {station}");
         assert!(run.min_follow_m > 4.8, "slot {slot}, station {station}");
+        if outside.1 < 2.10 {
+            // The outside car draws level after three seconds.
+            assert!(run.brakes.iter().any(|t| (3 * HZ..4 * HZ).contains(t)));
+        }
     }
 }
 
