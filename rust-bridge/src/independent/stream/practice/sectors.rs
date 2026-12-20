@@ -227,11 +227,14 @@ fn fit(lap: &[Point], observations: &[[Point; 3]]) -> io::Result<([f64; 2], usiz
             rows.push([first, second, offset]);
         }
     }
-    if rows.len() >= 3 {
+    // A rejected outlier can move the median. Recheck all retained
+    // crossings until the same cars support the lines we will save.
+    while rows.len() >= 3 && rows.len() * 2 > observations.len() {
+        let before = rows.len();
         let centre = median(&rows);
         rows.retain(|v| (0..3).all(|i| (v[i] - centre[i]).abs() <= 4.));
-        if rows.len() >= 3 && rows.len() * 2 > observations.len() {
-            let [a, b, _] = median(&rows);
+        if rows.len() == before {
+            let [a, b, _] = centre;
             return Ok(([a / length, b / length], rows.len()));
         }
     }
@@ -295,6 +298,17 @@ mod tests {
         assert!(measure(&p, &log, "example", &SQUARE).is_err());
         p.utc_ms[1] = 100;
         assert!(measure(&p, &log, "example", &SQUARE).is_err());
+    }
+
+    #[test]
+    fn check_the_majority_again_when_the_median_moves() {
+        let a = [[80., 0.], [80., 100.], [0., 0.]];
+        let b = [[87., 0.], [80., 100.], [0., 0.]];
+        let c = [[84., 0.], [74., 100.], [0., 0.]];
+        let d = [[88., 0.], [74., 100.], [0., 0.]];
+        // The first median at (84, 220) admits a, a, b. The next
+        // median at (80, 220) excludes b. Two cars are insufficient.
+        assert!(fit(&SQUARE, &[a, a, b, c, d]).is_err());
     }
 
     #[test]
