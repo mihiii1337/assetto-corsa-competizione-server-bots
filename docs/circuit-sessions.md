@@ -117,8 +117,8 @@ This step is optional. The app starts with the model transmission. A recording s
 For a separate offline check, use the independent Windows app. Give a recording and an optional map. Without a map, the check uses Oval and Mixed. The exit code is 0 for success, 1 for a failed check or 2 for an incorrect argument list.
 
 ```powershell
-& '.\Circuit Sessions.exe' --check-gearing '.\run.ld' --map '.\tracks\misano-raceline.csv'
-$LASTEXITCODE
+$test = Start-Process -FilePath '.\Circuit Sessions.exe' -ArgumentList '--check-gearing ".\run.ld" --map ".\tracks\misano-raceline.csv"' -WindowStyle Hidden -Wait -PassThru
+$test.ExitCode
 ```
 
 ## Start and stop the bots
