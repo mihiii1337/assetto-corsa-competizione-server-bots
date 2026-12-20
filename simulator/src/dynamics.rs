@@ -304,10 +304,15 @@ impl Vehicle {
         if !slowing || self.shaft_reduction == 0. {
             return free <= self.upshift_rpm - SHIFT_MARGIN_RPM;
         }
-        // Keep 400 rpm at the current rear load. Keep a second margin
-        // even if the driver releases the brake immediately.
+        // The grade can change during the cut. Allow for a 20% descent
+        // throughout, even if the driver releases the brake at the crest.
+        // Use total speed in case the car straightens during the shift.
+        let gain = 9.81 * 0.20 * f64::from(SHIFT_TICKS) * DT;
+        let released =
+            (self.state.speed_mps + gain) / WHEEL_RADIUS * self.ratios[lower as usize - 1] * 60.
+                / TAU;
         free * (1. - self.shaft_reduction) <= self.upshift_rpm - SHIFT_MARGIN_RPM
-            && free <= self.upshift_rpm - 50.
+            && released <= self.upshift_rpm - 50.
     }
 
     fn drive_force(&mut self, throttle: f64, brake: f64) -> f64 {
@@ -728,6 +733,61 @@ mod tests {
         car.step(GAS);
         assert!(car.state.speed_mps > 0.);
         assert_eq!(car.state.rpm, IDLE_RPM);
+    }
+
+    #[test]
+    fn reserve_speed_for_brake_release_on_a_descent() {
+        let ratios = [15., 10., 8., 6., 5., 4.];
+        let speed = 7903. * TAU * WHEEL_RADIUS / (60. * ratios[0]);
+        let mut car = Vehicle::with_ratios(speed, 2, ratios).unwrap();
+        car.braking_reduction = 0.06;
+        for _ in 0..4 {
+            car.step_on_grade(
+                Controls {
+                    brake: 1.,
+                    ..Controls::default()
+                },
+                -0.20,
+            );
+        }
+        let light_brake = Controls {
+            brake: 0.11,
+            ..Controls::default()
+        };
+        car.step_on_grade(light_brake, -0.20);
+        let mut released = car.clone();
+        for _ in 0..SHIFT_TICKS {
+            released.step_on_grade(Controls::default(), -0.20);
+        }
+        assert_eq!(released.state.gear, 2);
+        assert_eq!(
+            released.shift_ticks, 0,
+            "unexpected second shift at {} rpm",
+            released.state.rpm
+        );
+        assert_eq!(car.state.gear, 2);
+
+        // Continue braking to a safe shift point. Release the brake
+        // immediately after the downshift starts.
+        for _ in 0..HZ {
+            car.step_on_grade(
+                Controls {
+                    brake: 1.,
+                    ..Controls::default()
+                },
+                -0.20,
+            );
+            if car.state.gear == 1 {
+                break;
+            }
+        }
+        assert_eq!(car.state.gear, 1);
+        for _ in 0..SHIFT_TICKS {
+            car.step_on_grade(Controls::default(), -0.20);
+        }
+        assert_eq!(car.state.gear, 1);
+        assert_eq!(car.shift_ticks, 0);
+        assert!(car.state.rpm < car.upshift_rpm);
     }
 
     #[test]

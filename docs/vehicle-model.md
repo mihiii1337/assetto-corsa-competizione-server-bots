@@ -38,7 +38,7 @@ A [separate calibration drive](recorded-inputs.md#check-the-braking-estimate) ca
 
 For rear longitudinal force `F` and rear normal load `L`, multiply the estimate by `clamp(−F / (1.38L), 0, 1) × c`. Use the force after the tyre limits. The force can include engine braking. Positive drive force gives zero reduction. This calculation does not reduce the brake request.
 
-The next step uses this reduction for a downshift under braking. Keep a margin of 400 rpm with the reduction. Also keep a margin of 50 rpm if the reduction goes to zero. During this downshift, the engine speed moves from the previous speed to the new target in 80 ms. The target follows the vehicle speed at each step. Other shifts keep the usual response.
+The next step uses this reduction for a downshift under braking. Keep a margin of 400 rpm with the reduction. For brake release, use the total speed plus the possible speed gain on a 20% descent for the full shift. Keep a margin of 50 rpm at this speed with no reduction. During this downshift, the engine speed moves from the previous speed to the new target in 80 ms. The target follows the vehicle speed at each step. Other shifts keep the usual response.
 
 ## Reproduce the grip estimate
 
