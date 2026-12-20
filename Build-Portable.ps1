@@ -6,7 +6,7 @@ param(
     [string]$BuildCache
 )
 $ErrorActionPreference = 'Stop'
-$output = [IO.Path]::GetFullPath($OutputPath)
+$output = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutputPath)
 if (Test-Path -LiteralPath $output) { throw "Output already exists: $output" }
 if (!$Independent) {
     $lib = (Resolve-Path -LiteralPath $UnicornDll).Path
@@ -22,7 +22,7 @@ try {
     $package = Join-Path $stage 'package'
     $engine = Join-Path $package 'engine'
     [IO.Directory]::CreateDirectory($package) | Out-Null
-    $buildTarget = if ($BuildCache) { [IO.Path]::GetFullPath($BuildCache) } else { Join-Path $stage 'build' }
+    $buildTarget = if ($BuildCache) { $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($BuildCache) } else { Join-Path $stage 'build' }
     $env:CARGO_ENCODED_RUSTFLAGS = "--remap-path-prefix=$env:USERPROFILE=/builder$([char]31)--remap-path-prefix=$PSScriptRoot=/app"
     # Cargo gives both bridge variants the same library name. Keep the
     # game build separate from the independent library in the app.

@@ -74,11 +74,11 @@ The self-test returns exit code 0 on success. Use the [two-car example](docs/ass
 
 Preview 9 includes separate offline drivers for Windows and Linux x64. The Windows standalone release links the C runtime into the executable. To build that version in a new PowerShell session, set `$env:RUSTFLAGS = '-C target-feature=+crt-static'` and add `--target x86_64-pc-windows-msvc` to the build command. The executable is then in `target/field/x86_64-pc-windows-msvc/release/`. See the [Linux build steps](docs/assigned-driver.md#run-on-linux) for the Linux version.
 
-Keep the default features and compiler flags for the Windows desktop package. Its live driver still needs the native library. The desktop driver also accepts `--field`. Keep it in the `engine` folder.
+Keep the default features and compiler flags for the full launcher. Its Session garage driver needs the native library. The desktop driver also accepts `--field`. Keep it in the `engine` folder.
 
-### Native library for the live driver
+### Native library for Session garage
 
-The packager needs the Windows x64 `unicorn.dll` from Unicorn Engine 2.1.4. You can use the copy in the extracted release under `engine`. To obtain it independently, extract `unicorn/lib/unicorn.dll` from the [Windows x64 wheel on PyPI](https://pypi.org/project/unicorn/2.1.4/#files) with a ZIP reader. The wheel is a download container. The app loads the DLL directly.
+Only the full launcher package needs the Windows x64 `unicorn.dll` from Unicorn Engine 2.1.4. You can use the copy in the extracted release under `engine`. To obtain it independently, extract `unicorn/lib/unicorn.dll` from the [Windows x64 wheel on PyPI](https://pypi.org/project/unicorn/2.1.4/#files) with a ZIP reader. The wheel is a download container. The app loads the DLL directly.
 
 | File | SHA-256 |
 | --- | --- |
@@ -87,7 +87,7 @@ The packager needs the Windows x64 `unicorn.dll` from Unicorn Engine 2.1.4. You 
 
 The release includes the [upstream source distribution](https://pypi.org/project/unicorn/2.1.4/#files) as a separate download. See `rust-bridge/UNICORN-COPYING.txt` for the library's license. The Windows ZIP also includes `THIRD-PARTY.txt` with Rust dependency notices.
 
-## Build and test
+## Build and test the full launcher
 
 Put the verified DLL in `dist/engine/`. The script refuses to overwrite an existing ZIP. Use a new output path for a subsequent build.
 
