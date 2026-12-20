@@ -3,6 +3,7 @@ use serde_json::{json, Value};
 use server_bots_sim::{driver::CircuitLine, mixed_course::mixed_loop};
 use std::{fmt::Write, fs, path::PathBuf, process::Command};
 
+const WALLS: &str = "walls.private.json";
 const MAP: &str = "catalunya-raceline.csv";
 const HEIGHT: &str = "catalunya-positions.csv";
 const SECTORS: &str = "catalunya-segments.json";
@@ -44,7 +45,7 @@ impl Folder {
 
 impl Drop for Folder {
     fn drop(&mut self) {
-        for name in [INPUT, MAP, HEIGHT, SECTORS, LANE] {
+        for name in [INPUT, MAP, HEIGHT, SECTORS, LANE, WALLS] {
             let _ = fs::remove_file(self.0.join(name));
         }
         let _ = fs::remove_dir(&self.0);
@@ -216,4 +217,80 @@ fn reject_a_different_track_bad_frames_and_stale_events_before_publication() {
         assert!(dir.run(&input, false).contains("one split"));
     }
     assert_eq!(fs::read_dir(&dir.0).unwrap().count(), 1);
+}
+
+#[test]
+fn check_all_boxes_and_report_a_wall_through_the_first_box() {
+    let dir = Folder::new("walls");
+    dir.run(&session(), true);
+    let lane = dir.text(LANE);
+    let layout: Value = serde_json::from_str(&lane).unwrap();
+    let check = |walls: Value| {
+        fs::write(dir.0.join(WALLS), walls.to_string()).unwrap();
+        Command::new(env!("CARGO_BIN_EXE_driver"))
+            .current_dir(&dir.0)
+            .args(["--check-pit-walls", "barcelona", ".", WALLS])
+            .env_remove("LOCALAPPDATA")
+            .output()
+            .unwrap()
+    };
+    for walls in [
+        json!({"track":"monza","segments":[[[0,0],[0,1]]]}),
+        json!({"track":"barcelona","segments":[]}),
+        json!({"track":"barcelona","segments":[[[1,2],[1,2]]]}),
+        json!({"track":"barcelona","segments":[[[1,2],[3,4,5]]]}),
+    ] {
+        let output = check(walls);
+        assert!(!output.status.success() && output.stdout.is_empty());
+    }
+    let output = check(json!({"track":"barcelona","segments":[[[9000,0],[9000,10]]]}));
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report["hz"], 400);
+    let cars = report["cars"].as_array().unwrap();
+    assert_eq!(cars.len(), 6);
+    for (i, r) in cars.iter().enumerate() {
+        assert_eq!(r["slot"], i + 1);
+        let join = r["joinTick"].as_u64().unwrap();
+        assert!(join > 0 && r["tick"].as_u64().unwrap() <= join);
+        assert!((1..=join).contains(&r["boundEndTick"].as_u64().unwrap()));
+        let bound = r["lowerBoundM"].as_f64().unwrap();
+        assert!(bound > 0. && bound <= r["sampleGapM"].as_f64().unwrap());
+    }
+    let p = &layout["boxes"][0]["position"];
+    let x = p[0].as_f64().unwrap();
+    let z = p[2].as_f64().unwrap();
+    let output =
+        check(json!({"track":"barcelona","segments":[[[9000,0],[9000,10]],[[x,z],[x+1.,z]]]}));
+    assert!(!output.status.success());
+    let hit: Value = serde_json::from_slice(&output.stdout).unwrap();
+    let first = &hit["cars"][0];
+    assert_eq!(first["segment"], 1);
+    assert_eq!(first["tick"], 0);
+    assert_eq!(first["sampleGapM"], 0.);
+    assert_eq!(first["lowerBoundM"], 0.);
+    for (a, b) in cars.iter().zip(hit["cars"].as_array().unwrap()) {
+        assert_eq!(a["joinTick"], b["joinTick"]);
+    }
+    // The turn out of the box must also pass the check after release.
+    let end = layout["limitEnd"].as_u64().unwrap() as usize;
+    let x = layout["lane"][end][0].as_f64().unwrap();
+    let z = layout["lane"][end][2].as_f64().unwrap();
+    let crossing = check(json!({"track":"barcelona","segments":[
+        [[x-2.,z],[x+2.,z]],[[x,z-2.],[x,z+2.]]
+    ]}));
+    assert!(!crossing.status.success());
+    let crossed: Value = serde_json::from_slice(&crossing.stdout).unwrap();
+    let rows = crossed["cars"].as_array().unwrap();
+    assert_eq!(rows.len(), cars.len());
+    for row in rows {
+        assert_eq!(row["sampleGapM"], 0.);
+        let tick = row["tick"].as_u64().unwrap();
+        assert!(tick > 0 && tick < row["joinTick"].as_u64().unwrap());
+    }
+    assert_eq!(dir.text(LANE), lane);
 }

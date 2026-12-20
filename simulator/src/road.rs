@@ -201,7 +201,7 @@ fn distance_squared(a: Point, b: Point) -> f64 {
     (a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2)
 }
 
-fn segment_distance_squared(p: Point, a: Point, b: Point) -> f64 {
+pub(crate) fn segment_distance_squared(p: Point, a: Point, b: Point) -> f64 {
     let dx = b[0] - a[0];
     let dy = b[1] - a[1];
     let dot = (p[0] - a[0]) * dx + (p[1] - a[1]) * dy;
