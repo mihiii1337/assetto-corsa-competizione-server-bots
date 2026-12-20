@@ -159,7 +159,7 @@ impl<'a, 'env> Roster<'a, 'env> {
         let task = thread::Builder::new()
             .name("pit-join".into())
             .spawn_scoped(self.scope, move || {
-                let mut peer = Peer::open(config, n, lap, group, previous.into_iter())?;
+                let mut peer = Peer::open(config, n, lap, group, previous.into_iter(), stop)?;
                 let start = Instant::now();
                 let mut ping = start;
                 while !stop.load(Ordering::Relaxed) && start.elapsed() < Duration::from_secs(12) {

@@ -109,6 +109,7 @@ impl Peer {
         lap_m: f64,
         group: u64,
         previous: impl Iterator<Item = Assignment>,
+        stop: &std::sync::atomic::AtomicBool,
     ) -> io::Result<Self> {
         let join = Join {
             host: s.host,
@@ -123,7 +124,7 @@ impl Peer {
             number,
             model: 35,
         };
-        let (tcp, udp, welcome) = join.connect()?;
+        let (tcp, udp, welcome) = join.connect_until_stopped(stop)?;
         let car = Assignment::read(&welcome, &s.track).map_err(io::Error::other)?;
         check_assignment(&join, car, previous)?;
         let plan = StartPlan::read(&welcome, &s.track, lap_m).map_err(io::Error::other)?;

@@ -4,13 +4,64 @@ use std::{
     fmt,
     io::{self, Read, Write},
     net::{Ipv4Addr, SocketAddr, TcpStream, UdpSocket},
-    time::Duration,
+    sync::atomic::{AtomicBool, Ordering},
+    time::{Duration, Instant},
 };
 #[cfg(feature = "game")]
 use std::{
     os::windows::io::{IntoRawSocket, RawSocket},
     slice,
 };
+
+fn check_stop(stop: Option<&AtomicBool>) -> io::Result<()> {
+    if stop.is_some_and(|flag| flag.load(Ordering::Relaxed)) {
+        return Err(io::Error::new(
+            io::ErrorKind::Interrupted,
+            "Connection stopped.",
+        ));
+    }
+    Ok(())
+}
+
+// Keep partial reads across socket timeouts. Read only the current frame.
+// The length and payload share one deadline, even if bytes arrive slowly.
+fn read_join(
+    tcp: &mut TcpStream,
+    mut buf: &mut [u8],
+    stop: Option<&AtomicBool>,
+    deadline: Instant,
+) -> io::Result<()> {
+    if stop.is_none() {
+        return tcp.read_exact(buf);
+    }
+    while !buf.is_empty() {
+        check_stop(stop)?;
+        if Instant::now() >= deadline {
+            return Err(io::Error::new(
+                io::ErrorKind::TimedOut,
+                "No complete reply from the server.",
+            ));
+        }
+        match tcp.read(buf) {
+            Ok(0) => {
+                return Err(io::Error::new(
+                    io::ErrorKind::UnexpectedEof,
+                    "Incomplete server reply.",
+                ))
+            }
+            Ok(n) => buf = &mut buf[n..],
+            Err(e)
+                if matches!(
+                    e.kind(),
+                    io::ErrorKind::TimedOut
+                        | io::ErrorKind::WouldBlock
+                        | io::ErrorKind::Interrupted
+                ) => {}
+            Err(e) => return Err(e),
+        }
+    }
+    Ok(())
+}
 
 fn invalid(message: &str) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, message)
@@ -129,20 +180,43 @@ impl Join {
         out[..2].copy_from_slice(&length.to_le_bytes());
         Ok(out)
     }
+    #[cfg(any(test, feature = "game"))]
     pub(crate) fn connect(&self) -> io::Result<(TcpStream, UdpSocket, Vec<u8>)> {
+        self.connect_inner(None)
+    }
+
+    pub(crate) fn connect_until_stopped(
+        &self,
+        stop: &AtomicBool,
+    ) -> io::Result<(TcpStream, UdpSocket, Vec<u8>)> {
+        self.connect_inner(Some(stop))
+    }
+
+    fn connect_inner(
+        &self,
+        stop: Option<&AtomicBool>,
+    ) -> io::Result<(TcpStream, UdpSocket, Vec<u8>)> {
+        check_stop(stop)?;
         let packet = self.request()?;
         let timeout = Duration::from_secs(5);
         let mut tcp =
             TcpStream::connect_timeout(&SocketAddr::from((self.host, self.tcp)), timeout)?;
-        tcp.set_read_timeout(Some(timeout))?;
+        check_stop(stop)?;
+        tcp.set_read_timeout(Some(if stop.is_some() {
+            Duration::from_millis(100)
+        } else {
+            timeout
+        }))?;
         tcp.set_write_timeout(Some(timeout))?;
         let udp = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0))?;
         udp.connect((self.host, self.udp))?;
         tcp.write_all(&packet)?;
         let mut length = [0; 2];
-        tcp.read_exact(&mut length)?;
+        let deadline = Instant::now() + timeout;
+        read_join(&mut tcp, &mut length, stop, deadline)?;
         let mut record = vec![0; usize::from(u16::from_le_bytes(length))];
-        tcp.read_exact(&mut record)?;
+        read_join(&mut tcp, &mut record, stop, deadline)?;
+        check_stop(stop)?;
         check_reply(&record, self.password.is_empty())?;
         // The new owner manages read timeouts with its own socket interface.
         tcp.set_read_timeout(None)?;
@@ -235,8 +309,7 @@ mod tests {
             assert!(Rejection::from_error(&check_reply(record, true).unwrap_err()).is_none());
         }
     }
-    #[test]
-    fn fragmented_reply_leaves_the_next_frame_on_the_same_socket() {
+    fn local_join() -> (TcpListener, UdpSocket, Join) {
         let l = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
         let u = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
         let j = Join {
@@ -252,6 +325,69 @@ mod tests {
             number: 109,
             model: 35,
         };
+        (l, u, j)
+    }
+
+    #[test]
+    fn stop_before_connect_or_with_an_incomplete_welcome() {
+        let (listener, _udp, join) = local_join();
+        let stop = AtomicBool::new(true);
+        assert_eq!(
+            join.connect_until_stopped(&stop).unwrap_err().kind(),
+            io::ErrorKind::Interrupted
+        );
+        listener.set_nonblocking(true).unwrap();
+        assert_eq!(
+            listener.accept().unwrap_err().kind(),
+            io::ErrorKind::WouldBlock
+        );
+
+        for partial in [&[][..], &[3], &[3, 0, 0x0b]] {
+            let (listener, _udp, join) = local_join();
+            let stop = AtomicBool::new(false);
+            thread::scope(|scope| {
+                let client = scope.spawn(|| join.connect_until_stopped(&stop));
+                let (mut server, _) = listener.accept().unwrap();
+                let mut buf = join.request().unwrap();
+                server.read_exact(&mut buf).unwrap();
+                server.write_all(partial).unwrap();
+                thread::sleep(Duration::from_millis(40));
+                let start = Instant::now();
+                stop.store(true, Ordering::Relaxed);
+                assert_eq!(
+                    client.join().unwrap().unwrap_err().kind(),
+                    io::ErrorKind::Interrupted
+                );
+                assert!(start.elapsed() < Duration::from_secs(2));
+            });
+        }
+    }
+
+    #[test]
+    fn delayed_welcome_keeps_the_partial_prefix_and_payload() {
+        let (listener, _udp, join) = local_join();
+        let mut request = join.request().unwrap();
+        let server = thread::spawn(move || {
+            let (mut tcp, _) = listener.accept().unwrap();
+            tcp.read_exact(&mut request).unwrap();
+            tcp.write_all(&[2]).unwrap();
+            thread::sleep(Duration::from_millis(210));
+            tcp.write_all(&[0, 0x0b]).unwrap();
+            thread::sleep(Duration::from_millis(210));
+            tcp.write_all(&[4, 1, 0, 0x28]).unwrap();
+        });
+        let (mut stream, _, frame) = join.connect_until_stopped(&AtomicBool::new(false)).unwrap();
+        assert_eq!(frame, [0x0b, 4]);
+        assert!(stream.read_timeout().unwrap().is_none());
+        let mut next = [0; 3];
+        stream.read_exact(&mut next).unwrap();
+        assert_eq!(next, [1, 0, 0x28]);
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn fragmented_reply_leaves_the_next_frame_on_the_same_socket() {
+        let (l, _u, j) = local_join();
         let expected = j.request().unwrap();
         let server = thread::spawn(move || {
             let (mut s, _) = l.accept().unwrap();
