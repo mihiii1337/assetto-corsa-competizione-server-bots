@@ -80,7 +80,7 @@ impl Partner {
         let turn = last.entry_turn;
         if turn.age_s < 1. / f64::from(HZ)
             || turn.age_s > 0.07
-            || turn.age_s + f64::from(last.age) / f64::from(HZ) >= 0.1
+            || turn.age_s >= f64::from(HZ / 10 - last.age) / f64::from(HZ)
         {
             return 0.;
         }
@@ -478,6 +478,17 @@ mod tests {
         assert_eq!(car.missed_turn_rad(), 0.);
         car.report(0, 18., relay);
         car.report(0, 18., TrafficStep::Measured(&[]));
+        assert_eq!(car.missed_turn_rad(), 0.);
+        // A sum in seconds can round down at the 100 ms boundary.
+        let short = super::super::EntryTurn {
+            age_s: 0.010,
+            ..turn
+        };
+        car.report(0, 18., TrafficStep::Relay(&[], &[short]));
+        for _ in 0..36 {
+            assert_eq!(car.missed_turn_rad(), short.rate_rps * short.age_s);
+            car.report(0, 18., TrafficStep::Projected);
+        }
         assert_eq!(car.missed_turn_rad(), 0.);
         for age_s in [0., 0.002, 0.071] {
             car.report(0, 18., relay);
