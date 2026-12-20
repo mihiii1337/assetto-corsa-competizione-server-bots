@@ -40,7 +40,24 @@ pub(crate) struct FormationPass {
     pub parallel_side: f64,
     // A brake command can put the rear of the local car in the
     // path of the other car in its row.
-    pub tail_at_risk: bool,
+    pub rear_guard: RearGuard,
+}
+
+#[derive(Clone, Copy, Default, PartialEq)]
+pub(crate) enum RearGuard {
+    #[default]
+    None,
+    Formation,
+    Lane,
+}
+
+impl RearGuard {
+    pub fn speed(self) -> f64 {
+        match self {
+            Self::Lane => LANE_SPEED,
+            Self::None | Self::Formation => TARGET_KMH / 3.6,
+        }
+    }
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -346,7 +363,7 @@ impl Route {
                                 && space - closing.max(0.) * CROSSING_TIME_S > 0.30;
                             // Require parallel headings and motion for the
                             // smaller margin. Check the full pass at the
-                            // maximum formation speed on each step.
+                            // speed limit for this step.
                             let parallel = pass.parallel_side == side
                                 && along > TARGET_KMH / 3.6 + 2.
                                 && a.abs() < 1e-6
@@ -355,13 +372,15 @@ impl Route {
                                 && space > 0.10;
                             if normal || parallel {
                                 let mut end = s + along * CROSSING_TIME_S;
-                                if parallel && (!normal || pass.tail_at_risk) {
-                                    let time = (STOP_GAP_M - gap) / (along - TARGET_KMH / 3.6);
+                                let protect_rear = pass.rear_guard != RearGuard::None;
+                                if parallel && (!normal || protect_rear) {
+                                    let time =
+                                        (STOP_GAP_M - gap) / (along - pass.rear_guard.speed());
                                     let clear = s + along * time;
                                     // When the row partner crosses behind us, check
                                     // the straight up to the nose at full clearance.
                                     // Do not brake for a bend beyond that point.
-                                    end = if pass.tail_at_risk {
+                                    end = if protect_rear {
                                         clear + other.half_length
                                     } else {
                                         end.max(clear)
@@ -1294,30 +1313,33 @@ mod tests {
             velocity: [26., 0.],
             ..car.body()
         };
-        let limit = |bend, tail_at_risk, other| {
+        let limit = |bend, rear_guard, other| {
             let line = CircuitLine::new(&[[-25., 0.], [bend, 0.], [100., 15.]]).unwrap();
             let pass = FormationPass {
                 parallel_side: 1.,
-                tail_at_risk,
+                rear_guard,
                 ..Default::default()
             };
             line.traffic_limit(&car, 25., &[other], None, 0., pass)
         };
         // The outside car must gain 5 m. At full formation speed
         // its centre clears us at about 21 m and its nose at 23 m.
-        assert!(limit(22., true, outside) < 14.);
-        assert!(limit(25., true, outside).is_infinite());
-        assert!(limit(25., false, outside) < 14.);
+        assert!(limit(22., RearGuard::Formation, outside) < 14.);
+        assert!(limit(25., RearGuard::Formation, outside).is_infinite());
+        assert!(limit(25., RearGuard::None, outside) < 14.);
+        // At lane speed the nose clears us between 17 and 18 m.
+        assert!(limit(17., RearGuard::Lane, outside) < 14.);
+        assert!(limit(18., RearGuard::Lane, outside).is_infinite());
         let longer = Body {
             half_length: 5.,
             ..outside
         };
-        assert!(limit(25., true, longer) < 14.);
+        assert!(limit(25., RearGuard::Formation, longer) < 14.);
         let turning = Body {
             yaw_rate: -0.1,
             ..outside
         };
-        assert!(limit(25., true, turning) < 14.);
+        assert!(limit(25., RearGuard::Formation, turning) < 14.);
     }
 
     #[test]

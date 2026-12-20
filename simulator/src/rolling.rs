@@ -17,6 +17,8 @@ use crate::{
 use crossing::{Clearance, Crossing, OutsidePass};
 pub use passing::PassingField;
 
+const COAST_MARGIN_MPS: f64 = 0.30;
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Phase {
     Hold,
@@ -452,7 +454,6 @@ impl RollingField {
         numbers: &[u16],
         step: TrafficStep<'_>,
     ) {
-        const COAST_MARGIN_MPS: f64 = 0.30;
         // Convert each row to the station of its pole car. The least
         // advanced car sets the reference. A car that gets ahead slows
         // down. No car has to exceed the speed cap to recover its place.

@@ -1272,6 +1272,62 @@ fn keep_the_tail_clear_when_the_outside_car_passes_just_before_a_bend() {
 }
 
 #[test]
+fn hold_the_gap_at_low_speed_while_the_outside_car_passes() {
+    let course = ClosedCourse::mixed().unwrap();
+    for slot in [1, 2] {
+        for (interval, phase) in [
+            (1, None),
+            (8, None),
+            (40, None),
+            (8, Some(6)),
+            (40, Some(2)),
+        ] {
+            for slots in [[slot, 3, 4], [4, 3, slot]] {
+                let mut field = AssignedField::new(&course, &slots).unwrap();
+                let run = simulate_reports(
+                    &mut field,
+                    slot,
+                    160.510562,
+                    (0.013146, 0.664988, 15.16266, 0.60947),
+                    false,
+                    Reports {
+                        steps: 14 * HZ,
+                        ..Reports::new(interval, phase)
+                    },
+                    Some((18.723809, 2.367348, 23.000603)),
+                );
+                assert_eq!(run.contact_ticks, 0, "{slots:?} {interval} {phase:?}");
+                // The outside car draws level at 3.34 s. It clears the
+                // stop gap before 4.2 s. Check the next bend for contact too.
+                assert!(!run.brakes.iter().any(|t| (3 * HZ..5 * HZ).contains(t)));
+                assert!(run.min_follow_m > 6.);
+            }
+        }
+    }
+}
+
+#[test]
+fn keep_the_normal_pass_check_if_the_partner_reaches_the_lane_centre() {
+    let course = ClosedCourse::mixed().unwrap();
+    for slot in [1, 2] {
+        let mut field = AssignedField::new(&course, &[slot, 3, 4]).unwrap();
+        let run = simulate_reports(
+            &mut field,
+            slot,
+            115.666317,
+            (0.479202, 0.706144, 15.349422, 0.588664),
+            false,
+            Reports {
+                steps: 14 * HZ,
+                ..Reports::new(8, Some(6))
+            },
+            Some((24.054668, 2.467234, 23.221585)),
+        );
+        assert_eq!(run.contact_ticks, 0);
+    }
+}
+
+#[test]
 fn keep_the_normal_gap_if_the_outside_pass_extends_into_a_bend() {
     let course = ClosedCourse::mixed().unwrap();
     for slot in [1, 2] {
@@ -1367,6 +1423,7 @@ fn run_reports(
 }
 
 struct Reports {
+    steps: u32,
     interval: u32,
     phase: Option<u32>,
     missing_partner: std::ops::Range<u32>,
@@ -1379,6 +1436,7 @@ struct Reports {
 impl Reports {
     fn new(interval: u32, phase: Option<u32>) -> Self {
         Self {
+            steps: 8 * HZ,
             interval,
             phase,
             missing_partner: 0..0,
@@ -1419,6 +1477,7 @@ fn simulate_reports(
     outside: Option<(f64, f64, f64)>,
 ) -> CrossingResult {
     let Reports {
+        steps,
         interval,
         phase,
         missing_partner,
@@ -1570,7 +1629,7 @@ fn simulate_reports(
     let mut reversed = false;
     let mut show_partner = true;
     let mut show_outside = false;
-    for tick in 0..8 * HZ {
+    for tick in 0..steps {
         // A contact between local cars fails the step. Check each local
         // car against the observed car at the end of the same step.
         let fresh = tick % interval == delay;
