@@ -39,7 +39,7 @@ impl PassingPair {
         closing: f64,
         time: f64,
     ) -> bool {
-        // Keep the gap only while the partner turns away from our path.
+        // Reject a turn towards our path. A steady heading can continue.
         // Allow at most 0.30 m of nose movement before the outside car clears.
         previous == Some(self)
             // Projection can give parallel motion a small negative speed.
@@ -772,16 +772,18 @@ impl RollingField {
             // crossing, keep the pace if both gaps stay open until the
             // outside car clears us. Require a single outside report.
             if traffic.len() == 2
-                && clear
-                && brake == 0.
-                && lateral < width + 0.5
+                && (0.0..2. * OFFSET_M - 0.5).contains(&lateral)
                 && forward < LANE_SPEED
                 && lead > length + 0.30
                 && crossings[i].shift == 0.
                 && !crossings[i].behind
                 && !crossings[i].brake
             {
-                let outside = outside_cars().next();
+                // The driver can brake for a bend even if the outside car
+                // has more than 0.5 m of side clearance. Track the pair
+                // over the same distance that the driver checks.
+                let outside = outside_cars()
+                    .find(|v| v.speed > PACE + 2. && v.offset < crate::driver::FORMATION_REACH_M);
                 let pair_for = |car: &OutsideCar| PassingPair {
                     partner: numbers[report.index],
                     outside: car.number,
@@ -790,9 +792,9 @@ impl RollingField {
                 // up to half a car length beyond the normal stop gap.
                 // Check the projected clearance again before we keep pace.
                 let nearby = lead <= STOP_GAP_M + body.half_length;
-                // The partner can finish its turn before the outside car
-                // draws level. Remember the pair during the approach if
-                // the partner turns away or already runs parallel.
+                // Remember the pair before the outside car draws level.
+                // The partner can still cross at a steady heading, turn
+                // away or travel parallel to our car.
                 if let Some(car) = outside
                     .as_ref()
                     .filter(|v| (-STOP_GAP_M..0.).contains(&v.gap))
@@ -801,15 +803,11 @@ impl RollingField {
                         && other.yaw_rate == 0.
                         && angle.sin().abs() <= 1e-6
                         && angle.cos() > 0.;
-                    if car.passing(PACE)
-                        && lateral > 0.
-                        && (parallel || (closing > 0. && side * other.yaw_rate > 0.))
-                        && nearby
-                    {
+                    if nearby && (parallel || (closing > 0. && side * other.yaw_rate >= 0.)) {
                         crossings[i].passing_pair = Some(pair_for(car));
                     }
                 }
-                if let Some(car) = outside.filter(|v| v.blocks_move(PACE)) {
+                if let Some(car) = outside.filter(|v| (0.0..STOP_GAP_M).contains(&v.gap)) {
                     let duration = |limit| (STOP_GAP_M - car.gap) / (car.speed - limit);
                     let pair = pair_for(&car);
                     let crossing = closing > 0.3 && other.yaw_rate == 0.;
@@ -865,12 +863,19 @@ impl RollingField {
                     // the outside car has to go farther to get clear. It
                     // also gains more ground on the partner in that time.
                     // Keep the longer check for a new crossing.
-                    let rear_time = if guard == RearGuard::Lane && continues {
+                    let same_pair = guard == RearGuard::Lane && continues;
+                    let rear_time = if same_pair {
                         duration(speed)
                     } else {
                         time.max(CROSSING_TIME_S)
                     };
-                    if (crossing || guard == RearGuard::Lane)
+                    // A brake command on the previous step can come from
+                    // the outside car. Only the same pair can keep the
+                    // rear gap in this case. All other speed limits apply.
+                    let new_pass =
+                        brake == 0. && clear && lateral < width + 0.5 && car.margin < 0.5;
+                    if (same_pair || new_pass)
+                        && (crossing || guard == RearGuard::Lane)
                         && lateral > time * closing
                         && lead + rear_time * gain > length + 0.30
                         && straight

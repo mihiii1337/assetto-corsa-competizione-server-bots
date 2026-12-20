@@ -1459,6 +1459,49 @@ fn keep_the_rear_gap_if_the_partner_can_cross_before_the_bend() {
 fn keep_the_same_pair_clear_as_the_rear_gap_and_distance_to_the_bend_change() {
     let course = ClosedCourse::mixed().unwrap();
     for (slot, station, change, outside, turn_s, interval, phase) in [
+        // The partner still crosses on a steady heading at the start
+        // of the outside pass.
+        (
+            2,
+            167.89229,
+            (-0.21236, 0.50508, 9.06193, 0.65798),
+            (26.04712, 2.3324, 26.51542),
+            2.364995,
+            1,
+            0,
+        ),
+        // The outside car has more than 0.5 m of side clearance.
+        // The bend ahead can still cause a brake command.
+        (
+            2,
+            176.1342,
+            (0.74673, 0.56426, 12.93062, 0.83156),
+            (31.41437, 2.5116, 28.02791),
+            1.696601,
+            8,
+            7,
+        ),
+        // The driver is already braking when the outside car draws level.
+        (
+            2,
+            160.73638,
+            (-0.30255, 0.96826, 11.74432, 1.05297),
+            (34.04977, 2.26197, 32.0156),
+            1.334135,
+            8,
+            0,
+        ),
+        // The partner still has more than 0.5 m of side clearance
+        // when the driver starts to track the two cars.
+        (
+            2,
+            161.41007,
+            (-0.6235, 0.65058, 10.22587, 0.63274),
+            (26.51162, 2.31176, 28.57674),
+            2.400077,
+            40,
+            21,
+        ),
         // The outside car gets clear before the partner can close the
         // rear gap. Braking for the outside car causes rear contact.
         (
@@ -1532,7 +1575,8 @@ fn keep_the_same_pair_clear_as_the_rear_gap_and_distance_to_the_bend_change() {
             },
             Some(outside),
         );
-        assert_eq!(run.contact_ticks, 0, "slot {slot}");
+        assert_eq!(run.contact_ticks, 0, "slot {slot}, station {station}");
+        assert!(run.min_follow_m > 4.8, "slot {slot}, station {station}");
     }
 }
 
