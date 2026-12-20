@@ -49,7 +49,9 @@ The recorder uses the local graphics data. To find missing timing lines, it also
 
 The recorder looks for the finish at the times of sector 3 events. It excludes speeds below 18 m/s to remove pit traffic. At least five different cars and five different times must agree. If the log has too few events with car IDs, the recorder checks the times without IDs. It rejects two locations with similar support.
 
-The recorder looks for a continuous drive that returns to the same position and direction. A gap above 0.25 s or a speed above 119 m/s breaks the drive. On the 24-hour circuit the recorder excludes the short GP loop. At least three cars must have similar lap lengths. The recorder tests up to six recorded lines. It starts each line at the finish. It checks the sectors, elevation and pit lane together before it saves any files.
+The recorder looks for a continuous drive that returns to the same position and direction. A gap above 0.25 s or a speed above 119 m/s breaks the drive. On the 24-hour circuit the recorder excludes the short GP loop. At least three cars must have similar lap lengths. The recorder starts each line at the finish. It checks the sectors, elevation and pit lane together before it saves any files.
+
+The recorder first checks up to six lines. If all checks fail, it can test up to six more lines. It also continues the search if an adjusted lane needs an estimated transition to the circuit. It keeps the first complete set as a backup. If a later set passes with a measured merge, the recorder can use that set instead. The recorder never combines files from different attempts.
 
 If these lines fail the checks, the recorder can try a straight section near the boxes. It uses two points on the same lap. It moves the estimated line away from the boxes by a maximum of 1.75 m. It makes the change gradually at each end. It keeps the measured box positions. It checks the sectors, heights and pit lane again. It does not change a line that you supply.
 

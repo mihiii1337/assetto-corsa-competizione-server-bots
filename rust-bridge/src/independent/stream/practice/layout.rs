@@ -97,8 +97,8 @@ pub fn record_layout(args: &[OsString]) -> io::Result<()> {
     {
         replay::write_height(map, |_| Ok(positions))?;
     }
-    let (layout, adjusted) = estimate(first, &practice, map)?;
-    if adjusted {
+    let (layout, mode) = estimate(first, &practice, map)?;
+    if mode != Estimate::Standard {
         eprintln!("{ADJUSTED}");
     }
     save_layout(&path, &layout)?;
@@ -188,7 +188,7 @@ fn nearest(line: &[[f64; 2]], p: Point) -> Point {
 
 // Use the first layout that passes the checks for all boxes.
 #[derive(Clone, Copy, Debug, PartialEq)]
-enum Estimate {
+pub(super) enum Estimate {
     Standard,
     Measured,
     OffsetWithMeasuredMerge,
@@ -455,7 +455,7 @@ pub(super) fn estimate(
     first: &Frame,
     practice: &Practice,
     map: &Path,
-) -> io::Result<(Vec<u8>, bool)> {
+) -> io::Result<(Vec<u8>, Estimate)> {
     let course = track_outline::open(map, None).map_err(io::Error::other)?;
     let boxes: Vec<_> = first
         .cars
@@ -487,7 +487,7 @@ pub(super) fn estimate(
                 .map_err(io::Error::other)?
                 .with_pit_lane(lane)
             {
-                Ok(_) => return Ok((data, mode != Estimate::Standard)),
+                Ok(_) => return Ok((data, mode)),
                 Err(reason) => last_error = reason,
             }
         }
