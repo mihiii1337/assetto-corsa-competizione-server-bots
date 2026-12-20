@@ -1,8 +1,11 @@
 //! Run one field against a private server. All cars share a clock and road.
 mod peer;
+mod roster;
 use super::*;
 use crate::schedule::Schedule;
 use peer::{Outside, Peer};
+use roster::Roster;
+pub use roster::RosterChange;
 use std::{
     net::Ipv4Addr,
     path::PathBuf,
@@ -29,7 +32,18 @@ pub fn circuit_files() -> &'static [(&'static str, &'static str)] {
 }
 
 impl PrivateSession {
-    pub fn run(&self, stop: &AtomicBool, mut report: impl FnMut(Value)) -> io::Result<()> {
+    pub fn run(&self, stop: &AtomicBool, report: impl FnMut(Value)) -> io::Result<()> {
+        self.run_with_roster(stop, &std::sync::mpsc::channel().1, report)
+    }
+
+    /// Send one change at a time. Wait for rosterRevision to increase
+    /// before the next request. A refused change leaves the field active.
+    pub fn run_with_roster(
+        &self,
+        stop: &AtomicBool,
+        changes: &std::sync::mpsc::Receiver<RosterChange>,
+        mut report: impl FnMut(Value),
+    ) -> io::Result<()> {
         if !(1..=24).contains(&self.count)
             || self.tcp == 0
             || self.udp == 0
@@ -59,7 +73,7 @@ impl PrivateSession {
                 return Ok(());
             }
             report(json!({"phase":"Connecting","connected":peers.len()}));
-            let peer = Peer::open(self, n, road.length_m(), group, &peers)?;
+            let peer = Peer::open(self, n, road.length_m(), group, peers.iter().map(|p| p.car))?;
             if peers.iter().any(|p| p.plan != peer.plan) {
                 return Err(io::Error::other(
                     "The server gave inconsistent start zones.",
@@ -71,6 +85,21 @@ impl PrivateSession {
         let course = road
             .with_short_green(plan.short_green)
             .map_err(io::Error::other)?;
+        let origin = Instant::now();
+        thread::scope(|scope| {
+            let mut roster = Roster::new(scope, self, stop, changes, group, origin);
+            Self::drive(&mut roster, stop, &course, peers, origin, report)
+        })
+    }
+
+    fn drive(
+        roster: &mut Roster<'_, '_>,
+        stop: &AtomicBool,
+        course: &ClosedCourse,
+        mut peers: Vec<Peer>,
+        origin: Instant,
+        mut report: impl FnMut(Value),
+    ) -> io::Result<()> {
         let reports = Reports {
             motion: Some(12),
             location_frames: true,
@@ -78,11 +107,10 @@ impl PrivateSession {
             lines: false,
         };
         let mut outside = Outside::default();
-        outside.local = peers.iter().map(|p| p.car.local_car()).collect();
+        outside.set_local(peers.iter().map(|p| p.car.local_car()).collect());
         let mut field = None;
         let mut locations = updates::Locations::default();
         let mut state = Run::default();
-        let origin = Instant::now();
         let mut ping = origin;
         let mut publish = ping;
         let mut waiting = None;
@@ -100,6 +128,12 @@ impl PrivateSession {
                 thread::sleep(Duration::from_millis(10));
                 continue;
             }
+            if let Some(active) = field.as_mut() {
+                if roster.poll(&state, active, &mut peers, &mut outside) {
+                    locations.retain(active);
+                    publish = Instant::now();
+                }
+            }
             let Some(cmd) = state.command(&peers, &mut outside, origin)? else {
                 let since = waiting.get_or_insert_with(Instant::now);
                 if since.elapsed() > Duration::from_secs(90) {
@@ -116,7 +150,7 @@ impl PrivateSession {
             }
             let advancing = cmd["op"] == "advance";
             let Response::Once(reply) = handle(
-                &course,
+                course,
                 reports,
                 &mut field,
                 &mut locations,
@@ -142,6 +176,7 @@ impl PrivateSession {
                 publish = Instant::now() + Duration::from_millis(250);
                 row["connected"] = peers.len().into();
                 row["observed"] = outside.len().into();
+                roster.status(&mut row);
                 if let Some(obj) = row.as_object_mut() {
                     for key in ["locationFrames", "timingFrames", "traffic"] {
                         obj.remove(key);

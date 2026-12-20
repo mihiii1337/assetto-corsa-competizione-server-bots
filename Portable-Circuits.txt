@@ -22,6 +22,9 @@ Circuit sessions
    Enter the driver password only if the server requires it.
 4. Start with one bot in practice or qualifying. For a race, use short
    formation type 3. Select Stop bots before you change the circuit.
+5. When the pit lane is open in practice or qualifying, select Add bot
+   to connect one driver. Select Remove beside a race number to disconnect
+   that driver. Wait for the result. Use Stop bots for the last driver.
 
 Local files
 Open %LOCALAPPDATA%\ACCD Bot Client\independent in File Explorer.
