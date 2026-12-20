@@ -189,6 +189,7 @@ struct Position {
     brake_shift: bool,
     // The straight crossing requested the brake on the previous step.
     yielding: bool,
+    room_for_partner: bool,
     outside_pass: OutsidePass,
     passing_pair: Option<crossing::PassingPair>,
     bend_pass: Option<crossing::BendPass>,
@@ -267,6 +268,7 @@ impl RollingField {
                 shift_allowed: false,
                 brake_shift: false,
                 yielding: false,
+                room_for_partner: false,
                 outside_pass: OutsidePass::default(),
                 passing_pair: None,
                 bend_pass: None,
@@ -482,6 +484,7 @@ impl RollingField {
             pos.shift_allowed = crossing.shift_allowed;
             pos.brake_shift = crossing.shift != 0. && !crossing.shift_allowed;
             pos.yielding = crossing.brake;
+            pos.room_for_partner = crossing.partner_behind_m > 0.;
             pos.outside_pass = crossing.outside_pass;
             pos.passing_pair = crossing.passing_pair;
             // A later omission must not restart a cancelled crossing.
@@ -499,7 +502,9 @@ impl RollingField {
                 const RESPONSE_S: f64 = 0.6;
                 let gap = self.station(&self.positions[j]) - self.station(pos);
                 let speed = self.field.cars()[j].state().speed_mps;
-                let limit = speed + (gap - STOP_GAP_M) / RESPONSE_S;
+                // The partner can return between these rows. Subtract its
+                // distance behind the leader from the available gap.
+                let limit = speed + (gap - STOP_GAP_M - crossings[j].partner_behind_m) / RESPONSE_S;
                 row_limits[row(i)] = row_limits[row(i)].min(limit);
             }
             let lane = &self.lanes[pos.lane];

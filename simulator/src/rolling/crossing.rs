@@ -188,6 +188,8 @@ pub(super) struct Crossing {
     pub shift_allowed: bool,
     pub outside_pass: OutsidePass,
     pub passing_pair: Option<PassingPair>,
+    // Distance behind the leader to reserve for a row partner in a bend.
+    pub partner_behind_m: f64,
     pub pass: FormationPass,
     behind: bool,
 }
@@ -712,7 +714,19 @@ impl RollingField {
                     crossings[i].shift = self.lateral_space(i, traffic, Clearance::Straight);
                 }
             }
-            if lateral.abs() >= 2. * OFFSET_M {
+            // A partner can cross behind us and stay on a straight
+            // heading as we turn towards it. Keep the front gap open
+            // until the cars are clear. Start only near the stop gap.
+            // A later change can put the follower beside the partner.
+            let returning = lateral < -width
+                && lateral > -2. * OFFSET_M - body.half_width
+                && closing <= 0.3
+                && lead > length
+                && lead < ROW_M
+                && (lead <= STOP_GAP_M + 0.30 || pos.room_for_partner)
+                && other.yaw_rate == 0.
+                && side * (lane.line.heading(progress + 4.) - heading).sin() < -0.02;
+            if lateral.abs() >= 2. * OFFSET_M && !returning {
                 continue;
             }
 
@@ -732,16 +746,24 @@ impl RollingField {
                         && gain * (lateral - width - nose) >= (length - lead) * closing
                 });
 
-            if pos.row_m >= last || front.as_ref().is_some_and(|f| pos.row_m <= f.last_row_m) {
+            if pos.row_m >= last {
+                continue;
+            }
+            // Each follower needs its own limit, even if another row
+            // already sets the speed for the front of the field.
+            if returning {
+                crossings[i].partner_behind_m = lead;
+            }
+            if front.as_ref().is_some_and(|f| pos.row_m <= f.last_row_m) {
                 continue;
             }
             // If the other car will fall a full stop gap behind within
             // one second, do not wait for the rear driver to catch up.
-            let clear = lead > 0.
-                && (lead + (speed - forward) > STOP_GAP_M
-                    || lead > body.half_length + other.half_length)
-                && (closing > 0.3 || lateral.abs() < body.half_width + other.half_width + 0.5)
-                && lateral.abs() < 2. * OFFSET_M - 0.1;
+            let clear = returning
+                || (lead > 0.
+                    && (lead + gain > STOP_GAP_M || lead > length)
+                    && (closing > 0.3 || lateral.abs() < width + 0.5)
+                    && lateral.abs() < 2. * OFFSET_M - 0.1);
 
             // An outside car can cause a brake demand that puts our
             // tail in the path of the other car in this row. For a
@@ -894,6 +916,58 @@ impl RollingField {
 mod tests {
     use super::*;
     use crate::{driver::CircuitLine, dynamics::Vehicle};
+
+    #[test]
+    fn reserve_space_for_each_row_in_either_slot_order() {
+        use crate::rolling::{schedule::Schedule, Circuit, Phase, Road, TrafficStep};
+        let line = [[0., 0.], [220., 0.], [600., 30.]];
+        let road = Road::new(&line, 6.).unwrap();
+        let check = |slots: [u8; 3]| {
+            let mut field = RollingField::new(&slots, &line, 140., &road).unwrap();
+            let circuit = Circuit {
+                shift_at_m: 540.,
+                lap_m: 200.,
+            };
+            field.schedule = Some(Schedule::new(
+                None,
+                circuit,
+                field.samples(),
+                &field.lanes,
+                Some(200.),
+                0.,
+            ));
+            let report = |x, y| Body {
+                center: [x, y],
+                velocity: [19., 0.],
+                ..Vehicle::default().body()
+            };
+            let update = |field: &mut RollingField, cars: &[Body]| {
+                field.form_commands(&[0.; 3], cars, &[2, 4], TrafficStep::Measured(&[]));
+            };
+            // Identify both partners on the grid.
+            update(
+                &mut field,
+                &[report(140., -OFFSET_M), report(140. - ROW_M, -OFFSET_M)],
+            );
+            let first = slots.iter().position(|&s| s == 1).unwrap();
+            while field.samples()[first].center[0] < 217. {
+                assert!(field.samples()[first].tick < u64::from(10 * HZ));
+                field.step(Phase::Formation).unwrap();
+            }
+            // Slot 2 returns behind slot 1 at the bend. Slot 4 also
+            // requests a gap behind slot 3 on the same step.
+            let x = field.samples()[first].center[0] - STOP_GAP_M;
+            let y = OFFSET_M + 3.;
+            update(
+                &mut field,
+                &[report(x, y), report(x - ROW_M, OFFSET_M - 2.2)],
+            );
+            assert!(field.positions[first].room_for_partner, "{slots:?}");
+            assert!(field.commands()[1].brake > 0.);
+            field.commands()[1]
+        };
+        assert_eq!(check([1, 3, 5]), check([5, 3, 1]));
+    }
 
     #[test]
     fn only_continue_the_same_pass_while_the_partner_straightens() {
