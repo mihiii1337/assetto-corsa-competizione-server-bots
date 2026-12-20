@@ -108,6 +108,15 @@ The maximum slope is 20% in each direction. If the first estimate exceeds 20%, t
 
 The simulation uses the slope for vehicle motion. It keeps the original horizontal map, grid and sector positions. The recording supplies no steering, speed or pedal inputs. Kerbs, suspension movement and differences between driving lines can affect the estimate.
 
+### Check a bridge
+
+Use a height file for circuits where one road crosses above another road.
+The local simulator checks the road height under each car at the start of each step.
+If the difference is more than 3 m, the contact calculation skips that pair of cars.
+This check applies to simulated cars in practice, qualifying and races.
+It does not change wall contact or the driver's checks for traffic.
+A flat map cannot show the difference between the two levels.
+
 ## Input limits and JSON format
 
 Supply one complete lap in the direction of travel. Use the same origin for all points. The limits below apply to both map formats.

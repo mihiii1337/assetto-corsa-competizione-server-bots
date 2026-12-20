@@ -22,6 +22,14 @@ pub struct FieldContact {
     pub contact: Contact,
 }
 
+/// Road samples in the current field order at the start of one tick.
+/// Without a measured profile, all cars use the same level.
+#[derive(Default)]
+pub(crate) struct RoadSamples {
+    pub heights_m: [f64; MAX_CARS],
+    pub grades: [f64; MAX_CARS],
+}
+
 pub struct Field {
     cars: Vec<Vehicle>,
     restarts: [u64; MAX_CARS],
@@ -125,13 +133,13 @@ impl Field {
     /// The starter takes 400 ms. A failed step leaves vehicle states and
     /// restart counts unchanged. The buffer holds at most one entry per pair.
     pub fn step(&mut self, controls: &[Controls]) -> Result<&[FieldContact], String> {
-        self.step_on_grades(controls, &[0.; MAX_CARS])
+        self.step_on_road(controls, &RoadSamples::default())
     }
 
-    pub(crate) fn step_on_grades(
+    pub(crate) fn step_on_road(
         &mut self,
         controls: &[Controls],
-        grades: &[f64; MAX_CARS],
+        road: &RoadSamples,
     ) -> Result<&[FieldContact], String> {
         if controls.len() != self.cars.len() {
             return Err("expected one set of controls per car".into());
@@ -147,16 +155,19 @@ impl Field {
             {
                 restarts[i] += 1;
             }
-            car.step_on_grade(command, grades[i]);
+            car.step_on_grade(command, road.grades[i]);
             self.bodies[i] = car.body();
             if !self.bodies[i].valid() {
                 return Err(format!("invalid motion for car {i}"));
             }
         }
 
-        let changed = self
-            .contacts
-            .solve(&mut self.bodies, &self.walls, &mut self.events)?;
+        let changed = self.contacts.solve(
+            &mut self.bodies,
+            &self.walls,
+            &mut self.events,
+            &road.heights_m,
+        )?;
         for (i, body) in self.bodies.iter().enumerate() {
             if changed[i] {
                 self.next[i].apply_body(*body);
@@ -285,6 +296,34 @@ mod tests {
         field.walls.clear();
         field.step(&[GAS]).unwrap();
         assert_eq!(field.restart_count(0), Some(1));
+    }
+
+    #[test]
+    fn overpass_keeps_both_paths_clear_and_preserves_contact_on_one_level() {
+        for height in [-6., 6., -3.01, 3.01, -3., 3., 0., 1.] {
+            let mut a = Vehicle::rolling(18., 1).unwrap();
+            let mut b = a.clone();
+            a.place(-9., 0., 0.);
+            b.place(0., -9., std::f64::consts::FRAC_PI_2);
+            let mut field = Field::new(vec![a.clone(), b.clone()], vec![]).unwrap();
+            let mut road = RoadSamples::default();
+            road.heights_m[1] = height;
+            let mut hit = false;
+            for _ in 0..HZ {
+                a.step(GAS);
+                b.step(GAS);
+                if !field.step_on_road(&[GAS; 2], &road).unwrap().is_empty() {
+                    hit = true;
+                    break;
+                }
+                assert_eq!(field.cars()[0].state(), a.state());
+                assert_eq!(field.cars()[1].state(), b.state());
+            }
+            assert_eq!(hit, height.abs() <= 3.);
+            if !hit {
+                assert!(a.state().x_m > 4. && b.state().y_m > 4.);
+            }
+        }
     }
 
     #[test]

@@ -75,9 +75,20 @@ impl Solver {
         Ok(())
     }
 
-    fn collect(&mut self, bodies: &[Body], walls: &[Body], order: &[usize]) -> Result<(), String> {
+    fn collect(
+        &mut self,
+        bodies: &[Body],
+        walls: &[Body],
+        order: &[usize],
+        heights_m: &[f64; MAX_CARS],
+    ) -> Result<(), String> {
         for (k, &i) in order.iter().enumerate() {
             for &j in &order[k + 1..] {
+                // Use a conservative gap for separate road levels. A slope
+                // of 20% across a 5 m car gives only 1 m of height change.
+                if (heights_m[i] - heights_m[j]).abs() > 3. {
+                    continue;
+                }
                 self.add(i, Target::Car(j), &bodies[i], &bodies[j])?;
             }
         }
@@ -94,6 +105,7 @@ impl Solver {
         bodies: &mut [Body],
         walls: &[Body],
         events: &mut Vec<FieldContact>,
+        heights_m: &[f64; MAX_CARS],
     ) -> Result<[bool; MAX_CARS], String> {
         let mut changed = [false; MAX_CARS];
         self.pairs.clear();
@@ -114,7 +126,7 @@ impl Solver {
                 .then_with(|| a.velocity[1].total_cmp(&b.velocity[1]))
                 .then_with(|| a.yaw_rate.total_cmp(&b.yaw_rate))
         });
-        self.collect(bodies, walls, order)?;
+        self.collect(bodies, walls, order, heights_m)?;
         if self.pairs.is_empty() {
             return Ok(changed);
         }
@@ -129,7 +141,7 @@ impl Solver {
                 movement = movement.max(pair.apply(bodies, walls, Constraint::separate)?);
             }
             if pass + 1 < MAX_PASSES {
-                self.collect(bodies, walls, order)?;
+                self.collect(bodies, walls, order, heights_m)?;
             }
             if self.pairs.len() == count && (movement < 1e-10 || count == 1) {
                 break;

@@ -450,19 +450,16 @@ impl<'a> PracticeField<'a> {
         if self.tick() >= u64::MAX / 1000 {
             return Err("pit tick exceeds the clock limit".into());
         }
-        let mut grades = [0.; MAX_CARS];
+        let mut road = crate::field::RoadSamples::default();
         let mut limits = [f64::INFINITY; MAX_CARS];
         for (i, car) in self.cars.iter().enumerate() {
-            grades[i] = car.grade;
+            road.grades[i] = car.grade;
+            road.heights_m[i] = car.elevation_m;
             if let Some(exit) = &self.runs[i].exit {
                 limits[i] = self.exit_limit(car, exit, traffic);
             }
         }
-        if self
-            .field
-            .advance(release, true, &grades, &limits, traffic)?
-            != 0
-        {
+        if self.field.advance(release, true, &road, &limits, traffic)? != 0 {
             return Err(format!(
                 "contact during the pit session at tick {}",
                 self.tick()
