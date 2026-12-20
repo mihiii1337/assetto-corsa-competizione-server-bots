@@ -238,7 +238,7 @@ impl PitField {
         self.advance(
             allow_release,
             false,
-            &[0.; MAX_CARS],
+            &crate::field::RoadSamples::default(),
             &[f64::INFINITY; MAX_CARS],
             &[],
         )
@@ -250,7 +250,7 @@ impl PitField {
         self.advance(
             allow_release,
             true,
-            &[0.; MAX_CARS],
+            &crate::field::RoadSamples::default(),
             &[f64::INFINITY; MAX_CARS],
             &[],
         )
@@ -260,7 +260,7 @@ impl PitField {
         &mut self,
         allow_release: bool,
         skip_blocked: bool,
-        grades: &[f64; MAX_CARS],
+        road: &crate::field::RoadSamples,
         limits: &[f64; MAX_CARS],
         traffic: &[Body],
     ) -> Result<usize, String> {
@@ -287,7 +287,7 @@ impl PitField {
                 grant = Some(i);
             }
         }
-        let contacts = self.field.step_on_grades(&self.commands, grades)?.len();
+        let contacts = self.field.step_on_road(&self.commands, road)?.len();
         self.motion.record(tick, self.field.cars())?;
         self.tick = tick;
         if contacts == 0 {

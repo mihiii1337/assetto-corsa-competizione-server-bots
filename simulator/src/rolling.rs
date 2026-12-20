@@ -357,10 +357,10 @@ impl RollingField {
         step: TrafficStep<'_>,
     ) -> Result<(), String> {
         self.repeat_circuit();
-        let mut grades = [0.; crate::field::MAX_CARS];
+        let mut road = crate::field::RoadSamples::default();
         let elevation = passing.as_ref().and_then(|p| p.elevation);
         if phase != Phase::Green {
-            self.sample_grades(elevation, &mut grades);
+            self.sample_road(elevation, &mut road);
         }
         let cars = self.field.cars();
         match phase {
@@ -368,7 +368,7 @@ impl RollingField {
                 brake: 1.,
                 ..Controls::default()
             }),
-            Phase::Formation => self.form_commands(&grades, traffic, numbers, step),
+            Phase::Formation => self.form_commands(&road.grades, traffic, numbers, step),
             Phase::Green => {
                 if self.phase != Phase::Green {
                     for (car, pos) in cars.iter().zip(&self.positions) {
@@ -383,7 +383,7 @@ impl RollingField {
                 if let Some(plan) = passing.as_deref_mut() {
                     plan.prepare(self, traffic, numbers)?;
                     // prepare() projects each current pose onto the centre line.
-                    self.sample_grades(elevation, &mut grades);
+                    self.sample_road(elevation, &mut road);
                 }
                 for (i, driver) in self.drivers.iter_mut().enumerate() {
                     let cars = self.field.cars();
@@ -399,11 +399,7 @@ impl RollingField {
                 }
             }
         }
-        if !self
-            .field
-            .step_on_grades(&self.commands, &grades)?
-            .is_empty()
-        {
+        if !self.field.step_on_road(&self.commands, &road)?.is_empty() {
             return Err("contact during the rolling start".into());
         }
         if phase == Phase::Formation {
@@ -437,14 +433,14 @@ impl RollingField {
         Ok(())
     }
 
-    fn sample_grades(
+    fn sample_road(
         &self,
         elevation: Option<(&crate::elevation::Elevation, f64)>,
-        grades: &mut [f64],
+        road: &mut crate::field::RoadSamples,
     ) {
         if let Some((profile, pole_m)) = elevation {
-            for (grade, pos) in grades.iter_mut().zip(&self.positions) {
-                *grade = profile.sample(pos.s - pole_m).1;
+            for (i, pos) in self.positions.iter().enumerate() {
+                (road.heights_m[i], road.grades[i]) = profile.sample(pos.s - pole_m);
             }
         }
     }
