@@ -607,6 +607,12 @@ During formation, the driver can open a gap to the car behind before a close out
 - Use the estimate only on the first step. Allow for the distance that the car has already moved towards the lane since the measurement. Keep the speed and brake limits.
 - If the outside car turns away, keep the gap only while its heading and velocity both point away from the local car. Check the same pair at each step. If a different server ID gets either race number, cancel the old gap. This check also applies after a missing report.
 
+When the rear gap is active, the driver can move the steering target by up to 0.06 m to give the outside car more space. The tail of that car can move inwards when it turns away. Both cars must still be in the report. A different server ID cannot continue the steering correction for the same race number.
+
+- For the additional correction, the partner must stay more than 6 m behind for the next 0.5 s at the current relative speed.
+- The outside car must be more than 6 m behind at the start. After 0.1 s at the current relative speed, the calculated distance between the bumpers must be more than 0.12 m.
+- The driver checks for 2 s of straight road before the first input. To continue the correction for the same pair, it checks for 1.5 s of straight road. The speed limits and brake checks still apply.
+
 An empty list clears the history. A new grid also clears it. These checks do not change the reported vehicle heading or the contact geometry.
 
 This example puts a stationary car at the world origin. It uses a synthetic report with ID 260 and time zero.

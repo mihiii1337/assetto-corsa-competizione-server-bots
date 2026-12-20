@@ -119,6 +119,7 @@ impl RollingField {
                 width: width + other.half_width,
             }
         };
+        let pair = pos.rear_reserve.and_then(|plan| plan.relay_pair(numbers));
         let mut pass = None;
         let mut crossing_ahead = false;
         let mut clears_gap = false;
@@ -141,6 +142,15 @@ impl RollingField {
                     }
                     crossing_ahead = true;
                 }
+                // The relay estimate already predicts the lane entry.
+                // Require the full stop gap for the entire preview.
+                if pair.is_some_and(|(partner, _)| partner == number)
+                    && a.inside > 0.
+                    && a.closing >= -PARALLEL
+                    && a.gap + a.gain.max(0.) * PREVIEW_S < -STOP_GAP_M
+                {
+                    continue;
+                }
                 if !a.in_line(speed + a.gain, side * other.yaw_rate, other.half_length)
                     || !a.clear(other)
                 {
@@ -148,12 +158,14 @@ impl RollingField {
                 }
                 continue;
             }
-            // The first steering input moves our own tail out. Do not
-            // start when the other car can reach us during this input.
-            if pass.is_some()
-                || ((braking || a.gap + STEER_S * a.gain >= -STOP_GAP_M)
-                    && pos.side_pass != Some(number))
-            {
+            // The first steering input moves our tail out. For a
+            // confirmed pair, require the stop gap now and two steering
+            // offsets between the bumpers after one report interval.
+            let late = a.gap + STEER_S * a.gain >= -STOP_GAP_M;
+            let room = pair.is_some_and(|(_, outside)| outside == number)
+                && a.gap < -STOP_GAP_M
+                && a.gap + 0.1 * a.gain < -car.body().half_length - other.half_length - 2. * ROOM_M;
+            if pass.is_some() || ((braking || (late && !room)) && pos.side_pass != Some(number)) {
                 return None;
             }
             clears_gap = a.gap + PREVIEW_S * a.gain >= STOP_GAP_M;
@@ -165,7 +177,12 @@ impl RollingField {
         if crossing_ahead && !clears_gap {
             return None;
         }
-        if !lane.straight_for(progress, sin, cos, 2. * speed) {
+        // Do not steer back into the tail of the same car before
+        // the bend. Keep at least the full crossing time on the straight.
+        let continuing =
+            pair.is_some_and(|(_, outside)| outside == pass.0 && pos.side_pass == Some(outside));
+        let preview = if continuing { CROSSING_TIME_S } else { 2. };
+        if !lane.straight_for(progress, sin, cos, preview * speed) {
             return None;
         }
         self.field
@@ -365,13 +382,18 @@ mod tests {
     }
 
     #[test]
-    fn do_not_start_again_at_close_range_after_a_missing_report() {
+    fn do_not_start_again_at_close_range_after_a_missing_report_or_id_change() {
         use crate::dynamics::HZ;
         use crate::rolling::{schedule::Schedule, Circuit, TrafficStep};
         let line = [[0., 0.], [500., 0.]];
         let road = Road::new(&line, 6.).unwrap();
         for (slot, side) in [(1, -1.), (2, 1.)] {
-            for lost in [false, true] {
+            for (lost, relay, replaced) in [
+                (false, false, false),
+                (true, false, false),
+                (false, true, false),
+                (false, true, true),
+            ] {
                 let mut field = RollingField::new(&[slot], &line, 120., &road).unwrap();
                 field.schedule = Some(Schedule::new(
                     None,
@@ -410,18 +432,24 @@ mod tests {
                     if lost && first {
                         field.step(Phase::Formation).unwrap();
                     } else {
+                        let report = [crate::rolling::EntryTurn {
+                            server_id: if replaced && reached { 42 } else { 21 },
+                            ..Default::default()
+                        }];
+                        let step = if relay {
+                            TrafficStep::Relay(&[], &report)
+                        } else {
+                            TrafficStep::Measured(&[0.])
+                        };
                         field
-                            .step_with(
-                                Phase::Formation,
-                                None,
-                                &[other],
-                                &[20],
-                                TrafficStep::Measured(&[0.]),
-                            )
+                            .step_with(Phase::Formation, None, &[other], &[20], step)
                             .unwrap();
                     }
                     if reached {
-                        assert_eq!(field.positions[0].side_pass, (!lost).then_some(20));
+                        assert_eq!(
+                            field.positions[0].side_pass,
+                            (!lost && !replaced).then_some(20)
+                        );
                         if gap >= -5. {
                             checked = true;
                             break;
