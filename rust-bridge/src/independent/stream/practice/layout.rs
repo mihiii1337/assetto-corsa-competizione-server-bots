@@ -191,6 +191,7 @@ fn nearest(line: &[[f64; 2]], p: Point) -> Point {
 enum Estimate {
     Standard,
     Measured,
+    OffsetWithMeasuredMerge,
     Offset,
 }
 
@@ -285,6 +286,28 @@ fn adjust_lane(
     stays_clear(lane).then_some(limit)
 }
 
+// Keep the recorded path if the car reaches the racing line soon after
+// the first possible merge. Do not follow the car into a separate turn.
+// Check each metre up to the join and another 12 m beyond it.
+fn measured_merge(first: usize, end: usize, gap: impl Fn(usize) -> f64) -> Option<usize> {
+    const SEARCH_M: usize = 50;
+    const CHECK_M: usize = 12;
+    let mut join = None;
+    for s in (first..end).take(SEARCH_M + CHECK_M + 1) {
+        let distance = gap(s);
+        if distance >= 1.8 {
+            return None;
+        }
+        if distance < 0.10 && join.is_none() {
+            join = Some(s);
+        }
+        if join.is_some_and(|at| s == at + CHECK_M) {
+            return join;
+        }
+    }
+    None
+}
+
 // Use an exit with a sustained speed near 50 km/h. Find the first
 // acceleration and then the point where the driver approaches the track.
 fn candidate(
@@ -345,9 +368,16 @@ fn candidate(
     if join < wait + 50 {
         return None;
     }
+    // Keep the same yield point. If this longer exit fails a check,
+    // retry the original merge in the final pass.
+    let join = if mode == Estimate::OffsetWithMeasuredMerge {
+        measured_merge(join, end, gap)?
+    } else {
+        join
+    };
     let fade = match mode {
         Estimate::Standard => (join - close - 1).min(70),
-        Estimate::Measured => 0,
+        Estimate::Measured | Estimate::OffsetWithMeasuredMerge => 0,
         Estimate::Offset => (join - wait - 1).min(84),
     };
     // Use a straight part of the lane to extend the path behind the last box.
@@ -434,7 +464,12 @@ pub(super) fn estimate(
         .map(|(_, p)| *p)
         .collect();
     let mut last_error = "No continuous drive includes a full pit exit.".to_owned();
-    for mode in [Estimate::Standard, Estimate::Measured, Estimate::Offset] {
+    for mode in [
+        Estimate::Standard,
+        Estimate::Measured,
+        Estimate::OffsetWithMeasuredMerge,
+        Estimate::Offset,
+    ] {
         let mut choices = vec![];
         for (&id, &p) in &first.cars {
             if id == first.player {
