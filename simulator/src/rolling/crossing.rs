@@ -519,8 +519,8 @@ impl Lane {
         )
     }
 
-    // The outside car must stay on the straight until the end of the
-    // reserve. Use the formation speed for the latest end of the pass.
+    // Check the straight through the pass and for 0.4 s after it.
+    // The reserve can continue after this time.
     fn straight_for_reserve(
         &self,
         progress: f64,
@@ -1431,11 +1431,17 @@ impl RollingField {
                         // enter the lane. If the rear gap is open, check
                         // the road up to the end of this pass.
                         let shorter_check = || {
+                            // Allow 0.1 s between reports. Do not rely
+                            // on the last 0.1 s of the 0.2 s response.
+                            // Estimate the lateral travel in this time from
+                            // the speed along the lane and the turn rate.
+                            let rate = side * other.yaw_rate;
+                            let report_s = 0.1;
+                            let buffer = forward * rate * report_s * (RESPONSE_S - 0.5 * report_s);
                             turns_back
                                 && lead >= STOP_GAP_M
                                 && (space < 0.
-                                    || forward.hypot(closing) - forward
-                                        > side * other.yaw_rate * space)
+                                    || forward.hypot(closing) - forward > rate * (space + buffer))
                                 && lane.straight_for_reserve(
                                     progress,
                                     &car,
@@ -2099,7 +2105,7 @@ mod tests {
     }
 
     #[test]
-    fn keep_the_nose_on_the_straight_until_the_rear_reserve_ends() {
+    fn check_the_nose_on_the_straight_for_two_response_intervals_after_the_pass() {
         let line = CircuitLine::new(&[[0., 0.], [140., 0.], [160., 5.]]).unwrap();
         let lane = Lane::new(&line, 0.).unwrap();
         let mut car = OutsideCar {

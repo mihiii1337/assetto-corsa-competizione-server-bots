@@ -2045,6 +2045,26 @@ fn leave_room_for_the_tail_before_the_outside_car_turns() {
     let course = ClosedCourse::mixed().unwrap();
     for slot in [1, 2] {
         for (station, change, outside, straighten, turn, interval, phase) in [
+            // The partner stays just outside the lane. Do not open
+            // the row gap on the basis of a small predicted overlap.
+            (
+                160.157404,
+                (0.601566, 0.95401, 15.298261, 0.789607),
+                (29.570162, 2.059662, 27.623981),
+                1.896043,
+                (1207, 0.241),
+                8,
+                6,
+            ),
+            (
+                151.859418,
+                (0.586208, 1.027118, 15.672469, 0.784724),
+                (29.096759, 2.072187, 27.391948),
+                1.908176,
+                (1386, 0.088),
+                8,
+                3,
+            ),
             // The bend enters the normal preview while the partner
             // straightens. The outside car can still pass on the straight.
             (
