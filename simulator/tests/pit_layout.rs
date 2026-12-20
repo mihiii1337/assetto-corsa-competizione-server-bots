@@ -561,6 +561,42 @@ fn parallel_lane(gap: f64) -> PitLane {
 }
 
 #[test]
+fn identify_the_failed_box_measurement() {
+    for (index, width, message) in [
+        (15, 3.25, "box offset is 3.250 m"),
+        (15, 12.5, "box offset is 12.500 m"),
+        (0, 5., "lane starts 0.000 m"),
+        (37, 5., "speed limit marker is 16.000 m"),
+    ] {
+        let mut layout = parallel_lane(12.);
+        let (sin, cos) = 0.37_f64.sin_cos();
+        let [x, y, z] = layout.lane[index];
+        layout.boxes = vec![(7, [x - width * sin, y, z + width * cos])];
+        let e = ClosedCourse::mixed()
+            .unwrap()
+            .with_pit_lane(layout)
+            .err()
+            .unwrap();
+        assert!(e.starts_with("Pit box 7.") && e.contains(message), "{e}");
+    }
+}
+
+#[test]
+fn give_the_grade_and_the_distance_from_the_box() {
+    let mut lane = parallel_lane(12.);
+    lane.boxes[0].1[1] += 3.;
+    let e = ClosedCourse::mixed()
+        .unwrap()
+        .with_pit_lane(lane)
+        .err()
+        .unwrap();
+    assert!(
+        e.contains("Pit box 1. The departure grade") && e.contains("at 0.000 m."),
+        "{e}"
+    );
+}
+
+#[test]
 fn check_each_approach_and_release_after_traffic_clears() {
     let course = ClosedCourse::mixed()
         .unwrap()

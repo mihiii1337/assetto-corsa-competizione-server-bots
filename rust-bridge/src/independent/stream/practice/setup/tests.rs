@@ -164,3 +164,79 @@ fn record_all_four_files_in_an_empty_circuit_folder() {
     }
     fs::remove_dir(folder).unwrap();
 }
+
+#[test]
+fn a_narrow_straight_needs_the_second_pass() {
+    let folder = std::env::temp_dir().join(format!("straight-test-{}", std::process::id()));
+    fs::create_dir(&folder).unwrap();
+    let map = folder.join("catalunya-raceline.csv");
+    let line = CircuitLine::new(&mixed_loop()).unwrap();
+    let cars = [
+        (42, 150),
+        (77, 125),
+        (5, 100),
+        (6, 175),
+        (7, 200),
+        (8, 225),
+        (9, 250),
+    ];
+    let (mut practice, mut first, log) = field(&line, &cars);
+    let (sin, cos) = line.heading(0.).sin_cos();
+    // Move the whole pit row closer to the track. On the next lap
+    // each car moves slightly towards the boxes on this straight.
+    for (id, exit) in cars {
+        let samples = practice.drives.get_mut(&id).unwrap();
+        for (tick, (_, p)) in samples.iter_mut().enumerate() {
+            let t = tick as i32 - exit;
+            let shift = if t <= 160 {
+                let u = ((f64::from(t) - 60.) / 100.).clamp(0., 1.);
+                -(3.6 + 1.5 * (1. - tick as f64 / 25.).max(0.)) * (1. - u * u * (3. - 2. * u))
+            } else {
+                let d = f64::from(t) - line.length_m() + 95.;
+                1.65 * (1. - (d / 62.).powi(2)).max(0.).powi(2)
+            };
+            p[0] -= shift * sin;
+            p[2] += shift * cos;
+        }
+        first.cars.insert(id, samples[0].1);
+    }
+    // An inconsistent height must still fail. Keep both errors and
+    // leave the destination empty even after the second pass.
+    let mut bad_height = first.clone();
+    for p in bad_height.cars.values_mut() {
+        p[1] += 3.;
+    }
+    let error = save(&map, &practice, Some(&bad_height), Some(&log))
+        .unwrap_err()
+        .to_string();
+    let (original, retry) = error
+        .split_once("Last attempt with a straight section.")
+        .unwrap();
+    for message in [original, retry] {
+        assert!(
+            message.contains("No pit exit passed all checks."),
+            "{message}"
+        );
+        assert!(
+            message.contains("Pit box ") && message.contains("departure grade"),
+            "{message}"
+        );
+    }
+    assert_eq!(fs::read_dir(&folder).unwrap().count(), 0);
+    let result = save(&map, &practice, Some(&first), Some(&log)).unwrap();
+    assert!(result.contains("straightened"), "{result}");
+    assert_eq!(fs::read_dir(&folder).unwrap().count(), 4);
+    server_track::load(OsStr::new("barcelona"), &folder, None).unwrap();
+    let bytes = fs::read(folder.join("catalunya.private.lane.json")).unwrap();
+    let layout = pits::lane(&bytes[..]).unwrap();
+    assert_eq!(layout.boxes.len(), 6);
+    for (&id, position) in &first.cars {
+        if id != first.player {
+            assert!(layout.boxes.iter().any(|(_, p)| p == position));
+        }
+    }
+    for tail in [LINE, SECTORS, HEIGHT, LANE] {
+        fs::remove_file(folder.join(format!("catalunya{tail}"))).unwrap();
+    }
+    fs::remove_dir(folder).unwrap();
+}
