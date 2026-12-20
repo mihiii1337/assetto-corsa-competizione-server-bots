@@ -30,6 +30,20 @@ pub(super) struct PassingPair {
     outside: u16,
 }
 
+// At constant velocity the smallest lead occurs at one end of the pass.
+// Only motion along the straight changes the lead.
+fn minimum_lead(
+    driver: &Body,
+    partner: &Body,
+    (sin, cos): (f64, f64),
+    lead: f64,
+    time: f64,
+) -> f64 {
+    let dx = driver.velocity[0] - partner.velocity[0];
+    let dy = driver.velocity[1] - partner.velocity[1];
+    lead + (dx * cos + dy * sin).min(0.) * time
+}
+
 impl PassingPair {
     fn can_straighten(
         self,
@@ -824,16 +838,15 @@ impl RollingField {
                     // limit for the latest end and the road length check.
                     let enters =
                         crossing && lateral <= width + duration(speed.min(forward)) * closing;
-                    // At constant speed the smallest lead occurs at
-                    // the start or end of the pass. Use the longer time
-                    // at the lane speed limit if the partner gains on us.
+                    // Use the time at the lane speed limit if the
+                    // partner gains on us.
                     let continues = pair.can_straighten(
                         pos.passing_pair,
                         (&body, &other),
                         side,
                         closing,
                         lane_time,
-                        lead + gain.min(0.) * lane_time,
+                        minimum_lead(&body, &other, (sin, cos), lead, lane_time),
                     );
                     let slow = |time| {
                         closing <= MIN_CLOSING_MPS && lateral > (time + CROSSING_TIME_S) * closing
@@ -1088,6 +1101,24 @@ mod tests {
             assert!(!allow(Some(pair), side, turn, -0.1));
             assert!(!allow(Some(pair), side, 0.2 * side, 0.1));
         }
+    }
+
+    #[test]
+    fn lateral_motion_cannot_increase_the_rear_gap() {
+        let a = Body {
+            velocity: [12., 0.5],
+            ..Vehicle::default().body()
+        };
+        let b = Body {
+            velocity: [12.01, 0.],
+            ..a
+        };
+        // The driver has the higher total speed. The partner gains
+        // 5 mm along the straight during the next half second.
+        let gap = minimum_lead(&a, &b, (0., 1.), 5.502, 0.5);
+        assert!((gap - 5.497).abs() < 1e-9);
+        assert_eq!(minimum_lead(&b, &a, (0., 1.), 5.502, 0.5), 5.502);
+        assert_eq!(minimum_lead(&b, &a, (1., 0.), 6., 0.5), 5.75);
     }
 
     #[test]
