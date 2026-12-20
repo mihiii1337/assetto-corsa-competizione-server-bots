@@ -197,6 +197,15 @@ struct Run {
     grid: Option<Vec<u8>>,
 }
 impl Run {
+    fn batch_traffic(
+        &self,
+        outside: &mut Outside,
+        now: Instant,
+    ) -> Vec<crate::independent::Observation> {
+        let start = self.origin.unwrap() + Duration::from_micros(self.tick * 2500);
+        outside.snapshot(start.min(now))
+    }
+
     fn command(
         &mut self,
         peers: &[Peer],
@@ -301,6 +310,9 @@ impl Run {
                 "The field is more than two seconds behind the server.",
             ));
         }
+        // Capture the other cars before the wait. The field projects
+        // these positions once during the next 12 steps.
+        let observed = self.batch_traffic(outside, Instant::now());
         thread::sleep(target.saturating_duration_since(Instant::now()));
         let updates: Vec<_> = peers
             .iter()
@@ -311,7 +323,6 @@ impl Run {
                 })
             })
             .collect();
-        let observed = outside.snapshot(Instant::now());
         Ok(Some(
             json!({"op":"advance","epoch":epoch,"ticks":12,"updates":updates,"traffic":{"tick":self.tick,"cars":observed}}),
         ))

@@ -291,6 +291,33 @@ mod tests {
     }
 
     #[test]
+    fn advance_moving_traffic_once_in_twelve_steps() {
+        use crate::independent::{traffic, Traffic};
+        let now = Instant::now();
+        let mut cache = Outside::default();
+        let mut row = [0; 63];
+        row[..2].copy_from_slice(&1002u16.to_le_bytes());
+        row[33..37].copy_from_slice(&60.0f32.to_le_bytes());
+        cache.store(&row, now).unwrap();
+        let request = super::super::Run {
+            origin: Some(now),
+            epoch: 1,
+            ..Default::default()
+        };
+        let snapshot = request.batch_traffic(&mut cache, now + Duration::from_millis(30));
+        let t = Traffic {
+            tick: 0,
+            cars: snapshot,
+        };
+        let mut bodies = t.prepare(0, 12, &[]).unwrap();
+        assert_eq!(bodies[0].center[0], 0.);
+        for _ in 0..12 {
+            traffic::project(&mut bodies);
+        }
+        assert!((bodies[0].center[0] - 1.8).abs() < 1e-8);
+    }
+
+    #[test]
     fn skip_local_cars_and_expire_other_cars() {
         let mut cache = Outside::default();
         cache.local.push(1001);

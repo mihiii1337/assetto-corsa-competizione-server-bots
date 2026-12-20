@@ -55,12 +55,24 @@ The command engine\driver.exe --field also accepts a grid and clock from
 a local program. For the input and output formats, see the driver guide.
 https://github.com/mihiii1337/assetto-corsa-competizione-server-bots/blob/main/docs/assigned-driver.md
 
-LIVE SESSIONS
+CIRCUIT SESSIONS (EXPERIMENTAL)
 
-Live sessions need a prepared profile and matching local scene cache.
+Select Circuit sessions to use the independent Rust driver. Select Folder
+and open the folder with your local circuit files. The list shows 25 IDs.
+The package does not include the measurements. See docs/circuit-sessions.md
+in the source repository for file names and test limits.
+
+Keep lobby registration off. Use short formation type 3 and join during
+practice or qualifying. Reserve numbers 101 to 124. Allow up to 24 grid
+slots in total. Select Start bots to connect. Select Stop bots to disconnect.
+This mode does not load the game executable or the profiles below.
+
+SESSION GARAGE
+
+Session garage needs a prepared profile and matching local scene cache.
 A fresh game installation alone cannot produce them yet. See issue #5.
 
-FIRST LIVE SESSION
+FIRST SESSION IN SESSION GARAGE
 
 1. Extract the complete ZIP to a writable folder. Open Server Bots.exe.
 2. Open Setup & files. Select AC2-Win64-Shipping.exe from your licensed
@@ -82,7 +94,7 @@ FIRST LIVE SESSION
    Setup & files > Save settings saves local preferences. Starting a session
    or checking a profile also saves the settings.
 
-LIVE SESSION REQUIREMENTS AND COVERAGE
+SESSION GARAGE REQUIREMENTS AND COVERAGE
 
 Server Bots is developed independently of ACCD and Assetto Corsa Competizione.
 Neither the ACCD project nor Kunos Simulazioni is affiliated with or endorses
