@@ -155,6 +155,18 @@ impl Lane {
     }
 }
 
+// A parallel section can pass near the road before the final merge.
+// Keep its actual road stations separate from distances on the pit path.
+#[derive(Clone, Copy)]
+pub(super) struct Approach {
+    // Distances on the exit path.
+    pub(super) hold: f64,
+    pub(super) end: f64,
+    // Stations on the circuit.
+    pub(super) first: f64,
+    pub(super) last: f64,
+}
+
 impl ClosedCourse {
     /// Install and test a common lane. A world layout does not use
     /// offsets from the circuit until the handover.
@@ -221,26 +233,66 @@ impl ClosedCourse {
             if !(0.1..=6.).contains(&ds) || (w[0][1] - w[1][1]).abs() > ds * 0.2 {
                 return Err(format!("Check the pit lane spacing or slope at point {i}."));
             }
-            if i < yield_at {
-                let count = (ds * 2.).ceil() as u32;
-                for j in 0..=count {
-                    let [x, _, z] = mix(w[0], w[1], f64::from(j) / f64::from(count));
-                    if self.road.near_centre([x, z], 8. - LENGTH_TOLERANCE_M) {
-                        return Err(format!(
-                            "The pit lane is too close to the track at point {i}."
-                        ));
-                    }
-                }
-            }
             distances.push(distances[i] + ds);
         }
         let length = *distances.last().unwrap();
         let limit = distances[limit_end];
         let yield_d = distances[yield_at];
-        if yield_d - limit < 30. || length - yield_d < 50. || length > self.lap_m {
-            return Err("Leave 30 m to yield and 50 m to join within one lap.".into());
+        if length - yield_d < 50. || length > self.lap_m {
+            return Err("Leave 50 m to join within one lap.".into());
         }
         let line = CircuitLine::new(&self.centre)?;
+        let base = self.pole_m + self.lap_m;
+        // Allow 30 m to brake and 7 m from the hold to the first
+        // approach. Keep the last 30 m before the final yield clear.
+        let mut approach: Option<Approach> = None;
+        for i in 0..yield_at {
+            let span = distances[i + 1] - distances[i];
+            let steps = (span * 2.).ceil() as u32;
+            let angle = (lane[i + 1][2] - lane[i][2]).atan2(lane[i + 1][0] - lane[i][0]);
+            for j in 0..=steps {
+                let t = f64::from(j) / f64::from(steps);
+                let [x, _, z] = mix(lane[i], lane[i + 1], t);
+                if !self.road.near_centre([x, z], 8. - LENGTH_TOLERANCE_M) {
+                    continue;
+                }
+                let d = distances[i] + span * t;
+                let station = join - length + d;
+                let (at, gap) = super::project_near(
+                    line.path(),
+                    super::State {
+                        x_m: x,
+                        y_m: z,
+                        ..Default::default()
+                    },
+                    base + station,
+                    85.,
+                );
+                let road = at - base;
+                // Accept one separate, forward approach. Reject a crossing,
+                // a second branch and any overlap with the final yield.
+                if d < limit + 37.
+                    || d > distances[yield_at] - 30.
+                    || gap > 8.01
+                    || (road - station).abs() > 80.
+                    || self.road.near_centre([x, z], 3.75)
+                    || (line.heading(at) - angle).cos() < 0.95
+                    || approach.is_some_and(|a| {
+                        station - a.end > 0.51 || !(-0.001..=2.).contains(&(road - a.last))
+                    })
+                {
+                    return Err(format!("Check the lane near the track at point {i}."));
+                }
+                let a = approach.get_or_insert(Approach {
+                    hold: station - 7.,
+                    first: road,
+                    last: road,
+                    end: station,
+                });
+                a.last = road;
+                a.end = station;
+            }
+        }
         // The traffic check uses distance remaining to the handover.
         // Reject a path that first meets a different section of the road.
         for i in yield_at..lane.len() - 1 {
@@ -271,6 +323,7 @@ impl ClosedCourse {
             limit_end_m: join - length + limit,
             yield_m: join - length + yield_d,
             join_m: join,
+            approach,
             routes: vec![],
         };
         let build = |pits: &mut PreparedPits, steep| -> Result<(), String> {
@@ -285,6 +338,13 @@ impl ClosedCourse {
                 let (exit, route) = lane
                     .route(&self, &line, position, limit, steep)
                     .map_err(|e| format!("Pit box {slot}. {e}"))?;
+                if pits.yield_m - pits.limit_end_m < 30.
+                    && pits.yield_m - 30. - exit.samples[0][1] < 18.
+                {
+                    return Err(format!(
+                        "Pit box {slot}. Leave 30 m to brake after the departure turn."
+                    ));
+                }
                 pits.routes.push((slot, exit, route));
             }
             Ok(())

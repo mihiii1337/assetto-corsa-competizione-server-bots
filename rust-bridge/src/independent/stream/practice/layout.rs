@@ -186,6 +186,14 @@ fn nearest(line: &[[f64; 2]], p: Point) -> Point {
     hit
 }
 
+// Use the first layout that passes the checks for all boxes.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Estimate {
+    Standard,
+    Measured,
+    Offset,
+}
+
 // A measured drive can run beside the circuit before it merges. Estimate
 // a separate path only if all original exits fail. Keep the boxes fixed.
 // The simulator must still validate every departure and the full lane.
@@ -195,22 +203,35 @@ fn adjust_lane(
     line: &[[f64; 2]],
     mut limit: usize,
     wait: usize,
+    mode: Estimate,
 ) -> Option<usize> {
+    if mode == Estimate::Standard {
+        return Some(limit);
+    }
+    // End the box adjustment at the limiter for a measured exit.
+    let end = if mode == Estimate::Measured {
+        limit
+    } else {
+        limit + 24
+    };
     // A driver can cut across the front of a parked car. Move the shared
     // path away from the row of boxes. End the offset after about 40 m.
     if boxes
         .iter()
         .any(|&p| lane[..limit].iter().any(|&q| distance(p, q) < 3.6))
     {
-        for (i, p) in lane.iter_mut().take(limit + 24).enumerate() {
+        for (i, p) in lane.iter_mut().take(end).enumerate() {
             let q = nearest(line, *p);
-            let fade = 1. - i.saturating_sub(limit) as f64 / 24.;
+            let fade = 1. - (24 + i).saturating_sub(end) as f64 / 24.;
             *p = blend(*p, q, 1.2 * fade / distance(*p, q).max(1.2));
         }
     }
     // Keep the speed limit until the front car has room to turn.
     if wait > limit + 22 && boxes.iter().any(|&p| distance(p, lane[limit]) < 19.) {
         limit += 3;
+    }
+    if mode == Estimate::Measured {
+        return Some(limit);
     }
     // Keep a small margin above the 8 m clearance test. Do not move
     // paths through the centre line. Bound each change to 4.3 m and
@@ -270,7 +291,7 @@ fn candidate(
     d: &Drive,
     line: &[[f64; 2]],
     boxes: &[Point],
-    adjust: bool,
+    mode: Estimate,
 ) -> Option<(usize, usize, Vec<u8>)> {
     let end = (d.0.last()?.2 as usize).saturating_sub(7).min(1100);
     if end < 100 {
@@ -291,18 +312,26 @@ fn candidate(
         distance(p, nearest(line, p))
     };
     let close = (limit..end).step_by(2).find(|&s| gap(s) < 8.35)?;
-    if close < limit + 32 && (!adjust || gap(limit) < 8.35) {
+    if close < limit + 32 && (mode == Estimate::Standard || gap(limit) < 8.35) {
         return None;
     }
-    let earliest = if adjust {
+    let earliest = if mode != Estimate::Standard {
         (close + 60).max(limit + 87)
     } else {
         close + 60
     };
-    let join = (earliest..end - 12)
-        .step_by(4)
-        .find(|&s| [0, 4, 8, 12].into_iter().all(|i| gap(s + i) < 1.8))?;
-    let wait = if adjust {
+    let join = (earliest..end - 12).step_by(4).find(|&s| {
+        [0, 4, 8, 12].into_iter().all(|i| gap(s + i) < 1.8)
+            && (mode != Estimate::Measured || gap(s) < 0.10)
+    })?;
+    // For a short exit the driver can start to brake before the
+    // limiter ends. Keep the hold point after the limiter.
+    let wait = if mode == Estimate::Measured && close < limit + 40 {
+        if close < limit + 10 {
+            return None;
+        }
+        close - 7
+    } else if mode != Estimate::Standard {
         // A long exit can pass near the road twice. Wait before the
         // last approach and keep at least 50 m for the merge.
         let near = (close..join)
@@ -316,13 +345,13 @@ fn candidate(
     if join < wait + 50 {
         return None;
     }
-    let fade = if adjust {
-        (join - wait - 1).min(84)
-    } else {
-        (join - close - 1).min(70)
+    let fade = match mode {
+        Estimate::Standard => (join - close - 1).min(70),
+        Estimate::Measured => 0,
+        Estimate::Offset => (join - wait - 1).min(84),
     };
     // Use a straight part of the lane to extend the path behind the last box.
-    let start = if adjust { 35 } else { 40 };
+    let start = if mode != Estimate::Standard { 35 } else { 40 };
     if start + 24 >= limit {
         return None;
     }
@@ -349,6 +378,9 @@ fn candidate(
             return blend(a, b, (s - start) / span);
         }
         let p = d.at(s);
+        if fade == 0 {
+            return p;
+        }
         let u = (s - (join - fade) as f64) / fade as f64;
         if u <= 0. {
             p
@@ -369,11 +401,7 @@ fn candidate(
     let yield_at = segment(&mut lane, (limit + 2) as f64, wait);
     segment(&mut lane, wait as f64, join);
     lane.push(at(join as f64));
-    let limit_end = if adjust {
-        adjust_lane(&mut lane, boxes, line, limit_end, yield_at)?
-    } else {
-        limit_end
-    };
+    let limit_end = adjust_lane(&mut lane, boxes, line, limit_end, yield_at, mode)?;
     let mut ordered = boxes.to_vec();
     ordered.sort_by_cached_key(|&p| {
         std::cmp::Reverse(
@@ -406,14 +434,14 @@ pub(super) fn estimate(
         .map(|(_, p)| *p)
         .collect();
     let mut last_error = "No continuous drive includes a full pit exit.".to_owned();
-    for adjust in [false, true] {
+    for mode in [Estimate::Standard, Estimate::Measured, Estimate::Offset] {
         let mut choices = vec![];
         for (&id, &p) in &first.cars {
             if id == first.player {
                 continue;
             }
             let d = Drive::new(p, &practice.drives[&id]);
-            if let Some(c) = candidate(&d, course.outline(), &boxes, adjust) {
+            if let Some(c) = candidate(&d, course.outline(), &boxes, mode) {
                 choices.push(c);
             }
         }
@@ -424,7 +452,7 @@ pub(super) fn estimate(
                 .map_err(io::Error::other)?
                 .with_pit_lane(lane)
             {
-                Ok(_) => return Ok((data, adjust)),
+                Ok(_) => return Ok((data, mode != Estimate::Standard)),
                 Err(reason) => last_error = reason,
             }
         }

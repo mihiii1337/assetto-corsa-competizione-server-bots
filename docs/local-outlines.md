@@ -94,7 +94,7 @@ The recorder excludes your car from the box list. It assigns local slot numbers 
 
 The recorder uses the last parked positions before the clock starts. A gap while a car stays in its box can start a new trace. A gap after departure ends the trace.
 
-If all initial paths fail, the recorder can estimate a second path. It can move the path up to 1.2 m away from the boxes and up to 4.3 m away from the racing line. It can also extend the speed limit and move the point to give way. The simulator checks all departures again. If the app reports an adjustment, check the wall clearance and merge point in the game.
+If all initial paths fail, the recorder looks for a drive that ends within 0.10 m of the racing line. It keeps the measured exit after the limiter. The driver can [check traffic twice](measured-pits.md#a-lane-that-comes-near-the-circuit-twice). If no drive passes these checks, the recorder can estimate a different path. It can move the path up to 1.2 m away from the boxes and up to 4.3 m away from the racing line. It can also extend the speed limit and move the point to give way. The simulator checks all departures again. If the app reports an adjustment, check the wall clearance and merge point in the game.
 
 The checks cannot locate barriers or verify the official markers. If no exit passes the checks, use the [manual procedure](measured-pits.md). A local layout does not supply server assignments or a live profile.
 

@@ -49,6 +49,8 @@ The recorder created all 25 file sets from local practice recordings and matchin
 
 The recorder [adjusted the pit path](local-outlines.md#record-pit-boxes-and-height-on-windows) at Brands Hatch, Donington, Laguna Seca, Valencia and Zolder. It also filtered a short height change at Laguna Seca. Check the pit walls, speed limit and merge point in the game. The simulator cannot identify barriers from the racing line.
 
+To replace a pit path from an earlier version, use a new folder. The recorder keeps the previous files. In one offline test, the maximum distance to the nearest of 24 recorded departures was less than 0.03 m at Donington, Laguna Seca and Valencia. The test used the saved lane points from the end of the speed limit to the join. The driver can correct the last 15 m when it loads the lane. Check the actual path in a private session before use.
+
 ## Start and stop the bots
 
 1. Select **Circuit sessions**. Select **Folder** to change the folder. Use **Refresh** after you add a file.

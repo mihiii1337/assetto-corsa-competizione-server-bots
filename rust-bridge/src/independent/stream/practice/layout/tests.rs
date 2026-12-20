@@ -41,7 +41,7 @@ fn discard_samples_after_a_gap_or_a_jump() {
         let d = Drive::new(a, &[(0., a), (0.04, b), bad, (0.36, b)]);
         assert_eq!(d.0.len(), 2);
         assert_eq!(d.at(0.5), [0.5, 0., 0.]);
-        assert!(candidate(&d, &[], &[a], false).is_none());
+        assert!(candidate(&d, &[], &[a], Estimate::Standard).is_none());
     }
 }
 
@@ -68,7 +68,7 @@ fn read_the_estimated_lane_and_check_the_order_and_clearance() {
         trace.push((t, point(s - 80., 12. + 6. * (1. - s / 15.).max(0.))));
     }
     let d = Drive::new(boxes[0], &trace);
-    let (_, _, bytes) = candidate(&d, course.outline(), &boxes, false).unwrap();
+    let (_, _, bytes) = candidate(&d, course.outline(), &boxes, Estimate::Standard).unwrap();
     let result = pits::lane(&bytes[..]).unwrap();
     assert_eq!(result.speed_limit_kmh, 50.);
     for (i, p) in boxes.into_iter().rev().enumerate() {
@@ -88,7 +88,7 @@ fn read_the_estimated_lane_and_check_the_order_and_clearance() {
         &short,
         ClosedCourse::mixed().unwrap().outline(),
         &boxes,
-        false
+        Estimate::Standard
     )
     .is_none());
     for (i, row) in trace.iter_mut().enumerate() {
@@ -99,7 +99,7 @@ fn read_the_estimated_lane_and_check_the_order_and_clearance() {
         &slow,
         ClosedCourse::mixed().unwrap().outline(),
         &boxes,
-        false
+        Estimate::Standard
     )
     .is_none());
 }
@@ -222,13 +222,16 @@ fn keep_the_merge_and_reject_paths_across_the_track() {
     let mut lane: Vec<_> = (0..100).map(|i| [f64::from(i) * 1.7, 1., 7.5]).collect();
     let boxes = [[5., 1., 13.]];
     let end = *lane.last().unwrap();
-    assert_eq!(adjust_lane(&mut lane, &boxes, &line, 32, 60), Some(32));
+    assert_eq!(
+        adjust_lane(&mut lane, &boxes, &line, 32, 60, Estimate::Offset),
+        Some(32)
+    );
     assert!(lane[..=60]
         .iter()
         .all(|p| p[2] >= 8. && p[2] < 8.3 && p[1] == 1.));
     assert_eq!(lane.last(), Some(&end));
     lane[15][2] = 3.8;
-    assert!(adjust_lane(&mut lane, &boxes, &line, 32, 60).is_none());
+    assert!(adjust_lane(&mut lane, &boxes, &line, 32, 60, Estimate::Offset).is_none());
 }
 
 #[test]
@@ -256,5 +259,16 @@ fn reject_a_crossing_between_samples_in_the_taper() {
     {
         lane[60 + i][2] = z;
     }
-    assert!(adjust_lane(&mut lane, &[], &line, 32, 60).is_none());
+    assert!(adjust_lane(&mut lane, &[], &line, 32, 60, Estimate::Offset).is_none());
+}
+
+#[test]
+fn keep_the_recorded_exit_after_the_limiter() {
+    let line = [[0., 0.], [300., 0.]];
+    let boxes = [[5., 1., 10.5]];
+    let mut lane: Vec<_> = (0..100).map(|i| [f64::from(i) * 1.7, 1., 7.5]).collect();
+    let measured = lane.clone();
+    let limit = adjust_lane(&mut lane, &boxes, &line, 32, 60, Estimate::Measured).unwrap();
+    assert!(lane[3][2] < measured[3][2]);
+    assert_eq!(lane[limit..], measured[limit..]);
 }

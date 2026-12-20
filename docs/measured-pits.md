@@ -53,16 +53,22 @@ If you already have a list of positions, use `driver --field --map track-racelin
 
 - `lane` is a list of 3 to 4096 positions in the format `[x, y, z]`. The last point is the join.
 - `limitEnd` is the index of the end of the speed limit. The first index is 0.
-- `yieldAt` is the index of the yield point. Use the same minimum distances after the limit and after the yield point.
+- `yieldAt` is the index of the yield point. Put it after the limit and at least 50 m before the join. Allow 30 m to stop after the 18 m departure turn from each box. For a short exit, the driver can start to brake before the speed limit ends. The 30 m minimum between ticks still applies to a drive file.
 
 ## Check the geometry
 
 - Keep the lane within one lap. For a recording, keep the selected length and extension together within 8000 m.
 - Use a horizontal distance of 0.1 to 6 m between lane points. The maximum grade is 20 percent.
-- Keep the lane at least 8 m from the circuit centre up to the yield point. Keep the turn out of each box clear of the circuit and the other boxes.
+- Keep the lane at least 8 m from the circuit centre up to the yield point, except for the parallel section below. Keep the turn out of each box clear of the circuit and the other boxes.
 - Set each box 3.5 to 12 m from the lane. The turn into the lane must fit in 18 m. Its nearest point on the lane must be at least 0.5 m from the start and at least 18 m before the end of the speed limit.
 - End the lane within 1.5 m of the circuit line and within 0.5 m of its height. The driver corrects small position differences over the last 15 m. Check the final direction and spacing after this correction.
 
 The driver first checks the standard turn for all boxes. If the clearance check fails, the driver tries a steeper turn for all boxes. This turn moves the car towards the lane earlier. The box positions and the clearance limits stay the same. If both turns fail, the driver rejects the layout.
+
+### A lane that comes near the circuit twice
+
+The driver can use one parallel section before the final merge. The section must start at least 37 m after the speed limit ends. It must end at least 30 m before the final yield point. The car must go in the same direction as traffic. The path must stay more than 3.75 m from the centre line in this section. The simulator checks the clearance of the car during a trial from each box.
+
+The driver checks external traffic at the first approach and at the final merge. It can stop 7 m before the first approach. The first check uses the position along the circuit, because the two paths can have different lengths.
 
 The checks cannot verify the position of every barrier. Test each box and the merge with traffic before you use a new layout.

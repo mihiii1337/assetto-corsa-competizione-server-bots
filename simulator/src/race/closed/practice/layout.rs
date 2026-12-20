@@ -49,6 +49,7 @@ pub(in crate::race::closed) struct PreparedPits {
     pub(super) limit_end_m: f64,
     pub(super) yield_m: f64,
     pub(super) join_m: f64,
+    pub(super) approach: Option<super::lane::Approach>,
     pub(super) routes: Vec<(u8, Exit, Route)>,
 }
 
@@ -132,6 +133,7 @@ impl ClosedCourse {
             limit_end_m,
             yield_m,
             join_m,
+            approach: None,
             routes: Vec::new(),
         };
         let line = CircuitLine::new(&self.centre)?;
@@ -185,11 +187,25 @@ impl PracticeField<'_> {
             .exit
             .as_ref()
             .is_some_and(|exit| exit.heights.is_some());
+        let approach = self.course.pits.as_ref().and_then(|p| p.approach);
+        let mut parallel_start = None;
+        let mut parallel_s = 0.;
         let mut start = None;
         let mut overlap = None;
         for tick in 1..=120 * HZ {
             let car = self.step(true)?[0];
             let s = car.station_m;
+            if let Some(p) = approach {
+                if s >= p.hold && s < yield_m {
+                    if self.course.road.near_centre(car.motion.center, 3.5) {
+                        return Err("Check the clearance before the final yield point.".into());
+                    }
+                    if s <= p.end {
+                        let start = *parallel_start.get_or_insert(tick);
+                        parallel_s = f64::from(tick - start + 1) / f64::from(HZ);
+                    }
+                }
+            }
             if s < yield_m {
                 continue;
             }
@@ -212,6 +228,7 @@ impl PracticeField<'_> {
                 return Ok(Merge {
                     yield_m,
                     overlap_m: overlap.unwrap_or(yield_m),
+                    parallel_s,
                     duration_s: f64::from(tick - first) / f64::from(HZ),
                     speed_mps: car.motion.speed_mps,
                 });
@@ -225,6 +242,7 @@ impl PracticeField<'_> {
 pub(super) struct Merge {
     pub(super) yield_m: f64,
     pub(super) overlap_m: f64,
+    pub(super) parallel_s: f64,
     pub(super) duration_s: f64,
     pub(super) speed_mps: f64,
 }
