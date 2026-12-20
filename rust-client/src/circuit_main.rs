@@ -137,7 +137,7 @@ impl App {
                                 race.stop();
                             } else {
                                 let mut race = offline::Dashboard::default();
-                                race.start_with_gearing(self.panel.gearing());
+                                race.enter_with_gearing(self.panel.gearing(), true);
                                 self.race = Some(race);
                             }
                         }

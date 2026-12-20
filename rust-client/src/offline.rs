@@ -123,10 +123,15 @@ impl Dashboard {
         self.local.outlines.choose(path);
     }
 
-    /// Keep this setting when the operator changes the offline circuit.
-    pub fn start_with_gearing(&mut self, gearing: Option<Calibration>) {
+    /// Always take the current selection on entry. If the garage worker
+    /// is active, wait for the operator to start the race after it stops.
+    pub fn enter_with_gearing(&mut self, gearing: Option<Calibration>, ready: bool) {
         self.gearing = gearing;
-        self.start();
+        if ready {
+            self.start();
+        } else {
+            self.stop();
+        }
     }
 
     pub fn start(&mut self) {
