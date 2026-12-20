@@ -607,6 +607,10 @@ During formation, the driver can open a gap to the car behind before a close out
 - To open the rear gap, use the estimate only on the first step. Allow for the distance that the car has already moved towards the lane since the measurement. Keep the speed and brake limits.
 - If the outside car turns away, keep the gap only while its heading and velocity both point away from the local car. Check the same pair at each step. If a different server ID gets either race number, cancel the old gap. This check also applies after a missing report.
 
+A car can start to move back to a parallel heading during transmission. If the report is at most 70 ms old, the driver can check if the car entered the lane before the report arrived. The check uses the estimated turn rate and the speed at the time of measurement. It stops at the first parallel heading. It does not change the reported position or the contact check.
+
+A bend can enter the 62 m preview during transmission. If the usual checks do not confirm the straight, the driver can check 62 m ahead of and behind its estimated position at the time of measurement. The driver uses its current speed along the lane, up to the formation speed limit, to estimate that position. For this check, the outside car must still be more than 6 m behind. The straight must extend past its nose until 0.2 s after it can get 6 m ahead at the formation speed limit.
+
 On a straight, the driver can also use the estimate to apply the brakes before the two cars in a row come level. The other car must be slightly ahead. Its heading, velocity and turn must all point towards the local lane. At the current speeds, the centres must come level in less than 0.1 s.
 
 - Use a report that was 2.5 to 70 ms old on arrival. Multiply the turn rate by this age to estimate the change in direction before arrival.

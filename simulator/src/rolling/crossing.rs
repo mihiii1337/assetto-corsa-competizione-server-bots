@@ -15,6 +15,20 @@ const STRAIGHT_M: f64 = 62.;
 const RESPONSE_S: f64 = 0.2;
 const MATCH_ACCEL_MPS2: f64 = 6.;
 const PARALLEL_MPS: f64 = 1e-6;
+const MAX_TURN_AGE_S: f64 = 0.07;
+
+// The relay projects position along a tangent. For a partner that
+// starts to straighten, integrate lateral speed along the arc instead.
+// Stop at the first parallel heading. Compare with the original gap
+// before division by the turn rate.
+fn entered_during_delay(initial: f64, forward: f64, closing: f64, rate: f64, age: f64) -> bool {
+    if closing <= 0. || rate <= 0. || age <= 0. || age > MAX_TURN_AGE_S {
+        return false;
+    }
+    let angle = (rate * age).min(closing.atan2(forward));
+    let travel = closing * angle.sin() - 2. * forward * (0.5 * angle).sin().powi(2);
+    travel > rate * initial
+}
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 pub(super) enum OutsidePass {
@@ -564,6 +578,27 @@ impl Lane {
             sin,
             cos,
         )
+    }
+
+    // A bend can enter the 62 m preview during transmission. Check
+    // the full straight from the estimated position at measurement.
+    // Also check the outside nose for one response after clearance.
+    fn straight_at_report(
+        &self,
+        progress: f64,
+        along: f64,
+        age: f64,
+        car: &OutsideCar,
+        half_length: f64,
+        (sin, cos): (f64, f64),
+    ) -> bool {
+        if age <= 0. || age > MAX_TURN_AGE_S || !car.can_cause_braking() || car.gap >= -STOP_GAP_M {
+            return false;
+        }
+        let at = progress - along.clamp(0., PACE) * age;
+        let time = (STOP_GAP_M - car.gap) / (car.speed - PACE);
+        let nose = progress + PACE * time + STOP_GAP_M + RESPONSE_S * car.speed + half_length;
+        self.straight_between(at - STRAIGHT_M, (at + STRAIGHT_M).max(nose), sin, cos)
     }
 
     // Check the straight through the pass and for 0.4 s after it.
@@ -1502,17 +1537,34 @@ impl RollingField {
                                 && report.measured
                                 && lead >= STOP_GAP_M
                                 && (initial < 0.
-                                    || forward.hypot(closing) - forward > rate * (initial + buffer))
+                                    || forward.hypot(closing) - forward > rate * (initial + buffer)
+                                    || (inferred
+                                        && entered_during_delay(
+                                            initial,
+                                            forward,
+                                            closing,
+                                            rate,
+                                            report.entry_turn.age_s,
+                                        )))
                         };
                         let shorter_check = || {
+                            let half_length = traffic[1 - report.index].half_length;
                             predicts_entry()
-                                && lane.straight_for_reserve(
+                                && (lane.straight_for_reserve(
                                     progress,
                                     &car,
-                                    traffic[1 - report.index].half_length,
+                                    half_length,
                                     sin,
                                     cos,
-                                )
+                                ) || (inferred
+                                    && lane.straight_at_report(
+                                        progress,
+                                        along,
+                                        report.entry_turn.age_s,
+                                        &car,
+                                        half_length,
+                                        (sin, cos),
+                                    )))
                         };
                         // Even on a long straight an inferred turn must
                         // predict entry. Keep the original crossing check.
@@ -2373,6 +2425,48 @@ mod tests {
         field.positions[0].rear_reserve = None;
         assert!(check(&mut field, partner, outside, measured));
         assert!(check(&mut field, partner, outside, TrafficStep::Projected));
+    }
+
+    #[test]
+    fn stop_the_delayed_entry_check_at_the_parallel_heading() {
+        // At 20 m/s with a turn rate of 0.1 rad/s, the initial
+        // 0.1 m/s of side speed falls to zero after about 50 ms.
+        let entered = |gap, age| entered_during_delay(gap, 20., 0.1, 0.1, age);
+        assert!(!entered(0.002, 0.02));
+        assert!(entered(0.002, 0.07));
+        assert!(!entered(0.003, 0.07));
+        assert!(!entered(0.002, 0.071));
+        assert!(!entered_during_delay(0., 20., 0.1, -0.1, 0.05));
+        assert!(!entered_during_delay(0., 20., -0.1, 0.1, 0.05));
+    }
+
+    #[test]
+    fn check_the_straight_at_measurement_and_the_nose_at_clearance() {
+        let line = CircuitLine::new(&[[0., 0.], [140., 0.], [160., 5.]]).unwrap();
+        let lane = Lane::new(&line, 0.).unwrap();
+        // Measure from the first curved segment of the sampled lane.
+        let bend = lane
+            .line
+            .path()
+            .windows(2)
+            .find(|p| (p[1].y - p[0].y).abs() > 0.01 * (p[1].x - p[0].x))
+            .unwrap()[0]
+            .s;
+        let check = |age, gap| {
+            let car = OutsideCar {
+                number: 20,
+                speed: PACE + 8.,
+                gap,
+                margin: 0.05,
+                offset: 2.05,
+            };
+            lane.straight_at_report(bend - 61., PACE, age, &car, 2.4, (0., 1.))
+        };
+        // The bend is 61 m away. At 65 ms the original preview fits.
+        assert!(check(0.065, -10.));
+        assert!(!check(0.025, -10.));
+        assert!(!check(0.071, -10.));
+        assert!(!check(0.065, -15.));
     }
 
     #[test]
