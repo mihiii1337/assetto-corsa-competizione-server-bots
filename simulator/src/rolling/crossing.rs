@@ -189,7 +189,13 @@ impl OutsideCar {
         if self.gap >= 0. || !self.can_cause_braking() || forward >= LANE_SPEED {
             return false;
         }
-        let level = -self.gap / (self.speed - PACE);
+        // Reserve at most one second of the two-second preview
+        // for the pass from one stop gap behind to one ahead.
+        let gain = self.speed - PACE;
+        if 2. * STOP_GAP_M / gain > 1. {
+            return false;
+        }
+        let level = -self.gap / gain;
         let finish = (STOP_GAP_M - self.gap) / (self.speed - forward);
         level * closing < space && space < (finish + RESPONSE_S) * closing
     }
@@ -1352,6 +1358,9 @@ mod tests {
         assert!(!car.overlaps_entry(forward, finish, 1.));
         assert!(!car.overlaps_entry(forward, 0.80, 0.));
         assert!(!car.overlaps_entry(forward, 0.80, 2.));
+        car.speed = car.speed.next_down();
+        assert!(!car.overlaps_entry(forward, 0.80, 1.));
+        car.speed = PACE + 12.;
         car.gap = 0.;
         assert!(!car.overlaps_entry(forward, 0.2, 1.));
     }
