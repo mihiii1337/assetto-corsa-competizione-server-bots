@@ -71,6 +71,18 @@ pub(super) struct RearReserve {
 }
 
 impl RearReserve {
+    // A missing report can preserve the speed limit. It cannot
+    // supply a missing position for a steering correction.
+    pub(super) fn relay_pair(&self, numbers: &[u16]) -> Option<(u16, u16)> {
+        let PassingPair { partner, outside } = self.pair;
+        (self.mode == GapMode::RelayEntry
+            && self.server_ids.is_some()
+            && numbers.len() == 2
+            && numbers.contains(&partner)
+            && numbers.contains(&outside))
+        .then_some((partner, outside))
+    }
+
     pub(super) fn same_sources(&self, sources: &[(u16, u16)]) -> bool {
         let Some([partner, outside]) = self.server_ids else {
             return sources.is_empty();
@@ -2330,6 +2342,10 @@ mod tests {
             current[1],
         ];
         let saved = field.positions[0].rear_reserve;
+        let pair = saved.unwrap();
+        assert_eq!(pair.relay_pair(&[200, 2]), Some((2, 200)));
+        assert_eq!(pair.relay_pair(&[200]), None);
+        assert_eq!(pair.relay_pair(&[2, 201]), None);
         for replacement in [None, Some(0), Some(1)] {
             field.positions[0].rear_reserve = saved;
             field.form_commands(

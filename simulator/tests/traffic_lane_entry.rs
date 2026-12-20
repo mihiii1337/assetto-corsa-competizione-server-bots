@@ -2719,7 +2719,51 @@ fn run_reports(
     timed_reports(field, slot, station, change, steady, (interval, None), None)
 }
 
+#[test]
+fn allow_for_the_outside_tail_with_a_turn_estimate_and_a_rear_row() {
+    let course = ClosedCourse::mixed().unwrap();
+    for slot in [1, 2] {
+        for (station, change, outside, cancel, turn, phase) in [
+            (
+                167.562650,
+                (0.518648, 1.025359, 15.206649, 0.810267),
+                (29.161278, 2.009992, 28.292222),
+                1.906860,
+                (1322, 0.144),
+                9,
+            ),
+            (
+                168.351671,
+                (0.593364, 0.952607, 15.125884, 0.804775),
+                (29.763876, 2.021621, 28.582817),
+                1.890605,
+                (1333, 0.327),
+                6,
+            ),
+        ] {
+            let mut field = AssignedField::new(&course, &[slot, 3, 4]).unwrap();
+            let run = simulate_reports(
+                &mut field,
+                slot,
+                station,
+                change,
+                false,
+                Reports {
+                    relay: true,
+                    cancel_after_s: Some(cancel - change.1),
+                    outside_turn: Some(turn),
+                    ..Reports::new(12, Some(phase))
+                },
+                Some(outside),
+            );
+            assert_eq!(run.contact_ticks, 0, "Slot {slot}, station {station}");
+            assert!(run.min_follow_m > 8.);
+        }
+    }
+}
+
 struct Reports {
+    relay: bool,
     steps: u32,
     interval: u32,
     phase: Option<u32>,
@@ -2734,6 +2778,7 @@ struct Reports {
 impl Reports {
     fn new(interval: u32, phase: Option<u32>) -> Self {
         Self {
+            relay: false,
             steps: 8 * HZ,
             interval,
             phase,
@@ -2775,6 +2820,7 @@ fn simulate_reports(
     outside: Option<(f64, f64, f64)>,
 ) -> CrossingResult {
     let Reports {
+        relay,
         steps,
         interval,
         phase,
@@ -2961,8 +3007,36 @@ fn simulate_reports(
         }
         let range = usize::from(!show_partner)..1 + usize::from(show_outside);
         let numbers = &numbers[range.clone()];
+        // A relay reports heading and velocity. Supply the known
+        // rate only as a separate estimate on each measured step.
+        let turns = if relay && fresh {
+            let mut turns = [server_bots_sim::rolling::EntryTurn::default(); 2];
+            for (turn, (&id, car)) in turns
+                .iter_mut()
+                .zip(numbers.iter().zip(&cars[range.clone()]))
+            {
+                turn.server_id = id;
+                turn.rate_rps = car.yaw_rate;
+            }
+            report.yaw_rate = 0.;
+            outside_report.yaw_rate = 0.;
+            for car in &mut cars {
+                car.yaw_rate = 0.;
+            }
+            Some(turns)
+        } else {
+            None
+        };
         let reports = &cars[range];
-        let cars = if fresh {
+        let cars = if let Some(turns) = turns {
+            field.step_with_relay_turns(
+                Phase::Formation,
+                reports,
+                numbers,
+                &[],
+                &turns[..reports.len()],
+            )
+        } else if fresh {
             field.step_with_numbered_traffic(Phase::Formation, reports, numbers)
         } else {
             field.step_with_projected_traffic(Phase::Formation, reports, numbers)

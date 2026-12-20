@@ -502,6 +502,25 @@ impl RollingField {
         let mut limits = [f64::INFINITY; crate::field::MAX_CARS];
         let mut crossings = [Crossing::default(); crate::field::MAX_CARS];
         if !matches!(step, TrafficStep::Projected) {
+            // A different car with the same number must pass the
+            // initial steering check again.
+            for pos in &mut self.positions {
+                pos.side_pass = pos.side_pass.filter(|&number| {
+                    let old = self
+                        .relay_sources
+                        .iter()
+                        .find(|p| p.0 == number)
+                        .map(|p| p.1);
+                    let new = match step {
+                        TrafficStep::Relay(_, reports) => numbers
+                            .iter()
+                            .position(|&n| n == number)
+                            .map(|i| reports[i].server_id),
+                        _ => None,
+                    };
+                    old == new
+                });
+            }
             self.relay_sources.clear();
             if let TrafficStep::Relay(_, reports) = step {
                 self.relay_sources.extend(
