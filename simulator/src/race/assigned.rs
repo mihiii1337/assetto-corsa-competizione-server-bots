@@ -206,7 +206,9 @@ impl<'a> AssignedField<'a> {
     }
 
     /// Keep the group pace estimates separate from lane entry estimates.
-    /// A lane entry estimate applies only on the first step of a new report.
+    /// Only the first step can use the estimate to open a rear gap.
+    /// The brake check can keep the angle from measurement to arrival
+    /// for the projected steps of the same report.
     /// Supply one server ID and estimate per car. Use a zero rate if
     /// there is no estimate. An empty slice selects direct measurements.
     pub fn step_with_relay_turns(

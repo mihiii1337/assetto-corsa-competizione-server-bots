@@ -27,8 +27,9 @@ pub enum Phase {
     Green,
 }
 
-/// Estimate from two position reports. Use only to open a rear gap
-/// during formation. A zero rate means that no estimate is available.
+/// Estimate from two position reports. During formation, use it to
+/// open a rear gap or to check for a delayed lane entry. A zero rate
+/// means that no estimate is available.
 #[derive(Clone, Copy, Default)]
 pub struct EntryTurn {
     /// Supply the server ID even if the turn rate is zero.

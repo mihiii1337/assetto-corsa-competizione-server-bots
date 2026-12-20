@@ -2749,7 +2749,51 @@ fn allow_for_the_outside_tail_with_a_turn_estimate_and_a_rear_row() {
                 change,
                 false,
                 Reports {
-                    relay: true,
+                    relay_age_steps: Some(0),
+                    cancel_after_s: Some(cancel - change.1),
+                    outside_turn: Some(turn),
+                    ..Reports::new(12, Some(phase))
+                },
+                Some(outside),
+            );
+            assert_eq!(run.contact_ticks, 0, "Slot {slot}, station {station}");
+            assert!(run.min_follow_m > 8.);
+        }
+    }
+}
+
+#[test]
+fn brake_before_the_centres_draw_level_with_a_delayed_relay_report() {
+    let course = ClosedCourse::mixed().unwrap();
+    for slot in [1, 2] {
+        for (station, change, outside, cancel, turn, phase) in [
+            (
+                166.442107,
+                (0.596375, 1.063677, 15.159853, 0.885017),
+                (29.902155, 2.021565, 28.034549),
+                1.961858,
+                (1293, 0.126),
+                4,
+            ),
+            (
+                162.980074,
+                (0.473708, 0.948034, 15.714752, 0.895188),
+                (28.131628, 2.095112, 27.283529),
+                1.913184,
+                (1167, 0.327),
+                10,
+            ),
+        ] {
+            let mut field = AssignedField::new(&course, &[slot, 3, 4]).unwrap();
+            let run = simulate_reports(
+                &mut field,
+                slot,
+                station,
+                change,
+                false,
+                Reports {
+                    relay_age_steps: Some(10),
+                    steps: 14 * HZ,
                     cancel_after_s: Some(cancel - change.1),
                     outside_turn: Some(turn),
                     ..Reports::new(12, Some(phase))
@@ -2763,7 +2807,7 @@ fn allow_for_the_outside_tail_with_a_turn_estimate_and_a_rear_row() {
 }
 
 struct Reports {
-    relay: bool,
+    relay_age_steps: Option<u32>,
     steps: u32,
     interval: u32,
     phase: Option<u32>,
@@ -2778,7 +2822,7 @@ struct Reports {
 impl Reports {
     fn new(interval: u32, phase: Option<u32>) -> Self {
         Self {
-            relay: false,
+            relay_age_steps: None,
             steps: 8 * HZ,
             interval,
             phase,
@@ -2820,7 +2864,7 @@ fn simulate_reports(
     outside: Option<(f64, f64, f64)>,
 ) -> CrossingResult {
     let Reports {
-        relay,
+        relay_age_steps,
         steps,
         interval,
         phase,
@@ -2978,8 +3022,9 @@ fn simulate_reports(
         // A contact between local cars fails the step. Check each local
         // car against the observed car at the end of the same step.
         let fresh = tick % interval == delay;
+        let age = relay_age_steps.unwrap_or(0).min(tick);
         if fresh {
-            report = at(tick);
+            report = at(tick - age);
         } else {
             advance(&mut report);
         }
@@ -2995,9 +3040,18 @@ fn simulate_reports(
         // Project the last report between samples. Use the actual
         // arc only for a new report and for the contact check below.
         if fresh || outside_turn.is_none() {
-            outside_report = third(tick).unwrap_or(report);
+            outside_report = third(tick - age).unwrap_or(report);
         } else {
             advance(&mut outside_report);
+        }
+        if fresh && age > 0 {
+            // The relay compensates only for translation. Keep the
+            // heading and velocity from the time of the measurement.
+            for car in [&mut report, &mut outside_report] {
+                let dt = f64::from(age) / f64::from(HZ);
+                car.center[0] += dt * car.velocity[0];
+                car.center[1] += dt * car.velocity[1];
+            }
         }
         let mut cars = [report, outside_report];
         let mut numbers = [100, 200];
@@ -3009,7 +3063,7 @@ fn simulate_reports(
         let numbers = &numbers[range.clone()];
         // A relay reports heading and velocity. Supply the known
         // rate only as a separate estimate on each measured step.
-        let turns = if relay && fresh {
+        let turns = if relay_age_steps.is_some() && fresh {
             let mut turns = [server_bots_sim::rolling::EntryTurn::default(); 2];
             for (turn, (&id, car)) in turns
                 .iter_mut()
@@ -3017,6 +3071,7 @@ fn simulate_reports(
             {
                 turn.server_id = id;
                 turn.rate_rps = car.yaw_rate;
+                turn.age_s = f64::from(age) / f64::from(HZ);
             }
             report.yaw_rate = 0.;
             outside_report.yaw_rate = 0.;
