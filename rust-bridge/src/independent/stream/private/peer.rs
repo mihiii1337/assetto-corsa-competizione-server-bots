@@ -14,7 +14,45 @@ use std::{
     time::{Duration, Instant},
 };
 
+struct Heartbeat {
+    start: Instant,
+    last: Option<Instant>,
+}
+
+impl Heartbeat {
+    fn ready(&self, now: Instant) -> io::Result<bool> {
+        match self.last {
+            None if now.duration_since(self.start) >= Duration::from_secs(12) => {
+                Err(io::Error::other("No UDP heartbeat. Check the server port."))
+            }
+            Some(last) if now.duration_since(last) >= Duration::from_secs(10) => {
+                Err(io::Error::other("Lost the server UDP heartbeat."))
+            }
+            _ => Ok(self.last.is_some()),
+        }
+    }
+    fn acknowledge(
+        &mut self,
+        frame: &[u8],
+        connection: u16,
+        stamp: u32,
+        now: Instant,
+    ) -> Option<[u8; 11]> {
+        if frame.first() != Some(&0x14) || frame.len() < 5 {
+            return None;
+        }
+        let mut reply = [0; 11];
+        reply[0] = 0x16;
+        reply[1..3].copy_from_slice(&connection.to_le_bytes());
+        reply[3..7].copy_from_slice(&frame[1..5]);
+        reply[7..].copy_from_slice(&stamp.to_le_bytes());
+        self.last = Some(now);
+        Some(reply)
+    }
+}
+
 pub(super) struct Peer {
+    heartbeat: Heartbeat,
     pub car: Assignment,
     pub plan: StartPlan,
     pub grid: Option<Vec<u8>>,
@@ -73,6 +111,10 @@ impl Peer {
                 }
             })?;
         Ok(Self {
+            heartbeat: Heartbeat {
+                start: Instant::now(),
+                last: None,
+            },
             car,
             plan,
             grid: None,
@@ -83,8 +125,15 @@ impl Peer {
             incoming,
         })
     }
-    pub fn poll(&mut self, ping: bool, mut outside: Option<&mut Outside>) -> io::Result<()> {
-        if ping {
+    pub fn poll(
+        &mut self,
+        ping: bool,
+        origin: Instant,
+        mut outside: Option<&mut Outside>,
+    ) -> io::Result<bool> {
+        // Registration resets the server clock estimator. Stop retries
+        // after the first heartbeat. Reply to each later heartbeat below.
+        if ping && self.heartbeat.last.is_none() {
             let [lo, hi] = self.car.connection_id.to_le_bytes();
             self.udp.send(&[0x13, lo, hi])?;
         }
@@ -117,12 +166,23 @@ impl Peer {
                         }
                     }
                 }
-                Ok(_) => (),
+                Ok(n) => {
+                    let now = Instant::now();
+                    let stamp = now.duration_since(origin).as_millis() as u32;
+                    if let Some(reply) =
+                        self.heartbeat
+                            .acknowledge(&bytes[..n], self.car.connection_id, stamp, now)
+                    {
+                        self.udp.send(&reply)?;
+                    }
+                }
                 Err(e) if e.kind() == io::ErrorKind::WouldBlock => break,
                 Err(e) => return Err(e),
             }
         }
-        Ok(())
+        self.heartbeat
+            .ready(Instant::now())
+            .map_err(|e| io::Error::other(format!("Car #{}: {e}", self.car.number)))
     }
     pub fn send(&mut self, motion: bool, bytes: &[u8]) -> io::Result<()> {
         if motion {
@@ -183,6 +243,23 @@ impl Outside {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn require_a_live_heartbeat_on_each_connection() {
+        let start = Instant::now();
+        let mut a = Heartbeat { start, last: None };
+        let b = Heartbeat { start, last: None };
+        assert_eq!(a.acknowledge(&[0x14, 0], 3, 42, start), None);
+        assert!(!a.ready(start).unwrap());
+        assert_eq!(
+            a.acknowledge(&[0x14, 7, 6, 5, 4, 0, 0], 0x203, 42, start),
+            Some([0x16, 3, 2, 7, 6, 5, 4, 42, 0, 0, 0])
+        );
+        assert!(a.ready(start + Duration::from_secs(9)).unwrap());
+        assert!(!b.ready(start + Duration::from_secs(9)).unwrap());
+        assert!(a.ready(start + Duration::from_secs(10)).is_err());
+        assert!(b.ready(start + Duration::from_secs(12)).is_err());
+    }
+
     #[test]
     fn skip_local_cars_and_expire_other_cars() {
         let mut cache = Outside::default();

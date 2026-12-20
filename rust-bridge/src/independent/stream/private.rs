@@ -87,19 +87,25 @@ impl PrivateSession {
         let mut field = None;
         let mut locations = updates::Locations::default();
         let mut state = Run::default();
-        let mut ping = Instant::now();
+        let origin = Instant::now();
+        let mut ping = origin;
         let mut publish = ping;
         let mut waiting = None;
         report(json!({"phase":"Waiting for the server clock","connected":peers.len()}));
         while !stop.load(Ordering::Relaxed) {
             let heartbeat = Instant::now() >= ping;
+            let mut ready = true;
             for (i, p) in peers.iter_mut().enumerate() {
-                p.poll(heartbeat, (i == 0).then_some(&mut outside))?;
+                ready &= p.poll(heartbeat, origin, (i == 0).then_some(&mut outside))?;
             }
             if heartbeat {
                 ping = Instant::now() + Duration::from_secs(1);
             }
-            let Some(cmd) = state.command(&peers, &mut outside)? else {
+            if !ready {
+                thread::sleep(Duration::from_millis(10));
+                continue;
+            }
+            let Some(cmd) = state.command(&peers, &mut outside, origin)? else {
                 let since = waiting.get_or_insert_with(Instant::now);
                 if since.elapsed() > Duration::from_secs(90) {
                     return Err(io::Error::other(
@@ -191,7 +197,12 @@ struct Run {
     grid: Option<Vec<u8>>,
 }
 impl Run {
-    fn command(&mut self, peers: &[Peer], outside: &mut Outside) -> io::Result<Option<Value>> {
+    fn command(
+        &mut self,
+        peers: &[Peer],
+        outside: &mut Outside,
+        clock_origin: Instant,
+    ) -> io::Result<Option<Value>> {
         let Some((clock, frame)) = peers[0].schedule.as_ref() else {
             return Ok(None);
         };
@@ -233,7 +244,7 @@ impl Run {
             // The initial clock starts with the first connection. For
             // later sessions use the new hold marker on that same clock.
             let start = if epoch == 1 {
-                0
+                clock_origin.elapsed().as_millis() as u32
             } else {
                 clock.bounds[0].round().rem_euclid(4294967296.) as u32
             };
@@ -291,7 +302,15 @@ impl Run {
             ));
         }
         thread::sleep(target.saturating_duration_since(Instant::now()));
-        let updates:Vec<_>=peers.iter().map(|p|json!({"number":p.car.number,"carId":p.car.car_id,"connectionId":p.car.connection_id,"sequence":p.sequence})).collect();
+        let updates: Vec<_> = peers
+            .iter()
+            .map(|p| {
+                json!({
+                    "number":p.car.number, "carId":p.car.car_id,
+                    "connectionId":p.car.connection_id, "sequence":p.sequence
+                })
+            })
+            .collect();
         let observed = outside.snapshot(Instant::now());
         Ok(Some(
             json!({"op":"advance","epoch":epoch,"ticks":12,"updates":updates,"traffic":{"tick":self.tick,"cars":observed}}),

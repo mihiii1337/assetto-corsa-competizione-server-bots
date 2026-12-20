@@ -244,12 +244,27 @@ enum Page {
     Offline,
     Setup,
 }
+#[derive(Default)]
+struct Passwords {
+    garage: String,
+    circuit: String,
+}
+impl Passwords {
+    fn endpoint_edit(&mut self, changed: bool) -> bool {
+        if changed {
+            self.garage.clear();
+            self.circuit.clear();
+        }
+        changed
+    }
+}
+
 struct Garage {
     page: Page,
     race: offline::Dashboard,
     circuits: circuits::Panel,
     prefs: Preferences,
-    password: String,
+    passwords: Passwords,
     worker: Option<Worker>,
     state: serde_json::Value,
     last_run: Option<PathBuf>,
@@ -301,7 +316,7 @@ impl Garage {
             circuits: circuits::Panel::new(&prefs),
             race: offline::Dashboard::default(),
             prefs,
-            password: String::new(),
+            passwords: Passwords::default(),
             worker: None,
             state: serde_json::Value::Null,
             last_run: None,
@@ -362,7 +377,7 @@ impl Garage {
                 password: if check {
                     String::new()
                 } else {
-                    self.password.clone()
+                    self.passwords.garage.clone()
                 },
                 trace_misano_bmw: p.track == Track::Misano && p.trace_bmw,
                 check_profile_only: check,
@@ -617,11 +632,11 @@ impl Garage {
                 ui.add_enabled_ui(!busy, |ui| {
                     ui.columns(2, |c| {
                         let w = c[0].available_width() - 20.;
-                        let host_changed = edit(&mut c[0], "Server IPv4", &mut self.prefs.host, w);
+                        let host_changed = self.passwords.endpoint_edit(edit(&mut c[0], "Server IPv4", &mut self.prefs.host, w));
                         let rejected = self.state["joinRejectCode"] == 6 && self.issue;
                         caption(&mut c[1], "Driver join password");
                         let input = c[1].add(
-                            egui::TextEdit::singleline(&mut self.password)
+                            egui::TextEdit::singleline(&mut self.passwords.garage)
                                 .password(true)
                                 .hint_text("Leave blank for open servers")
                                 .desired_width(w)
@@ -635,8 +650,8 @@ impl Garage {
                         }
                     });
                     ui.horizontal(|ui| {
-                        ui.vertical(|ui| edit(ui, "TCP port", &mut self.prefs.tcp, 77.));
-                        ui.vertical(|ui| edit(ui, "UDP port", &mut self.prefs.udp, 77.));
+                        ui.vertical(|ui| self.passwords.endpoint_edit(edit(ui, "TCP port", &mut self.prefs.tcp, 77.)));
+                        ui.vertical(|ui| self.passwords.endpoint_edit(edit(ui, "UDP port", &mut self.prefs.udp, 77.)));
                         ui.add_space(10.);
                         ui.vertical(|ui| {
                             caption(ui, "Bots");
@@ -824,8 +839,12 @@ impl eframe::App for Garage {
         }
         self.nav(ctx);
         if self.page == Page::Circuits {
-            self.circuits
-                .show(ctx, &mut self.prefs, self.worker.is_some() || self.quitting);
+            self.circuits.show(
+                ctx,
+                &mut self.prefs,
+                &mut self.passwords,
+                self.worker.is_some() || self.quitting,
+            );
             if self.worker.is_some() || self.circuits.running() {
                 ctx.request_repaint_after(Duration::from_millis(150));
             }
@@ -1097,4 +1116,17 @@ mod tests {
         assert!(saved.get("password").is_none());
         assert!(!saved.to_string().contains("test-only"));
     }
+}
+
+#[test]
+fn invalidate_both_passwords_when_either_page_changes_the_server() {
+    let mut secrets = Passwords {
+        garage: "previous".into(),
+        circuit: "pending".into(),
+    };
+    assert!(!secrets.endpoint_edit(false));
+    assert_eq!(secrets.garage, "previous");
+    assert_eq!(secrets.circuit, "pending");
+    assert!(secrets.endpoint_edit(true));
+    assert!(secrets.garage.is_empty() && secrets.circuit.is_empty());
 }

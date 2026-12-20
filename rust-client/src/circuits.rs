@@ -116,7 +116,6 @@ pub(super) struct Panel {
     folder: PathBuf,
     layouts: Vec<Circuit>,
     track: String,
-    password: String,
     task: Option<Task>,
     state: Value,
     message: String,
@@ -134,7 +133,6 @@ impl Panel {
             layouts: Vec::new(),
             folder,
             track: p.circuit_id.clone(),
-            password: String::new(),
             task: None,
             state: Value::Null,
             message: String::new(),
@@ -177,7 +175,7 @@ impl Panel {
         self.message.clear();
         self.error = false;
     }
-    fn launch(&mut self, p: &mut Preferences) -> io::Result<()> {
+    fn launch(&mut self, p: &mut Preferences, passwords: &mut Passwords) -> io::Result<()> {
         let config = PrivateSession {
             track: self.track.clone(),
             folder: self.folder.clone(),
@@ -198,7 +196,7 @@ impl Panel {
                 .parse()
                 .map_err(|_| io::Error::other("Check the UDP port."))?,
             count: p.count,
-            password: std::mem::take(&mut self.password),
+            password: std::mem::take(&mut passwords.circuit),
         };
         p.circuit_id = self.track.clone();
         p.circuit_folder = self
@@ -210,7 +208,13 @@ impl Panel {
         self.task = Some(Task::spawn(config)?);
         Ok(())
     }
-    pub fn show(&mut self, ctx: &egui::Context, p: &mut Preferences, blocked: bool) {
+    pub fn show(
+        &mut self,
+        ctx: &egui::Context,
+        p: &mut Preferences,
+        passwords: &mut Passwords,
+        blocked: bool,
+    ) {
         if self.layouts.is_empty() {
             self.refresh();
         }
@@ -219,10 +223,16 @@ impl Panel {
             .show(ctx, |ui| {
                 egui::ScrollArea::vertical()
                     .auto_shrink([false, false])
-                    .show(ui, |ui| self.body(ui, p, blocked));
+                    .show(ui, |ui| self.body(ui, p, passwords, blocked));
             });
     }
-    fn body(&mut self, ui: &mut egui::Ui, p: &mut Preferences, blocked: bool) {
+    fn body(
+        &mut self,
+        ui: &mut egui::Ui,
+        p: &mut Preferences,
+        passwords: &mut Passwords,
+        blocked: bool,
+    ) {
         ui.horizontal(|ui| {
             ui.label(RichText::new("Circuit sessions").size(29.).strong());
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -319,7 +329,7 @@ impl Panel {
         if self.track == "nurburgring_24h" {
             ui.colored_label(ALERT,"The 24h layout uses estimated timing distances. Check the sector positions in the game.");
         }
-        self.connection(ui, p, busy, missing.is_none());
+        self.connection(ui, p, passwords, busy, missing.is_none());
         title(
             ui,
             if busy {
@@ -333,7 +343,14 @@ impl Panel {
 
         self.roster(ui);
     }
-    fn connection(&mut self, ui: &mut egui::Ui, p: &mut Preferences, busy: bool, ready: bool) {
+    fn connection(
+        &mut self,
+        ui: &mut egui::Ui,
+        p: &mut Preferences,
+        passwords: &mut Passwords,
+        busy: bool,
+        ready: bool,
+    ) {
         frame(Color32::WHITE, 14)
             .stroke(Stroke::new(1_f32, LINE))
             .show(ui, |ui| {
@@ -350,13 +367,13 @@ impl Panel {
                 ui.add_enabled_ui(!busy, |ui| {
                     ui.horizontal_wrapped(|ui| {
                         ui.vertical(|ui| {
-                            edit(ui, "Server IPv4", &mut p.host, 126.);
+                            passwords.endpoint_edit(edit(ui, "Server IPv4", &mut p.host, 126.));
                         });
                         ui.vertical(|ui| {
-                            edit(ui, "TCP", &mut p.tcp, 53.);
+                            passwords.endpoint_edit(edit(ui, "TCP", &mut p.tcp, 53.));
                         });
                         ui.vertical(|ui| {
-                            edit(ui, "UDP", &mut p.udp, 53.);
+                            passwords.endpoint_edit(edit(ui, "UDP", &mut p.udp, 53.));
                         });
                         ui.vertical(|ui| {
                             caption(ui, "Bots");
@@ -368,7 +385,7 @@ impl Panel {
                         ui.vertical(|ui| {
                             caption(ui, "Driver password");
                             ui.add(
-                                egui::TextEdit::singleline(&mut self.password)
+                                egui::TextEdit::singleline(&mut passwords.circuit)
                                     .password(true)
                                     .desired_width(138.)
                                     .margin(egui::Margin::symmetric(8, 6)),
@@ -376,13 +393,20 @@ impl Panel {
                         });
                     });
                 });
-                self.buttons(ui, p, busy, ready);
+                self.buttons(ui, p, passwords, busy, ready);
             });
         if !self.message.is_empty() {
             ui.colored_label(if self.error { ALERT } else { GREEN }, &self.message);
         }
     }
-    fn buttons(&mut self, ui: &mut egui::Ui, p: &mut Preferences, busy: bool, ready: bool) {
+    fn buttons(
+        &mut self,
+        ui: &mut egui::Ui,
+        p: &mut Preferences,
+        passwords: &mut Passwords,
+        busy: bool,
+        ready: bool,
+    ) {
         ui.horizontal_wrapped(|ui| {
             if busy {
                 if primary(ui, "Stop bots") {
@@ -412,7 +436,7 @@ impl Panel {
                 self.state = Value::Null;
                 self.message.clear();
                 self.error = false;
-                if let Err(e) = self.launch(p) {
+                if let Err(e) = self.launch(p, passwords) {
                     self.message = e.to_string();
                     self.error = true;
                 }
@@ -496,7 +520,6 @@ mod tests {
         let panel = Panel::new(&prefs);
         assert_eq!(panel.track, "misano");
         assert_ne!(panel.folder, Path::new("old-profile"));
-        assert!(panel.password.is_empty());
         assert!(!panel.running());
     }
 }
