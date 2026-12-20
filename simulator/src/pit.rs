@@ -139,6 +139,10 @@ impl PitField {
         &self.motion.current()[index]
     }
 
+    pub(crate) fn driver(&self, index: usize) -> &Driver {
+        &self.entries[index].driver
+    }
+
     pub(crate) fn driver_mut(&mut self, index: usize) -> &mut Driver {
         &mut self.entries[index].driver
     }
