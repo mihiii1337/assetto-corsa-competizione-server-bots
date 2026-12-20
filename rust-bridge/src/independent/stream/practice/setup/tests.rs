@@ -209,10 +209,19 @@ fn a_narrow_straight_needs_the_second_pass() {
     let error = save(&map, &practice, Some(&bad_height), Some(&log))
         .unwrap_err()
         .to_string();
-    assert!(
-        error.contains("Last attempt with a straight section."),
-        "{error}"
-    );
+    let (original, retry) = error
+        .split_once("Last attempt with a straight section.")
+        .unwrap();
+    for message in [original, retry] {
+        assert!(
+            message.contains("No pit exit passed all checks."),
+            "{message}"
+        );
+        assert!(
+            message.contains("Pit box ") && message.contains("departure grade"),
+            "{message}"
+        );
+    }
     assert_eq!(fs::read_dir(&folder).unwrap().count(), 0);
     let result = save(&map, &practice, Some(&first), Some(&log)).unwrap();
     assert!(result.contains("straightened"), "{result}");

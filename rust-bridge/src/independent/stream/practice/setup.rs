@@ -262,7 +262,9 @@ impl Setup {
             })?;
             saved.push(format!("{}{suffix}", self.stem));
         }
-        let check = if self.straightened {
+        let check = if self.straightened && self.adjusted {
+            "The app straightened the estimated line and adjusted the pit path. Check the track limits, walls, merge point and timing lines in the game."
+        } else if self.straightened {
             "The app straightened the estimated line near the boxes. Check the track limits, pit path, walls and timing lines in the game."
         } else if self.outputs.contains(&LINE) && self.adjusted {
             "Estimated racing line and adjusted pit path. Check the walls and timing lines."
