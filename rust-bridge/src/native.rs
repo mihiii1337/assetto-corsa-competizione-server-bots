@@ -3,6 +3,8 @@
 mod clock;
 mod grid;
 pub mod independent;
+#[cfg(any(feature = "game", test))]
+mod join;
 mod roster;
 mod schedule;
 mod submission;

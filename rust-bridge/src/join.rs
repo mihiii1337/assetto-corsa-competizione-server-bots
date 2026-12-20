@@ -4,9 +4,12 @@ use std::{
     fmt,
     io::{self, Read, Write},
     net::{Ipv4Addr, SocketAddr, TcpStream, UdpSocket},
+    time::Duration,
+};
+#[cfg(feature = "game")]
+use std::{
     os::windows::io::{IntoRawSocket, RawSocket},
     slice,
-    time::Duration,
 };
 
 fn invalid(message: &str) -> io::Error {
@@ -146,6 +149,7 @@ impl Join {
         Ok((tcp, udp, record))
     }
 }
+#[cfg(feature = "game")]
 #[repr(C)]
 pub struct Connected {
     tcp: RawSocket,
@@ -157,6 +161,7 @@ pub struct Connected {
 /// Input is a valid UTF-8 JSON buffer of `size` bytes. `welcome` and `error`
 /// are writable arrays of 65535 and 256 bytes respectively. On success the caller
 /// takes ownership of both Windows sockets. No ownership transfers on error.
+#[cfg(feature = "game")]
 #[no_mangle]
 pub unsafe extern "C" fn bridge_join(
     request: *const u8,
