@@ -2,7 +2,7 @@
 use server_bots_sim::{
     contact::{resolve, Body},
     dynamics::{Vehicle, HZ, WHEEL_RADIUS},
-    race::{AssignedCar, ClosedCourse, PitLayout, PitRoute, PracticeField},
+    race::{AssignedCar, ClosedCourse, PitLane, PitLayout, PitRoute, PracticeField},
 };
 
 fn layout(side: f64) -> PitLayout {
@@ -527,4 +527,98 @@ fn keep_a_blocked_exit_clear_until_the_stopped_car_leaves() {
         }
         assert!(field.cars().iter().all(|c| c.station_m > 185.));
     }
+}
+
+// The first section runs beside the track. It turns away before the
+// final merge. All dimensions are in metres on the Mixed straight.
+fn parallel_lane(gap: f64) -> PitLane {
+    let pos = |s: f64, offset: f64| {
+        let (sn, cs) = 0.37_f64.sin_cos();
+        [
+            140. + cs * s - sn * offset,
+            0.,
+            -230. + sn * s + cs * offset,
+        ]
+    };
+    let lane = (-100..=100)
+        .map(|i| {
+            let s = 2. * f64::from(i);
+            let u = ((s - 70.) / 120.).clamp(0., 1.);
+            let v = (1. - (s + 20.).abs() / 50.).max(0.);
+            pos(
+                s,
+                12. * (1. - u * u * (3. - 2. * u)) - (12. - gap) * v * v * (3. - 2. * v),
+            )
+        })
+        .collect();
+    PitLane {
+        lane,
+        boxes: vec![(1, pos(-170., 18.))],
+        limit_end: 45,
+        yield_at: 130,
+        speed_limit_kmh: 50.,
+    }
+}
+
+#[test]
+fn check_each_approach_and_release_after_traffic_clears() {
+    let course = ClosedCourse::mixed()
+        .unwrap()
+        .with_pit_lane(parallel_lane(5.))
+        .unwrap();
+    let mut field = PracticeField::new_at(&course, &[1], 0).unwrap();
+    // Supply a stream of traffic at the edge of the road beside the
+    // first approach. Then leave traffic only near the final handover.
+    for (station, offset, range) in [(-20., 4., -70.0..-40.0), (165., 0., 50.0..61.0)] {
+        let traffic = straight(&course, station, offset, 8.);
+        for _ in 0..20 * HZ {
+            let car = field.step_with_traffic(true, &[traffic]).unwrap()[0];
+            assert!(car.station_m < range.end, "{station}: {}", car.station_m);
+        }
+        let car = field.cars()[0];
+        assert!(
+            range.contains(&car.station_m),
+            "{station}: {}",
+            car.station_m
+        );
+        assert!(car.motion.speed_mps < 0.1);
+    }
+    for _ in 0..20 * HZ {
+        field.step(true).unwrap();
+    }
+    assert!(field.cars()[0].station_m > 200.);
+}
+
+#[test]
+fn reject_a_crossing_or_a_short_braking_distance() {
+    for gap in [-1., 3.4] {
+        assert!(ClosedCourse::mixed()
+            .unwrap()
+            .with_pit_lane(parallel_lane(gap))
+            .is_err());
+    }
+    let mut short = parallel_lane(12.);
+    short.limit_end = 30;
+    short.yield_at = 31;
+    assert!(ClosedCourse::mixed().unwrap().with_pit_lane(short).is_err());
+}
+
+#[test]
+fn brake_before_the_limit_ends_for_an_early_hold() {
+    let mut lane = parallel_lane(12.);
+    lane.yield_at = lane.limit_end + 1;
+    lane.speed_limit_kmh = 60.;
+    let course = ClosedCourse::mixed().unwrap().with_pit_lane(lane).unwrap();
+    let mut field = PracticeField::new_at(&course, &[1], 0).unwrap();
+    let obstacle = straight(&course, 199., 0., 0.);
+    for _ in 0..20 * HZ {
+        let car = field.step_with_traffic(true, &[obstacle]).unwrap()[0];
+        assert!(car.station_m <= -108., "{}", car.station_m);
+    }
+    let car = field.cars()[0];
+    assert!(car.station_m > -111. && car.motion.speed_mps < 0.1);
+    for _ in 0..25 * HZ {
+        field.step(true).unwrap();
+    }
+    assert!(field.cars()[0].station_m > 200.);
 }

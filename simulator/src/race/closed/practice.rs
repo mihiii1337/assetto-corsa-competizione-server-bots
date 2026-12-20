@@ -278,8 +278,22 @@ impl<'a> PracticeField<'a> {
             };
             // Check both kinds of traffic before the paths meet. Stop
             // before the yield line. Do not stop on the racing line.
-            if s < pits.limit_end_m - 2. || s >= pits.yield_m {
+            if s < pits.limit_end_m.min(pits.yield_m - 30.) - 2. || s >= pits.yield_m {
                 return limit;
+            }
+            // Allow 0.5 m for the brake response. Reserve the earlier
+            // section only for traffic that can enter the pit path.
+            let stop_at = |hold: f64| (12. * (hold - 0.5 - s).max(0.)).sqrt().min(16.5).min(limit);
+            if let Some((zone, plan)) = pits
+                .approach
+                .zip(exit.merge)
+                .filter(|(p, _)| s < p.hold && !traffic.is_empty())
+            {
+                if self.blocked_exit(index, exit, traffic, zone.hold, zone.end)
+                    || self.parallel_traffic(car, traffic, zone, plan.parallel_s)
+                {
+                    return stop_at(zone.hold);
+                }
             }
             if self.blocked_exit(index, exit, traffic, pits.yield_m, pits.join_m)
                 || self.traffic_at_exit(
@@ -293,11 +307,7 @@ impl<'a> PracticeField<'a> {
                     .merge
                     .is_some_and(|plan| self.returning_at_exit(car, plan, pits.join_m))
             {
-                // Allow 0.5 m for the controller's brake response.
-                return (12. * (pits.yield_m - 0.5 - s).max(0.))
-                    .sqrt()
-                    .min(16.5)
-                    .min(limit);
+                return stop_at(pits.yield_m);
             }
             return limit;
         }
@@ -383,6 +393,48 @@ impl<'a> PracticeField<'a> {
             }
         }
         false
+    }
+
+    // External cars can use either side of the road. Reserve the first
+    // approach separately. A car on the circuit follows road stations.
+    fn parallel_traffic(
+        &self,
+        car: &AssignedCar,
+        traffic: &[Body],
+        zone: lane::Approach,
+        duration: f64,
+    ) -> bool {
+        let speed = car.motion.speed_mps;
+        let travel = |d: f64, a: f64| ((speed * speed + 2. * a * d).sqrt() - speed) / a;
+        let d = zone.hold - car.station_m;
+        let early = travel(d, 12.);
+        let late = travel(zone.end - car.station_m, 6.).max(travel(d, 6.) + duration);
+        let base = self.course.pole_m + self.course.lap_m;
+        let end = base + zone.last + 16.;
+        traffic.iter().any(|other| {
+            let [vx, vz] = other.velocity;
+            let reach = late * (vx.hypot(vz) + late);
+            let start = (base + zone.first - 16. - reach).max(end - self.course.lap_m);
+            let position = State {
+                x_m: other.center[0],
+                y_m: other.center[1],
+                ..Default::default()
+            };
+            let (at, offset) = project_near(
+                self.line.path(),
+                position,
+                (start + end) / 2.,
+                (end - start) / 2.,
+            );
+            if offset > super::WIDTH + 1e-6 {
+                return false;
+            }
+            let (sin, cos) = self.line.heading(at).sin_cos();
+            let along = vx * cos + vz * sin;
+            along > 0.
+                && at + early * along <= end
+                && at + late * (along + late) >= base + zone.first - 16.
+        })
     }
 
     fn traffic_at_exit(
