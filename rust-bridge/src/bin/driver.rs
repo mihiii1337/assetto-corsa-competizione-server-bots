@@ -25,6 +25,9 @@ fn assignment(mut args: impl Iterator<Item = std::ffi::OsString>) -> io::Result<
 fn run() -> io::Result<()> {
     let mut args = std::env::args_os().skip(1);
     match args.next().as_deref().and_then(OsStr::to_str) {
+        Some("--check-pit-walls") => {
+            misano_bridge::independent::check_pit_walls(&args.collect::<Vec<_>>())
+        }
         Some("--field") => misano_bridge::independent::run(),
         #[cfg(windows)]
         Some("--record-height") => {
@@ -69,9 +72,9 @@ fn run() -> io::Result<()> {
         _ => Err(io::Error::new(
             io::ErrorKind::InvalidInput,
             if cfg!(windows) {
-                "Use driver --field, --record-height, --record-layout, --record-sectors, --import-height, --import-practice, --assignment, --start-plan or --self-test."
+                "Use driver --field, --check-pit-walls, --record-height, --record-layout, --record-sectors, --import-height, --import-practice, --assignment, --start-plan or --self-test."
             } else {
-                "Use driver --field, --import-height, --import-practice, --assignment, --start-plan or --self-test."
+                "Use driver --field, --check-pit-walls, --import-height, --import-practice, --assignment, --start-plan or --self-test."
             },
         )),
     }

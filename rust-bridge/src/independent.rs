@@ -30,8 +30,8 @@ pub use assignment::{Assignment, StartPlan};
 pub use motion::{MotionCar, MotionFrame};
 pub use order::{assigned_entries, LocalCar};
 pub use stream::{
-    circuit_files, import_height, import_measurements, import_practice, read_sectors, run,
-    start_plan, PrivateSession, RosterChange,
+    check_pit_walls, circuit_files, import_height, import_measurements, import_practice,
+    read_sectors, run, start_plan, PrivateSession, RosterChange,
 };
 #[cfg(windows)]
 pub use stream::{record_height, record_layout, record_missing, record_sectors};

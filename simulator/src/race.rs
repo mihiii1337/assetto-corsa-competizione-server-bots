@@ -10,7 +10,9 @@ mod wrap_pass;
 
 pub use assigned::{AssignedCar, AssignedField};
 pub use classification::Row;
-pub use closed::{ClosedCourse, PitLane, PitLayout, PitRoute, PracticeField, RaceResult};
+pub use closed::{
+    ClosedCourse, PitClearance, PitLane, PitLayout, PitRoute, PracticeField, RaceResult,
+};
 pub use frame::{Car, Frame};
 
 use crate::{

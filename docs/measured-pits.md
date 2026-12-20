@@ -76,3 +76,37 @@ The driver can use one parallel section before the final merge. The section must
 The driver checks external traffic at the first approach and at the final merge. It can stop 7 m before the first approach. The first check uses the position along the circuit, because the two paths can have different lengths.
 
 The checks cannot verify the position of every barrier. Test each box and the merge with traffic before you use a new layout.
+
+## Check the car body against measured walls
+
+Use the [standalone driver](../BUILDING.md#build-the-standalone-driver) with local [circuit files](assigned-driver.md#select-a-local-layout-by-server-id). This offline check needs no game, server or profile.
+
+1. Measure each wall face on the pit side. Use the same horizontal X and Z coordinates in metres as the pit lane. Include both sides of the route from the boxes through the merge. Check that the parked cars are on the correct side of each wall.
+2. Make a private UTF-8 JSON file. Use the exact circuit ID. Supply 1 to 512 straight segments. Each segment contains two points in the order `[x,z]`. Use a length of at least 1 mm. The absolute value of each coordinate must be at most 100000 m. The file size limit is 128 KiB. The driver does not connect separate segments. Use a common endpoint for adjacent segments. Replace the example coordinates with your measurements.
+3. Run the command. Use the folder that contains the racing line and pit files.
+
+```json
+{"track":"spa","segments":[[[0,1],[5,1]],[[5,1],[10,1.5]]]}
+```
+
+```text
+driver --check-pit-walls spa tracks walls.private.json
+```
+
+The driver selects all the available slots in ascending order. It uses the practice release sequence with no external traffic. It checks each 4.8 m by 2.0 m car from rest through the step at which the car joins the circuit. The walls do not change the vehicle motion. The driver stops the test if a car cannot join within 300 s.
+
+Read the JSON report on standard output. The clock starts at tick 0 and runs at 400 Hz. The report gives these values for each `slot`.
+
+| Field | Meaning |
+| --- | --- |
+| `sampleGapM` | Smallest horizontal distance in metres between the rotated car rectangle and a supplied segment at a sample. Zero indicates contact or overlap. |
+| `segment`, `tick`, `centerXZ` | Segment index from zero, tick and car centre at the first minimum sample. |
+| `lowerBoundM` | Conservative minimum gap for the entire exit. Between samples, the check assumes linear motion of the centre and constant rotation along the shorter arc. |
+| `boundEndTick` | Last tick of the first interval with the smallest lower bound. This interval can differ from the time of the smallest sample. |
+| `joinTick` | First tick on the circuit after the pit route. |
+
+For each step the driver subtracts half the centre travel and half the rotation arc of a corner from the smaller of the two sampled distances. It also subtracts 0.00000001 m for rounding and limits the result to zero.
+
+A zero lower bound gives a failure exit code and a report. If both samples have a positive gap, contact between the samples is possible. An input or simulation error gives a failure exit code without a report.
+
+A positive bound applies only to the supplied segments and this model. Allow for measurement error and differences in car dimensions. The check does not identify missing walls, the inside of a solid barrier, elevation differences or other traffic. Verify the exit in a private session.

@@ -1,5 +1,7 @@
 //! Practice and qualifying use the circuit's pit layout when available.
 //! The caller assigns the box. Only the controller changes at the join.
+mod clearance;
+pub use clearance::PitClearance;
 mod lane;
 mod layout;
 use super::ClosedCourse;
