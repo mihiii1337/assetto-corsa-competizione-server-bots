@@ -1,7 +1,13 @@
 use std::{ffi::OsStr, io, process::ExitCode};
 
-fn assignment(mut args: impl Iterator<Item = std::ffi::OsString>) -> io::Result<()> {
+fn welcome() -> io::Result<Vec<u8>> {
     use io::Read;
+    let mut data = Vec::new();
+    io::stdin().lock().take(65536).read_to_end(&mut data)?;
+    Ok(data)
+}
+
+fn assignment(mut args: impl Iterator<Item = std::ffi::OsString>) -> io::Result<()> {
     use misano_bridge::independent::Assignment;
 
     let Some(track) = args
@@ -11,9 +17,7 @@ fn assignment(mut args: impl Iterator<Item = std::ffi::OsString>) -> io::Result<
     else {
         return Err(io::Error::other("Use driver --assignment track_id."));
     };
-    let mut data = Vec::new();
-    io::stdin().lock().take(65536).read_to_end(&mut data)?;
-    let assigned = Assignment::read(&data, &track).map_err(io::Error::other)?;
+    let assigned = Assignment::read(&welcome()?, &track).map_err(io::Error::other)?;
     println!("{}", serde_json::to_string(&assigned)?);
     Ok(())
 }
@@ -34,6 +38,17 @@ fn run() -> io::Result<()> {
             misano_bridge::independent::import_height(&args.collect::<Vec<_>>())
         }
         Some("--assignment") => assignment(args),
+        Some("--start-plan") => {
+            let args: Vec<_> = args.collect();
+            if args.len() != 2 && args.len() != 6 {
+                return Err(io::Error::other(
+                    "Use driver --start-plan track_id folder [--timing start_m first_m second_m].",
+                ));
+            }
+            let plan = misano_bridge::independent::start_plan(&args, &welcome()?)?;
+            println!("{}", serde_json::to_string(&plan)?);
+            Ok(())
+        }
         #[cfg(feature = "game")]
         Some("--self-test") => {
             println!("Native driver bridge {}", misano_bridge::bridge_version());

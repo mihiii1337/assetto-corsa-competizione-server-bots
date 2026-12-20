@@ -23,9 +23,23 @@ cargo test --manifest-path rust-bridge/Cargo.toml --lib --locked --no-default-fe
 
 Use an absolute path for `BOT_TEST_LAYOUTS`. Keep the files outside Git. If the circuit has no sector positions, set `BOT_TEST_DISTANCES` to the three [timing distances](#select-a-local-layout-by-server-id) in metres. Use spaces between the numbers. Remove the variable before you change circuits.
 
-Check that one test ran. Each car must leave the pit lane and receive motion from all the other cars. The server must send the same grid to each client. The grid must give the best time for each car in ascending order. A car without a valid lap causes a test failure. Check the saved results separately if you set `dumpLeaderboards` to 1.
+Check that one test ran. Each car must leave the pit lane and receive motion from all the other cars. The server must send the same grid to each client. The grid must give the best time for each car in ascending order. Each car must complete at least one timed lap. Each reported lap must be valid. Check the saved results separately if you set `dumpLeaderboards` to 1.
 
 The test uses one Rust field for all cars. It checks the relay of motion. It does not use the relayed positions to control the same cars a second time. Check the physical pit positions and the display in the game separately.
+
+## Calculate the approach for a short formation
+
+Build the current driver. Use a private test server with a short formation. The command reads the formation and green zones from the server welcome. It uses the length of the local centre line. A fixed approach distance can put the leader past the zone that the server checks before it gives green.
+
+1. Use the same complete welcome as for `--assignment`. Keep the binary data in memory. Supply the data on standard input and close the input.
+2. Run `driver --start-plan track_id folder`. Use the same ID and folder as for `--server-track`. If the layout needs timing distances, add `--timing start_m first_m second_m` to both commands.
+3. Check the exit code. The command requires one event for the selected circuit. If a check fails, stop the start procedure. If you have more than one car, check that all replies agree.
+4. Read `shortGreen` and `formationM` from the JSON reply. Start the field with `--short-green` and the value of `shortGreen`. Add `formationM` to the [race command](#use-a-server-grid-and-clock). Use the server grid for the slots.
+5. Send the schedule updates to the field. Only the server clock gives green. Calculate a new plan when the circuit changes.
+
+For example, a test circuit has a length of 4,000 m. The formation zone starts at 0.75 of a lap. The green zone starts at 0.9375 and ends at 0.98. The reply is `{"shortGreen":0.9375,"formationM":320.0}`.
+
+The front row starts up to 8% of a lap before the green zone. The calculation uses the 5% margin in the ACCD formation check. If the formation check crosses the finish, the row can start just after the formation marker. This calculation does not give the positions of the painted grid boxes. Do not use it for a full formation lap.
 
 ## Read a pit assignment
 
