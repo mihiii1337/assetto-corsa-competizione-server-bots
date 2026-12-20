@@ -41,6 +41,8 @@ pub(crate) struct FormationPass {
     pub side: f64,
     // Only for a straight pass with the row partner behind us.
     pub parallel_side: f64,
+    // The row partner approaches from the opposite side.
+    pub outward_side: f64,
     // A brake command can put the rear of the local car in the
     // path of the other car in its row.
     pub rear_guard: RearGuard,
@@ -73,6 +75,40 @@ enum TrafficSource {
     },
     ObservedDrive,
     LaneChange,
+}
+
+// Return the distance from the outside car to the farthest point
+// its nose can reach before it gains a stop gap on the straight.
+// Assume constant speed and yaw rate for at most one second.
+fn outward_pass(
+    body: Body,
+    other: Body,
+    side: f64,
+    gap: f64,
+    along: f64,
+    outward: f64,
+) -> Option<f64> {
+    const PREVIEW_S: f64 = 1.;
+    let rate = side * other.yaw_rate;
+    let turn = rate * PREVIEW_S;
+    let radius = other.half_length.hypot(other.half_width);
+    // The centre must move out faster than any corner can swing in.
+    if rate <= 0.
+        || turn >= std::f64::consts::FRAC_PI_2
+        || outward <= rate * radius
+        || radius + body.half_length >= STOP_GAP_M
+    {
+        return None;
+    }
+    // Forward speed decreases during this turn. Its value at the
+    // end of the preview gives an upper bound on the time to pass.
+    let (sin, cos) = turn.sin_cos();
+    let gain = along * cos - outward * sin - TARGET_KMH / 3.6;
+    let remaining = STOP_GAP_M - gap;
+    if gain * PREVIEW_S <= remaining {
+        return None;
+    }
+    Some(along * (remaining / gain) + radius)
 }
 
 fn moving_limit(lead: f64) -> f64 {
@@ -348,12 +384,23 @@ impl Route {
                         offset.signum() * (other.velocity[0] * sin - other.velocity[1] * cos);
                     let entry = offset.abs() - width - margin;
                     let side = offset.signum();
-                    // A parallel car can pass inside the normal 0.5 m
-                    // margin. It must stay clear of the full straight
-                    // while the partner crosses behind us. Keep checking
-                    // this car for steering clearance and all other cars
-                    // for braking.
+                    // Check the passing car again on every step. Keep
+                    // steering checks and limits from all other cars.
                     if let TrafficSource::ObservedFormation { pass, .. } = source {
+                        if close_in_formation
+                            && partner.is_none()
+                            && pass.outward_side == side
+                            && b > 0.
+                            && side * a > 0.
+                            && offset.abs() - body.half_width - width > PARALLEL_CLEARANCE_M
+                            && outward_pass(body, other, side, gap, along, -closing).is_some_and(
+                                |distance| self.straight_ahead(body, progress, s + distance),
+                            )
+                        {
+                            continue;
+                        }
+                        // A parallel car can pass inside the normal 0.5 m
+                        // margin if it stays clear of the full straight.
                         if close_in_formation
                             && partner.is_none()
                             && along > state.speed_mps + 2.
@@ -1242,6 +1289,86 @@ mod tests {
             assert!(stop < 17.);
             assert_eq!(limit(0., &[stopped, pass]), stop);
             assert_eq!(limit(0., &[pass, stopped]), stop);
+        }
+    }
+
+    #[test]
+    fn check_the_tail_and_the_end_of_the_straight_for_an_outward_pass() {
+        for (yaw, side) in [(0_f64, 1.), (0.63, -1.)] {
+            let (sin, cos) = yaw.sin_cos();
+            let xy = |x, y| [x * cos - side * y * sin, x * sin + side * y * cos];
+            let mut car = Vehicle::rolling(15., 3).unwrap();
+            car.place(0., 0., yaw);
+            let outside = Body {
+                center: xy(1., 2.3),
+                velocity: xy(28., 1.),
+                yaw: yaw + side * 0.04,
+                yaw_rate: side * 0.12,
+                ..car.body()
+            };
+            let limit = |bend, allowed, traffic: &[Body]| {
+                let line = CircuitLine::new(&[xy(-25., 0.), xy(bend, 0.), xy(100., 10.)]).unwrap();
+                line.traffic_limit(
+                    &car,
+                    25.,
+                    traffic,
+                    None,
+                    0.,
+                    FormationPass {
+                        outward_side: allowed,
+                        ..Default::default()
+                    },
+                )
+            };
+            // The nose clears us in less than 22 m. A bend at 18 m
+            // starts before the end of the pass.
+            assert!(limit(22., side, &[outside]).is_infinite());
+            assert!(limit(18., side, &[outside]) < 15.);
+            for blocked in [0., -side] {
+                assert!(limit(22., blocked, &[outside]) < 15.);
+            }
+            for other in [
+                // The centre moves out, but the tail can swing in.
+                Body {
+                    velocity: xy(28., 0.20),
+                    ..outside
+                },
+                Body {
+                    velocity: xy(28., -1.),
+                    ..outside
+                },
+                Body {
+                    yaw_rate: -side * 0.12,
+                    ..outside
+                },
+                Body {
+                    yaw: yaw - side * 0.04,
+                    ..outside
+                },
+                Body {
+                    center: xy(1., 2.15),
+                    ..outside
+                },
+                Body {
+                    velocity: xy(24., 1.),
+                    ..outside
+                },
+                Body {
+                    half_length: 4.,
+                    ..outside
+                },
+            ] {
+                assert!(limit(70., side, &[other]) < 15., "{other:?}");
+            }
+            let stopped = Body {
+                center: xy(7., 0.),
+                velocity: [0.; 2],
+                ..car.body()
+            };
+            let stop = limit(22., side, &[stopped]);
+            assert!(stop < 15.);
+            assert_eq!(limit(22., side, &[stopped, outside]), stop);
+            assert_eq!(limit(22., side, &[outside, stopped]), stop);
         }
     }
 
