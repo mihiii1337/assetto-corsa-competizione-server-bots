@@ -30,22 +30,40 @@ pub(super) struct PassingPair {
     outside: u16,
 }
 
+// At constant velocity the smallest lead occurs at one end of the pass.
+// Only motion along the straight changes the lead.
+fn minimum_lead(
+    driver: &Body,
+    partner: &Body,
+    (sin, cos): (f64, f64),
+    lead: f64,
+    time: f64,
+) -> f64 {
+    let dx = driver.velocity[0] - partner.velocity[0];
+    let dy = driver.velocity[1] - partner.velocity[1];
+    lead + (dx * cos + dy * sin).min(0.) * time
+}
+
 impl PassingPair {
     fn can_straighten(
         self,
         previous: Option<Self>,
-        partner: &Body,
+        (driver, partner): (&Body, &Body),
         side: f64,
         closing: f64,
         time: f64,
+        min_lead: f64,
     ) -> bool {
         // Reject a turn towards our path. A steady heading can continue.
-        // Allow at most 0.30 m of nose movement before the outside car clears.
+        // For more than 0.30 m of nose movement, check the space for
+        // both cars at any heading. Each radius reaches the farthest corner.
+        let radius = |car: &Body| car.half_length.hypot(car.half_width);
         previous == Some(self)
             // Projection can give parallel motion a small negative speed.
             && closing >= -PARALLEL_MPS
             && side * partner.yaw_rate >= 0.
-            && partner.half_length * partner.yaw_rate.abs() * time <= 0.30
+            && (partner.half_length * partner.yaw_rate.abs() * time <= 0.30
+                || min_lead > radius(driver) + radius(partner) + 0.30)
     }
 }
 
@@ -820,8 +838,16 @@ impl RollingField {
                     // limit for the latest end and the road length check.
                     let enters =
                         crossing && lateral <= width + duration(speed.min(forward)) * closing;
-                    let continues =
-                        pair.can_straighten(pos.passing_pair, &other, side, closing, lane_time);
+                    // Use the time at the lane speed limit if the
+                    // partner gains on us.
+                    let continues = pair.can_straighten(
+                        pos.passing_pair,
+                        (&body, &other),
+                        side,
+                        closing,
+                        lane_time,
+                        minimum_lead(&body, &other, (sin, cos), lead, lane_time),
+                    );
                     let slow = |time| {
                         closing <= MIN_CLOSING_MPS && lateral > (time + CROSSING_TIME_S) * closing
                     };
@@ -1044,7 +1070,7 @@ mod tests {
                 yaw_rate: turn,
                 ..Vehicle::default().body()
             };
-            pair.can_straighten(previous, &body, side, closing, 1.)
+            pair.can_straighten(previous, (&body, &body), side, closing, 1., 0.)
         };
         for side in [1., -1.] {
             let turn = 0.06 * side;
@@ -1075,6 +1101,50 @@ mod tests {
             assert!(!allow(Some(pair), side, turn, -0.1));
             assert!(!allow(Some(pair), side, 0.2 * side, 0.1));
         }
+    }
+
+    #[test]
+    fn lateral_motion_cannot_increase_the_rear_gap() {
+        let a = Body {
+            velocity: [12., 0.5],
+            ..Vehicle::default().body()
+        };
+        let b = Body {
+            velocity: [12.01, 0.],
+            ..a
+        };
+        // The driver has the higher total speed. The partner gains
+        // 5 mm along the straight during the next half second.
+        let gap = minimum_lead(&a, &b, (0., 1.), 5.502, 0.5);
+        assert!((gap - 5.497).abs() < 1e-9);
+        assert_eq!(minimum_lead(&b, &a, (0., 1.), 5.502, 0.5), 5.502);
+        assert_eq!(minimum_lead(&b, &a, (1., 0.), 6., 0.5), 5.75);
+    }
+
+    #[test]
+    fn a_fast_turn_needs_space_for_both_cars_and_the_same_pair() {
+        let pair = PassingPair {
+            partner: 21,
+            outside: 32,
+        };
+        let driver = Vehicle::default().body();
+        let partner = Body {
+            half_length: 3.,
+            half_width: 1.1,
+            yaw_rate: 0.4,
+            ..driver
+        };
+        let limit = driver.half_length.hypot(driver.half_width)
+            + partner.half_length.hypot(partner.half_width)
+            + 0.30;
+        let allow = |previous, side, closing, lead| {
+            pair.can_straighten(previous, (&driver, &partner), side, closing, 0.5, lead)
+        };
+        assert!(!allow(Some(pair), 1., 0.2, limit));
+        assert!(allow(Some(pair), 1., 0.2, limit.next_up()));
+        assert!(!allow(None, 1., 0.2, limit + 1.));
+        assert!(!allow(Some(pair), -1., 0.2, limit + 1.));
+        assert!(!allow(Some(pair), 1., -0.1, limit + 1.));
     }
 
     #[test]

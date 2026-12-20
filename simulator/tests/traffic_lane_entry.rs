@@ -1459,6 +1459,17 @@ fn keep_the_rear_gap_if_the_partner_can_cross_before_the_bend() {
 fn keep_the_same_pair_clear_as_the_rear_gap_and_distance_to_the_bend_change() {
     let course = ClosedCourse::mixed().unwrap();
     for (slot, station, change, outside, turn_s, interval, phase) in [
+        // The outside car draws level as the partner turns away from
+        // our lane. The rear gap is sufficient for both cars to turn.
+        (
+            2,
+            186.46077,
+            (0.01528, 0.27015, 12.71082, 1.09394),
+            (15.78333, 2.43222, 27.80628),
+            1.384967,
+            40,
+            32,
+        ),
         // The partner still crosses on a steady heading at the start
         // of the outside pass.
         (
