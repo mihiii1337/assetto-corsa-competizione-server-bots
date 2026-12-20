@@ -32,13 +32,21 @@ pub(crate) struct RowPartner {
     pub holds_speed: bool,
 }
 
+#[derive(Clone, Copy, Default, PartialEq)]
+pub(crate) struct FormationPass {
+    // Zero keeps the normal following distance on both sides.
+    pub side: f64,
+    // Only for a straight pass with the row partner behind us.
+    pub parallel_side: f64,
+}
+
 #[derive(Clone, Copy, PartialEq)]
 enum TrafficSource {
     Local,
     ObservedFormation {
         partner: Option<RowPartner>,
         estimate: f64,
-        pass_side: f64,
+        pass: FormationPass,
     },
     ObservedDrive,
     LaneChange,
@@ -176,7 +184,7 @@ impl CircuitLine {
         traffic: &[Body],
         partner: Option<RowPartner>,
         estimate: f64,
-        pass_side: f64,
+        pass: FormationPass,
     ) -> f64 {
         if traffic.is_empty() {
             return f64::INFINITY;
@@ -193,7 +201,7 @@ impl CircuitLine {
             TrafficSource::ObservedFormation {
                 partner,
                 estimate,
-                pass_side,
+                pass,
             },
         )
     }
@@ -321,18 +329,37 @@ impl Route {
                     // while the partner crosses behind us. Keep checking
                     // this car for steering clearance and all other cars
                     // for braking.
-                    if close_in_formation
-                        && partner.is_none()
-                        && matches!(source, TrafficSource::ObservedFormation { pass_side, .. } if pass_side == side)
-                        && along > state.speed_mps + 2.
-                        && along > TARGET_KMH / 3.6
-                        && other.yaw_rate == 0.
-                        && closing <= 1e-6
-                        && offset.abs() - closing.max(0.) * CROSSING_TIME_S
-                            > body.half_width + width + 0.30
-                        && self.straight_ahead(body, progress, s + along * CROSSING_TIME_S)
-                    {
-                        continue;
+                    if let TrafficSource::ObservedFormation { pass, .. } = source {
+                        if close_in_formation
+                            && partner.is_none()
+                            && along > state.speed_mps + 2.
+                            && along > TARGET_KMH / 3.6
+                            && other.yaw_rate == 0.
+                            && closing <= 1e-6
+                        {
+                            let space = offset.abs() - body.half_width - width;
+                            let normal = pass.side == side
+                                && space - closing.max(0.) * CROSSING_TIME_S > 0.30;
+                            // Require parallel headings and motion for the
+                            // smaller margin. Check the full pass at the
+                            // maximum formation speed on each step.
+                            let parallel = pass.parallel_side == side
+                                && along > TARGET_KMH / 3.6 + 2.
+                                && a.abs() < 1e-6
+                                && b > 0.
+                                && closing.abs() <= 1e-6
+                                && space > 0.10;
+                            let time = if parallel && !normal {
+                                CROSSING_TIME_S.max((STOP_GAP_M - gap) / (along - TARGET_KMH / 3.6))
+                            } else {
+                                CROSSING_TIME_S
+                            };
+                            if (normal || parallel)
+                                && self.straight_ahead(body, progress, s + along * time)
+                            {
+                                continue;
+                            }
+                        }
                     }
                     // A car that pulls ahead can still cross our lane.
                     // Keep the speed low until its rear clears our nose.
@@ -1106,7 +1133,17 @@ mod tests {
             car.place(0., 0., yaw);
             let limit = |bend, traffic: &[Body]| {
                 let line = CircuitLine::new(&[xy(-25., 0.), xy(20., 0.), xy(100., bend)]).unwrap();
-                line.traffic_limit(&car, 25., traffic, None, 0., side)
+                line.traffic_limit(
+                    &car,
+                    25.,
+                    traffic,
+                    None,
+                    0.,
+                    FormationPass {
+                        side,
+                        ..Default::default()
+                    },
+                )
             };
             let passing = |gap, speed, inward: f64, turn| Body {
                 center: xy(1., gap),
@@ -1118,7 +1155,19 @@ mod tests {
             assert!(limit(0., &[pass]).is_infinite());
             let straight = CircuitLine::new(&[xy(-25., 0.), xy(100., 0.)]).unwrap();
             for blocked in [0., -side] {
-                assert!(straight.traffic_limit(&car, 25., &[pass], None, 0., blocked) < 17.);
+                assert!(
+                    straight.traffic_limit(
+                        &car,
+                        25.,
+                        &[pass],
+                        None,
+                        0.,
+                        FormationPass {
+                            side: blocked,
+                            ..Default::default()
+                        }
+                    ) < 17.
+                );
             }
             assert!(limit(8., &[pass]) < 17.);
             for other in [
@@ -1140,6 +1189,68 @@ mod tests {
             assert!(stop < 17.);
             assert_eq!(limit(0., &[stopped, pass]), stop);
             assert_eq!(limit(0., &[pass, stopped]), stop);
+        }
+    }
+
+    #[test]
+    fn require_a_clear_straight_for_a_close_parallel_pass() {
+        for (yaw, side) in [(0_f64, 1.), (0.63, -1.)] {
+            let (sin, cos) = yaw.sin_cos();
+            let xy = |x, y| [x * cos - side * y * sin, x * sin + side * y * cos];
+            let mut car = Vehicle::rolling(15., 3).unwrap();
+            car.place(0., 0., yaw);
+            let pass = FormationPass {
+                parallel_side: side,
+                ..Default::default()
+            };
+            let outside = Body {
+                center: xy(0.5, 2.11),
+                velocity: xy(22., 0.),
+                ..car.body()
+            };
+            let line = CircuitLine::new(&[xy(-25., 0.), xy(100., 0.)]).unwrap();
+            let limit = |traffic: &[Body]| line.traffic_limit(&car, 25., traffic, None, 0., pass);
+            assert!(limit(&[outside]).is_infinite());
+            for other in [
+                Body {
+                    center: xy(0.5, 2.09),
+                    ..outside
+                },
+                Body {
+                    center: xy(0.5, -2.11),
+                    ..outside
+                },
+                Body {
+                    velocity: xy(22., -0.01),
+                    ..outside
+                },
+                Body {
+                    velocity: xy(21., 0.),
+                    ..outside
+                },
+                Body {
+                    yaw_rate: 0.01,
+                    ..outside
+                },
+                Body {
+                    yaw: yaw + 0.01,
+                    ..outside
+                },
+            ] {
+                assert!(limit(&[other]) < 15., "{other:?}");
+            }
+            // The next 1.5 s are straight. The pass can take longer.
+            let bend = CircuitLine::new(&[xy(-25., 0.), xy(37., 0.), xy(100., 9.)]).unwrap();
+            assert!(bend.traffic_limit(&car, 25., &[outside], None, 0., pass) < 15.);
+            let stopped = Body {
+                center: xy(12., 0.),
+                velocity: [0.; 2],
+                ..outside
+            };
+            let stop = limit(&[stopped]);
+            assert!(stop < 15.);
+            assert_eq!(limit(&[stopped, outside]), stop);
+            assert_eq!(limit(&[outside, stopped]), stop);
         }
     }
 
@@ -1211,7 +1322,14 @@ mod tests {
                     yaw: -side * 0.03,
                     ..car.body()
                 };
-                line.traffic_limit(&car, line.length_m() - 120., &[other], PARTNER, 0., 0.)
+                line.traffic_limit(
+                    &car,
+                    line.length_m() - 120.,
+                    &[other],
+                    PARTNER,
+                    0.,
+                    FormationPass::default(),
+                )
             };
             let limit = |x, speed| check(&exit, x, speed, 18.);
             assert!(check(&route(0.), -0.2, 0.5, 18.).is_infinite());
@@ -1244,7 +1362,9 @@ mod tests {
                 yaw_rate: side * 0.02,
                 ..car.body()
             };
-            let limit = |o, partner, rate| line.traffic_limit(&car, 25., &[o], partner, rate, 0.);
+            let limit = |o, partner, rate| {
+                line.traffic_limit(&car, 25., &[o], partner, rate, FormationPass::default())
+            };
             let measured = limit(other, PARTNER, 0.);
             assert!(measured < 10.);
             assert!(limit(other, PARTNER, side * 0.2).is_infinite());
@@ -1280,7 +1400,7 @@ mod tests {
                     [108., side * (bend - 8.)],
                 ])
                 .unwrap();
-                line.traffic_limit(&car, 25., &[other], PARTNER, 0., 0.)
+                line.traffic_limit(&car, 25., &[other], PARTNER, 0., FormationPass::default())
             };
             assert!(limit(2.) < 10.);
             assert!(limit(-3.).is_infinite());

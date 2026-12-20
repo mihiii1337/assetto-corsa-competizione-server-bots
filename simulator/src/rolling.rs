@@ -512,14 +512,8 @@ impl RollingField {
                 .as_ref()
                 .and_then(|plan| plan.row_partner(self.samples()[i].slot));
             let traffic_limit = |rate| {
-                lane.line.traffic_limit(
-                    car,
-                    progress,
-                    traffic,
-                    partner,
-                    rate,
-                    crossings[i].pass_side,
-                )
+                lane.line
+                    .traffic_limit(car, progress, traffic, partner, rate, crossings[i].pass)
             };
             let mut measured = traffic_limit(0.).min(crossings[i].speed_limit());
             // Only extend an existing brake command. Keep a lower

@@ -1,7 +1,7 @@
 //! Keep a rear row from braking a driver into the path of a car
 //! that is crossing behind it. All distances refer to vehicle centres.
 use super::{Body, Lane, RollingField, OFFSET_M, ROW_M, TARGET_KMH};
-use crate::driver::{BOX_SPEED, LANE_SPEED, STOP_GAP_M, YIELD_SPEED};
+use crate::driver::{FormationPass, BOX_SPEED, LANE_SPEED, STOP_GAP_M, YIELD_SPEED};
 use crate::dynamics::HZ;
 use crate::field::MAX_CARS;
 
@@ -158,9 +158,7 @@ pub(super) struct Crossing {
     pub shift: f64,
     pub shift_allowed: bool,
     pub outside_pass: OutsidePass,
-    /// Side of a parallel pass when the row partner can cross behind.
-    /// Zero keeps the normal following distance on both sides.
-    pub pass_side: f64,
+    pub pass: FormationPass,
     behind: bool,
 }
 
@@ -450,7 +448,7 @@ impl RollingField {
                     && behind
                     && gain * (across - width - 0.30) > (length + 0.30 - ahead) * closing
                 {
-                    crossings[i].pass_side = -side;
+                    crossings[i].pass.side = -side;
                 }
                 let moves_in = closing > MIN_CLOSING_MPS
                     && forward > 10.
@@ -696,6 +694,34 @@ impl RollingField {
                     || lead > body.half_length + other.half_length)
                 && (closing > 0.3 || lateral.abs() < body.half_width + other.half_width + 0.5)
                 && lateral.abs() < 2. * OFFSET_M - 0.1;
+
+            // An outside car can cause a brake demand that puts our
+            // tail in the path of the other car in this row. For a
+            // crossing, keep the pace if both gaps stay open until the
+            // outside car clears us. Require a single outside report.
+            if traffic.len() == 2
+                && clear
+                && closing > 0.3
+                && brake == 0.
+                && lateral < width + 0.5
+                && other.yaw_rate == 0.
+                && forward < LANE_SPEED
+                && lead > length + 0.30
+                && crossings[i].shift == 0.
+                && !crossings[i].behind
+                && !crossings[i].brake
+            {
+                if let Some(car) = outside_cars().find(|v| v.blocks_move(PACE)) {
+                    // At the speed limit the pass takes the longest.
+                    let time = (STOP_GAP_M - car.gap) / (car.speed - PACE);
+                    if lateral > time * closing
+                        && lead + time.max(1.5) * gain > length + 0.30
+                        && lane.straight(progress + PACE * time, sin, cos)
+                    {
+                        crossings[i].pass.parallel_side = -side;
+                    }
+                }
+            }
 
             // The car directly behind the other driver can brake before
             // the gap opens. Allow for a sudden stop or for a car that
