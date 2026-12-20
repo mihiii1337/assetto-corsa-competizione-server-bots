@@ -786,6 +786,10 @@ impl RollingField {
                     partner: numbers[report.index],
                     outside: car.number,
                 };
+                // The gap can change during the pass. Track the same pair
+                // up to half a car length beyond the normal stop gap.
+                // Check the projected clearance again before we keep pace.
+                let nearby = lead <= STOP_GAP_M + body.half_length;
                 // The partner can finish its turn before the outside car
                 // draws level. Remember the pair during the approach if
                 // the partner turns away or already runs parallel.
@@ -800,7 +804,7 @@ impl RollingField {
                     if car.passing(PACE)
                         && lateral > 0.
                         && (parallel || (closing > 0. && side * other.yaw_rate > 0.))
-                        && (lead - STOP_GAP_M).abs() <= RESPONSE_S * COAST_MARGIN_MPS
+                        && nearby
                     {
                         crossings[i].passing_pair = Some(pair_for(car));
                     }
@@ -825,6 +829,8 @@ impl RollingField {
                     // that crosses the lane before the bend still needs
                     // the rear gap during the pass.
                     let clear_at_finish = closing > 0. && lateral > lane_time * closing + 0.5;
+                    let matched = gain.abs() <= COAST_MARGIN_MPS
+                        && (lead - STOP_GAP_M).abs() <= RESPONSE_S * COAST_MARGIN_MPS;
                     // A new crossing needs a bend in view. Keep the gap
                     // for the same pair even on a longer straight. The
                     // pass must still finish on the straight.
@@ -837,8 +843,7 @@ impl RollingField {
                                 cos,
                             )))
                         && speed.max(forward) <= LANE_SPEED - COAST_MARGIN_MPS
-                        && gain.abs() <= COAST_MARGIN_MPS
-                        && (lead - STOP_GAP_M).abs() <= RESPONSE_S * COAST_MARGIN_MPS
+                        && (matched || (continues && nearby))
                         && (slow(lane_time) || clear_at_finish)
                     {
                         RearGuard::Lane
