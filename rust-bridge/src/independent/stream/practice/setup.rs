@@ -1,5 +1,6 @@
 //! Collect the missing circuit files in one practice session.
 //! Use the same loader as a private session before we save any result.
+mod straight;
 use super::super::{server_track, track_outline};
 use super::{capture, layout, replay, sectors, Frame, Practice};
 use std::{
@@ -49,6 +50,7 @@ struct Setup {
     folder: PathBuf,
     inputs: Vec<&'static str>,
     adjusted: bool,
+    straightened: bool,
     outputs: Vec<&'static str>,
 }
 
@@ -88,6 +90,7 @@ impl Setup {
             folder,
             inputs: Vec::new(),
             adjusted: false,
+            straightened: false,
             outputs: Vec::new(),
         };
         for suffix in FILES {
@@ -146,22 +149,44 @@ impl Setup {
         log: Option<&str>,
     ) -> io::Result<()> {
         if !self.outputs.contains(&LINE) {
-            return self.measure_files(practice, first, log);
+            self.measure_lap(practice, log)?;
+            return self.finish(practice, first);
         }
         let log = log.ok_or_else(|| io::Error::other("Cannot read AC2.log."))?;
         let lines = sectors::estimate_lines(practice, log, self.id)?;
         let mut reason = String::new();
+        let mut alternatives = Vec::new();
         for bytes in lines {
             // Each attempt has its own empty folder. Never combine a new
             // line with the measurements from a different drive.
             let mut trial = Self::new(&self.path(LINE))?;
             layout::save_layout(&trial.path(LINE), &bytes)?;
-            match trial.measure_files(practice, first, Some(log)) {
+            if let Err(e) = trial.measure_lap(practice, Some(log)) {
+                reason = e.to_string();
+                continue;
+            }
+            match trial.finish(practice, first) {
                 Ok(()) => {
                     *self = trial;
                     return Ok(());
                 }
-                Err(e) => reason = e.to_string(),
+                Err(e) => {
+                    if let Some(line) = first.and_then(|f| straight::estimate(&bytes, f)) {
+                        alternatives.push(line);
+                    }
+                    reason = e.to_string();
+                }
+            }
+        }
+        for bytes in alternatives {
+            let mut trial = Self::new(&self.path(LINE))?;
+            layout::save_layout(&trial.path(LINE), &bytes)?;
+            if trial.measure_lap(practice, Some(log)).is_ok()
+                && trial.finish(practice, first).is_ok()
+            {
+                trial.straightened = true;
+                *self = trial;
+                return Ok(());
             }
         }
         Err(io::Error::other(format!(
@@ -169,12 +194,7 @@ impl Setup {
         )))
     }
 
-    fn measure_files(
-        &mut self,
-        practice: &Practice,
-        first: Option<&Frame>,
-        log: Option<&str>,
-    ) -> io::Result<()> {
+    fn measure_lap(&self, practice: &Practice, log: Option<&str>) -> io::Result<()> {
         let line = self.path(LINE);
         // The finish can change the start of the course. Set the timing
         // lines before we match the recorded heights to the course.
@@ -188,6 +208,11 @@ impl Setup {
         if self.outputs.contains(&HEIGHT) {
             replay::write_height(&line, |course| practice.select(course))?;
         }
+        Ok(())
+    }
+
+    fn finish(&mut self, practice: &Practice, first: Option<&Frame>) -> io::Result<()> {
+        let line = self.path(LINE);
         if self.outputs.contains(&LANE) {
             if !self.outputs.contains(&HEIGHT) {
                 let course = track_outline::open(&line, None).map_err(io::Error::other)?;
@@ -232,7 +257,9 @@ impl Setup {
             })?;
             saved.push(format!("{}{suffix}", self.stem));
         }
-        let check = if self.outputs.contains(&LINE) && self.adjusted {
+        let check = if self.straightened {
+            "The app straightened the estimated line near the boxes. Check the track limits, pit path, walls and timing lines in the game."
+        } else if self.outputs.contains(&LINE) && self.adjusted {
             "Estimated racing line and adjusted pit path. Check the walls and timing lines."
         } else if self.outputs.contains(&LINE) {
             "Estimated racing line. Check the track limits, pit boxes and timing lines."

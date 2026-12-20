@@ -49,17 +49,19 @@ The recorder uses the local graphics data. To find missing timing lines, it also
 
 The recorder looks for the finish at the times of sector 3 events. It excludes speeds below 18 m/s to remove pit traffic. At least five different cars and five different times must agree. If the log has too few events with car IDs, the recorder checks the times without IDs. It rejects two locations with similar support.
 
-The recorder looks for a continuous drive that returns to the same position and direction. A gap above 0.25 s or a speed above 119 m/s breaks the drive. On the 24-hour circuit the recorder excludes the short GP loop. At least three cars must have similar lap lengths. The recorder tests up to three lines. It starts each line at the finish. It checks the sectors, elevation and pit lane together before it saves any files.
+The recorder looks for a continuous drive that returns to the same position and direction. A gap above 0.25 s or a speed above 119 m/s breaks the drive. On the 24-hour circuit the recorder excludes the short GP loop. At least three cars must have similar lap lengths. The recorder tests up to six recorded lines. It starts each line at the finish. It checks the sectors, elevation and pit lane together before it saves any files.
 
-If all attempts fail, allow more time for practice or supply a racing line. An estimated line follows one car. Check the line in **Offline race** before you use a private server. Check the walls, track limits and pit exit in the game.
+If these lines fail the checks, the recorder can try a straight section near the boxes. It uses two points on the same lap. It moves the estimated line away from the boxes by a maximum of 1.75 m. It makes the change gradually at each end. It keeps the measured box positions. It checks the sectors, heights and pit lane again. It does not change a line that you supply.
+
+If the report says that the app straightened the line, check both sides of the straight. Check the full width of each car near the pit wall. If all attempts fail, check the box number and the measurement in the error message. Allow more time for practice or supply a racing line. Check the line in **Offline race** before you use a private server. Check the walls, track limits and pit exit in the game.
 
 ### Recording test limits
 
-With an empty folder, the recorder created four files for each of 24 circuits from local practice recordings. At Spa it rejected the pit exit. It saved no files for Spa. The app does not move the racing line to make a pit exit pass.
+With an empty folder, the recorder created four files for each of the 25 circuits. It used local practice recordings and log events. Only Spa needed a change to the estimated racing line. The recorder also made a set from a second practice at Spa with 24 opponents. Both tests used saved samples and reconstructed times. These tests cannot confirm the distance to a wall.
 
 With matching racing lines, the recorder created all 25 file sets from the same recordings. In the offline practice test, each of 24 cars completed a valid lap on each circuit. This test used archived positions and log events. The test reconstructed the recording times from the local files. It did not test a new live capture or a server connection on each circuit.
 
-The recorder [adjusted the pit path](local-outlines.md#record-pit-boxes-and-height-on-windows) at Brands Hatch, Donington, Laguna Seca, Valencia and Zolder. It also filtered a short height change at Laguna Seca. Check the pit walls, speed limit and merge point in the game. The simulator cannot identify barriers from the racing line.
+The recorder [adjusted the pit path](local-outlines.md#record-pit-boxes-and-height-on-windows) at Brands Hatch, Donington, Laguna Seca, Spa, Valencia and Zolder. It also filtered a short height change at Laguna Seca. Check the pit walls, speed limit and merge point in the game. The simulator cannot identify barriers from the racing line.
 
 To replace a pit path from an earlier version, use a new folder. The recorder keeps the previous files. In one offline test, the maximum distance to the nearest of 24 recorded departures was less than 0.03 m at Donington, Laguna Seca and Valencia. The test used the saved lane points from the end of the speed limit to the join. The driver can correct the last 15 m when it loads the lane. Check the actual path in a private session before use.
 
@@ -104,6 +106,6 @@ This comparison checks the transfer and storage of times. It cannot show if a li
 ## Test limits
 
 - Tests use isolated ACCD servers. They check the network messages and saved times. They do not verify each pit box, track limit, collision or car position in a game client.
-- For the 24-hour Nürburgring layout, the app reads the sectors from `nordschleife-segments.json`. If the file or the `sectors` key is absent, the app shows a warning and uses 100, 8392 and 16784 metres. Correct invalid data before you start. The local Spa test uses a separate test line. Check the timing lines and pit order before you use a layout.
+- For the 24-hour Nürburgring layout, the app reads the sectors from `nordschleife-segments.json`. If the file or the `sectors` key is absent, the app shows a warning and uses 100, 8392 and 16784 metres. Correct invalid data before you start. Check the timing lines and pit order before you use a layout.
 - The driver uses a short formation. Join before the race. Stop the group after the race if it is still connected. Start a new group for the next event.
 - The source includes no private layouts. The simulator does not reproduce the original vehicle physics.

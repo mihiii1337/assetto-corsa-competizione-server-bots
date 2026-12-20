@@ -231,7 +231,9 @@ pub(in super::super) fn estimate(
             writeln!(csv, "{:.4},{:.4}", p[0], p[2])?;
         }
         lines.push(csv);
-        if lines.len() == 3 {
+        // A narrow pit straight can require a different approach.
+        // Bound the number of complete laps for both passes.
+        if lines.len() == 6 {
             break;
         }
     }

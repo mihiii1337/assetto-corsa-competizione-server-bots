@@ -80,13 +80,19 @@ impl Lane {
         let foot = self.position(at);
         let width = distance(box_pos, foot);
         let merge = at + 12.;
-        if !(3.5 - LENGTH_TOLERANCE_M..=12. + LENGTH_TOLERANCE_M).contains(&width)
-            || at < 0.5
-            || limit - merge < 6.
-        {
-            return Err(
-                "Check the box offset and the lane length before the speed limit ends.".into(),
-            );
+        if !(3.5 - LENGTH_TOLERANCE_M..=12. + LENGTH_TOLERANCE_M).contains(&width) {
+            return Err(format!("The box offset is {width:.3} m. Use 3.5 to 12 m."));
+        }
+        if at < 0.5 {
+            return Err(format!(
+                "The lane starts {at:.3} m before the box. Allow at least 0.5 m."
+            ));
+        }
+        if limit - merge < 6. {
+            return Err(format!(
+                "The distance from the box along the lane to the speed limit marker is {:.3} m. Allow at least 18 m.",
+                limit - at
+            ));
         }
         // Start at the measured box. Turn towards the lane and reach
         // its direction before the end of the 18 m reservation.
@@ -120,8 +126,17 @@ impl Lane {
         let mut samples = vec![[0., 0.]];
         for w in points.windows(2) {
             let step = distance(w[0], w[1]);
-            if step < 1e-6 || (w[0][1] - w[1][1]).abs() > 0.2 * step {
-                return Err("Check the departure path and height.".into());
+            if step < 1e-6 {
+                return Err(format!(
+                    "The departure path repeats a point at {length:.3} m."
+                ));
+            }
+            let rise = (w[0][1] - w[1][1]).abs();
+            if rise > 0.2 * step {
+                return Err(format!(
+                    "The departure grade is {:.2}% at {length:.3} m. The maximum is 20%. Check the heights.",
+                    100. * rise / step
+                ));
             }
             length += step;
             samples.push([length, 0.]);
