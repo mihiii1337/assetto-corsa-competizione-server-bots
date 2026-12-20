@@ -1423,10 +1423,12 @@ fn keep_the_rear_gap_if_the_partner_can_cross_before_the_bend() {
     // request when the outside car draws level would close the rear gap.
     for slot in [1, 2] {
         for (interval, phase) in [(1, None), (8, Some(5)), (40, Some(23))] {
-            // At 2.1 and 2.4 s the partner already turns away before
-            // the outside car draws level. At 2.6 s it turns later.
+            // The outside car draws level at 2.46 s. The partner can
+            // finish its turn before this, during the pass or after it.
             for cancel_after_s in [
                 None,
+                Some(1.6 - 0.67583),
+                Some(1.7 - 0.67583),
                 Some(2.1 - 0.67583),
                 Some(2.4 - 0.67583),
                 Some(2.6 - 0.67583),
@@ -1450,6 +1452,47 @@ fn keep_the_rear_gap_if_the_partner_can_cross_before_the_bend() {
                 assert!(!run.brakes.iter().any(|t| (980..1150).contains(t)));
             }
         }
+    }
+}
+
+#[test]
+fn keep_the_same_pair_clear_before_the_bend_comes_into_view() {
+    let course = ClosedCourse::mixed().unwrap();
+    for (slot, station, change, outside, turn_s, interval, phase) in [
+        (
+            2,
+            163.48212,
+            (-0.81004, 0.39176, 9.95067, 0.77893),
+            (30.73121, 2.23634, 28.81794),
+            1.482766,
+            1,
+            0,
+        ),
+        (
+            1,
+            155.87379,
+            (-0.09412, 1.04189, 12.21513, 0.92272),
+            (33.00739, 2.4206, 29.93661),
+            1.721571,
+            40,
+            9,
+        ),
+    ] {
+        let mut field = AssignedField::new(&course, &[slot, 3, 4]).unwrap();
+        let run = simulate_reports(
+            &mut field,
+            slot,
+            station,
+            change,
+            false,
+            Reports {
+                steps: 14 * HZ,
+                cancel_after_s: Some(turn_s - change.1),
+                ..Reports::new(interval, Some(phase))
+            },
+            Some(outside),
+        );
+        assert_eq!(run.contact_ticks, 0, "slot {slot}");
     }
 }
 
