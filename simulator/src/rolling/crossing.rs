@@ -502,7 +502,7 @@ impl Lane {
         self.straight_for(s, sin, cos, STRAIGHT_M)
     }
 
-    fn straight_for(&self, s: f64, sin: f64, cos: f64, look_m: f64) -> bool {
+    pub(super) fn straight_for(&self, s: f64, sin: f64, cos: f64, look_m: f64) -> bool {
         self.straight_between(s - look_m, s + look_m, sin, cos)
     }
 
