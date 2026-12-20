@@ -35,7 +35,18 @@ impl<'a> PassingField<'a> {
         road: &'a Road,
         limits: &[(u8, f64)],
     ) -> Result<Self, String> {
-        let field = RollingField::new(slots, centre, pole_m, road)?;
+        Self::with_gearing(slots, centre, pole_m, road, limits, None)
+    }
+
+    pub(crate) fn with_gearing(
+        slots: &[u8],
+        centre: &[[f64; 2]],
+        pole_m: f64,
+        road: &'a Road,
+        limits: &[(u8, f64)],
+        gearing: Option<crate::gearing::Calibration>,
+    ) -> Result<Self, String> {
+        let field = RollingField::with_gearing(slots, centre, pole_m, road, gearing)?;
         let mut pace = vec![None; slots.len()];
         for &(slot, limit) in limits {
             let i = slots

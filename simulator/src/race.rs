@@ -82,7 +82,12 @@ enum Layout<'a> {
 }
 
 impl<'a> Race<'a> {
-    fn new(slots: &[u8; 24], centre: &[[f64; 2]], road: &'a Road) -> Result<Self, String> {
+    fn new(
+        slots: &[u8; 24],
+        centre: &[[f64; 2]],
+        road: &'a Road,
+        gearing: Option<crate::gearing::Calibration>,
+    ) -> Result<Self, String> {
         // The timing line is 100 m after the green signal.
         let gates = [
             Gate::new([LINE_M, 0.], 0., 5.)?,
@@ -91,7 +96,7 @@ impl<'a> Race<'a> {
         ];
         Self::start(
             slots,
-            PassingField::new(slots, centre, 140., road, &[(21, 29.)])?,
+            PassingField::with_gearing(slots, centre, 140., road, &[(21, 29.)], gearing)?,
             FieldTiming::new(slots, road, gates)?,
             Layout::Oval,
         )
@@ -262,7 +267,7 @@ fn drive(
     road: &Road,
     pause_before: Option<u64>,
 ) -> Result<Finish, String> {
-    let mut race = Race::new(slots, centre, road)?;
+    let mut race = Race::new(slots, centre, road, None)?;
     let mut pacer = Pacer::new(LIMIT);
     // In the second run, stop calls 97 ticks before the last finish.
     // Resume with 300 ticks due. The second batch must end at the finish.
@@ -348,10 +353,18 @@ pub fn outline() -> Vec<[f64; 2]> {
 /// Send only one frame if an event occurs on a regular display step.
 /// Return false from the callback to stop without taking another step.
 pub fn run_preview(publish: impl FnMut(Frame) -> bool) -> Result<(), String> {
+    run_preview_with_gearing(None, publish)
+}
+
+/// Use the selected transmission for the complete oval preview.
+pub fn run_preview_with_gearing(
+    gearing: Option<crate::gearing::Calibration>,
+    publish: impl FnMut(Frame) -> bool,
+) -> Result<(), String> {
     let centre = course_with_laps(1., 4);
     let road = Road::new(&centre, 5.)?;
     let slots = std::array::from_fn(|i| (i + 1) as u8);
-    let race = Race::new(&slots, &centre, &road)?;
+    let race = Race::new(&slots, &centre, &road, gearing)?;
     display(race, LIMIT, publish, result).map(|_| ())
 }
 

@@ -198,11 +198,14 @@ impl<'a> PracticeField<'a> {
         let station_m = exit.samples[0][1];
         let (elevation_m, grade) = exit.profile(self.course, station_m);
         let index = self.cars.len();
-        self.field.append(Assignment {
-            slot,
-            route,
-            stalled: false,
-        })?;
+        self.field.append_with_gearing(
+            Assignment {
+                slot,
+                route,
+                stalled: false,
+            },
+            self.course.gearing,
+        )?;
         self.cars.push(AssignedCar {
             motion: *self.field.current(index),
             velocity_mps: self.field.cars()[index].body().velocity,

@@ -30,6 +30,38 @@ fn leaving_the_page_resets_the_race_without_reading_a_file() {
     assert!(view.local.load(Circuit::Local).is_err());
 }
 
+#[test]
+fn keep_the_latest_gearing_while_the_garage_worker_is_active() {
+    let speed_mps: Vec<_> = (0..720).map(|i| 18. + i as f64 * 0.04).collect();
+    let rpm = speed_mps
+        .iter()
+        .enumerate()
+        .map(|(i, speed)| speed * [270., 220., 190., 160., 140., 110.][i / 120])
+        .collect();
+    let fit = Calibration::from_recording(&server_bots_sim::recording::Recording {
+        speed_mps,
+        rpm,
+        gear: (0..240).map(|i| 1 + (i / 40) as i8).collect(),
+        throttle: vec![0.6; 720],
+        brake: vec![0.; 720],
+        clutch: vec![0.; 720],
+        steer_deg: vec![0.; 720],
+        yaw_rate_rps: vec![0.; 240],
+        lateral_raw: vec![0.; 240],
+        longitudinal_raw: vec![0.; 240],
+    })
+    .unwrap();
+    let mut view = Dashboard::default();
+    for selection in [Some(fit), None] {
+        view.enter_with_gearing(selection, false);
+        assert!(!view.player.active() && view.route.is_none());
+        view.start();
+        at_grid(&mut view);
+        assert_eq!(view.gearing, selection);
+        view.stop();
+    }
+}
+
 struct Screen {
     ctx: egui::Context,
     size: egui::Vec2,

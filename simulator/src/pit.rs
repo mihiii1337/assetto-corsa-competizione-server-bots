@@ -72,6 +72,14 @@ impl PitField {
     }
 
     pub(crate) fn append(&mut self, assignment: Assignment) -> Result<(), String> {
+        self.append_with_gearing(assignment, None)
+    }
+
+    pub(crate) fn append_with_gearing(
+        &mut self,
+        assignment: Assignment,
+        gearing: Option<crate::gearing::Calibration>,
+    ) -> Result<(), String> {
         let Assignment {
             slot,
             route,
@@ -82,6 +90,9 @@ impl PitField {
             return Err("route must extend beyond the merge clearance".into());
         }
         let mut car = route.vehicle();
+        if let Some(calibration) = gearing {
+            car.set_gearing(calibration);
+        }
         if stalled {
             car.stall();
         }

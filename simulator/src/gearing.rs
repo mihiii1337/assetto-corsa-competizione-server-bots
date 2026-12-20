@@ -6,6 +6,35 @@
 use crate::{dynamics::WHEEL_RADIUS, recording::Recording};
 use std::f64::consts::TAU;
 
+/// A local six-speed fit for the whole field. Do not keep the recording
+/// or change a moving car when the operator selects a new file.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Calibration {
+    ratios: [f64; 6],
+    upshift_rpm: Option<f64>,
+}
+
+impl Calibration {
+    pub fn from_recording(run: &Recording) -> Result<Self, String> {
+        let ratios = estimate(run)?;
+        // Check the same limits as the single-car comparison.
+        crate::dynamics::Vehicle::with_ratios(0., 1, ratios)?;
+        Ok(Self {
+            ratios,
+            upshift_rpm: estimate_upshift_rpm(run, ratios),
+        })
+    }
+
+    pub fn ratios(self) -> [f64; 6] {
+        self.ratios
+    }
+
+    /// None keeps the shift threshold of the generic vehicle.
+    pub fn upshift_rpm(self) -> Option<f64> {
+        self.upshift_rpm
+    }
+}
+
 const WIDTH: usize = 12; // 200 ms at 60 Hz
 const GUARD: usize = 2; // 100 ms at 20 Hz on each side of each window
 

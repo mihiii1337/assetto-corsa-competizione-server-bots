@@ -42,6 +42,18 @@ impl PrivateSession {
         &self,
         stop: &AtomicBool,
         changes: &std::sync::mpsc::Receiver<RosterChange>,
+        report: impl FnMut(Value),
+    ) -> io::Result<()> {
+        self.run_with_gearing(stop, changes, None, report)
+    }
+
+    /// Use the same transmission for all cars, including later arrivals.
+    /// Apply the ratios before the pit tests and before any connection.
+    pub fn run_with_gearing(
+        &self,
+        stop: &AtomicBool,
+        changes: &std::sync::mpsc::Receiver<RosterChange>,
+        gearing: Option<server_bots_sim::gearing::Calibration>,
         mut report: impl FnMut(Value),
     ) -> io::Result<()> {
         if !(1..=24).contains(&self.count)
@@ -61,7 +73,12 @@ impl PrivateSession {
             return Err(io::Error::other("Check the timing distances."));
         }
         report(json!({"phase":"Loading circuit"}));
-        let road = server_track::load(OsStr::new(&self.track), &self.folder, self.timing)?;
+        let road = server_track::load_with_gearing(
+            OsStr::new(&self.track),
+            &self.folder,
+            self.timing,
+            gearing,
+        )?;
         let group = (SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .unwrap_or_default()

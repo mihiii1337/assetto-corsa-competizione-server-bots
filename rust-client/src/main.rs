@@ -457,8 +457,9 @@ impl Garage {
                         && page != self.page
                     {
                         self.page = page;
-                        if page == Page::Offline && self.worker.is_none() {
-                            self.race.start();
+                        if page == Page::Offline {
+                            self.race
+                                .enter_with_gearing(self.circuits.gearing(), self.worker.is_none());
                         } else {
                             self.race.stop();
                         }
