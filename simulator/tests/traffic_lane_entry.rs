@@ -1523,6 +1523,126 @@ fn leave_room_when_the_partner_gains_on_us_after_braking() {
 }
 
 #[test]
+fn keep_the_row_gap_when_the_partner_enters_before_the_outside_car_draws_level() {
+    let course = ClosedCourse::mixed().unwrap();
+    for (station, change, outside, turn_s, timing) in [
+        // There is room for the rear gap before the outside car arrives.
+        (
+            169.98424,
+            (-0.61763, 0.5314, 10.39904, 0.81518),
+            (31.05826, 2.022063, 28.44422),
+            1.857713,
+            (1, 0),
+        ),
+        (
+            158.10698,
+            (0.23552, 1.00399, 14.31324, 0.73257),
+            (32.39575, 2.074127, 30.45179),
+            2.144547,
+            (8, 0),
+        ),
+        // A driver can start to straighten before the side gap closes.
+        // Reducing the target gap at that instant caused another brake demand.
+        (
+            165.58691,
+            (-0.15531, 0.97772, 13.5873, 0.94542),
+            (29.49049, 2.037764, 31.02898),
+            1.604403,
+            (12, 10),
+        ),
+        (
+            160.55021,
+            (-0.41654, 0.9869, 11.36331, 0.79978),
+            (28.13504, 2.020724, 31.35621),
+            1.891931,
+            (12, 8),
+        ),
+    ] {
+        for slot in [1, 2] {
+            for (interval, phase) in [timing, (40, 0), (40, 39)] {
+                let mut field = AssignedField::new(&course, &[slot, 3, 4]).unwrap();
+                let run = simulate_reports(
+                    &mut field,
+                    slot,
+                    station,
+                    change,
+                    false,
+                    Reports {
+                        steps: 14 * HZ,
+                        cancel_after_s: Some(turn_s - change.1),
+                        ..Reports::new(interval, Some(phase))
+                    },
+                    Some(outside),
+                );
+                assert_eq!(
+                    run.contact_ticks, 0,
+                    "slot {slot} at {station} m, {interval}/{phase}"
+                );
+                assert!(run.min_follow_m > 4.8);
+                assert!(run.brakes.iter().any(|t| (HZ..4 * HZ).contains(t)));
+            }
+        }
+    }
+}
+
+#[test]
+fn keep_clear_when_a_close_pass_ends_or_the_partner_report_stops() {
+    let course = ClosedCourse::mixed().unwrap();
+    for (station, change, outside, turn_s, first_missing) in [
+        (
+            160.55021,
+            (-0.41654, 0.9869, 11.36331, 0.79978),
+            (28.13504, 2.020724, 31.35621),
+            1.891931,
+            1320,
+        ),
+        (
+            161.58361,
+            (-0.9996, 1.07855, 12.13535, 0.88076),
+            (27.67632, 2.022466, 29.82368),
+            1.791656,
+            1380,
+        ),
+    ] {
+        for slot in [1, 2] {
+            for mut reports in [
+                Reports {
+                    outside_turn: Some((600, 0.12)),
+                    ..Reports::new(1, Some(0))
+                },
+                Reports {
+                    missing_partner: first_missing..first_missing + 60,
+                    ..Reports::new(8, Some(7))
+                },
+                Reports {
+                    missing_partner: 1380..1440,
+                    ..Reports::new(40, Some(39))
+                },
+            ] {
+                let mut field = AssignedField::new(&course, &[slot, 3, 4]).unwrap();
+                reports.steps = 14 * HZ;
+                reports.cancel_after_s = Some(turn_s - change.1);
+                let interval = reports.interval;
+                let run = simulate_reports(
+                    &mut field,
+                    slot,
+                    station,
+                    change,
+                    false,
+                    reports,
+                    Some(outside),
+                );
+                assert_eq!(
+                    run.contact_ticks, 0,
+                    "slot {slot} at {station} m, {interval}"
+                );
+                assert!(run.min_follow_m > 4.8);
+            }
+        }
+    }
+}
+
+#[test]
 fn keep_the_normal_pace_for_a_fast_uninterrupted_lane_change() {
     let course = ClosedCourse::mixed().unwrap();
     for (slot, station, change, outside, timing) in [
