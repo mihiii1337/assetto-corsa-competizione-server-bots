@@ -562,12 +562,29 @@ fn parallel_lane(gap: f64) -> PitLane {
 
 #[test]
 fn follow_a_tight_bend_after_the_pit_speed_limit() {
+    let (peak, _) = exit_bend(5., 90.);
+    assert!(peak < 0.5, "peak offset {peak} m");
+}
+
+#[test]
+fn follow_fast_exit_bends_in_both_directions() {
+    for amplitude in [-1.8, 1.8] {
+        let (peak, speed) = exit_bend(amplitude, 110.);
+        assert!(speed > 40., "peak speed {speed} m/s");
+        assert!(
+            peak < 0.10,
+            "peak offset {peak} m for amplitude {amplitude}"
+        );
+    }
+}
+
+fn exit_bend(amplitude: f64, length: f64) -> (f64, f64) {
     let mut lane = parallel_lane(12.);
     let (sn, cs) = 0.37_f64.sin_cos();
     // The first bend starts 20 m after the speed limit ends.
     let offset = |s: f64| {
-        let u = ((s + 90.) / 90.).clamp(0., 1.);
-        5. * (1. - (std::f64::consts::TAU * u).cos())
+        let u = ((s + 90.) / length).clamp(0., 1.);
+        amplitude * (1. - (std::f64::consts::TAU * u).cos())
     };
     for (i, p) in lane.lane.iter_mut().enumerate() {
         let d = offset(2. * i as f64 - 200.);
@@ -577,6 +594,7 @@ fn follow_a_tight_bend_after_the_pit_speed_limit() {
     let course = ClosedCourse::mixed().unwrap().with_pit_lane(lane).unwrap();
     let mut field = PracticeField::new_at(&course, &[1], 0).unwrap();
     let mut peak = 0_f64;
+    let mut speed = 0_f64;
     let mut samples = 0;
     for _ in 0..40 * HZ {
         let car = &field.step(true).unwrap()[0];
@@ -585,12 +603,12 @@ fn follow_a_tight_bend_after_the_pit_speed_limit() {
         if (-90.0..=20.).contains(&s) {
             let lateral = cs * (z + 230.) - sn * (x - 140.);
             samples += 1;
+            speed = speed.max(car.motion.speed_mps);
             peak = peak.max((lateral - 12. - offset(s)).abs());
         }
         if car.station_m > 205. {
             assert!(samples > HZ);
-            assert!(peak < 0.5, "peak offset {peak} m");
-            return;
+            return (peak, speed);
         }
     }
     panic!("The car did not reach the circuit.");

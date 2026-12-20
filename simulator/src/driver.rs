@@ -1103,7 +1103,7 @@ impl Driver {
         let delta = target - state.speed_mps;
         self.launch_requested = delta > 0.;
         let steer = if self.route.measured_exit {
-            exit_steering(path, state, self.progress, self.route.pit_end_m)
+            exit_steering(path, car, self.progress, self.route.pit_end_m)
         } else {
             let blend = if self.route.on_circuit(self.progress) {
                 ((state.speed_mps - LANE_SPEED) / 5.).clamp(0., 1.)

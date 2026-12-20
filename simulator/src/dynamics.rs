@@ -169,6 +169,11 @@ impl Vehicle {
         self.state
     }
 
+    /// Speed to the left of the vehicle, in the vehicle frame.
+    pub(crate) fn lateral_speed_mps(&self) -> f64 {
+        self.lateral
+    }
+
     /// Stop the engine without changing the position or motion of the car.
     pub fn stall(&mut self) {
         self.engine = Engine::Stopped;
