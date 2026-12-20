@@ -102,8 +102,9 @@ fn lower_bound(a: &Body, b: &Body, gap: f64) -> f64 {
 }
 
 impl ClosedCourse {
-    /// Release all measured slots in ascending order. Check each car
-    /// from its parked pose through the first step on the circuit.
+    /// Select slots in ascending order. The practice scheduler can
+    /// skip a blocked box. Check each car from its parked pose
+    /// through the first step on the circuit.
     pub fn check_pit_walls(&self, segments: &[Segment]) -> Result<Vec<PitClearance>, String> {
         if !(1..=512).contains(&segments.len()) {
             return Err("Supply 1 to 512 wall segments.".into());
