@@ -2,7 +2,8 @@
 //! that is crossing behind it. All distances refer to vehicle centres.
 use super::{Body, Lane, RollingField, COAST_MARGIN_MPS, OFFSET_M, ROW_M, TARGET_KMH};
 use crate::driver::{
-    FormationPass, RearGuard, BOX_SPEED, CROSSING_TIME_S, LANE_SPEED, STOP_GAP_M, YIELD_SPEED,
+    FormationPass, RearGuard, BOX_SPEED, CROSSING_TIME_S, LANE_SPEED, PARALLEL_CLEARANCE_M,
+    STOP_GAP_M, YIELD_SPEED,
 };
 use crate::dynamics::HZ;
 use crate::field::MAX_CARS;
@@ -28,6 +29,21 @@ pub(super) enum OutsidePass {
 pub(super) struct PassingPair {
     partner: u16,
     outside: u16,
+}
+
+// Keep only the car numbers for up to 0.2 s if one report stops.
+// A single report cannot increase the target gap.
+#[derive(Clone, Copy)]
+pub(super) struct RearReserve {
+    pair: PassingPair,
+    until: u64,
+}
+
+impl RearReserve {
+    fn keep(self, numbers: &[u16], tick: u64) -> bool {
+        matches!(numbers, [n] if *n == self.pair.partner || *n == self.pair.outside)
+            && tick < self.until
+    }
 }
 
 // At constant velocity the smallest lead occurs at one end of the pass.
@@ -160,6 +176,39 @@ impl OutsideCar {
         tick.saturating_add((time * f64::from(HZ)).ceil() as u64)
     }
 
+    // A close outside pass requires braking. Start to open a row gap
+    // only if we can gain that distance at the formation speed before
+    // the outside car draws level. Then check both cars on each step.
+    fn rear_reserve(
+        &self,
+        partner: u16,
+        lead: f64,
+        forward: f64,
+        previous: Option<RearReserve>,
+        tick: u64,
+    ) -> Option<RearReserve> {
+        // Look two seconds ahead. Stop after the car gains a stop gap
+        // and travels for two response intervals.
+        if !self.can_cause_braking()
+            || self.margin > PARALLEL_CLEARANCE_M
+            || self.gap >= STOP_GAP_M + 2. * RESPONSE_S * self.speed
+            || self.gap <= -2. * (self.speed - PACE)
+        {
+            return None;
+        }
+        let pair = PassingPair {
+            partner,
+            outside: self.number,
+        };
+        let level_s = -self.gap / (self.speed - PACE);
+        let can_start = self.gap < -STOP_GAP_M && lead + (PACE - forward) * level_s >= ROW_M;
+        let same_pair = previous.is_some_and(|old| old.pair == pair && tick <= old.until);
+        (can_start || same_pair).then_some(RearReserve {
+            pair,
+            until: tick.saturating_add(u64::from(HZ) / 5),
+        })
+    }
+
     fn passes_during_correction(&self, restore_s: f64) -> bool {
         if self.gap >= 0. || self.speed <= PACE || self.margin >= 0.30 {
             return false;
@@ -211,6 +260,7 @@ pub(super) struct Crossing {
     pub shift: f64,
     pub shift_allowed: bool,
     pub outside_pass: OutsidePass,
+    pub rear_reserve: Option<RearReserve>,
     pub passing_pair: Option<PassingPair>,
     // Distance behind the leader to reserve for a row partner in a bend.
     pub partner_behind_m: f64,
@@ -378,6 +428,7 @@ impl RollingField {
         let mut front: Option<FrontRows> = None;
         for (i, pos) in self.positions.iter().enumerate() {
             let partner = plan.partner_report(self.samples()[i].slot);
+            crossings[i].rear_reserve = pos.rear_reserve.filter(|plan| plan.keep(numbers, tick));
             let prior_pass = pos.bend_pass.filter(|pass| tick < pass.until);
             let car = &self.field.cars()[i];
             let speed = car.state().speed_mps;
@@ -969,6 +1020,29 @@ impl RollingField {
                     }
                 }
             }
+            // The row partner can turn back and still reach our lane
+            // within two response intervals. Keep space behind us before
+            // the outside car causes braking. All speed limits still apply.
+            if traffic.len() == 2
+                && clear
+                && lead > length + 0.30
+                && forward < LANE_SPEED
+                && (body.velocity[0] * cos + body.velocity[1] * sin > forward
+                    || lead > STOP_GAP_M + body.half_length)
+                && (width - 0.5..2. * OFFSET_M).contains(&lateral)
+                && lateral < width + closing.max(0.) * 2. * RESPONSE_S
+                && closing >= -PARALLEL_MPS
+                && side * other.yaw_rate >= 0.
+                && (brake == 0. || lead > STOP_GAP_M)
+                && lane.straight_for(progress, sin, cos, 2. * forward)
+            {
+                crossings[i].rear_reserve = outside_cars().find_map(|car| {
+                    car.rear_reserve(numbers[report.index], lead, forward, pos.rear_reserve, tick)
+                });
+                if crossings[i].rear_reserve.is_some() {
+                    gap = ROW_M;
+                }
+            }
             let request = forward + (gap - lead) / RESPONSE_S;
             // A slower partner can stay on the inside after it cancels
             // a lane change. On a straight, waiting for a speed advantage
@@ -1176,6 +1250,41 @@ mod tests {
                 assert_eq!(first.number, expected);
             }
         }
+    }
+
+    #[test]
+    fn keep_the_rear_reserve_only_for_the_same_close_pass() {
+        let mut car = OutsideCar {
+            number: 20,
+            gap: -8.,
+            margin: PARALLEL_CLEARANCE_M,
+            offset: 2.1,
+            speed: PACE + 8.,
+        };
+        // The first partner leaves too little time to open a full row gap.
+        assert!(car.rear_reserve(10, 5.5, 16.4, None, 100).is_none());
+        let plan = car.rear_reserve(10, 5.5, 15., None, 100).unwrap();
+        assert!(plan.keep(&[10], 179));
+        assert!(plan.keep(&[20], 179));
+        assert!(!plan.keep(&[10], 180));
+        assert!(!plan.keep(&[30], 110));
+        assert!(!plan.keep(&[], 110));
+        assert!(!plan.keep(&[20, 10], 110));
+
+        car.gap = -STOP_GAP_M;
+        let keep = |outside: &OutsideCar, partner, tick| {
+            outside
+                .rear_reserve(partner, 6.5, 15., Some(plan), tick)
+                .is_some()
+        };
+        assert!(keep(&car, 10, 180));
+        assert!(!keep(&car, 10, 181));
+        assert!(!keep(&car, 11, 160));
+        car.number = 21;
+        assert!(!keep(&car, 10, 160));
+        car.number = 20;
+        car.margin += 0.001;
+        assert!(!keep(&car, 10, 160));
     }
 
     #[test]

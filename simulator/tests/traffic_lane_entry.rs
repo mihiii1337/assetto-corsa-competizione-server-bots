@@ -1459,6 +1459,17 @@ fn keep_the_rear_gap_if_the_partner_can_cross_before_the_bend() {
 fn keep_the_same_pair_clear_as_the_rear_gap_and_distance_to_the_bend_change() {
     let course = ClosedCourse::mixed().unwrap();
     for (slot, station, change, outside, turn_s, interval, phase) in [
+        // Only 65 mm separate the cars during the pass. The driver
+        // must open a rear gap before braking for the outside car.
+        (
+            2,
+            154.22031,
+            (0.573, 0.98499, 15.04082, 0.84775),
+            (29.31952, 2.065, 27.47922),
+            1.899413,
+            8,
+            1,
+        ),
         // The outside car draws level as the partner turns away from
         // our lane. The rear gap is sufficient for both cars to turn.
         (
@@ -1595,6 +1606,17 @@ fn keep_the_same_pair_clear_as_the_rear_gap_and_distance_to_the_bend_change() {
 fn keep_space_at_the_bend_after_a_break_in_the_outside_pass() {
     let course = ClosedCourse::mixed().unwrap();
     for (station, change, outside, turn_s, reports) in [
+        // The partner report stops for 150 ms during a close pass.
+        (
+            154.22031,
+            (0.573, 0.98499, 15.04082, 0.84775),
+            (29.31952, 2.065, 27.47922),
+            1.899413,
+            Reports {
+                missing_partner: 1140..1200,
+                ..Reports::new(40, Some(39))
+            },
+        ),
         // The partner report stops for 150 ms after the outside pass.
         (
             160.73638,

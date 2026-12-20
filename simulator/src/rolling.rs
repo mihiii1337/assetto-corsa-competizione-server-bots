@@ -191,6 +191,7 @@ struct Position {
     yielding: bool,
     room_for_partner: bool,
     outside_pass: OutsidePass,
+    rear_reserve: Option<crossing::RearReserve>,
     passing_pair: Option<crossing::PassingPair>,
     bend_pass: Option<crossing::BendPass>,
     // Local centre-line distance in the stored geometry.
@@ -270,6 +271,7 @@ impl RollingField {
                 yielding: false,
                 room_for_partner: false,
                 outside_pass: OutsidePass::default(),
+                rear_reserve: None,
                 passing_pair: None,
                 bend_pass: None,
             });
@@ -486,6 +488,7 @@ impl RollingField {
             pos.yielding = crossing.brake;
             pos.room_for_partner = crossing.partner_behind_m > 0.;
             pos.outside_pass = crossing.outside_pass;
+            pos.rear_reserve = crossing.rear_reserve;
             pos.passing_pair = crossing.passing_pair;
             // A later omission must not restart a cancelled crossing.
             pos.bend_pass = crossing.bend_pass.filter(|_| crossing.brake);
