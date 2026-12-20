@@ -797,28 +797,24 @@ impl RollingField {
                     let slow = |time| {
                         closing <= MIN_CLOSING_MPS && lateral > (time + CROSSING_TIME_S) * closing
                     };
-                    // A faster crossing can continue into the bend. Keep
-                    // 0.5 m to the lane centre until the pass ends. Check
-                    // that the road turns before the partner's centre can
-                    // cross the far side of our car on the original heading.
-                    let crossing_at_bend = || {
-                        closing > 0.
-                            && lateral > lane_time * closing + 0.5
-                            && !lane.straight_between(
-                                progress,
-                                progress + forward * (lateral + body.half_width) / closing,
-                                sin,
-                                cos,
-                            )
-                    };
-                    // Limit the speed only when both cars hold the stop
-                    // gap on the approach to a bend.
+                    // Keep at least 0.5 m of lateral separation between
+                    // centres until the outside car clears us. A partner
+                    // that crosses the lane before the bend still needs
+                    // the rear gap during the pass.
+                    let clear_at_finish = closing > 0. && lateral > lane_time * closing + 0.5;
+                    // Check for the bend from the nose of our car.
+                    // Both cars must already hold the stop gap.
                     let guard = if (enters || continues)
                         && speed.max(forward) <= LANE_SPEED - COAST_MARGIN_MPS
                         && gain.abs() <= COAST_MARGIN_MPS
                         && (lead - STOP_GAP_M).abs() <= RESPONSE_S * COAST_MARGIN_MPS
-                        && !lane.straight_between(progress, progress + STRAIGHT_M, sin, cos)
-                        && (slow(lane_time) || crossing_at_bend())
+                        && !lane.straight_between(
+                            progress,
+                            progress + STRAIGHT_M + body.half_length,
+                            sin,
+                            cos,
+                        )
+                        && (slow(lane_time) || clear_at_finish)
                     {
                         RearGuard::Lane
                     } else if lateral <= width && slow(duration(PACE)) {
