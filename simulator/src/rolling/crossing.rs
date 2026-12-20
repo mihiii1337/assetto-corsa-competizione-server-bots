@@ -87,6 +87,10 @@ impl OutsideCar {
         })
     }
 
+    fn can_cause_braking(&self) -> bool {
+        self.speed > PACE + 2. && self.offset < crate::driver::FORMATION_REACH_M
+    }
+
     fn passing(&self, speed: f64) -> bool {
         self.speed > speed + 2. && self.margin < 0.5
     }
@@ -782,8 +786,7 @@ impl RollingField {
                 // The driver can brake for a bend even if the outside car
                 // has more than 0.5 m of side clearance. Track the pair
                 // over the same distance that the driver checks.
-                let outside = outside_cars()
-                    .find(|v| v.speed > PACE + 2. && v.offset < crate::driver::FORMATION_REACH_M);
+                let outside = outside_cars().find(OutsideCar::can_cause_braking);
                 let pair_for = |car: &OutsideCar| PassingPair {
                     partner: numbers[report.index],
                     outside: car.number,
@@ -944,14 +947,18 @@ impl RollingField {
             // A slower partner can stay on the inside after it cancels
             // a lane change. On a straight, waiting for a speed advantage
             // can keep the cars side by side up to the bend. Start to open
-            // the gap when the speeds match if the road is still straight
-            // for one stop gap. Near the bend, require a speed advantage
+            // the gap when the speeds almost match. Require a straight
+            // section and no fast outside car within one stop gap for
+            // this early start. Otherwise, require a speed advantage
             // or a clear tail.
             let inner = lead > 0.25
                 && forward < LANE_SPEED
                 && (speed > forward + COAST_MARGIN_MPS
                     || lead > length
-                    || (speed >= forward && lane.straight_for(progress, sin, cos, STOP_GAP_M)))
+                    || (speed + COAST_MARGIN_MPS >= forward
+                        && lane.straight_for(progress, sin, cos, STOP_GAP_M)
+                        && !outside_cars()
+                            .any(|car| car.gap.abs() < STOP_GAP_M && car.can_cause_braking())))
                 && (width..2. * OFFSET_M - 0.5).contains(&lateral)
                 && other.yaw_rate == 0.
                 && (closing.abs() <= PARALLEL_MPS || (lead > length && closing > 0.))

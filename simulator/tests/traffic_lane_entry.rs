@@ -1658,6 +1658,16 @@ fn keep_the_rear_gap_when_the_inside_partner_stays_on_a_straight_heading() {
                 12,
                 6,
             ),
+            // The outside car has passed. The driver must start to open
+            // the gap before the speeds match exactly.
+            (
+                170.50803,
+                (0.00016, 0.59041, 15.95605, 0.69573),
+                (19.56367, 2.77502, 28.79264),
+                0.885042,
+                12,
+                6,
+            ),
             // The rear gap opens before the road starts to turn.
             (
                 160.9571,
