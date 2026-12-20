@@ -1,8 +1,10 @@
 //! Match local split events to positions on the graphics page. Keep one
 //! complete set per car. Only two fractions go into the sector file.
 mod groups;
+mod line;
 use super::super::{server_track::CIRCUITS, track_outline};
 use super::{layout, options, record, Practice};
+pub(super) use line::estimate as estimate_lines;
 use std::{
     collections::BTreeMap,
     ffi::OsString,
@@ -124,6 +126,10 @@ fn timestamp(s: &str) -> Option<u64> {
 }
 
 fn at(practice: &Practice, car: i32, time: u64) -> Option<Point> {
+    moving_at(practice, car, time, 1.)
+}
+
+fn moving_at(practice: &Practice, car: i32, time: u64, minimum: f64) -> Option<Point> {
     let clock = &practice.utc_ms;
     let j = clock.partition_point(|t| *t < time);
     let i = j.checked_sub(1)?;
@@ -135,11 +141,22 @@ fn at(practice: &Practice, car: i32, time: u64) -> Option<Point> {
     let (t0, a) = samples[i];
     let (t1, b) = samples[j];
     let distance = (b[0] - a[0]).hypot(b[2] - a[2]);
-    if !(0.0..=0.10).contains(&(t1 - t0)) || !(1.0..=119.).contains(&(distance / (t1 - t0))) {
+    if !(0.0..=0.10).contains(&(t1 - t0)) || !(minimum..=119.).contains(&(distance / (t1 - t0))) {
         return None;
     }
     let f = (time - clock[i]) as f64 / dt as f64;
     Some([0, 2].map(|k| a[k] + f * (b[k] - a[k])))
+}
+
+fn split(row: &str, msg: &str) -> Option<(i32, u64, usize)> {
+    let (car, sector) = msg
+        .strip_prefix("CarID ")?
+        .split_once(" : new split on sector ")?;
+    Some((
+        car.trim().parse().ok()?,
+        timestamp(row)?,
+        sector.split_once(' ')?.0.parse().ok()?,
+    ))
 }
 
 fn measure(
@@ -165,19 +182,7 @@ fn measure(
         if !active {
             continue;
         }
-        let Some((car, split)) = msg
-            .strip_prefix("CarID ")
-            .and_then(|s| s.split_once(" : new split on sector "))
-        else {
-            continue;
-        };
-        let (Ok(car), Some(t), Some(k)) = (
-            car.trim().parse::<i32>(),
-            timestamp(row),
-            split
-                .split_once(' ')
-                .and_then(|(k, _)| k.parse::<usize>().ok()),
-        ) else {
+        let Some((car, t, k)) = split(row, msg) else {
             continue;
         };
         if k > 2 || !practice.drives.contains_key(&car) {

@@ -34,6 +34,7 @@ struct Circuit {
     missing: Option<String>,
     estimated: bool,
     record_map: Option<PathBuf>,
+    create_line: bool,
 }
 
 fn recording_seconds(id: &str) -> u32 {
@@ -45,11 +46,23 @@ fn recording_seconds(id: &str) -> u32 {
 }
 
 fn layouts(folder: &Path) -> Vec<Circuit> {
+    let available = !folder.as_os_str().is_empty() && folder.is_dir();
     let mut list: Vec<_> = circuit_files()
         .iter()
         .map(|&(id, stem)| {
-            let has = |tail: &str| {
-                !folder.as_os_str().is_empty() && folder.join(format!("{stem}{tail}")).is_file()
+            let mut blocked = false;
+            let mut has = |tail: &str| {
+                if !available {
+                    return false;
+                }
+                match fs::metadata(folder.join(format!("{stem}{tail}"))) {
+                    Ok(meta) if meta.is_file() => true,
+                    Err(e) if e.kind() == io::ErrorKind::NotFound => false,
+                    _ => {
+                        blocked = true;
+                        false
+                    }
+                }
             };
             let lane = has(".private.lane.json");
             let drive = has("-drive.csv");
@@ -58,8 +71,18 @@ fn layouts(folder: &Path) -> Vec<Circuit> {
             let segments = has("-segments.json");
             let line = has("-raceline.csv");
             let pit_missing = !lane && !drive && !markers;
+            let create_line = available && !blocked && !line && !positions && !segments && pit_missing;
             let mut record_map = None;
-            let missing = if !line {
+            let missing = if blocked {
+                Some("Check the circuit file names and access permissions.".into())
+            } else if create_line {
+                record_map = Some(folder.join(format!("{stem}-raceline.csv")));
+                Some("No files for this circuit. Select Record to estimate the racing line (experimental).".into())
+            } else if !available {
+                Some(format!(
+                    "Select Folder… and open an empty folder or one with {stem}-raceline.csv."
+                ))
+            } else if !line {
                 Some(format!(
                     "Select Folder… and open the folder that contains {stem}-raceline.csv."
                 ))
@@ -97,6 +120,7 @@ fn layouts(folder: &Path) -> Vec<Circuit> {
                 name: label(id),
                 missing,
                 record_map,
+                create_line,
             }
         })
         .collect();
@@ -408,7 +432,7 @@ impl Panel {
         }
         if !busy || self.recording() {
             if let Some(map) = &layout.record_map {
-                self.recorder(ui, map.clone());
+                self.recorder(ui, map.clone(), layout.create_line);
             }
         }
         if self.recording() {
@@ -432,18 +456,23 @@ impl Panel {
         self.roster(ui);
     }
     #[cfg(not(windows))]
-    fn recorder(&mut self, ui: &mut egui::Ui, _: PathBuf) {
+    fn recorder(&mut self, ui: &mut egui::Ui, _: PathBuf, _: bool) {
         caption(ui, "Use Windows to record circuit files.");
     }
     #[cfg(windows)]
-    fn recorder(&mut self, ui: &mut egui::Ui, map: PathBuf) {
+    fn recorder(&mut self, ui: &mut egui::Ui, map: PathBuf, create_line: bool) {
         frame(Color32::WHITE, 14)
             .stroke(Stroke::new(1_f32, LINE))
             .show(ui, |ui| {
                 ui.set_min_width(ui.available_width());
                 ui.strong("Record missing circuit files locally");
                 if !self.running() {
-                    caption(ui, "Start a timed single-player practice in Assetto Corsa Competizione on this circuit with 3 to 24 opponents.");
+                    if create_line {
+                        caption(ui, "Start a timed single-player practice on this circuit with 24 opponents.");
+                        caption(ui, "Allow at least one full lap after the out lap. Allow more time for Nürburgring 24h.");
+                    } else {
+                        caption(ui, "Start a timed single-player practice in Assetto Corsa Competizione on this circuit with 3 to 24 opponents.");
+                    }
                     caption(ui, "Select Record here. Stay in the garage for 2 seconds. Then select Drive and stay in your pit box.");
                 } else if self.state.is_null() {
                     caption(ui, "Waiting for practice data from the game. Keep your car in the garage.");
@@ -471,7 +500,7 @@ impl Panel {
                             self.state = Value::Null;
                             self.message.clear();
                             self.error = false;
-                            if let Err(e) = self.record(map) {
+                            if let Err(e) = self.record(map, create_line) {
                                 self.message = e.to_string();
                                 self.error = true;
                             }
@@ -482,7 +511,15 @@ impl Panel {
             });
     }
     #[cfg(windows)]
-    fn record(&mut self, map: PathBuf) -> io::Result<()> {
+    fn record(&mut self, map: PathBuf, create_line: bool) -> io::Result<()> {
+        if !map.parent().is_some_and(Path::is_dir) {
+            return Err(io::Error::other("Select an existing circuit folder."));
+        }
+        if map.try_exists()? == create_line {
+            return Err(io::Error::other(
+                "The circuit files changed. Select Refresh.",
+            ));
+        }
         let seconds = self.seconds;
         self.task = Some(Task::spawn(Kind::Recording, move |cancel, report| {
             misano_bridge::independent::record_missing(&map, seconds, cancel, |elapsed, cars| {
@@ -692,6 +729,42 @@ mod tests {
     }
 
     #[test]
+    fn record_a_line_only_if_the_selected_circuit_has_no_files() {
+        let folder = temporary_folder("new-line");
+        let layout = || {
+            layouts(&folder)
+                .into_iter()
+                .find(|r| r.id == "cota")
+                .unwrap()
+        };
+        let map = folder.join("austin-raceline.csv");
+        let empty = layout();
+        assert!(empty.create_line && empty.missing.is_some());
+        assert_eq!(empty.record_map.as_ref(), Some(&map));
+        fs::write(folder.join("misano-raceline.csv"), "").unwrap();
+        assert_eq!(layout().record_map, Some(map));
+        for suffix in [
+            "-drive.csv",
+            "-markers.json",
+            "-positions.csv",
+            "-segments.json",
+            ".private.lane.json",
+        ] {
+            let file = folder.join(format!("austin{suffix}"));
+            fs::write(&file, "").unwrap();
+            let partial = layout();
+            assert!(!partial.create_line && partial.record_map.is_none());
+            assert!(partial.missing.unwrap().contains("austin-raceline.csv"));
+            fs::remove_file(file).unwrap();
+        }
+        fs::create_dir(folder.join("austin-positions.csv")).unwrap();
+        assert!(layout().record_map.is_none());
+        fs::remove_dir_all(&folder).unwrap();
+        let absent = layout();
+        assert!(!absent.create_line && absent.record_map.is_none() && absent.missing.is_some());
+    }
+
+    #[test]
     fn offer_recording_only_for_missing_files_with_one_clear_pit_source() {
         let folder = temporary_folder("cota");
         let layout = || {
@@ -785,6 +858,8 @@ mod tests {
         let mut panel = Panel::new(&Preferences::default());
         panel.folder = temporary_folder("refresh");
         let map = panel.folder.join("misano-raceline.csv");
+        // A partial layout still requires the matching racing line.
+        fs::write(panel.folder.join("misano-positions.csv"), "").unwrap();
         panel.refresh();
         for failed in [false, true] {
             let path = map.clone();
