@@ -181,6 +181,25 @@ impl OutsideCar {
         tick.saturating_add((time * f64::from(HZ)).ceil() as u64)
     }
 
+    // The outside car must draw level before the partner enters
+    // our lane. Use the formation speed for the latest time to draw
+    // level. At the partner speed, check for lane entry before the
+    // end of the pass or in the response interval that follows.
+    fn overlaps_entry(&self, forward: f64, space: f64, closing: f64) -> bool {
+        if self.gap >= 0. || !self.can_cause_braking() || forward >= LANE_SPEED {
+            return false;
+        }
+        // Reserve at most one second of the two-second preview
+        // for the pass from one stop gap behind to one ahead.
+        let gain = self.speed - PACE;
+        if 2. * STOP_GAP_M / gain > 1. {
+            return false;
+        }
+        let level = -self.gap / gain;
+        let finish = (STOP_GAP_M - self.gap) / (self.speed - forward);
+        level * closing < space && space < (finish + RESPONSE_S) * closing
+    }
+
     // A close outside pass requires braking. Start to open a row gap
     // only if we can gain that distance at the formation speed before
     // the outside car draws level. Then check both cars on each step.
@@ -189,7 +208,7 @@ impl OutsideCar {
         partner: u16,
         lead: f64,
         forward: f64,
-        turns_back_on_straight: bool,
+        allow_start: bool,
         previous: Option<RearReserve>,
         tick: u64,
     ) -> Option<RearReserve> {
@@ -207,9 +226,8 @@ impl OutsideCar {
             outside: self.number,
         };
         let level_s = -self.gap / (self.speed - PACE);
-        let can_start = turns_back_on_straight
-            && self.gap < -STOP_GAP_M
-            && lead + (PACE - forward) * level_s >= ROW_M;
+        let can_start =
+            allow_start && self.gap < -STOP_GAP_M && lead + (PACE - forward) * level_s >= ROW_M;
         let same_pair = previous.is_some_and(|old| old.pair == pair && tick <= old.until);
         (can_start || same_pair).then_some(RearReserve {
             pair,
@@ -1080,6 +1098,42 @@ impl RollingField {
                     gap = ROW_M;
                 }
             }
+            // The driver can brake to wait for the rear row and then
+            // brake again for a close outside pass. If the partner is
+            // still moving across on a steady heading, start to open
+            // the gap before the second brake demand.
+            if traffic.len() == 2
+                && clear
+                && lead > length + 0.30
+                && lead < ROW_M
+                && forward < LANE_SPEED
+                && closing > MIN_CLOSING_MPS
+                // If the partner can cross the full side gap for
+                // contact within the two-second preview, keep the
+                // usual speed control for a fast lane change.
+                && closing * 2. < width
+                && other.yaw_rate == 0.
+                && lateral > width
+                && lane.straight(progress, sin, cos)
+            {
+                if let Some(car) = outside_cars().find(|c| c.gap < 0. && c.can_cause_braking()) {
+                    let along = body.velocity[0] * cos + body.velocity[1] * sin;
+                    let start = along > forward
+                        && car.overlaps_entry(forward, lateral - width, closing)
+                        && lane.straight(progress + forward * RESPONSE_S, sin, cos);
+                    if let Some(plan) = car.rear_reserve(
+                        numbers[report.index],
+                        lead,
+                        forward,
+                        start,
+                        pos.rear_reserve,
+                        tick,
+                    ) {
+                        crossings[i].rear_reserve = Some(plan);
+                        gap = ROW_M;
+                    }
+                }
+            }
             let request = forward + (gap - lead) / RESPONSE_S;
             // A slower partner can stay on the inside after it cancels
             // a lane change. On a straight, waiting for a speed advantage
@@ -1287,6 +1341,32 @@ mod tests {
                 assert_eq!(first.number, expected);
             }
         }
+    }
+
+    #[test]
+    fn reserve_space_only_for_an_entry_during_the_outside_pass() {
+        let mut car = OutsideCar {
+            number: 20,
+            speed: PACE + 12.,
+            gap: -9.,
+            margin: 0.06,
+            offset: 2.06,
+        };
+        let forward = 13.;
+        let finish = 15. / (car.speed - forward) + RESPONSE_S;
+        // The partner closes at 1 m/s. The outside car can take
+        // 0.75 s to draw level. Keep both time limits exclusive.
+        assert!(!car.overlaps_entry(forward, 0.75, 1.));
+        assert!(car.overlaps_entry(forward, 0.75_f64.next_up(), 1.));
+        assert!(car.overlaps_entry(forward, finish.next_down(), 1.));
+        assert!(!car.overlaps_entry(forward, finish, 1.));
+        assert!(!car.overlaps_entry(forward, 0.80, 0.));
+        assert!(!car.overlaps_entry(forward, 0.80, 2.));
+        car.speed = car.speed.next_down();
+        assert!(!car.overlaps_entry(forward, 0.80, 1.));
+        car.speed = PACE + 12.;
+        car.gap = 0.;
+        assert!(!car.overlaps_entry(forward, 0.2, 1.));
     }
 
     #[test]

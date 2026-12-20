@@ -1477,6 +1477,16 @@ fn leave_room_when_the_partner_gains_on_us_after_braking() {
             1.856227,
             (1, 0),
         ),
+        // The partner still moves across when the driver first
+        // brakes for the rear row. The outside pass requires the
+        // brake again while the partner turns away.
+        (
+            161.62883,
+            (0.43733, 1.01196, 13.2532, 0.89275),
+            (27.81998, 2.065, 32.62775),
+            1.842307,
+            (12, 0),
+        ),
     ] {
         for slot in [1, 2] {
             for (interval, phase) in [timing, (40, 39)] {
@@ -1502,9 +1512,54 @@ fn leave_room_when_the_partner_gains_on_us_after_braking() {
                 assert!(run.brakes.iter().any(|t| *t < 2 * HZ));
                 if outside.1 < 2.10 {
                     assert!(run.brakes.iter().any(|t| (3 * HZ..4 * HZ).contains(t)));
+                    assert!(run
+                        .brakes
+                        .windows(2)
+                        .any(|w| w[0] < 3 * HZ && w[1] < 4 * HZ && w[1] > w[0] + 1));
                 }
             }
         }
+    }
+}
+
+#[test]
+fn keep_the_normal_pace_for_a_fast_uninterrupted_lane_change() {
+    let course = ClosedCourse::mixed().unwrap();
+    for (slot, station, change, outside, timing) in [
+        (
+            2,
+            143.800556,
+            (-0.068697, 0.633289, 11.828394, 1.23732),
+            (24.940381, 2.020226, 35.840413),
+            (1, Some(0)),
+        ),
+        (
+            1,
+            141.761359,
+            (-0.349805, 1.090565, 11.011143, 1.202888),
+            (20.613309, 2.079251, 31.713336),
+            (1, None),
+        ),
+        (
+            2,
+            78.735322,
+            (-0.262224, 1.098441, 10.122685, 1.188835),
+            (25.568937, 2.022815, 33.226152),
+            (40, None),
+        ),
+    ] {
+        let mut field = AssignedField::new(&course, &[slot, 3, 4]).unwrap();
+        let run = timed_reports(
+            &mut field,
+            slot,
+            station,
+            change,
+            false,
+            timing,
+            Some(outside),
+        );
+        assert_eq!(run.contact_ticks, 0, "station {station}");
+        assert!(run.min_follow_m > 4.8);
     }
 }
 
