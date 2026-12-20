@@ -1624,6 +1624,31 @@ fn keep_the_same_pair_clear_as_the_rear_gap_and_distance_to_the_bend_change() {
 }
 
 #[test]
+fn check_the_same_pair_after_two_missing_outside_reports() {
+    let course = ClosedCourse::mixed().unwrap();
+    for slot in [1, 2] {
+        let mut field = AssignedField::new(&course, &[slot, 3, 4]).unwrap();
+        let run = simulate_reports(
+            &mut field,
+            slot,
+            154.22031,
+            (0.573, 0.98499, 15.04082, 0.84775),
+            false,
+            Reports {
+                steps: 14 * HZ,
+                cancel_after_s: Some(1.899413 - 0.98499),
+                // Each missing report removes the car for 40 steps.
+                missing_outside: 840..920,
+                ..Reports::new(40, Some(39))
+            },
+            Some((29.31952, 2.065, 27.47922)),
+        );
+        assert_eq!(run.contact_ticks, 0, "slot {slot}");
+        assert!(run.min_follow_m > 4.8);
+    }
+}
+
+#[test]
 fn keep_space_at_the_bend_after_a_break_in_the_outside_pass() {
     let course = ClosedCourse::mixed().unwrap();
     for (station, change, outside, turn_s, reports) in [

@@ -208,7 +208,9 @@ impl OutsideCar {
         let same_pair = previous.is_some_and(|old| old.pair == pair && tick <= old.until);
         (can_start || same_pair).then_some(RearReserve {
             pair,
-            until: tick.saturating_add(u64::from(HZ) / 5),
+            // Count missing steps from the next step. At 400 Hz the
+            // pair can return after 80 consecutive missing steps.
+            until: tick.saturating_add(1 + u64::from(HZ) / 5),
         })
     }
 
@@ -1282,7 +1284,8 @@ mod tests {
         let plan = car.rear_reserve(10, 5.5, 15., true, None, 100).unwrap();
         assert!(plan.keep(&[10], 179));
         assert!(plan.keep(&[20], 179));
-        assert!(!plan.keep(&[10], 180));
+        assert!(plan.keep(&[10], 180));
+        assert!(!plan.keep(&[10], 181));
         assert!(!plan.keep(&[30], 110));
         assert!(!plan.keep(&[], 110));
         assert!(!plan.keep(&[20, 10], 110));
@@ -1294,7 +1297,8 @@ mod tests {
                 .is_some()
         };
         assert!(keep(&car, 10, 180));
-        assert!(!keep(&car, 10, 181));
+        assert!(keep(&car, 10, 181));
+        assert!(!keep(&car, 10, 182));
         assert!(!keep(&car, 11, 160));
         car.number = 21;
         assert!(!keep(&car, 10, 160));
