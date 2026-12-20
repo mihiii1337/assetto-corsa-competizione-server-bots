@@ -891,6 +891,72 @@ fn finish_the_yield_when_a_report_omits_cars_before_the_bend() {
 }
 
 #[test]
+fn keep_room_for_the_row_partner_when_the_outside_car_turns_away() {
+    let course = ClosedCourse::mixed().unwrap();
+    for (station, change, outside, straighten_s, turn, interval, phase) in [
+        (
+            158.70469,
+            (-0.45196, 0.30846, 9.02128, 0.92542),
+            (25.80035, 2.29575, 25.83374),
+            1.639498,
+            (600, 0.12),
+            1,
+            0,
+        ),
+        (
+            161.41007,
+            (-0.6235, 0.65058, 10.22587, 0.63274),
+            (26.51162, 2.31176, 28.57674),
+            2.400077,
+            (660, 0.12),
+            1,
+            0,
+        ),
+        // The outside car can pass before the bend even when the
+        // next full second of travel includes the bend.
+        (
+            175.17393,
+            (1.08497, 0.53112, 13.12872, 0.64972),
+            (35.96915, 2.30823, 26.07686),
+            2.466579,
+            (1294, 0.125),
+            40,
+            4,
+        ),
+        // The other car in the row stays in its own lane.
+        (
+            161.06603,
+            (-0.36386, 1.17291, 15.53772, 0.88631),
+            (37.85042, 2.065, 28.37246),
+            1.682114,
+            (1274, 0.102),
+            12,
+            5,
+        ),
+    ] {
+        for slot in [1, 2] {
+            let mut field = AssignedField::new(&course, &[slot, 3, 4]).unwrap();
+            let run = simulate_reports(
+                &mut field,
+                slot,
+                station,
+                change,
+                false,
+                Reports {
+                    steps: 14 * HZ,
+                    cancel_after_s: Some(straighten_s - change.1),
+                    outside_turn: Some(turn),
+                    ..Reports::new(interval, Some(phase))
+                },
+                Some(outside),
+            );
+            assert_eq!(run.contact_ticks, 0, "slot {slot} at {station} m");
+            assert!(run.min_follow_m > 4.8);
+        }
+    }
+}
+
+#[test]
 fn keep_braking_if_the_outside_car_turns_away_during_the_crossing() {
     let course = ClosedCourse::mixed().unwrap();
     for slot in [1, 2] {
@@ -2350,7 +2416,7 @@ fn simulate_reports(
             let x = start - lead - behind + speed * f64::from(tick) / f64::from(HZ);
             if let Some((from, rate)) = outside_turn.filter(|&(from, _)| tick > from) {
                 // Sample a circular arc at every step.
-                assert!(rate > 0. && interval == 1);
+                assert!(rate > 0.);
                 let dt = f64::from(tick - from) / f64::from(HZ);
                 let (sin, cos) = (dt * rate).sin_cos();
                 let radius = speed / rate;
@@ -2374,6 +2440,7 @@ fn simulate_reports(
     let mut reversed = false;
     let mut show_partner = true;
     let mut show_outside = false;
+    let mut outside_report = report;
     for tick in 0..steps {
         // A contact between local cars fails the step. Check each local
         // car against the observed car at the end of the same step.
@@ -2392,7 +2459,14 @@ fn simulate_reports(
                 reversed = !reversed;
             }
         }
-        let mut cars = [report, third(tick).unwrap_or(report)];
+        // Project the last report between samples. Use the actual
+        // arc only for a new report and for the contact check below.
+        if fresh || outside_turn.is_none() {
+            outside_report = third(tick).unwrap_or(report);
+        } else {
+            advance(&mut outside_report);
+        }
+        let mut cars = [report, outside_report];
         let mut numbers = [100, 200];
         if reversed && show_partner && show_outside {
             cars.reverse();

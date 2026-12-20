@@ -923,6 +923,19 @@ impl RollingField {
                 && !crossings[i].behind
                 && !crossings[i].brake
             {
+                // Braking for a car that turns away can put our tail
+                // in the path of the partner. Allow room to match the
+                // partner speed at 6 m/s² before we change the response.
+                const MATCH_ACCEL_MPS2: f64 = 6.;
+                let match_distance = gain.min(0.).powi(2) / (2. * MATCH_ACCEL_MPS2);
+                if clear
+                    && lateral < width + 0.5
+                    && closing >= -PARALLEL_MPS
+                    && (closing > PARALLEL_MPS || lateral < width)
+                    && lead > length + 0.30 + match_distance
+                {
+                    crossings[i].pass.outward_side = -side;
+                }
                 // The driver can brake for a bend even if the outside car
                 // has more than 0.5 m of side clearance. Track the pair
                 // over the same distance that the driver checks.
