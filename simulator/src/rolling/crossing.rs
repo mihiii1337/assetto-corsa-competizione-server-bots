@@ -188,6 +188,8 @@ pub(super) struct Crossing {
     pub shift_allowed: bool,
     pub outside_pass: OutsidePass,
     pub passing_pair: Option<PassingPair>,
+    // Distance behind the leader to reserve for a row partner in a bend.
+    pub partner_behind_m: f64,
     pub pass: FormationPass,
     behind: bool,
 }
@@ -712,7 +714,19 @@ impl RollingField {
                     crossings[i].shift = self.lateral_space(i, traffic, Clearance::Straight);
                 }
             }
-            if lateral.abs() >= 2. * OFFSET_M {
+            // A partner can cross behind us and stay on a straight
+            // heading as we turn towards it. Keep the front gap open
+            // until the cars are clear. Start only near the stop gap.
+            // A later change can put the follower beside the partner.
+            let returning = lateral < -width
+                && lateral > -2. * OFFSET_M - body.half_width
+                && closing <= 0.3
+                && lead > length
+                && lead < ROW_M
+                && (lead <= STOP_GAP_M + 0.30 || pos.room_for_partner)
+                && other.yaw_rate == 0.
+                && side * (lane.line.heading(progress + 4.) - heading).sin() < -0.02;
+            if lateral.abs() >= 2. * OFFSET_M && !returning {
                 continue;
             }
 
@@ -737,11 +751,14 @@ impl RollingField {
             }
             // If the other car will fall a full stop gap behind within
             // one second, do not wait for the rear driver to catch up.
-            let clear = lead > 0.
-                && (lead + (speed - forward) > STOP_GAP_M
-                    || lead > body.half_length + other.half_length)
-                && (closing > 0.3 || lateral.abs() < body.half_width + other.half_width + 0.5)
-                && lateral.abs() < 2. * OFFSET_M - 0.1;
+            let clear = returning
+                || (lead > 0.
+                    && (lead + gain > STOP_GAP_M || lead > length)
+                    && (closing > 0.3 || lateral.abs() < width + 0.5)
+                    && lateral.abs() < 2. * OFFSET_M - 0.1);
+            if returning {
+                crossings[i].partner_behind_m = lead;
+            }
 
             // An outside car can cause a brake demand that puts our
             // tail in the path of the other car in this row. For a

@@ -1307,6 +1307,76 @@ fn hold_the_gap_at_low_speed_while_the_outside_car_passes() {
 }
 
 #[test]
+fn leave_room_between_rows_when_the_road_turns_towards_a_partner() {
+    let course = ClosedCourse::mixed().unwrap();
+    // The partner stays on a straight heading after it crosses behind
+    // the leader. Check both local rows through the bend. An eight-second
+    // test ends before the local follower catches the leader.
+    for (station, change, outside) in [
+        (
+            121.64401,
+            (0.03818, 1.11304, 15.31779, 0.77263),
+            (24.92128, 2.46756, 29.7278),
+        ),
+        (
+            126.26869,
+            (0.545414, 0.997729, 12.708604, 0.653788),
+            (20.886287, 2.370136, 22.881409),
+        ),
+        (
+            123.7972,
+            (-0.507229, 0.766802, 14.083467, 0.760574),
+            (23.599343, 2.123632, 23.256954),
+        ),
+    ] {
+        for slot in [1, 2] {
+            for slots in [[slot, 3, 4], [4, 3, slot]] {
+                for (interval, phase) in [(1, None), (8, Some(4)), (40, Some(17))] {
+                    let mut field = AssignedField::new(&course, &slots).unwrap();
+                    let run = simulate_reports(
+                        &mut field,
+                        slot,
+                        station,
+                        change,
+                        false,
+                        Reports {
+                            steps: 14 * HZ,
+                            ..Reports::new(interval, phase)
+                        },
+                        Some(outside),
+                    );
+                    assert_eq!(run.contact_ticks, 0, "{station} {slots:?} {interval}");
+                    assert!(
+                        run.min_follow_m > 6.,
+                        "{station} {slots:?} {}",
+                        run.min_follow_m
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn do_not_open_a_gap_after_the_partner_falls_back_too_far() {
+    let course = ClosedCourse::mixed().unwrap();
+    let mut field = AssignedField::new(&course, &[1, 3, 4]).unwrap();
+    let run = simulate_reports(
+        &mut field,
+        1,
+        139.382928,
+        (0.215839, 0.663956, 10.665146, 0.648665),
+        false,
+        Reports {
+            steps: 14 * HZ,
+            ..Reports::new(8, Some(7))
+        },
+        Some((10.579962, 2.275179, 30.765468)),
+    );
+    assert_eq!(run.contact_ticks, 0);
+}
+
+#[test]
 fn check_the_rear_gap_before_the_partner_enters_the_lane() {
     let course = ClosedCourse::mixed().unwrap();
     for slot in [1, 2] {
