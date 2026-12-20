@@ -13,6 +13,7 @@ use std::{
     path::PathBuf,
 };
 
+pub(super) const LINE_BATCH: usize = 6;
 const LOG_LIMIT: u64 = 64 * 1024 * 1024;
 type Point = [f64; 2];
 

@@ -233,7 +233,7 @@ pub(in super::super) fn estimate(
         lines.push(csv);
         // A narrow pit straight can require a different approach.
         // Bound the number of complete laps for both passes.
-        if lines.len() == 6 {
+        if lines.len() == 2 * super::LINE_BATCH {
             break;
         }
     }

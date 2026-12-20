@@ -80,7 +80,8 @@ fn save_one_practice_and_create_only_missing_files_on_retry() {
     let error = record_missing(&map, 300, &stopped, |_, _| unreachable!()).unwrap_err();
     assert_eq!(error.kind(), std::io::ErrorKind::Interrupted);
     let mut job = Setup::new(&map).unwrap();
-    job.measure(&practice, Some(&first), Some(&log)).unwrap();
+    job.measure(&practice, Some(&first), Some(&log), &AtomicBool::new(false))
+        .unwrap();
     assert_eq!(
         job.publish(&map, &stopped).unwrap_err().kind(),
         std::io::ErrorKind::Interrupted
@@ -161,6 +162,79 @@ fn record_all_four_files_in_an_empty_circuit_folder() {
     server_track::load(OsStr::new("barcelona"), &folder, None).unwrap();
     for tail in [LINE, SECTORS, HEIGHT, LANE] {
         fs::remove_file(folder.join(format!("catalunya{tail}"))).unwrap();
+    }
+    fs::remove_dir(folder).unwrap();
+}
+
+#[test]
+fn check_the_next_batch_without_reusing_files_from_a_failed_lap() {
+    let folder = std::env::temp_dir().join(format!("later-line-{}", std::process::id()));
+    fs::create_dir(&folder).unwrap();
+    let map = folder.join("catalunya-raceline.csv");
+    let line = CircuitLine::new(&mixed_loop()).unwrap();
+    let cars = [
+        (42, 150),
+        (77, 125),
+        (5, 100),
+        (6, 175),
+        (7, 200),
+        (8, 225),
+        (9, 250),
+    ];
+    let (practice, first, log) = field(&line, &cars);
+    let mut lines = vec![b"x,z\n".to_vec(); sectors::LINE_BATCH];
+    let valid = sectors::estimate_lines(&practice, &log, "barcelona").unwrap();
+    lines.extend(valid);
+    let mut setup = Setup::new(&map).unwrap();
+    let measure = |setup: &mut Setup, stop| {
+        setup.measure_lines(
+            &practice,
+            Some(&first),
+            &log,
+            &lines,
+            &AtomicBool::new(stop),
+        )
+    };
+    assert_eq!(
+        measure(&mut setup, true).unwrap_err().kind(),
+        io::ErrorKind::Interrupted
+    );
+    measure(&mut setup, false).unwrap();
+    let csv = fs::read(setup.path(LINE)).unwrap();
+    assert!(lines[sectors::LINE_BATCH..].contains(&csv));
+    server_track::load(OsStr::new("barcelona"), &setup.folder, None).unwrap();
+    assert_eq!(fs::read_dir(&folder).unwrap().count(), 0);
+    fs::remove_dir(folder).unwrap();
+}
+
+#[test]
+fn retain_only_the_first_fallback_and_prefer_a_measured_merge() {
+    let folder = std::env::temp_dir().join(format!("merge-choice-{}", std::process::id()));
+    fs::create_dir(&folder).unwrap();
+    let trial = |mode, marker| {
+        let mut trial = Setup::new(&folder.join("catalunya-raceline.csv")).unwrap();
+        trial.exit = mode;
+        for suffix in [LINE, SECTORS, HEIGHT, LANE] {
+            fs::write(trial.path(suffix), [marker]).unwrap();
+        }
+        trial
+    };
+    let mut fallback = None;
+    for id in [1_u8, 2] {
+        let attempt = trial(layout::Estimate::Offset, id);
+        let path = attempt.folder.clone();
+        assert!(attempt.select(&mut fallback).is_none());
+        assert_eq!(path.exists(), id == 1);
+    }
+    let best = trial(layout::Estimate::OffsetWithMeasuredMerge, 3)
+        .select(&mut fallback)
+        .unwrap();
+    for suffix in [LINE, SECTORS, HEIGHT, LANE] {
+        assert_eq!(
+            fs::read(fallback.as_ref().unwrap().path(suffix)).unwrap(),
+            [1]
+        );
+        assert_eq!(fs::read(best.path(suffix)).unwrap(), [3]);
     }
     fs::remove_dir(folder).unwrap();
 }

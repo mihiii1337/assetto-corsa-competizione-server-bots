@@ -157,8 +157,8 @@ fn exclude_the_player_box_from_the_graphics_page() {
     let result = estimate(parked, &practice, &map);
     std::fs::remove_file(map).unwrap();
     std::fs::remove_dir(folder).unwrap();
-    let (data, adjusted) = result.unwrap();
-    assert!(!adjusted);
+    let (data, mode) = result.unwrap();
+    assert_eq!(mode, Estimate::Standard);
     let layout = pits::lane(&data[..]).unwrap();
     assert_eq!(layout.boxes, [(1, first.cars[&5]), (2, first.cars[&42])]);
 }

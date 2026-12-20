@@ -49,7 +49,7 @@ struct Setup {
     stem: &'static str,
     folder: PathBuf,
     inputs: Vec<&'static str>,
-    adjusted: bool,
+    exit: layout::Estimate,
     straightened: bool,
     outputs: Vec<&'static str>,
 }
@@ -89,7 +89,7 @@ impl Setup {
             stem,
             folder,
             inputs: Vec::new(),
-            adjusted: false,
+            exit: layout::Estimate::Standard,
             straightened: false,
             outputs: Vec::new(),
         };
@@ -147,6 +147,7 @@ impl Setup {
         practice: &Practice,
         first: Option<&Frame>,
         log: Option<&str>,
+        stop: &AtomicBool,
     ) -> io::Result<()> {
         if !self.outputs.contains(&LINE) {
             self.measure_lap(practice, log)?;
@@ -154,49 +155,86 @@ impl Setup {
         }
         let log = log.ok_or_else(|| io::Error::other("Cannot read AC2.log."))?;
         let lines = sectors::estimate_lines(practice, log, self.id)?;
+        self.measure_lines(practice, first, log, &lines, stop)
+    }
+
+    fn measure_lines(
+        &mut self,
+        practice: &Practice,
+        first: Option<&Frame>,
+        log: &str,
+        lines: &[Vec<u8>],
+        stop: &AtomicBool,
+    ) -> io::Result<()> {
         let mut reason = String::new();
-        let mut alternatives = Vec::new();
-        for bytes in lines {
-            // Each attempt has its own empty folder. Never combine a new
-            // line with the measurements from a different drive.
-            let mut trial = Self::new(&self.path(LINE))?;
-            layout::save_layout(&trial.path(LINE), &bytes)?;
-            if let Err(e) = trial.measure_lap(practice, Some(log)) {
-                reason = e.to_string();
+        let mut retry = String::new();
+        let mut fallback = None;
+        for batch in lines.chunks(sectors::LINE_BATCH) {
+            let mut alternatives = Vec::new();
+            for bytes in batch {
+                check_stop(stop)?;
+                // Each attempt owns its line, sectors, heights and lane.
+                let mut trial = Self::new(&self.path(LINE))?;
+                layout::save_layout(&trial.path(LINE), bytes)?;
+                if let Err(e) = trial.measure_lap(practice, Some(log)) {
+                    reason = e.to_string();
+                    continue;
+                }
+                match trial.finish(practice, first) {
+                    Ok(()) => {
+                        if let Some(selected) = trial.select(&mut fallback) {
+                            *self = selected;
+                            return Ok(());
+                        }
+                    }
+                    Err(e) => {
+                        if let Some(line) = first.and_then(|f| straight::estimate(bytes, f)) {
+                            alternatives.push(line);
+                        }
+                        reason = e.to_string();
+                    }
+                }
+            }
+            // Do not try a different straight if the fallback uses an original line.
+            if fallback.as_ref().is_some_and(|t| !t.straightened) {
                 continue;
             }
-            match trial.finish(practice, first) {
-                Ok(()) => {
-                    *self = trial;
-                    return Ok(());
-                }
-                Err(e) => {
-                    if let Some(line) = first.and_then(|f| straight::estimate(&bytes, f)) {
-                        alternatives.push(line);
+            for bytes in alternatives {
+                check_stop(stop)?;
+                let mut trial = Self::new(&self.path(LINE))?;
+                layout::save_layout(&trial.path(LINE), &bytes)?;
+                match trial
+                    .measure_lap(practice, Some(log))
+                    .and_then(|_| trial.finish(practice, first))
+                {
+                    Ok(()) => {
+                        trial.straightened = true;
+                        if let Some(selected) = trial.select(&mut fallback) {
+                            *self = selected;
+                            return Ok(());
+                        }
                     }
-                    reason = e.to_string();
+                    Err(e) => retry = format!(" Last attempt with a straight section. {e}"),
                 }
             }
         }
-        let mut retry = String::new();
-        for bytes in alternatives {
-            let mut trial = Self::new(&self.path(LINE))?;
-            layout::save_layout(&trial.path(LINE), &bytes)?;
-            match trial
-                .measure_lap(practice, Some(log))
-                .and_then(|_| trial.finish(practice, first))
-            {
-                Ok(()) => {
-                    trial.straightened = true;
-                    *self = trial;
-                    return Ok(());
-                }
-                Err(e) => retry = format!(" Last attempt with a straight section. {e}"),
-            }
+        if let Some(selected) = fallback {
+            *self = selected;
+            return Ok(());
         }
         Err(io::Error::other(format!(
             "No recorded line passed all checks. {reason}{retry} Supply a racing line or record again."
         )))
+    }
+
+    // Keep the first complete set with an estimated transition. Use it
+    // only if no later trial can keep the measured merge on an adjusted lane.
+    fn select(self, fallback: &mut Option<Self>) -> Option<Self> {
+        if self.exit != layout::Estimate::Offset {
+            return Some(self);
+        }
+        fallback.get_or_insert(self);
+        None
     }
 
     fn measure_lap(&self, practice: &Practice, log: Option<&str>) -> io::Result<()> {
@@ -225,8 +263,8 @@ impl Setup {
             }
             let parked =
                 first.ok_or_else(|| io::Error::other("Start the recorder in the garage."))?;
-            let (bytes, adjusted) = layout::estimate(parked, practice, &line)?;
-            self.adjusted = adjusted;
+            let (bytes, mode) = layout::estimate(parked, practice, &line)?;
+            self.exit = mode;
             layout::save_layout(&self.path(LANE), &bytes)?;
         }
         server_track::load(self.id.as_ref(), &self.folder, None)?;
@@ -262,15 +300,16 @@ impl Setup {
             })?;
             saved.push(format!("{}{suffix}", self.stem));
         }
-        let check = if self.straightened && self.adjusted {
+        let adjusted = self.exit != layout::Estimate::Standard;
+        let check = if self.straightened && adjusted {
             "The app straightened the estimated line and adjusted the pit path. Check the track limits, walls, merge point and timing lines in the game."
         } else if self.straightened {
             "The app straightened the estimated line near the boxes. Check the track limits, pit path, walls and timing lines in the game."
-        } else if self.outputs.contains(&LINE) && self.adjusted {
+        } else if self.outputs.contains(&LINE) && adjusted {
             "Estimated racing line and adjusted pit path. Check the walls and timing lines."
         } else if self.outputs.contains(&LINE) {
             "Estimated racing line. Check the track limits, pit boxes and timing lines."
-        } else if self.adjusted {
+        } else if adjusted {
             layout::ADJUSTED
         } else {
             "Check the pit boxes and timing lines."
@@ -303,7 +342,7 @@ pub fn record_missing(
     let first = garage.as_ref().map(layout::Garage::first).transpose()?;
     let bytes = log.map(sectors::read_log).transpose()?;
     let text = bytes.as_deref().map(String::from_utf8_lossy);
-    job.measure(&practice, first, text.as_deref())?;
+    job.measure(&practice, first, text.as_deref(), stop)?;
     job.publish(map, stop)
 }
 
@@ -315,7 +354,7 @@ fn save(
     log: Option<&str>,
 ) -> io::Result<String> {
     let mut job = Setup::new(map)?;
-    job.measure(practice, first, log)?;
+    job.measure(practice, first, log, &AtomicBool::new(false))?;
     job.publish(map, &AtomicBool::new(false))
 }
 
