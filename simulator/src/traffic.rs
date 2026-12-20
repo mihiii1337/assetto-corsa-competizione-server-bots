@@ -223,7 +223,8 @@ pub fn clear_to_merge(
         // sweep and rotation. Do not project a new departure from this
         // drift alone (90 m of extra travel over six seconds).
         // Preserve the acceleration allowance for traffic in the lane.
-        let adjacent = y.abs() > side;
+        let end_y = y + vy * horizon;
+        let adjacent = (y > side && end_y > side) || (y < -side && end_y < -side);
         let extra = if speed > 0. && (!adjacent || speed > 0.002) {
             0.5 * ACCEL_MPS2 * horizon * horizon / speed
         } else {
@@ -295,6 +296,11 @@ mod tests {
         assert!(!clear([car(-12., 2.754, 0., -0.001)]));
         assert!(!clear([car(-12., 5., 0., -0.003)]));
         assert!(!clear([car(-40., 0., 0.001, 0.)]));
+        // Drift can reach the lane before the start of the reservation.
+        for sign in [-1., 1.] {
+            assert!(!clear([car(-22., sign * 2.751, 0.001, -sign * 0.0004)]));
+            assert!(clear([car(-22., sign * 2.753, 0.001, -sign * 0.0004)]));
+        }
     }
 
     #[test]
