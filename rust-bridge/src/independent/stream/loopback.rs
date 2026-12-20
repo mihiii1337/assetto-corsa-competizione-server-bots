@@ -19,6 +19,8 @@ struct Peer {
     moving: BTreeSet<u16>,
     location: Option<u8>,
     grid: Option<Vec<u8>>,
+    plan: Option<crate::independent::StartPlan>,
+    race: Option<Vec<u8>>,
 }
 
 impl Drop for Peer {
@@ -28,7 +30,7 @@ impl Drop for Peer {
 }
 
 impl Peer {
-    fn open(i: u16, track: &str) -> Self {
+    fn open(i: u16, track: &str, lap_m: Option<f64>) -> Self {
         let join = Join {
             host: Ipv4Addr::LOCALHOST,
             tcp: 49632,
@@ -75,6 +77,10 @@ impl Peer {
             moving: BTreeSet::new(),
             location: None,
             grid: None,
+            plan: lap_m.map(|length| {
+                crate::independent::StartPlan::read(&welcome, track, length).unwrap()
+            }),
+            race: None,
         }
     }
 
@@ -84,7 +90,9 @@ impl Peer {
                 Ok(m) if m[0] == 63 => self.grid = Some(m),
                 Ok(m) => {
                     let s = Schedule::decode(&m).expect("Invalid schedule");
-                    if s.kind == 4 && s.present == 63 && start.is_none() {
+                    if s.kind == 10 && s.present >= 3 && self.plan.is_some() {
+                        self.race = Some(m);
+                    } else if s.kind == 4 && s.present == 63 && start.is_none() {
                         *start = Some((m, Instant::now()));
                     }
                 }
@@ -121,6 +129,18 @@ impl Peer {
 #[test]
 #[ignore = "requires an isolated loopback server, qualifying, a race and local circuit files"]
 fn private_qualifying() {
+    run_field(false);
+}
+
+#[test]
+#[ignore = "requires an isolated loopback server, qualifying and a short formation"]
+fn private_short_start() {
+    run_field(true);
+}
+
+type Peers = BTreeMap<u16, Peer>;
+
+fn run_field(race: bool) {
     let track = std::env::var("BOT_TEST_TRACK").unwrap();
     let folder = std::env::var_os("BOT_TEST_LAYOUTS").unwrap();
     let count: u16 = std::env::var("BOT_TEST_CARS").unwrap().parse().unwrap();
@@ -148,7 +168,7 @@ fn private_qualifying() {
     let (course, reports) = course(&args).unwrap();
     let mut peers = BTreeMap::new();
     for i in 0..count {
-        let peer = Peer::open(i, &track);
+        let peer = Peer::open(i, &track, race.then(|| course.length_m()));
         assert!(peers.insert(peer.car.number, peer).is_none());
     }
     let mut start = None;
@@ -159,21 +179,7 @@ fn private_qualifying() {
     let mut tick = 0;
     let mut done = false;
     while peers.values().any(|p| p.grid.is_none()) {
-        let ping = Instant::now() >= next_ping;
-        assert!(
-            Instant::now() < deadline,
-            "Check the qualifying schedule and the race grid."
-        );
-        for peer in peers.values_mut() {
-            if ping {
-                let [lo, hi] = peer.car.connection_id.to_le_bytes();
-                peer.udp.send(&[0x13, lo, hi]).unwrap();
-            }
-            peer.poll(&mut start);
-        }
-        if ping {
-            next_ping = Instant::now() + Duration::from_secs(1);
-        }
+        poll(&mut peers, &mut start, &mut next_ping, deadline);
         if done || peers.values().any(|p| p.grid.is_some()) || start.is_none() {
             thread::sleep(Duration::from_millis(10));
             continue;
@@ -189,16 +195,7 @@ fn private_qualifying() {
                 .collect();
             json!({"op":"pitclock","index":schedule[1],"schedule":schedule,"epoch":1,"startMs":0,"cars":cars})
         } else {
-            let target = *origin + Duration::from_millis((tick + 12) * 5 / 2);
-            thread::sleep(target.saturating_duration_since(Instant::now()));
-            let dest: Vec<_> = peers
-                .values()
-                .map(|p| {
-                    json!({"number":p.car.number,"carId":p.car.car_id,
-                    "connectionId":p.car.connection_id,"sequence":p.sequence})
-                })
-                .collect();
-            json!({"op":"advance","epoch":1,"ticks":12,"updates":dest})
+            advance(&peers, *origin, tick, 1)
         };
         let Response::Once(reply) = handle(
             &course,
@@ -210,37 +207,8 @@ fn private_qualifying() {
         .unwrap() else {
             unreachable!()
         };
-        let row = reply.fields;
+        let row = send(&mut peers, reply, false);
         tick = row["tick"].as_u64().unwrap();
-        for key in ["locationFrames", "updates", "timingFrames"] {
-            let frames = if key == "updates" {
-                json!(reply.updates)
-            } else {
-                row[key].clone()
-            };
-            for frame in frames.as_array().into_iter().flatten() {
-                let number = u16::try_from(frame["number"].as_u64().unwrap()).unwrap();
-                let p = peers.get_mut(&number).unwrap();
-                let bytes: Vec<u8> = serde_json::from_value(frame["bytes"].clone()).unwrap();
-                if key == "updates" {
-                    p.udp.send(&bytes).unwrap();
-                    p.sequence = p.sequence.wrapping_add(1);
-                } else {
-                    if key == "locationFrames" {
-                        let [lo, hi] = p.car.car_id.to_le_bytes();
-                        let next = match p.location {
-                            None => 2,
-                            Some(2) => 1,
-                            _ => panic!("Unexpected location change for car {number}."),
-                        };
-                        assert_eq!(bytes, [4, 0, 0x32, lo, hi, next]);
-                        p.location = Some(next);
-                        println!("Car {number} location {next} at {} ms.", tick * 5 / 2);
-                    }
-                    p.tcp.write_all(&bytes).unwrap();
-                }
-            }
-        }
         for lap in row["laps"].as_array().unwrap() {
             assert_eq!(lap["valid"], true);
             let number = lap["number"].as_u64().unwrap() as u16;
@@ -268,21 +236,205 @@ fn private_qualifying() {
             row.slot,
             row.qualifying_ms
         );
-        assert_eq!(peer.location, Some(1));
-        for other in peers.values().filter(|p| p.car != peer.car) {
-            assert!(
-                peer.moving.contains(&other.car.car_id),
-                "Car {} did not receive motion from car {}.",
-                peer.car.number,
-                other.car.number
-            );
+        if !race {
+            assert_eq!(peer.location, Some(1));
+            for other in peers.values().filter(|p| p.car != peer.car) {
+                assert!(
+                    peer.moving.contains(&other.car.car_id),
+                    "Car {} did not receive motion from car {}.",
+                    peer.car.number,
+                    other.car.number
+                );
+            }
+        }
+        if race && peer.best.is_none() {
+            // A short qualifying session can end before the first timed lap.
+            continue;
         }
         let best = peer
             .best
             .expect("Allow more time for the last car to set a lap.");
         assert_eq!(u64::from(row.qualifying_ms), best);
     }
-    assert!(rows
-        .windows(2)
-        .all(|r| r[0].qualifying_ms <= r[1].qualifying_ms));
+    if race {
+        drop(field);
+        check_start(course, reports, peers);
+    } else {
+        assert!(rows
+            .windows(2)
+            .all(|r| r[0].qualifying_ms <= r[1].qualifying_ms));
+    }
+}
+
+fn poll(
+    peers: &mut Peers,
+    start: &mut Option<(Vec<u8>, Instant)>,
+    next_ping: &mut Instant,
+    deadline: Instant,
+) {
+    let ping = Instant::now() >= *next_ping;
+    assert!(
+        Instant::now() < deadline,
+        "Check the session schedule and the race grid."
+    );
+    for peer in peers.values_mut() {
+        if ping {
+            let [lo, hi] = peer.car.connection_id.to_le_bytes();
+            peer.udp.send(&[0x13, lo, hi]).unwrap();
+        }
+        peer.poll(start);
+    }
+    if ping {
+        *next_ping = Instant::now() + Duration::from_secs(1);
+    }
+}
+
+fn advance(peers: &Peers, origin: Instant, tick: u64, epoch: u64) -> Value {
+    let target = origin + Duration::from_millis((tick + 12) * 5 / 2);
+    thread::sleep(target.saturating_duration_since(Instant::now()));
+    let dest: Vec<_> = peers
+        .values()
+        .map(|p| {
+            json!({"number":p.car.number,"carId":p.car.car_id,
+                    "connectionId":p.car.connection_id,"sequence":p.sequence})
+        })
+        .collect();
+    json!({"op":"advance","epoch":epoch,"ticks":12,"updates":dest})
+}
+
+fn send(peers: &mut Peers, reply: Reply<'_>, race: bool) -> Value {
+    let row = reply.fields;
+    let tick = row["tick"].as_u64().unwrap();
+    for key in ["locationFrames", "updates", "timingFrames"] {
+        let frames = if key == "updates" {
+            json!(reply.updates)
+        } else {
+            row[key].clone()
+        };
+        for frame in frames.as_array().into_iter().flatten() {
+            let number = u16::try_from(frame["number"].as_u64().unwrap()).unwrap();
+            let p = peers.get_mut(&number).unwrap();
+            let bytes: Vec<u8> = serde_json::from_value(frame["bytes"].clone()).unwrap();
+            if key == "updates" {
+                p.udp.send(&bytes).unwrap();
+                p.sequence = p.sequence.wrapping_add(1);
+            } else {
+                if key == "locationFrames" {
+                    let [lo, hi] = p.car.car_id.to_le_bytes();
+                    let next = match p.location {
+                        None if race => 1,
+                        None => 2,
+                        Some(2) if !race => 1,
+                        _ => panic!("Unexpected location change for car {number}."),
+                    };
+                    assert_eq!(bytes, [4, 0, 0x32, lo, hi, next]);
+                    p.location = Some(next);
+                    println!("Car {number} location {next} at {} ms.", tick * 5 / 2);
+                }
+                p.tcp.write_all(&bytes).unwrap();
+            }
+        }
+    }
+
+    row
+}
+
+fn check_start(course: ClosedCourse, reports: Reports, mut peers: Peers) {
+    let first = peers.values().next().unwrap();
+    let plan = first.plan.unwrap();
+    let grid = first.grid.clone().unwrap();
+    let rows = crate::grid::grid(&grid[1..]).unwrap();
+    let course = course.with_short_green(plan.short_green).unwrap();
+    let mut local = Vec::new();
+    for p in peers.values_mut() {
+        assert_eq!(p.plan, Some(plan));
+        p.location = None;
+        p.moving.clear();
+        local.push(json!({"number":p.car.number,"carId":p.car.car_id}));
+    }
+    let mut start = None;
+    let mut next_ping = Instant::now();
+    let deadline = next_ping + Duration::from_secs(300);
+    let mut locations = updates::Locations::default();
+    let mut field = None;
+    let mut seen = 0;
+    let mut tick = 0;
+    let mut origin = Instant::now();
+    let mut peak = 0f64;
+    let mut formation = false;
+    let mut minimum = 0f64;
+    loop {
+        poll(&mut peers, &mut start, &mut next_ping, deadline);
+        assert!(
+            peers.values().all(|p| p.grid.as_ref() == Some(&grid)),
+            "The server changed the grid."
+        );
+        let Some(frame) = peers.values().next().unwrap().race.as_ref() else {
+            thread::sleep(Duration::from_millis(5));
+            continue;
+        };
+        let schedule = Schedule::decode(frame).unwrap();
+        let request = if seen == 0 {
+            assert_eq!(schedule.present, 3, "Start with the pre-race countdown.");
+            origin = Instant::now();
+            seen = schedule.present;
+            json!({"op":"race","grid":grid,"epoch":2,"local":local,"schedule":frame,
+                "startMs":schedule.bounds[0].round() as u32,"formationM":plan.formation_m})
+        } else if schedule.present > seen {
+            seen = schedule.present;
+            json!({"op":"signal","epoch":2,"schedule":frame})
+        } else {
+            advance(&peers, origin, tick, 2)
+        };
+        let Response::Once(reply) = handle(
+            &course,
+            reports,
+            &mut field,
+            &mut locations,
+            request.to_string().as_bytes(),
+        )
+        .unwrap() else {
+            unreachable!()
+        };
+        let row = send(&mut peers, reply, true);
+        tick = row["tick"].as_u64().unwrap();
+        let cars = row["cars"].as_array().unwrap();
+        assert_eq!(cars.len(), peers.len());
+        let phase = row["phase"].as_str().unwrap();
+        if phase == "green" {
+            assert!(formation && seen & 8 != 0);
+            for peer in peers.values() {
+                assert_eq!(peer.location, Some(1));
+                for other in peers.values().filter(|p| p.car != peer.car) {
+                    assert!(peer.moving.contains(&other.car.car_id));
+                }
+            }
+            assert!(minimum > 0., "A car stopped before green.");
+            assert!((69.0..=70.0).contains(&peak));
+            assert!(
+                peers.values().all(|p| p.race.as_ref().is_some_and(|f| {
+                    let clock = Schedule::decode(f).unwrap();
+                    clock.index == schedule.index && clock.present & 8 != 0
+                })),
+                "A client did not receive green."
+            );
+            println!("Approach {:.2} m. Formation peak {peak:.3} km/h. Slowest car before green {minimum:.3} km/h.",plan.formation_m);
+            return;
+        }
+        assert!(matches!(phase, "hold" | "formation"));
+        formation |= phase == "formation";
+        minimum = f64::INFINITY;
+        for car in cars {
+            let n = u16::try_from(car["number"].as_u64().unwrap()).unwrap();
+            let id = peers[&n].car.car_id;
+            assert_eq!(
+                car["slot"],
+                rows.iter().find(|r| r.car_id == id).unwrap().slot
+            );
+            let speed = car["speedKmh"].as_f64().unwrap();
+            assert!((0.0..=70.0).contains(&speed));
+            peak = peak.max(speed);
+            minimum = minimum.min(speed);
+        }
+    }
 }
