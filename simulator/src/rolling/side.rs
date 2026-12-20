@@ -18,6 +18,16 @@ struct Approach {
 }
 
 impl Approach {
+    // Use the range of the bend check. A distant car or a car moving
+    // away from the lane must not cancel the gap during full braking.
+    fn crosses_ahead(&self, speed: f64, other: &Body) -> bool {
+        if self.gap < STOP_GAP_M || self.closing <= 0. || self.inside < 0. {
+            return false;
+        }
+        let range = STOP_GAP_M + PREVIEW_S * (speed + other.velocity[0].hypot(other.velocity[1]));
+        self.gap <= range && self.inside <= range
+    }
+
     // Other traffic must stay clear during the steering input.
     // On the inside, also allow for rotation of the body.
     fn clear(&self, other: &Body) -> bool {
@@ -118,9 +128,7 @@ impl RollingField {
                 || (other.yaw - heading).sin().abs() >= PARALLEL
                 || (other.yaw - heading).cos() <= 0.
             {
-                // Under full braking, give priority to a car that is
-                // crossing ahead of us and has entered our lane.
-                if braking && a.gap >= STOP_GAP_M && a.closing > 0. {
+                if braking && a.crosses_ahead(speed, other) {
                     if a.inside < a.width - PARALLEL_CLEARANCE_M {
                         return None;
                     }
@@ -261,6 +269,16 @@ mod tests {
             assert!(field.side_room(0, &[far], &[20], true).is_none());
             field.positions[0].side_pass = Some(20);
             assert!(field.side_room(0, &[far], &[21], true).is_none());
+            let distant = Body {
+                center: [car.center[0] + 100., car.center[1] + side * 1.8],
+                ..crossing(1.8)
+            };
+            let slow_pass = outside(-1.01);
+            for other in [distant, crossing(100.), crossing(-1.8)] {
+                assert!(field
+                    .side_room(0, &[slow_pass, other], &[20, 30], true)
+                    .is_some());
+            }
             for (gap, offset, hold) in
                 [(-0.99, 2.3, true), (-1.01, 2.3, false), (-0.99, 1.8, false)]
             {
