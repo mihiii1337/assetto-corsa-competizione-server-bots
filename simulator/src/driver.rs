@@ -21,6 +21,8 @@ const DECEL: f64 = 7.0;
 const CIRCUIT_DECEL: f64 = 9.0;
 const BRAKE_PREVIEW_M: f64 = 4.0;
 pub(crate) const STOP_GAP_M: f64 = 6.0;
+// Include an outside car up to one metre beyond the next column.
+pub(crate) const FORMATION_REACH_M: f64 = 2. * crate::formation::OFFSET_M + 1.;
 const GAP_RESPONSE_S: f64 = 0.8;
 const FOLLOW_TIME_S: f64 = 0.12;
 pub(crate) const CROSSING_TIME_S: f64 = 1.5;
@@ -331,7 +333,7 @@ impl Route {
                 let outside = nearest_sq > (width + margin).powi(2);
                 let close_in_formation = matches!(source, TrafficSource::ObservedFormation { .. })
                     && gap < STOP_GAP_M
-                    && nearest_sq < (2. * crate::formation::OFFSET_M + 1.).powi(2);
+                    && nearest_sq < FORMATION_REACH_M.powi(2);
                 if outside || close_in_formation {
                     if outside && (!observed || along <= 0.) {
                         continue;
