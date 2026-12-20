@@ -574,7 +574,15 @@ impl RollingField {
                     crossings[i].continue_pass(pass, None, speed, numbers);
                     continue;
                 }
-                let Some(gap) = pos.rear_gap else { continue };
+                let Some(gap) = pos.rear_gap else {
+                    // Keep only the identity of the pair. A single outside
+                    // report cannot give us a rear gap or release the brake.
+                    // Check both cars again when the partner returns.
+                    crossings[i].passing_pair = pos
+                        .passing_pair
+                        .filter(|p| numbers == [p.pair.outside] && p.keep(numbers, tick));
+                    continue;
+                };
                 let Some(lead) = gap.lead_at(numbers, tick, self.station(pos)) else {
                     continue;
                 };

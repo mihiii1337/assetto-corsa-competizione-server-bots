@@ -2041,6 +2041,39 @@ fn recognize_the_outside_car_when_it_returns_beside_the_driver() {
 }
 
 #[test]
+fn check_the_same_pass_when_the_row_partner_returns() {
+    let course = ClosedCourse::mixed().unwrap();
+    for slot in [1, 2] {
+        for interval in [1, 8, 40] {
+            let mut field = AssignedField::new(&course, &[slot, 3, 4]).unwrap();
+            let run = simulate_reports(
+                &mut field,
+                slot,
+                186.46077,
+                (0.01528, 0.27015, 12.71082, 1.09394),
+                false,
+                Reports {
+                    steps: 14 * HZ,
+                    cancel_after_s: Some(1.384967 - 0.27015),
+                    missing_partner: 600..660,
+                    ..Reports::new(interval, Some(interval - 1))
+                },
+                Some((15.78333, 2.43222, 27.80628)),
+            );
+            // Keep the brake while the partner is missing. Check the
+            // pass again as soon as the next report contains both cars.
+            if interval == 1 {
+                assert!(run.brakes.contains(&600));
+                assert!(run.brakes.contains(&659));
+                assert!(!run.brakes.contains(&660));
+            }
+            assert_eq!(run.contact_ticks, 0, "slot {slot}, interval {interval}");
+            assert!(run.min_follow_m > 4.8);
+        }
+    }
+}
+
+#[test]
 fn check_the_same_pair_after_two_missing_outside_reports() {
     let course = ClosedCourse::mixed().unwrap();
     for slot in [1, 2] {
