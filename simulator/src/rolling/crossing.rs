@@ -1108,6 +1108,10 @@ impl RollingField {
                 && lead < ROW_M
                 && forward < LANE_SPEED
                 && closing > MIN_CLOSING_MPS
+                // If the partner can cross the full side gap for
+                // contact within the two-second preview, keep the
+                // usual speed control for a fast lane change.
+                && closing * 2. < width
                 && other.yaw_rate == 0.
                 && lateral > width
                 && lane.straight(progress, sin, cos)
