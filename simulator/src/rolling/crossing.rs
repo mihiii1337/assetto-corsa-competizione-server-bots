@@ -1712,6 +1712,10 @@ impl RollingField {
                                         && brake == 0.
                                         && (0.0..=MAX_TURN_AGE_S)
                                             .contains(&report.entry_turn.age_s)
+                                        // A relay plan must open the full row by
+                                        // level. Otherwise keep the later check
+                                        // for an early lane entry.
+                                        && car.can_open_row(lead, forward, 0., PACE)
                                         && car.opens_before_entry(
                                             lead, along, forward, space, closing, rate,
                                         )))
@@ -2691,6 +2695,43 @@ mod tests {
         assert!(!check(&mut field, outside, ids[1]));
         field.positions[0].rear_reserve = Some(plan);
         assert!(!check(&mut field, outside, ids[0]));
+    }
+
+    #[test]
+    fn keep_the_early_entry_plan_if_the_full_row_opens_after_the_cars_draw_level() {
+        use crate::rolling::{EntryTurn, TrafficStep};
+        let (mut field, mut partner) = straight_with_a_rear_row(320.);
+        let [x, y] = field.samples()[0].center;
+        partner.center = [x - 5.9, y - 2.15];
+        partner.velocity = [15.5, 0.8];
+        partner.yaw = 0.8_f64.atan2(15.5);
+        let outside = Body {
+            center: [x - 8.8, y + 2.05],
+            velocity: [31.5, 0.],
+            ..Vehicle::default().body()
+        };
+        let reports = [
+            EntryTurn {
+                server_id: 12,
+                rate_rps: -0.05,
+                age_s: 0.,
+            },
+            EntryTurn {
+                server_id: 17,
+                ..EntryTurn::default()
+            },
+        ];
+        field.form_commands(
+            &[0.; 3],
+            &[partner, outside],
+            &[2, 200],
+            TrafficStep::Relay(&[], &reports),
+        );
+        // At the speed limit, the lead is 8.78 m at level and
+        // 10.74 m when the outside car is 6 m ahead.
+        assert!(field.positions[0]
+            .rear_reserve
+            .is_some_and(|plan| plan.mode == GapMode::EarlyEntry));
     }
 
     #[test]
