@@ -23,7 +23,7 @@ const BRAKE_PREVIEW_M: f64 = 4.0;
 pub(crate) const STOP_GAP_M: f64 = 6.0;
 const GAP_RESPONSE_S: f64 = 0.8;
 const FOLLOW_TIME_S: f64 = 0.12;
-const CROSSING_TIME_S: f64 = 1.5;
+pub(crate) const CROSSING_TIME_S: f64 = 1.5;
 const EXIT_PREVIEW_S: f64 = 3.;
 
 #[derive(Clone, Copy, PartialEq)]
