@@ -26,6 +26,14 @@ fn blend(a: Point, b: Point, u: f64) -> Point {
 }
 
 impl Garage {
+    pub(super) fn first(&self) -> io::Result<&Frame> {
+        self.parked
+            .as_ref()
+            .filter(|_| self.started)
+            .map(|(_, frame)| frame)
+            .ok_or_else(|| io::Error::other("The practice clock did not start."))
+    }
+
     pub(super) fn check(&mut self, frame: &Frame, now: Duration) -> io::Result<()> {
         if !(2..=25).contains(&frame.cars.len()) || !frame.cars.contains_key(&frame.player) {
             return Err(io::Error::other(
@@ -73,10 +81,7 @@ pub fn record_layout(args: &[OsString]) -> io::Result<()> {
     let mut garage = Garage::default();
     eprintln!("Keep the cars in the garage for two seconds. Then select Drive.");
     let practice = record(seconds, Some(&mut garage))?;
-    if !garage.started {
-        return Err(io::Error::other("The practice clock did not start."));
-    }
-    let (_, first) = garage.parked.unwrap();
+    let first = garage.first()?;
     // Require one complete matching lap even when a height file exists.
     let positions = practice.select(&course)?;
     if !map
@@ -85,7 +90,7 @@ pub fn record_layout(args: &[OsString]) -> io::Result<()> {
     {
         replay::write_height(map, |_| Ok(positions))?;
     }
-    let layout = estimate(&first, &practice, map)?;
+    let layout = estimate(first, &practice, map)?;
     save_layout(&path, &layout)?;
     println!(
         "Saved {} local boxes in {prefix}.private.lane.json. Check the slot order and the estimated markers.",
@@ -262,7 +267,7 @@ fn candidate(d: &Drive, line: &[[f64; 2]], boxes: &[Point]) -> Option<(usize, us
     Some((back, limit, serde_json::to_vec(&data).ok()?))
 }
 
-fn estimate(first: &Frame, practice: &Practice, map: &Path) -> io::Result<Vec<u8>> {
+pub(super) fn estimate(first: &Frame, practice: &Practice, map: &Path) -> io::Result<Vec<u8>> {
     let course = track_outline::open(map, None).map_err(io::Error::other)?;
     let boxes: Vec<_> = first
         .cars

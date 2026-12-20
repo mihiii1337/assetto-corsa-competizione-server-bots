@@ -12,7 +12,7 @@ mod relay;
 mod replay;
 mod server_track;
 #[cfg(windows)]
-pub use practice::{record_height, record_layout, record_sectors};
+pub use practice::{record_height, record_layout, record_missing, record_sectors};
 pub use replay::import_height;
 #[path = "../../../track_outline.rs"]
 mod track_outline;

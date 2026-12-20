@@ -1,5 +1,6 @@
 //! Match local split events to positions on the graphics page. Keep one
 //! complete set per car. Only two fractions go into the sector file.
+mod groups;
 use super::super::{server_track::CIRCUITS, track_outline};
 use super::{layout, options, record, Practice};
 use std::{
@@ -27,13 +28,29 @@ pub fn record_sectors(args: &[OsString]) -> io::Result<()> {
     }
     let points = track_outline::line_points(File::open(map)?).map_err(io::Error::other)?;
     let lap = track_outline::smooth(points).map_err(io::Error::other)?;
+    let log = open_log()?;
+    let practice = record(seconds, None)?;
+    let data = read_log(log)?;
+    let count = save(&practice, &String::from_utf8_lossy(&data), id, lap, &output)?;
+    println!("Saved {stem}-segments.json. {count} cars agreed on all three lines.");
+    Ok(())
+}
+
+pub(super) fn open_log() -> io::Result<File> {
     let path = PathBuf::from(
         std::env::var_os("LOCALAPPDATA")
             .ok_or_else(|| io::Error::other("Cannot find the local data folder."))?,
     )
     .join("AC2/Saved/Logs/AC2.log");
-    let mut log = File::open(path)?;
-    let practice = record(seconds, None)?;
+    File::open(path).map_err(|err| {
+        io::Error::new(
+            err.kind(),
+            format!("Cannot open AC2.log. Start the game. {err}"),
+        )
+    })
+}
+
+pub(super) fn read_log(mut log: File) -> io::Result<Vec<u8>> {
     let mut data = Vec::new();
     log.by_ref().take(LOG_LIMIT + 1).read_to_end(&mut data)?;
     if data.len() as u64 > LOG_LIMIT {
@@ -41,15 +58,24 @@ pub fn record_sectors(args: &[OsString]) -> io::Result<()> {
             "The game log exceeds 64 MiB. Use a new game session.",
         ));
     }
-    let (ends, count) = measure(&practice, &String::from_utf8_lossy(&data), id, &lap)?;
+    Ok(data)
+}
+
+pub(super) fn save(
+    practice: &Practice,
+    log: &str,
+    id: &str,
+    lap: Vec<Point>,
+    output: &std::path::Path,
+) -> io::Result<usize> {
+    let (ends, count) = measure(practice, log, id, &lap)?;
     // Reject lines that cross the course more than once.
     track_outline::prepare_lap(lap, Some(ends), None).map_err(io::Error::other)?;
     let data = serde_json::to_vec(&serde_json::json!({
         "sectors": {"s1End":ends[0], "s2End":ends[1]}
     }))?;
-    layout::save_layout(&output, &data)?;
-    println!("Saved {stem}-segments.json. {count} cars agreed on all three lines.");
-    Ok(())
+    layout::save_layout(output, &data)?;
+    Ok(count)
 }
 
 // Game log times are UTC. A date check also excludes older drives in
@@ -177,6 +203,11 @@ fn measure(
         .into_values()
         .filter_map(|v| v.try_into().ok())
         .collect();
+    if observations.len() < 3 {
+        if let Some(lines) = groups::estimate(practice, log, id, lap) {
+            return Ok(lines);
+        }
+    }
     fit(lap, &observations)
 }
 

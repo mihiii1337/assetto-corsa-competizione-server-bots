@@ -2,10 +2,12 @@
 //! Store one road profile and, on request, one local pit layout.
 mod layout;
 mod sectors;
+mod setup;
 use super::replay;
 pub use layout::record_layout;
 pub use sectors::record_sectors;
 use server_bots_sim::race::ClosedCourse;
+pub use setup::record_missing;
 use std::{
     collections::BTreeMap,
     ffi::OsString,
@@ -166,14 +168,33 @@ impl Practice {
     }
 }
 
-fn record(seconds: u32, mut parking: Option<&mut layout::Garage>) -> io::Result<Practice> {
+fn record(seconds: u32, parking: Option<&mut layout::Garage>) -> io::Result<Practice> {
     eprintln!("Start a timed practice session. Select Drive to start the clock.");
+    capture(
+        seconds,
+        parking,
+        |elapsed, cars| {
+            if elapsed.is_multiple_of(30) {
+                eprintln!("Practice time {elapsed} s. Cars {cars}.");
+            }
+        },
+        &std::sync::atomic::AtomicBool::new(false),
+    )
+}
+
+fn capture(
+    seconds: u32,
+    mut parking: Option<&mut layout::Garage>,
+    mut progress: impl FnMut(u32, usize),
+    stop: &std::sync::atomic::AtomicBool,
+) -> io::Result<Practice> {
     let begin = Instant::now();
     let mut last = begin;
     let mut practice = Practice::default();
     let mut report = 0.;
     // A long pause must not keep the recorder active indefinitely.
     while begin.elapsed().as_secs() < u64::from(seconds) + 300 {
+        setup::check_stop(stop)?;
         thread::sleep(Duration::from_millis(12));
         let idle = last.elapsed().as_secs();
         if practice.elapsed_ms == 0. && begin.elapsed().as_secs() >= 300 {
@@ -203,12 +224,8 @@ fn record(seconds: u32, mut parking: Option<&mut layout::Garage>) -> io::Result<
             }
         }
         if practice.elapsed_ms >= report {
-            eprintln!(
-                "Practice time {:.0} s. Cars {}.",
-                practice.elapsed_ms / 1000.,
-                practice.drives.len()
-            );
-            report += 30000.;
+            progress((practice.elapsed_ms / 1000.) as u32, practice.drives.len());
+            report = (practice.elapsed_ms / 1000.).floor() * 1000. + 1000.;
         }
         if practice.elapsed_ms >= f64::from(seconds) * 1000. || practice.last_ms == Some(0.) {
             break;
