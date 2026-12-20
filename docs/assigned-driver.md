@@ -39,7 +39,7 @@ cargo test --manifest-path rust-bridge/Cargo.toml --lib --locked --no-default-fe
 
 Check that one test ran. Each car must receive the same grid. Each welcome must give the same [approach](#calculate-the-approach-for-a-short-formation). The test checks the slot of each car against the server grid. During formation, each client must receive motion from each other car.
 
-The test samples speeds every 30 ms. No sample before green can exceed 70 km/h. The highest sample for the field must reach 69 km/h. Each car must move in the last sample before green. Each client must receive the green signal. The test stops at green. It fails if the start takes more than five minutes after the grid arrives. Check timed race laps separately.
+The test samples speeds every 30 ms. No sample before green can exceed 70 km/h. The highest sample for the field must reach 69 km/h. Each car must move in the last sample before green. The field stops at green. The test waits up to two seconds for the other clients to receive the signal. It fails if the start takes more than five minutes after the grid arrives. Check timed race laps separately.
 
 ## Calculate the approach for a short formation
 

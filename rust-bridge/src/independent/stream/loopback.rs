@@ -411,18 +411,33 @@ fn check_start(course: ClosedCourse, reports: Reports, mut peers: Peers) {
             }
             assert!(minimum > 0., "A car stopped before green.");
             assert!((69.0..=70.0).contains(&peak));
-            assert!(
-                peers.values().all(|p| p.race.as_ref().is_some_and(|f| {
+            // The last advance can sleep through the arrival of a signal.
+            // Freeze the field and let each TCP reader deliver its clock.
+            let until = deadline.min(Instant::now() + Duration::from_secs(2));
+            while !peers.values().all(|p| {
+                p.race.as_ref().is_some_and(|f| {
                     let clock = Schedule::decode(f).unwrap();
                     clock.index == schedule.index && clock.present & 8 != 0
-                })),
-                "A client did not receive green."
-            );
+                })
+            }) {
+                assert!(Instant::now() < until, "A client did not receive green.");
+                poll(&mut peers, &mut start, &mut next_ping, until);
+                thread::sleep(Duration::from_millis(5));
+            }
+            assert!(peers.values().all(|p| p.grid.as_ref() == Some(&grid)));
             println!("Approach {:.2} m. Formation peak {peak:.3} km/h. Slowest car before green {minimum:.3} km/h.",plan.formation_m);
             return;
         }
         assert!(matches!(phase, "hold" | "formation"));
-        formation |= phase == "formation";
+        if phase == "formation" && !formation {
+            // Discard observations from qualifying and the countdown.
+            // Check these sets before the final wait for the TCP signals.
+            for p in peers.values_mut() {
+                p.moving.clear();
+            }
+            formation = true;
+        }
+        assert!(!formation || phase == "formation");
         minimum = f64::INFINITY;
         for car in cars {
             let n = u16::try_from(car["number"].as_u64().unwrap()).unwrap();
