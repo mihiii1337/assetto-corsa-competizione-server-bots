@@ -30,7 +30,10 @@ impl Folder {
         let error = String::from_utf8(output.stderr).unwrap();
         assert_eq!(output.status.success(), ok, "{error}");
         assert_eq!(error.is_empty(), ok);
-        assert_eq!(output.stdout.is_empty(), !ok);
+        assert_eq!(
+            String::from_utf8(output.stdout).unwrap().lines().count(),
+            usize::from(ok)
+        );
         error
     }
 
@@ -147,6 +150,13 @@ fn make_a_complete_circuit_and_replace_only_a_missing_file() {
     let marked = dir.text(SECTORS) + "\n";
     fs::write(dir.0.join(SECTORS), &marked).unwrap();
     fs::remove_file(dir.0.join(HEIGHT)).unwrap();
+    // A late lane check must not report a save or publish a temporary height file.
+    let saved_lane = fs::read(dir.0.join(LANE)).unwrap();
+    fs::write(dir.0.join(LANE), b"invalid").unwrap();
+    dir.run(&source, false);
+    assert!(!dir.0.join(HEIGHT).exists());
+    assert_eq!(dir.text(LANE), "invalid");
+    fs::write(dir.0.join(LANE), saved_lane).unwrap();
     let no_events = source
         .lines()
         .map(|line| {

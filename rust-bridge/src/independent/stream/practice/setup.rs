@@ -261,7 +261,7 @@ impl Setup {
             sectors::save(practice, events, self.id, lap, &self.path(SECTORS))?;
         }
         if self.outputs.contains(&HEIGHT) {
-            replay::write_height(&line, |course| practice.select(course))?;
+            replay::save_height(&line, |course| practice.select(course))?;
         }
         Ok(())
     }

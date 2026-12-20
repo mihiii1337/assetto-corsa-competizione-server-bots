@@ -211,6 +211,15 @@ pub(super) fn write_height(
     map: &Path,
     read: impl FnOnce(&ClosedCourse) -> io::Result<Vec<Point>>,
 ) -> io::Result<()> {
+    let (count, prefix) = save_height(map, read)?;
+    println!("Saved {count} positions in {prefix}-positions.csv.");
+    Ok(())
+}
+
+pub(super) fn save_height(
+    map: &Path,
+    read: impl FnOnce(&ClosedCourse) -> io::Result<Vec<Point>>,
+) -> io::Result<(usize, &str)> {
     let prefix = track_outline::line_name(map)
         .ok_or_else(|| io::Error::other("Use a file with the suffix -raceline.csv."))?;
     let path = map.with_file_name(format!("{prefix}-positions.csv"));
@@ -225,11 +234,7 @@ pub(super) fn write_height(
         .with_recorded_heights(&positions)
         .map_err(io::Error::other)?;
     save(&path, &positions)?;
-    println!(
-        "Saved {} positions in {prefix}-positions.csv.",
-        positions.len()
-    );
-    Ok(())
+    Ok((positions.len(), prefix))
 }
 
 fn read_replay(course: &ClosedCourse, replay: &Path) -> io::Result<Vec<Point>> {
