@@ -2838,25 +2838,31 @@ fn open_the_row_gap_during_a_fast_pass_without_changing_slower_passes() {
             10,
         ),
     ] {
-        for slot in [1, 2] {
-            let mut field = AssignedField::new(&course, &[slot, 3, 4]).unwrap();
-            let run = simulate_reports(
-                &mut field,
-                slot,
-                station,
-                change,
-                false,
-                Reports {
-                    relay_age_steps: Some(12),
-                    steps: 14 * HZ,
-                    cancel_after_s: Some(cancel - change.1),
-                    outside_turn: Some(turn),
-                    ..Reports::new(20, Some(phase))
-                },
-                Some(outside),
-            );
-            assert_eq!(run.contact_ticks, 0, "slot {slot}, station {station}");
-            assert!(run.min_follow_m > 8., "slot {slot}, station {station}");
+        // Omit one report as the car in the same row moves across.
+        // The rear row can cause full braking during this interval.
+        for missing in [0..0, 720..740] {
+            for slot in [1, 2] {
+                let mut field = AssignedField::new(&course, &[slot, 3, 4]).unwrap();
+                let run = simulate_reports(
+                    &mut field,
+                    slot,
+                    station,
+                    change,
+                    false,
+                    Reports {
+                        missing_partner: missing.clone(),
+                        relay_age_steps: Some(12),
+                        steps: 14 * HZ,
+                        cancel_after_s: Some(cancel - change.1),
+                        outside_turn: Some(turn),
+                        ..Reports::new(20, Some(phase))
+                    },
+                    Some(outside),
+                );
+                let case = format!("slot {slot}, station {station}, missing {missing:?}");
+                assert_eq!(run.contact_ticks, 0, "{case}");
+                assert!(run.min_follow_m > 8., "{case}");
+            }
         }
     }
 }
