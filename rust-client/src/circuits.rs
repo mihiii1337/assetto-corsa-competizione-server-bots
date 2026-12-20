@@ -3,12 +3,15 @@
 use super::*;
 use misano_bridge::independent::{circuit_files, PrivateSession, RosterChange};
 use serde_json::Value;
+use server_bots_sim::gearing::Calibration;
 use std::sync::{
     atomic::{AtomicBool, Ordering},
     mpsc::{self, SyncSender},
     Arc, Mutex,
 };
 use std::thread;
+
+pub(super) mod gearing;
 
 fn label(id: &str) -> String {
     match id {
@@ -149,6 +152,12 @@ enum Kind {
     Session,
     Recording,
     Import,
+    Gearing,
+}
+
+enum Outcome {
+    Message(String),
+    Gearing(Calibration),
 }
 
 struct DriverControls {
@@ -168,12 +177,12 @@ struct Task {
     kind: Kind,
     stop: Arc<AtomicBool>,
     state: Arc<Mutex<Value>>,
-    thread: thread::JoinHandle<io::Result<String>>,
+    thread: thread::JoinHandle<io::Result<Outcome>>,
 }
 impl Task {
     fn spawn(
         kind: Kind,
-        run: impl FnOnce(&AtomicBool, &mut dyn FnMut(Value)) -> io::Result<String> + Send + 'static,
+        run: impl FnOnce(&AtomicBool, &mut dyn FnMut(Value)) -> io::Result<Outcome> + Send + 'static,
     ) -> io::Result<Self> {
         let stop = Arc::new(AtomicBool::new(false));
         let state = Arc::new(Mutex::new(Value::Null));
@@ -184,6 +193,7 @@ impl Task {
                 Kind::Session => "circuit-session".into(),
                 Kind::Recording => "circuit-recording".into(),
                 Kind::Import => "circuit-import".into(),
+                Kind::Gearing => "circuit-gearing".into(),
             })
             .spawn(move || {
                 run(&cancel, &mut |row| {
@@ -206,6 +216,7 @@ pub(super) struct Panel {
     layouts: Vec<Circuit>,
     track: String,
     seconds: u32,
+    gearing: Option<Calibration>,
     task: Option<Task>,
     state: Value,
     message: String,
@@ -226,12 +237,17 @@ impl Panel {
             folder,
             track: p.circuit_id.clone(),
             seconds: recording_seconds(&p.circuit_id),
+            gearing: None,
             task: None,
             state: Value::Null,
             message: String::new(),
             error: false,
         }
     }
+    pub fn gearing(&self) -> Option<Calibration> {
+        self.gearing
+    }
+
     pub fn running(&self) -> bool {
         self.task.is_some()
     }
@@ -242,6 +258,7 @@ impl Panel {
     fn import(&mut self, map: PathBuf, input: PathBuf) -> io::Result<()> {
         self.task = Some(Task::spawn(Kind::Import, move |stop, _| {
             misano_bridge::independent::import_measurements(&map, &input, stop)
+                .map(Outcome::Message)
         })?);
         self.state = Value::Null;
         self.message.clear();
@@ -273,14 +290,21 @@ impl Panel {
             let result = task.thread.join().unwrap_or_else(|_| {
                 Err(io::Error::other("The circuit worker stopped unexpectedly."))
             });
-            if task.kind != Kind::Session {
+            if matches!(task.kind, Kind::Import | Kind::Recording) {
                 self.refresh();
             }
             (self.error, self.message) = match result {
+                _ if stopped && task.kind == Kind::Gearing => {
+                    (false, "Gearing load stopped.".into())
+                }
                 Ok(_) if stopped && task.kind == Kind::Session => {
                     (false, "Session stopped.".into())
                 }
-                Ok(message) => (false, message),
+                Ok(Outcome::Message(message)) => (false, message),
+                Ok(Outcome::Gearing(calibration)) => {
+                    self.gearing = Some(calibration);
+                    (false, String::new())
+                }
                 Err(e)
                     if task.kind == Kind::Import
                         && stopped
@@ -341,9 +365,12 @@ impl Panel {
             .to_owned();
         save_config(p)?;
         let (send, changes) = mpsc::sync_channel(1);
+        let gearing = self.gearing;
         let mut task = Task::spawn(Kind::Session, move |cancel, report| {
-            config.run_with_roster(cancel, &changes, report)?;
-            Ok("Race complete. All cars disconnected.".into())
+            config.run_with_gearing(cancel, &changes, gearing, report)?;
+            Ok(Outcome::Message(
+                "Race complete. All cars disconnected.".into(),
+            ))
         })?;
         task.controls = Some(DriverControls { send, revision: 0 });
         self.task = Some(task);
@@ -381,6 +408,8 @@ impl Panel {
                     "Importing"
                 } else if self.recording() {
                     "Recording"
+                } else if self.loading_gearing() {
+                    "Loading gearing"
                 } else if self.running() {
                     self.state["phase"].as_str().unwrap_or("Starting")
                 } else {
@@ -527,6 +556,9 @@ impl Panel {
             ui.colored_label(if self.error { ALERT } else { GREEN }, &self.message);
         }
         self.connection(ui, p, passwords, busy, ready);
+        if self.loading_gearing() {
+            return;
+        }
         title(
             ui,
             if busy {
@@ -610,6 +642,7 @@ impl Panel {
             misano_bridge::independent::record_missing(&map, seconds, cancel, |elapsed, cars| {
                 report(serde_json::json!({"elapsed":elapsed, "carCount":cars}));
             })
+            .map(Outcome::Message)
         })?);
         Ok(())
     }
@@ -663,7 +696,10 @@ impl Panel {
                         });
                     });
                 });
-                self.buttons(ui, p, passwords, busy, ready);
+                self.gearing_controls(ui);
+                if !self.loading_gearing() {
+                    self.buttons(ui, p, passwords, busy, ready);
+                }
             });
     }
     fn can_change(&self) -> bool {
@@ -846,7 +882,8 @@ mod tests {
         let prefs: Preferences = serde_json::from_str("{}").unwrap();
         let mut panel = Panel::new(&prefs);
         let (send, rx) = mpsc::sync_channel(1);
-        let mut task = Task::spawn(Kind::Session, |_, _| Ok(String::new())).unwrap();
+        let mut task =
+            Task::spawn(Kind::Session, |_, _| Ok(Outcome::Message(String::new()))).unwrap();
         task.controls = Some(DriverControls { send, revision: 0 });
         panel.task = Some(task);
         panel.state =
@@ -1023,6 +1060,50 @@ mod tests {
     }
 
     #[test]
+    fn a_failed_load_keeps_the_active_gearing_and_last_session() {
+        let mut panel = Panel::with_folder(&Preferences::default(), temporary_folder("gearing"));
+        assert!(panel.gearing.is_none());
+        let last = serde_json::json!({"phase":"ended"});
+        panel.state = last.clone();
+        let speed_mps: Vec<_> = (0..720).map(|i| 18. + i as f64 * 0.04).collect();
+        let rpm = speed_mps
+            .iter()
+            .enumerate()
+            .map(|(i, speed)| speed * [270., 220., 190., 160., 140., 110.][i / 120])
+            .collect();
+        let calibration = Calibration::from_recording(&server_bots_sim::recording::Recording {
+            speed_mps,
+            rpm,
+            gear: (0..240).map(|i| 1 + (i / 40) as i8).collect(),
+            throttle: vec![0.6; 720],
+            brake: vec![0.; 720],
+            clutch: vec![0.; 720],
+            steer_deg: vec![0.; 720],
+            lateral_raw: vec![0.; 240],
+            longitudinal_raw: vec![0.; 240],
+            yaw_rate_rps: vec![0.; 240],
+        })
+        .unwrap();
+        panel.task = Some(
+            Task::spawn(Kind::Gearing, move |_, _| Ok(Outcome::Gearing(calibration))).unwrap(),
+        );
+        finish(&mut panel);
+        assert_eq!(panel.gearing, Some(calibration));
+
+        let input = panel.folder.join("private.LD");
+        fs::write(&input, b"invalid recording").unwrap();
+        panel.load_gearing(input).unwrap();
+        assert!(panel.running() && panel.loading_gearing());
+        finish(&mut panel);
+        assert!(panel.error && panel.message.contains("truncated LD header"));
+        assert!(!panel.message.contains("private"));
+        assert_eq!(panel.gearing, Some(calibration));
+        assert_eq!(panel.state, last);
+        assert_eq!(fs::read_dir(&panel.folder).unwrap().count(), 1);
+        fs::remove_dir_all(&panel.folder).unwrap();
+    }
+
+    #[test]
     fn a_wrong_circuit_in_the_import_leaves_the_folder_unchanged() {
         let mut panel = Panel::new(&Preferences::default());
         panel.folder = temporary_folder("import");
@@ -1087,7 +1168,7 @@ mod tests {
                         Err(io::Error::other("Missing map."))
                     } else {
                         fs::write(path, "")?;
-                        Ok("Saved.".into())
+                        Ok(Outcome::Message("Saved.".into()))
                     }
                 })
                 .unwrap(),

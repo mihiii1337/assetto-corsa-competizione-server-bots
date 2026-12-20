@@ -19,6 +19,7 @@ pub(super) const LAP_LENGTH_M: std::ops::RangeInclusive<f64> = 500.0..=30_000.;
 pub struct ClosedCourse {
     centre: Vec<[f64; 2]>,
     pits: Option<practice::PreparedPits>,
+    gearing: Option<crate::gearing::Calibration>,
     outline: std::ops::Range<usize>,
     elevation: Option<Elevation>,
     road: Road,
@@ -176,6 +177,7 @@ impl ClosedCourse {
         Ok(Self {
             centre,
             pits: None,
+            gearing: None,
             outline,
             elevation: None,
             road,
@@ -186,6 +188,16 @@ impl ClosedCourse {
             signal,
             pole_m,
         })
+    }
+
+    /// Set the transmission before the pit trials. The same ratios must
+    /// apply to the trial runs, later arrivals and the starting grid.
+    pub fn with_gearing(mut self, gearing: crate::gearing::Calibration) -> Result<Self, String> {
+        if self.pits.is_some() {
+            return Err("Set the gearing before you install the pit layout.".into());
+        }
+        self.gearing = Some(gearing);
+        Ok(self)
     }
 
     /// Estimate height from a complete pass along a map with one vertex
@@ -325,7 +337,14 @@ impl ClosedCourse {
         limits: &[(u8, f64)],
         grid_m: f64,
     ) -> Result<PassingField<'_>, String> {
-        let mut field = PassingField::new(slots, &self.centre, grid_m, &self.road, limits)?;
+        let mut field = PassingField::with_gearing(
+            slots,
+            &self.centre,
+            grid_m,
+            &self.road,
+            limits,
+            self.gearing,
+        )?;
         field.repeat_circuit(self.pole_m, self.lap_m);
         if let Some(profile) = &self.elevation {
             field.use_elevation(profile, self.pole_m);

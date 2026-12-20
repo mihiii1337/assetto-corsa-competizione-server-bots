@@ -252,6 +252,16 @@ impl RollingField {
         pole_m: f64,
         road: &Road,
     ) -> Result<Self, String> {
+        Self::with_gearing(slots, centre, pole_m, road, None)
+    }
+
+    fn with_gearing(
+        slots: &[u8],
+        centre: &[[f64; 2]],
+        pole_m: f64,
+        road: &Road,
+        gearing: Option<crate::gearing::Calibration>,
+    ) -> Result<Self, String> {
         let indices: Vec<_> = slots.iter().copied().map(usize::from).collect();
         let mut cars = Formation::new(&indices)?.cars(Start::Standing)?;
         let centre = CircuitLine::new(centre)?;
@@ -264,6 +274,9 @@ impl RollingField {
         ];
         let mut positions = Vec::with_capacity(slots.len());
         for (&slot, car) in slots.iter().zip(&mut cars) {
+            if let Some(calibration) = gearing {
+                car.set_gearing(calibration);
+            }
             let lane = usize::from((slot - 1) % 2);
             let row_m = f64::from((slot - 1) / 2) * ROW_M;
             let s = pole_m - row_m;

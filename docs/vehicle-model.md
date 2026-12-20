@@ -26,6 +26,12 @@ The default upshift threshold is 7,900 rpm. A [separate drive](recorded-inputs.m
 
 The model requests a lower gear below 4,800 rpm. It can also request one above 10% brake input when deceleration exceeds 0.5 m/s². The lower gear must leave at least 400 rpm below the upshift threshold. The recording gives the engaged gear. It does not give the driver's shift command.
 
+### Measured gearing for a field
+
+The [circuit app](circuit-sessions.md#use-local-gearing) can apply the estimates from one recording to all cars. The driver sets the ratios at rest before the first step. The [pit tests and grid tests](../simulator/tests/calibrated_gearing.rs) compare rpm with the forward speed in the vehicle frame. They also check a late arrival and the shift threshold with and without full throttle data.
+
+The effective ratios include the final drive and the assumed wheel radius. A different tyre or wheel slip can change the estimate. This option does not change the torque curve, vehicle mass or tyre model.
+
 ## Reproduce the grip estimate
 
 From the repository root, substitute your local [position CSV](../simulator/README.md) for the filename.

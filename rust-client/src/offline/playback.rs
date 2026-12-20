@@ -1,7 +1,7 @@
 //! Keep the calculation clock separate from the display clock.
 use server_bots_sim::{
     dynamics::HZ,
-    race::{run_preview, ClosedCourse, Frame, FRAME_TICKS, LIMIT},
+    race::{run_preview_with_gearing, ClosedCourse, Frame, FRAME_TICKS, LIMIT},
 };
 use std::{
     sync::mpsc::{self, Receiver, TryRecvError},
@@ -60,10 +60,20 @@ impl Drop for Playback {
 }
 
 impl Playback {
-    pub(super) fn start(&mut self, course: Option<ClosedCourse>) {
+    pub(super) fn start(
+        &mut self,
+        course: Option<ClosedCourse>,
+        gearing: Option<server_bots_sim::gearing::Calibration>,
+    ) {
         match course {
-            None => self.launch(LIMIT, |publish| run_preview(publish)),
+            None => self.launch(LIMIT, move |publish| {
+                run_preview_with_gearing(gearing, publish)
+            }),
             Some(course) => self.launch(course.limit_ticks(), move |publish| {
+                let course = match gearing {
+                    Some(fit) => course.with_gearing(fit)?,
+                    None => course,
+                };
                 let slots = std::array::from_fn(|i| (i + 1) as u8);
                 course.run(&slots, publish).map(|_| ())
             }),
@@ -282,7 +292,7 @@ mod tests {
 
         let mut grids = Vec::new();
         for (course, expected) in [(Some(course), limit), (None, LIMIT)] {
-            p.start(course);
+            p.start(course, None);
             assert!(p.playing() && p.current().is_none() && p.latest().is_none());
             assert_eq!(p.limit_ticks(), expected);
             let now = Instant::now();

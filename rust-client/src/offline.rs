@@ -14,6 +14,7 @@ use eframe::egui::{
 use playback::Playback;
 use server_bots_sim::{
     dynamics::HZ,
+    gearing::Calibration,
     race::{self, ClosedCourse, Frame},
 };
 use std::time::{Duration, Instant};
@@ -30,6 +31,7 @@ const SECOND: u64 = HZ as u64;
 
 pub struct Dashboard {
     player: Playback,
+    gearing: Option<Calibration>,
     focus: u8,
     route: Option<track::Map>,
     circuit: Circuit,
@@ -43,6 +45,7 @@ impl Default for Dashboard {
     fn default() -> Self {
         Self {
             player: Playback::default(),
+            gearing: None,
             focus: 23,
             route: None,
             circuit: Circuit::Oval,
@@ -120,6 +123,12 @@ impl Dashboard {
         self.local.outlines.choose(path);
     }
 
+    /// Keep this setting when the operator changes the offline circuit.
+    pub fn start_with_gearing(&mut self, gearing: Option<Calibration>) {
+        self.gearing = gearing;
+        self.start();
+    }
+
     pub fn start(&mut self) {
         self.stop();
         // On re-entry, wait for an explicit request before reading a file.
@@ -137,7 +146,7 @@ impl Dashboard {
                 .map_or_else(race::outline, |c| c.outline().to_vec());
             let finish_m = course.as_ref().map_or(100., |c| c.finish_m());
             self.route = Some(track::Map::new(points, course.is_none(), finish_m)?);
-            self.player.start(course);
+            self.player.start(course, self.gearing);
             self.scroll_to_car = true;
             Ok(())
         });
@@ -252,7 +261,11 @@ impl Dashboard {
                 p,
                 pos2(x + 44., y + 13.),
                 Align2::LEFT_CENTER,
-                "24 cars    /    2 laps",
+                if self.gearing.is_some() {
+                    "Calibrated gearing"
+                } else {
+                    "24 cars    /    2 laps"
+                },
                 13.,
                 DIM,
             );
@@ -715,7 +728,23 @@ pub fn run_with_map(map: Option<std::path::PathBuf>) -> eframe::Result<()> {
 }
 
 pub fn self_test() -> Result<(), String> {
-    let mut view = Dashboard::default();
+    check_gearing(None, None)
+}
+
+/// Check the same transmission as the circuit session before connecting.
+pub fn check_gearing(
+    gearing: Option<Calibration>,
+    map: Option<&std::path::Path>,
+) -> Result<(), String> {
+    let mut view = Dashboard {
+        gearing,
+        ..Default::default()
+    };
+    if let Some(path) = map {
+        view.select_map(path);
+        view.local.load(view.circuit)?;
+        return check_race(&mut view, Duration::from_secs(600));
+    }
     for circuit in [Circuit::Oval, Circuit::Mixed] {
         view.circuit = circuit;
         view.start();
@@ -726,10 +755,7 @@ pub fn self_test() -> Result<(), String> {
 }
 
 pub fn check_map(path: &std::path::Path) -> Result<(), String> {
-    let mut view = Dashboard::default();
-    view.select_map(path);
-    view.local.load(view.circuit)?;
-    check_race(&mut view, Duration::from_secs(600))
+    check_gearing(None, Some(path))
 }
 
 fn check_race(view: &mut Dashboard, timeout: Duration) -> Result<(), String> {

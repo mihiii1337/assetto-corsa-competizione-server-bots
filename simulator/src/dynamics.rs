@@ -165,6 +165,13 @@ impl Vehicle {
         Ok(car)
     }
 
+    /// Apply the field settings at placement, before the first step.
+    pub(crate) fn set_gearing(&mut self, calibration: crate::gearing::Calibration) {
+        debug_assert_eq!(self.state.speed_mps, 0.);
+        self.ratios = calibration.ratios();
+        self.upshift_rpm = calibration.upshift_rpm().unwrap_or(UPSHIFT_RPM);
+    }
+
     pub fn state(&self) -> State {
         self.state
     }

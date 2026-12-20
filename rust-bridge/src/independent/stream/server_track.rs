@@ -33,6 +33,15 @@ pub(super) const CIRCUITS: [(&str, &str); 25] = [
 ];
 
 pub(super) fn load(id: &OsStr, folder: &Path, gates: Option<[f64; 3]>) -> io::Result<ClosedCourse> {
+    load_with_gearing(id, folder, gates, None)
+}
+
+pub(super) fn load_with_gearing(
+    id: &OsStr,
+    folder: &Path,
+    gates: Option<[f64; 3]>,
+    gearing: Option<server_bots_sim::gearing::Calibration>,
+) -> io::Result<ClosedCourse> {
     let (_, stem) = CIRCUITS
         .iter()
         .find(|(track, _)| id == *track)
@@ -40,6 +49,10 @@ pub(super) fn load(id: &OsStr, folder: &Path, gates: Option<[f64; 3]>) -> io::Re
     let path = |suffix: &str| folder.join(format!("{stem}{suffix}"));
     let course = track_outline::open_map(&path("-raceline.csv"), gates, true)
         .map_err(|error| io::Error::other(format!("Check {stem}-raceline.csv. {error}")))?;
+    let course = match gearing {
+        Some(calibration) => course.with_gearing(calibration).map_err(io::Error::other)?,
+        None => course,
+    };
     let lane = path(".private.lane.json");
     let drive = path("-drive.csv");
     let markers = path("-markers.json");
@@ -75,6 +88,11 @@ fn drive_from_24_pits_on_each_circuit() {
     let folder = std::env::var_os("BOT_TEST_LAYOUTS")
         .filter(|p| !p.is_empty())
         .expect("Set BOT_TEST_LAYOUTS to the circuit folder.");
+    let gearing = std::env::var_os("BOT_TEST_GEARING").map(|file| {
+        let bytes = std::fs::read(file).expect("Check BOT_TEST_GEARING.");
+        let run = server_bots_sim::recording::read(&bytes).unwrap();
+        server_bots_sim::gearing::Calibration::from_recording(&run).unwrap()
+    });
     for (id, stem) in CIRCUITS {
         let folder = Path::new(&folder);
         // An estimated fallback can hide a missing set of sector lines.
@@ -83,7 +101,8 @@ fn drive_from_24_pits_on_each_circuit() {
             matches!(track_outline::read_sectors(&file), Ok(Some(_))),
             "{id}: supply two sector positions"
         );
-        let course = load(OsStr::new(id), folder, None).unwrap_or_else(|e| panic!("{id}: {e}"));
+        let course = load_with_gearing(OsStr::new(id), folder, None, gearing)
+            .unwrap_or_else(|e| panic!("{id}: {e}"));
         let entries = (1..=24)
             .map(|slot| Entry {
                 number: 100 + u16::from(slot),

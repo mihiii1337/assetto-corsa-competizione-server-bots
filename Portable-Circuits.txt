@@ -29,6 +29,14 @@ Circuit sessions
    to connect one driver. Select Remove beside a race number to disconnect
    that driver. Wait for the result. Use Stop bots for the last driver.
 
+Optional gearing
+Before you start the bots, select Load gearing in Circuit sessions.
+Select a local MoTeC .ld recording of 128 MiB or less. Use straight
+acceleration in all six gears. Check the shift speed. Move the pointer
+over Calibrated gearing to see the ratios. Select Offline race to test.
+Use model default clears the selection. The app does not save the file,
+the path or the calibration.
+
 Local files
 Open %LOCALAPPDATA%\ACCD Bot Client\independent in File Explorer.
 The first start request saves settings.json. It contains the endpoint,

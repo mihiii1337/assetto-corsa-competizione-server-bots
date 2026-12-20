@@ -137,7 +137,7 @@ impl App {
                                 race.stop();
                             } else {
                                 let mut race = offline::Dashboard::default();
-                                race.start();
+                                race.start_with_gearing(self.panel.gearing());
                                 self.race = Some(race);
                             }
                         }
@@ -178,6 +178,21 @@ fn main() -> eframe::Result {
     match env::args_os().nth(1).as_deref().and_then(|a| a.to_str()) {
         Some("--self-test") if env::args_os().len() == 2 => {
             if self_test().is_err() {
+                std::process::exit(1);
+            }
+            return Ok(());
+        }
+        Some("--check-gearing") => {
+            let args: Vec<_> = env::args_os().skip(2).collect();
+            let (file, map) = match args.as_slice() {
+                [file] => (file, None),
+                [file, flag, map] if flag == "--map" => (file, Some(Path::new(map))),
+                _ => std::process::exit(2),
+            };
+            let stop = std::sync::atomic::AtomicBool::new(false);
+            let result = circuits::gearing::load(Path::new(file), &stop)
+                .and_then(|fit| offline::check_gearing(Some(fit), map).map_err(io::Error::other));
+            if result.is_err() {
                 std::process::exit(1);
             }
             return Ok(());
