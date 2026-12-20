@@ -1606,7 +1606,7 @@ fn keep_the_same_pair_clear_as_the_rear_gap_and_distance_to_the_bend_change() {
 fn keep_space_at_the_bend_after_a_break_in_the_outside_pass() {
     let course = ClosedCourse::mixed().unwrap();
     for (station, change, outside, turn_s, reports) in [
-        // The partner report stops for 150 ms during a close pass.
+        // One position report omits the partner during a close pass.
         (
             154.22031,
             (0.573, 0.98499, 15.04082, 0.84775),
