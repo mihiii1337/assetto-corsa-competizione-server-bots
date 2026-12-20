@@ -519,6 +519,26 @@ impl Lane {
         )
     }
 
+    // Check the straight through the pass and for 0.4 s after it.
+    // The reserve can continue after this time.
+    fn straight_for_reserve(
+        &self,
+        progress: f64,
+        car: &OutsideCar,
+        half_length: f64,
+        sin: f64,
+        cos: f64,
+    ) -> bool {
+        if !car.can_cause_braking() || car.gap >= -STOP_GAP_M {
+            return false;
+        }
+        let time = (STOP_GAP_M - car.gap) / (car.speed - PACE);
+        // At this time the outside car is one stop gap ahead. Include
+        // its nose and the two response intervals used by rear_reserve.
+        let nose = progress + PACE * time + STOP_GAP_M + 2. * RESPONSE_S * car.speed + half_length;
+        self.straight_between(progress - STRAIGHT_M, nose, sin, cos)
+    }
+
     fn straight_between(&self, from: f64, end: f64, sin: f64, cos: f64) -> bool {
         if from < 0. || end > self.line.length_m() {
             return false;
@@ -1407,10 +1427,32 @@ impl RollingField {
                             && lead < ROW_M
                             && along > forward
                             && lane.straight(progress + forward * RESPONSE_S, sin, cos);
-                        // Start only on a full straight. Keep the initial
-                        // mode for the pair as the partner straightens.
+                        // A partner that starts to straighten can still
+                        // enter the lane. If the rear gap is open, check
+                        // the road up to the end of this pass.
+                        let shorter_check = || {
+                            // Allow 0.1 s between reports. Do not rely
+                            // on the last 0.1 s of the 0.2 s response.
+                            // Estimate the lateral travel in this time from
+                            // the speed along the lane and the turn rate.
+                            let rate = side * other.yaw_rate;
+                            let report_s = 0.1;
+                            let buffer = forward * rate * report_s * (RESPONSE_S - 0.5 * report_s);
+                            turns_back
+                                && report.measured
+                                && lead >= STOP_GAP_M
+                                && (space < 0.
+                                    || forward.hypot(closing) - forward > rate * (space + buffer))
+                                && lane.straight_for_reserve(
+                                    progress,
+                                    &car,
+                                    traffic[1 - report.index].half_length,
+                                    sin,
+                                    cos,
+                                )
+                        };
                         let start = if !(turns_back || moves_across)
-                            || !lane.straight(progress, sin, cos)
+                            || !(lane.straight(progress, sin, cos) || shorter_check())
                         {
                             None
                         } else if turns_back || car.overlaps_entry(forward, space, closing) {
@@ -2061,6 +2103,87 @@ mod tests {
         assert!(!lane.straight(70., 0., 1.));
         assert!(!lane.straight(105., 0., 1.));
         assert!(lane.straight(160., 0., 1.));
+    }
+
+    #[test]
+    fn start_a_short_preview_only_on_a_measured_step() {
+        use crate::rolling::{schedule::Schedule, Circuit, Phase, Road, TrafficStep};
+        let line = [[0., 0.], [220., 0.], [600., 30.]];
+        let road = Road::new(&line, 6.).unwrap();
+        let mut field = RollingField::new(&[1, 3, 4], &line, 140., &road).unwrap();
+        field.schedule = Some(Schedule::new(
+            None,
+            Circuit {
+                shift_at_m: 540.,
+                lap_m: 200.,
+            },
+            field.samples(),
+            &field.lanes,
+            Some(200.),
+            0.,
+        ));
+        let mut partner = Body {
+            center: [140., -OFFSET_M],
+            velocity: [15., 0.],
+            ..Vehicle::default().body()
+        };
+        let measured = TrafficStep::Measured(&[]);
+        field.form_commands(&[0.; 3], &[partner], &[2], measured);
+        while field.samples()[0].center[0] < 160. {
+            assert!(field.samples()[0].tick < u64::from(10 * HZ));
+            field.step(Phase::Formation).unwrap();
+        }
+        // The partner can move 0.200 m towards the lane before
+        // it straightens. The initial clearance is 0.220 m.
+        let [x, y] = field.samples()[0].center;
+        partner.center = [x - 6.5, y - 2.220];
+        partner.velocity = [15., 0.6];
+        partner.yaw = 0.6_f64.atan2(15.);
+        partner.yaw_rate = -0.06;
+        let mut outside = Body {
+            center: [x - 10., y + 2.05],
+            velocity: [28., 0.],
+            ..Vehicle::default().body()
+        };
+        let check = |field: &mut RollingField, partner, outside, step| {
+            field.form_commands(&[0.; 3], &[partner, outside], &[2, 200], step);
+            field.positions[0].rear_reserve.is_some()
+        };
+        assert!(!check(&mut field, partner, outside, measured));
+        // At 60 ms the projection gives only 0.184 m of clearance.
+        // The velocity still comes from the first report.
+        partner.center[0] += (15. - PACE) * 0.06;
+        partner.center[1] += 0.6 * 0.06;
+        partner.yaw -= 0.06 * 0.06;
+        outside.center[0] += (28. - PACE) * 0.06;
+        assert!(!check(&mut field, partner, outside, TrafficStep::Projected));
+        assert!(check(&mut field, partner, outside, measured));
+        assert!(check(&mut field, partner, outside, TrafficStep::Projected));
+    }
+
+    #[test]
+    fn check_the_nose_on_the_straight_for_two_response_intervals_after_the_pass() {
+        let line = CircuitLine::new(&[[0., 0.], [140., 0.], [160., 5.]]).unwrap();
+        let lane = Lane::new(&line, 0.).unwrap();
+        let mut car = OutsideCar {
+            number: 20,
+            speed: PACE + 8.,
+            gap: -10.,
+            margin: 0.05,
+            offset: 2.05,
+        };
+        // At the formation speed, the pass takes 2 s. The nose needs
+        // 58.27 m from our position, including 0.4 s after the pass.
+        assert!(!lane.straight(80., 0., 1.));
+        assert!(lane.straight_for_reserve(80., &car, 2.4, 0., 1.));
+        assert!(!lane.straight_for_reserve(82., &car, 2.4, 0., 1.));
+        assert!(!lane.straight_for_reserve(80., &car, 4.5, 0., 1.));
+        assert!(!lane.straight_for_reserve(60., &car, 2.4, 0., 1.));
+        car.gap = -STOP_GAP_M;
+        assert!(!lane.straight_for_reserve(80., &car, 2.4, 0., 1.));
+        car.gap = -10.;
+        car.speed = PACE;
+        assert!(!lane.straight_for_reserve(80., &car, 2.4, 0., 1.));
     }
 
     #[test]

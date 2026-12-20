@@ -2045,6 +2045,56 @@ fn leave_room_for_the_tail_before_the_outside_car_turns() {
     let course = ClosedCourse::mixed().unwrap();
     for slot in [1, 2] {
         for (station, change, outside, straighten, turn, interval, phase) in [
+            // The partner stays just outside the lane. Do not open
+            // the row gap on the basis of a small predicted overlap.
+            (
+                160.157404,
+                (0.601566, 0.95401, 15.298261, 0.789607),
+                (29.570162, 2.059662, 27.623981),
+                1.896043,
+                (1207, 0.241),
+                8,
+                6,
+            ),
+            (
+                151.859418,
+                (0.586208, 1.027118, 15.672469, 0.784724),
+                (29.096759, 2.072187, 27.391948),
+                1.908176,
+                (1386, 0.088),
+                8,
+                3,
+            ),
+            // The bend enters the normal preview while the partner
+            // straightens. The outside car can still pass on the straight.
+            (
+                154.879595,
+                (0.604175, 1.034055, 15.335028, 0.81084),
+                (29.259342, 2.078629, 27.278487),
+                1.91353,
+                (1310, 0.201),
+                1,
+                0,
+            ),
+            // The normal preview ends at different steps in the two columns.
+            (
+                155.274083,
+                (0.580694, 0.968147, 15.322592, 0.82249),
+                (29.402726, 2.034606, 27.822712),
+                1.869979,
+                (1310, 0.131),
+                8,
+                4,
+            ),
+            (
+                155.774478,
+                (0.559685, 1.023678, 15.295068, 0.819223),
+                (29.894632, 2.050321, 27.187173),
+                1.846001,
+                (1241, 0.062),
+                40,
+                34,
+            ),
             // The car behind straightens with a small overlap in our lane.
             (
                 152.551185,
