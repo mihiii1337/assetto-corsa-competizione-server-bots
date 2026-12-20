@@ -159,7 +159,10 @@ fn locate(practice: &Practice, log: &str, id: &str) -> Option<Point> {
             }
         }
     }
-    if points.len() >= 5 {
+    let cars = points.iter().map(|p| p.1).collect::<BTreeSet<_>>();
+    let times = points.iter().map(|p| p.2).collect::<BTreeSet<_>>();
+    if cars.len() >= 5 && times.len() >= 5 {
+        // Keep a rejection if the named events indicate two locations.
         return finish(&points);
     }
     let [_, _, times] = groups::events(practice, log, id)?;
@@ -241,6 +244,32 @@ pub(in super::super) fn estimate(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn repeated_events_from_one_car_do_not_hide_the_times_without_ids() {
+        let mut p = Practice::default();
+        let mut log = String::from("[0]LogKsPhysics: Selected Track : misano\n");
+        for index in 0..5 {
+            let t = 100 + index * 120;
+            p.utc_ms.extend([t - 40, t]);
+            for car in 0..5 {
+                let moving = car == index as i32;
+                let drive = p.drives.entry(car).or_default();
+                drive.push((
+                    (t - 40) as f64 / 1000.,
+                    [if moving { -1. } else { 0. }, 0., 0.],
+                ));
+                drive.push((t as f64 / 1000., [0.; 3]));
+            }
+            log.push_str(
+                "[1970.01.01-00.00.00:100][ 12]LogKsPhysics: CarID 0 : new split on sector 2 (0)\n",
+            );
+            log.push_str(&format!(
+                "[1970.01.01-00.00.00:{t:03}][ 12]LogKsTiming: Processing split: 2 ts: {t}\n"
+            ));
+        }
+        assert_eq!(locate(&p, &log, "misano"), Some([0., 0.]));
+    }
 
     #[test]
     fn require_independent_votes_for_one_finish() {
