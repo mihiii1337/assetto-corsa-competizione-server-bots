@@ -519,6 +519,26 @@ impl Lane {
         )
     }
 
+    // The outside car must stay on the straight until the end of the
+    // reserve. Use the formation speed for the latest end of the pass.
+    fn straight_for_reserve(
+        &self,
+        progress: f64,
+        car: &OutsideCar,
+        half_length: f64,
+        sin: f64,
+        cos: f64,
+    ) -> bool {
+        if !car.can_cause_braking() || car.gap >= -STOP_GAP_M {
+            return false;
+        }
+        let time = (STOP_GAP_M - car.gap) / (car.speed - PACE);
+        // At this time the outside car is one stop gap ahead. Include
+        // its nose and the two response intervals used by rear_reserve.
+        let nose = progress + PACE * time + STOP_GAP_M + 2. * RESPONSE_S * car.speed + half_length;
+        self.straight_between(progress - STRAIGHT_M, nose, sin, cos)
+    }
+
     fn straight_between(&self, from: f64, end: f64, sin: f64, cos: f64) -> bool {
         if from < 0. || end > self.line.length_m() {
             return false;
@@ -1407,10 +1427,25 @@ impl RollingField {
                             && lead < ROW_M
                             && along > forward
                             && lane.straight(progress + forward * RESPONSE_S, sin, cos);
-                        // Start only on a full straight. Keep the initial
-                        // mode for the pair as the partner straightens.
+                        // A partner that starts to straighten can still
+                        // enter the lane. If the rear gap is open, check
+                        // the road up to the end of this pass.
+                        let shorter_check = || {
+                            turns_back
+                                && lead >= STOP_GAP_M
+                                && (space < 0.
+                                    || forward.hypot(closing) - forward
+                                        > side * other.yaw_rate * space)
+                                && lane.straight_for_reserve(
+                                    progress,
+                                    &car,
+                                    traffic[1 - report.index].half_length,
+                                    sin,
+                                    cos,
+                                )
+                        };
                         let start = if !(turns_back || moves_across)
-                            || !lane.straight(progress, sin, cos)
+                            || !(lane.straight(progress, sin, cos) || shorter_check())
                         {
                             None
                         } else if turns_back || car.overlaps_entry(forward, space, closing) {
@@ -2061,6 +2096,31 @@ mod tests {
         assert!(!lane.straight(70., 0., 1.));
         assert!(!lane.straight(105., 0., 1.));
         assert!(lane.straight(160., 0., 1.));
+    }
+
+    #[test]
+    fn keep_the_nose_on_the_straight_until_the_rear_reserve_ends() {
+        let line = CircuitLine::new(&[[0., 0.], [140., 0.], [160., 5.]]).unwrap();
+        let lane = Lane::new(&line, 0.).unwrap();
+        let mut car = OutsideCar {
+            number: 20,
+            speed: PACE + 8.,
+            gap: -10.,
+            margin: 0.05,
+            offset: 2.05,
+        };
+        // At the formation speed, the pass takes 2 s. The nose needs
+        // 58.27 m from our position, including 0.4 s after the pass.
+        assert!(!lane.straight(80., 0., 1.));
+        assert!(lane.straight_for_reserve(80., &car, 2.4, 0., 1.));
+        assert!(!lane.straight_for_reserve(82., &car, 2.4, 0., 1.));
+        assert!(!lane.straight_for_reserve(80., &car, 4.5, 0., 1.));
+        assert!(!lane.straight_for_reserve(60., &car, 2.4, 0., 1.));
+        car.gap = -STOP_GAP_M;
+        assert!(!lane.straight_for_reserve(80., &car, 2.4, 0., 1.));
+        car.gap = -10.;
+        car.speed = PACE;
+        assert!(!lane.straight_for_reserve(80., &car, 2.4, 0., 1.));
     }
 
     #[test]
