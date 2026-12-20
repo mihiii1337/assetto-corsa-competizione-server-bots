@@ -87,18 +87,35 @@ fn outward_pass(
     gap: f64,
     along: f64,
     outward: f64,
+    clearance: f64,
 ) -> Option<f64> {
     const PREVIEW_S: f64 = 1.;
     let rate = side * other.yaw_rate;
     let turn = rate * PREVIEW_S;
     let radius = other.half_length.hypot(other.half_width);
-    // The centre must move out faster than any corner can swing in.
     if rate <= 0.
         || turn >= std::f64::consts::FRAC_PI_2
-        || outward <= rate * radius
+        || along <= 0.
+        || outward < 0.
+        || clearance <= PARALLEL_CLEARANCE_M
         || radius + body.half_length >= STOP_GAP_M
     {
         return None;
+    }
+    // If the centre moves out faster than any corner can swing in,
+    // the current clearance is sufficient. Otherwise, require motion
+    // along the vehicle axis before we use a circular path.
+    if outward <= rate * radius {
+        let (sin, cos) = other.yaw.sin_cos();
+        let slip = other.velocity[1] * cos - other.velocity[0] * sin;
+        // For a turn through angle a, set d = 2 sin(a/2). A corner
+        // can move in by at most radius * d relative to the centre.
+        // The centre moves out by at least along * d² / (2 * rate).
+        // The maximum difference gives the extra clearance in metres.
+        let swing = rate * radius.powi(2) / (2. * along);
+        if slip.abs() > 1e-6 || clearance <= PARALLEL_CLEARANCE_M + swing {
+            return None;
+        }
     }
     // Forward speed decreases during this turn. Its value at the
     // end of the preview gives an upper bound on the time to pass.
@@ -392,10 +409,18 @@ impl Route {
                             && pass.outward_side == side
                             && b > 0.
                             && side * a > 0.
-                            && offset.abs() - body.half_width - width > PARALLEL_CLEARANCE_M
-                            && outward_pass(body, other, side, gap, along, -closing).is_some_and(
-                                |distance| self.straight_ahead(body, progress, s + distance),
+                            && outward_pass(
+                                body,
+                                other,
+                                side,
+                                gap,
+                                along,
+                                -closing,
+                                offset.abs() - body.half_width - width,
                             )
+                            .is_some_and(|distance| {
+                                self.straight_ahead(body, progress, s + distance)
+                            })
                         {
                             continue;
                         }
@@ -1320,6 +1345,28 @@ mod tests {
                     },
                 )
             };
+            // On entry the centre moves out at only 0.14 m/s.
+            // The projected width includes the current angle. At
+            // 0.12 rad/s allow another 14.5 mm for the tail.
+            let angle = 0.005_f64;
+            let width = outside.half_length * angle.sin() + outside.half_width * angle.cos();
+            let entry = |space| Body {
+                center: xy(1., car.body().half_width + width + space),
+                velocity: xy(28., 28. * angle.tan()),
+                yaw: yaw + side * angle,
+                ..outside
+            };
+            let clear = entry(PARALLEL_CLEARANCE_M + 0.015);
+            let close = entry(PARALLEL_CLEARANCE_M + 0.014);
+            assert!(limit(22., side, &[clear]).is_infinite());
+            assert!(limit(22., side, &[close]) < 15.);
+            assert!(limit(18., side, &[clear]) < 15.);
+            // Do not use the arc if the car slides sideways.
+            let slide = Body {
+                velocity: xy(28., 0.10),
+                ..clear
+            };
+            assert!(limit(22., side, &[slide]) < 15.);
             // The nose clears us in less than 22 m. A bend at 18 m
             // starts before the end of the pass.
             assert!(limit(22., side, &[outside]).is_infinite());
