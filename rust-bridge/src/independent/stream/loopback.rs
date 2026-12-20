@@ -100,7 +100,12 @@ impl Peer {
                         let id = u16::from_le_bytes([row[0], row[1]]);
                         let speed =
                             |i: usize| f32::from_le_bytes(row[i..i + 4].try_into().unwrap());
-                        if id != self.car.car_id && speed(33).hypot(speed(41)) > 5. {
+                        let (vx, vz) = (speed(33), speed(41));
+                        assert!(
+                            vx.is_finite() && vz.is_finite(),
+                            "Invalid velocity for car {id}."
+                        );
+                        if id != self.car.car_id && vx.hypot(vz) > 5. {
                             self.moving.insert(id);
                         }
                     }
