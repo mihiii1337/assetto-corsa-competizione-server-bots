@@ -27,9 +27,27 @@ pub(super) enum OutsidePass {
 // Only the same two cars can continue a pass when the row partner
 // stops moving across the lane. Use numbers because report order can change.
 #[derive(Clone, Copy, PartialEq)]
-pub(super) struct PassingPair {
+struct PassingPair {
     partner: u16,
     outside: u16,
+}
+
+// Keep the two numbers for one response interval. The tick changes
+// only when both cars are present. Alternating omissions cannot
+// extend the interval.
+#[derive(Clone, Copy)]
+pub(super) struct PassRecord {
+    pair: PassingPair,
+    tick: u64,
+}
+
+impl PassRecord {
+    fn keep(self, numbers: &[u16], tick: u64) -> bool {
+        matches!(numbers, [n] if *n == self.pair.partner || *n == self.pair.outside)
+            && tick
+                .checked_sub(self.tick)
+                .is_some_and(|age| age as f64 <= RESPONSE_S * f64::from(HZ))
+    }
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -334,7 +352,7 @@ pub(super) struct Crossing {
     pub outside_pass: OutsidePass,
     pub rear_reserve: Option<RearReserve>,
     pub rear_gap: Option<RearGap>,
-    pub passing_pair: Option<PassingPair>,
+    pub passing_pair: Option<PassRecord>,
     // Distance behind the leader to reserve for a row partner in a bend.
     pub partner_behind_m: f64,
     pub pass: FormationPass,
@@ -569,7 +587,7 @@ impl RollingField {
                         correction: f64::INFINITY,
                     });
                 }
-                let Some(pair) = pos.passing_pair else {
+                let Some(record) = pos.passing_pair.filter(|p| p.keep(numbers, tick)) else {
                     continue;
                 };
                 let lane = &self.lanes[pos.lane];
@@ -584,9 +602,9 @@ impl RollingField {
                     heading,
                     heading.sin_cos(),
                 )
-                .filter(|v| gap.can_continue(pair, v, lead, speed))
+                .filter(|v| gap.can_continue(record.pair, v, lead, speed))
                 {
-                    crossings[i].passing_pair = Some(pair);
+                    crossings[i].passing_pair = Some(record);
                     if outside.gap >= 0. {
                         crossings[i].pass.parallel_side = -side;
                         crossings[i].pass.rear_guard = RearGuard::Lane;
@@ -996,18 +1014,23 @@ impl RollingField {
                     && (closing > 0.3 || lateral.abs() < width + 0.5)
                     && lateral.abs() < 2. * OFFSET_M - 0.1);
 
-            // An outside car can cause a brake demand that puts our
-            // tail in the path of the other car in this row. For a
-            // crossing, keep the pace if both gaps stay open until the
-            // outside car clears us. Require a single outside report.
-            if traffic.len() == 2
-                && (0.0..2. * OFFSET_M - 0.5).contains(&lateral)
+            let can_pass = (0.0..2. * OFFSET_M - 0.5).contains(&lateral)
                 && forward < LANE_SPEED
                 && lead > length + 0.30
                 && crossings[i].shift == 0.
                 && !crossings[i].behind
-                && !crossings[i].brake
-            {
+                && !crossings[i].brake;
+            // Keep only the identity while the outside report is missing.
+            // A turn towards our path cancels the pass. On return, both
+            // cars must pass the normal clearance and heading checks.
+            if only_partner && can_pass && closing >= -PARALLEL_MPS && side * other.yaw_rate >= 0. {
+                crossings[i].passing_pair = pos.passing_pair.filter(|p| p.keep(numbers, tick));
+            }
+            // An outside car can cause a brake demand that puts our
+            // tail in the path of the other car in this row. For a
+            // crossing, keep the pace if both gaps stay open until the
+            // outside car clears us. Require a single outside report.
+            if traffic.len() == 2 && can_pass {
                 // Braking for a car that turns away can put our tail
                 // in the path of the partner. Allow room to match the
                 // partner speed at 6 m/s² before we change the response.
@@ -1044,7 +1067,10 @@ impl RollingField {
                         && angle.sin().abs() <= 1e-6
                         && angle.cos() > 0.;
                     if nearby && (parallel || (closing > 0. && side * other.yaw_rate >= 0.)) {
-                        crossings[i].passing_pair = Some(pair_for(car));
+                        crossings[i].passing_pair = Some(PassRecord {
+                            pair: pair_for(car),
+                            tick,
+                        });
                     }
                 }
                 if let Some(car) = outside.filter(|v| (0.0..STOP_GAP_M).contains(&v.gap)) {
@@ -1069,7 +1095,7 @@ impl RollingField {
                         lane_time
                     };
                     let continues = pair.can_straighten(
-                        pos.passing_pair,
+                        pos.passing_pair.map(|record| record.pair),
                         (&body, &other),
                         side,
                         closing,
@@ -1140,7 +1166,7 @@ impl RollingField {
                         crossings[i].pass.parallel_side = -side;
                         crossings[i].pass.rear_guard = guard;
                         if guard == RearGuard::Lane {
-                            crossings[i].passing_pair = Some(pair);
+                            crossings[i].passing_pair = Some(PassRecord { pair, tick });
                         }
                     }
                 }
@@ -1463,6 +1489,28 @@ mod tests {
             field.commands()[1]
         };
         assert_eq!(check([1, 3, 5]), check([5, 3, 1]));
+    }
+
+    #[test]
+    fn one_report_cannot_extend_the_pass_or_change_the_pair() {
+        let pass = PassRecord {
+            pair: PassingPair {
+                partner: 21,
+                outside: 32,
+            },
+            tick: 100,
+        };
+        for age in 1..=80 {
+            let number = if age % 2 == 0 { 32 } else { 21 };
+            assert!(pass.keep(&[number], pass.tick + age));
+        }
+        for number in [21, 32] {
+            assert!(!pass.keep(&[number], 181));
+            assert!(!pass.keep(&[number], 99));
+        }
+        for reports in [&[][..], &[30], &[21, 30], &[30, 32], &[32, 21]] {
+            assert!(!pass.keep(reports, 120));
+        }
     }
 
     #[test]

@@ -193,7 +193,7 @@ struct Position {
     outside_pass: OutsidePass,
     rear_reserve: Option<crossing::RearReserve>,
     rear_gap: Option<crossing::RearGap>,
-    passing_pair: Option<crossing::PassingPair>,
+    passing_pair: Option<crossing::PassRecord>,
     bend_pass: Option<crossing::BendPass>,
     // Local centre-line distance in the stored geometry.
     s: f64,

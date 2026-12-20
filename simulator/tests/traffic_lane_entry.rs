@@ -1980,6 +1980,35 @@ fn keep_the_same_pair_clear_as_the_rear_gap_and_distance_to_the_bend_change() {
 }
 
 #[test]
+fn recognize_the_outside_car_when_it_returns_beside_the_driver() {
+    let course = ClosedCourse::mixed().unwrap();
+    for slot in [1, 2] {
+        for (interval, phase) in [(1, 0), (8, 0), (8, 7), (40, 0), (40, 39)] {
+            let mut field = AssignedField::new(&course, &[slot, 3, 4]).unwrap();
+            let run = simulate_reports(
+                &mut field,
+                slot,
+                158.70469,
+                (-0.45196, 0.30846, 9.02128, 0.92542),
+                false,
+                Reports {
+                    steps: 14 * HZ,
+                    cancel_after_s: Some(1.639498 - 0.30846),
+                    missing_outside: 720..780,
+                    ..Reports::new(interval, Some(phase))
+                },
+                Some((25.80035, 2.29575, 25.83374)),
+            );
+            assert_eq!(
+                run.contact_ticks, 0,
+                "slot {slot}, interval {interval}, phase {phase}"
+            );
+            assert!(run.min_follow_m > 4.8);
+        }
+    }
+}
+
+#[test]
 fn check_the_same_pair_after_two_missing_outside_reports() {
     let course = ClosedCourse::mixed().unwrap();
     for slot in [1, 2] {
