@@ -1537,6 +1537,56 @@ fn keep_the_same_pair_clear_as_the_rear_gap_and_distance_to_the_bend_change() {
 }
 
 #[test]
+fn keep_the_rear_gap_when_the_inside_partner_stays_on_a_straight_heading() {
+    let mut points = server_bots_sim::mixed_course::mixed_loop();
+    for slot in [2, 1] {
+        // Mirror the bend and the columns for a right turn.
+        if slot == 1 {
+            for point in &mut points {
+                point[1] = -point[1];
+            }
+        }
+        let course = ClosedCourse::new(&points, [100., 800., 1415.]).unwrap();
+        for (station, change, outside, turn_s, interval, phase) in [
+            // The partner is still beside the driver after the outside pass.
+            (
+                157.09804,
+                (-0.32401, 1.11992, 13.4734, 0.86679),
+                (27.11013, 2.32804, 28.63348),
+                1.15942,
+                12,
+                6,
+            ),
+            // The rear gap opens before the road starts to turn.
+            (
+                160.9571,
+                (0.24054, 0.99329, 13.09936, 0.88265),
+                (30.0311, 2.35715, 30.64335),
+                1.100448,
+                8,
+                4,
+            ),
+        ] {
+            let mut field = AssignedField::new(&course, &[slot, 3, 4]).unwrap();
+            let run = simulate_reports(
+                &mut field,
+                slot,
+                station,
+                change,
+                false,
+                Reports {
+                    steps: 14 * HZ,
+                    cancel_after_s: Some(turn_s - change.1),
+                    ..Reports::new(interval, Some(phase))
+                },
+                Some(outside),
+            );
+            assert_eq!(run.contact_ticks, 0, "slot {slot} at {station} m");
+        }
+    }
+}
+
+#[test]
 fn keep_the_front_row_clear_of_a_faster_lane_change_before_the_bend() {
     let course = ClosedCourse::mixed().unwrap();
     for (station, change, outside) in [
