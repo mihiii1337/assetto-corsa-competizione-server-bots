@@ -860,9 +860,19 @@ impl RollingField {
                     } else {
                         lane.straight_for_pass(finish, car.speed, sin, cos)
                     };
+                    // For the same pair, check the rear gap at the end of
+                    // the pass. Use our current speed. If we accelerate,
+                    // the outside car has to go farther to get clear. It
+                    // also gains more ground on the partner in that time.
+                    // Keep the longer check for a new crossing.
+                    let rear_time = if guard == RearGuard::Lane && continues {
+                        duration(speed)
+                    } else {
+                        time.max(CROSSING_TIME_S)
+                    };
                     if (crossing || guard == RearGuard::Lane)
                         && lateral > time * closing
-                        && lead + time.max(CROSSING_TIME_S) * gain > length + 0.30
+                        && lead + rear_time * gain > length + 0.30
                         && straight
                     {
                         crossings[i].pass.parallel_side = -side;
