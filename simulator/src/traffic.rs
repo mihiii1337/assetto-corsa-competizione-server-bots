@@ -207,20 +207,6 @@ pub fn clear_to_merge(
         let [x, y] = lane([car.center[0] - merge[0], car.center[1] - merge[1]]);
         let [vx, vy] = lane(car.velocity);
         let speed = vx.hypot(vy);
-        // Sweep the entire segment up to v*t + a*t²/2. A car at rest
-        // occupies only its current position, including in adjacent boxes.
-        // A parked car can report a drift of 1 mm/s. Keep its measured
-        // sweep and rotation. Do not project a new departure from this
-        // drift alone (90 m of extra travel over six seconds).
-        // Preserve the acceleration allowance for traffic in the lane.
-        let adjacent = y.abs() > HALF_WIDTH + car.half_width;
-        let extra = if speed > 0. && (!adjacent || speed > 0.002) {
-            0.5 * ACCEL_MPS2 * horizon * horizon / speed
-        } else {
-            0.0
-        };
-        let (dx, dy) = (vx * (horizon + extra), vy * (horizon + extra));
-
         // Project the rectangle onto both lane axes. If the car turns at its
         // current rate, a corner moves at most its arc length about the centre.
         let (sin, cos) = (car.yaw - heading).sin_cos();
@@ -228,6 +214,22 @@ pub fn clear_to_merge(
         let arc = radius * car.yaw_rate.abs() * horizon;
         let length = car.half_length * cos.abs() + car.half_width * sin.abs();
         let width = car.half_length * sin.abs() + car.half_width * cos.abs();
+        let side = HALF_WIDTH + (width + arc).min(radius);
+
+        // Sweep the entire segment up to v*t + a*t²/2. A car at rest
+        // occupies only its current position, including in adjacent boxes.
+        // A parked car can report a drift of 1 mm/s. Keep its measured
+        // sweep and rotation. Do not project a new departure from this
+        // drift alone (90 m of extra travel over six seconds).
+        // Preserve the acceleration allowance for traffic in the lane.
+        let adjacent = y.abs() > side;
+        let extra = if speed > 0. && (!adjacent || speed > 0.002) {
+            0.5 * ACCEL_MPS2 * horizon * horizon / speed
+        } else {
+            0.0
+        };
+        let (dx, dy) = (vx * (horizon + extra), vy * (horizon + extra));
+
         if ![x, y, dx, dy, radius, length, width]
             .into_iter()
             .all(f64::is_finite)
@@ -235,7 +237,6 @@ pub fn clear_to_merge(
             return false;
         }
         let reach = (length + arc).min(radius);
-        let side = HALF_WIDTH + (width + arc).min(radius);
 
         // Clip to the same fraction of the segment on both axes. A crossing
         // between the two endpoints must also prevent release.
@@ -293,6 +294,17 @@ mod tests {
         assert!(!clear([car(-12., 2.754, 0., -0.001)]));
         assert!(!clear([car(-12., 5., 0., -0.003)]));
         assert!(!clear([car(-40., 0., 0.001, 0.)]));
+    }
+
+    #[test]
+    fn allow_for_acceleration_when_a_corner_extends_into_the_lane() {
+        let yaw = -0.2_f64;
+        let mut angled = car(-22., 3., 0.001 * yaw.cos(), 0.001 * yaw.sin());
+        angled.yaw = yaw;
+        assert!(!clear([angled]));
+        angled.yaw = 0.;
+        angled.yaw_rate = -0.04;
+        assert!(!clear([angled]));
     }
 
     #[test]
