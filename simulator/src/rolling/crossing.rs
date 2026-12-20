@@ -2433,7 +2433,8 @@ mod tests {
         // 0.1 m/s of side speed falls to zero after about 50 ms.
         let entered = |gap, age| entered_during_delay(gap, 20., 0.1, 0.1, age);
         assert!(!entered(0.002, 0.02));
-        assert!(entered(0.002, 0.07));
+        // Continued rotation would reduce the displacement to 2.1 mm.
+        assert!(entered(0.0023, 0.07));
         assert!(!entered(0.003, 0.07));
         assert!(!entered(0.002, 0.071));
         assert!(!entered_during_delay(0., 20., 0.1, -0.1, 0.05));
