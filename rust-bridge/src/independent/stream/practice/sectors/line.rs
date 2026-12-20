@@ -1,6 +1,6 @@
-//! Estimate a line from a complete drive. Use the game clock to check
-//! continuity. Use UTC only to find the finish in the practice log.
-use super::{groups, moving_at, Point, Practice};
+//! Estimate a line from a complete drive. Use the practice clock to check
+//! continuity. Use the event clock only to find the finish.
+use super::{groups, moving_at, Events, Point, Practice};
 use std::{
     collections::{BTreeMap, BTreeSet},
     io::{self, Write},
@@ -138,24 +138,16 @@ fn closed_pass(drive: &[Sample], long: bool) -> Option<Pass> {
     best
 }
 
-fn locate(practice: &Practice, log: &str, id: &str) -> Option<Point> {
+fn locate(practice: &Practice, events: Events<'_>, id: &str) -> Option<Point> {
     // Use an event with a car ID first. Some logs have times only.
     let mut points = Vec::new();
-    let mut active = false;
-    for row in log.lines() {
-        let Some((_, msg)) = row.split_once("]LogKsPhysics: ") else {
-            continue;
-        };
-        if let Some(name) = msg.strip_prefix("Selected Track : ") {
-            active = name.trim() == id;
-            points.clear();
-        }
-        if !active || points.len() >= 128 {
-            continue;
-        }
-        if let Some((car, t, 2)) = super::split(row, msg) {
+    for (car, t, k) in events.named(id).ok()? {
+        if k == 2 {
             if let Some(p) = moving_at(practice, car, t, 18.) {
                 points.push((p, car, t));
+                if points.len() == 128 {
+                    break;
+                }
             }
         }
     }
@@ -165,6 +157,9 @@ fn locate(practice: &Practice, log: &str, id: &str) -> Option<Point> {
         // Keep a rejection if the named events indicate two locations.
         return finish(&points);
     }
+    let Events::Log(log) = events else {
+        return None;
+    };
     let [_, _, times] = groups::events(practice, log, id)?;
     points.clear();
     for time in times {
@@ -181,7 +176,7 @@ fn locate(practice: &Practice, log: &str, id: &str) -> Option<Point> {
 
 pub(in super::super) fn estimate(
     practice: &Practice,
-    log: &str,
+    events: Events<'_>,
     id: &str,
 ) -> io::Result<Vec<Vec<u8>>> {
     let no_finish = || {
@@ -192,7 +187,7 @@ pub(in super::super) fn estimate(
     if practice.utc_ms.windows(2).any(|p| p[1] <= p[0]) {
         return Err(io::Error::other("The system clock changed. Record again."));
     }
-    let origin = locate(practice, log, id).ok_or_else(no_finish)?;
+    let origin = locate(practice, events, id).ok_or_else(no_finish)?;
     let mut choices = Vec::new();
     for drive in practice.drives.values() {
         if let Some(pass) = closed_pass(drive, id == "nurburgring_24h") {
@@ -270,7 +265,7 @@ mod tests {
                 "[1970.01.01-00.00.00:{t:03}][ 12]LogKsTiming: Processing split: 2 ts: {t}\n"
             ));
         }
-        assert_eq!(locate(&p, &log, "misano"), Some([0., 0.]));
+        assert_eq!(locate(&p, Events::Log(&log), "misano"), Some([0., 0.]));
     }
 
     #[test]
@@ -334,9 +329,9 @@ mod tests {
             );
             log.push_str(&format!("[1970.01.01-00.00.{:02}:{:03}][ 12]LogKsPhysics: CarID {car} : new split on sector 2 (0)\n",time/1000,time%1000));
         }
-        assert_eq!(locate(&p, &log, "misano"), Some([0., 0.]));
-        assert!(locate(&p, &log, "spa").is_none());
+        assert_eq!(locate(&p, Events::Log(&log), "misano"), Some([0., 0.]));
+        assert!(locate(&p, Events::Log(&log), "spa").is_none());
         log.push_str("[0]LogKsPhysics: Selected Track : misano\n");
-        assert!(locate(&p, &log, "misano").is_none());
+        assert!(locate(&p, Events::Log(&log), "misano").is_none());
     }
 }

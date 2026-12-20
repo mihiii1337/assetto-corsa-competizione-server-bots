@@ -1,28 +1,38 @@
-//! Use the Windows graphics page to collect one timed practice session.
+//! Use timed positions and split events from a local file or Windows capture.
 //! Store one road profile and, on request, one local pit layout.
 mod layout;
 mod sectors;
 mod setup;
 use super::replay;
+#[cfg(windows)]
 pub use layout::record_layout;
+#[cfg(windows)]
 pub use sectors::record_sectors;
 use server_bots_sim::race::ClosedCourse;
+#[cfg(windows)]
 pub use setup::record_missing;
+pub use setup::{import_measurements, import_practice};
+use std::{collections::BTreeMap, io};
+#[cfg(windows)]
 use std::{
-    collections::BTreeMap,
     ffi::OsString,
-    io,
     path::Path,
     thread,
     time::{Duration, Instant},
 };
 
 type Point = [f64; 3];
+#[cfg(any(windows, test))]
 const CARS: usize = 60;
+#[cfg(any(windows, test))]
 const COUNT: usize = 63;
+#[cfg(any(windows, test))]
 const XYZ: usize = COUNT + 1;
+#[cfg(any(windows, test))]
 const IDS: usize = XYZ + 3 * CARS;
+#[cfg(any(windows, test))]
 const PLAYER: usize = IDS + CARS;
+#[cfg(any(windows, test))]
 const WORDS: usize = PLAYER + 1;
 
 #[derive(Clone)]
@@ -32,6 +42,7 @@ struct Frame {
     cars: BTreeMap<i32, Point>,
 }
 
+#[cfg(any(windows, test))]
 fn decode(words: &[i32; WORDS]) -> Option<Frame> {
     // Status 2 is a running session. Session 0 is practice.
     let count = usize::try_from(words[COUNT]).ok()?;
@@ -60,6 +71,7 @@ fn decode(words: &[i32; WORDS]) -> Option<Frame> {
     })
 }
 
+#[cfg(windows)]
 fn snapshot() -> Option<Frame> {
     #[link(name = "kernel32")]
     extern "system" {
@@ -107,6 +119,7 @@ fn snapshot() -> Option<Frame> {
 struct Practice {
     // Store by car ID. The order on the graphics page can change.
     drives: BTreeMap<i32, Vec<(f64, Point)>>,
+    // Event clock. Windows uses UTC. File input uses elapsed milliseconds.
     utc_ms: Vec<u64>,
     last_ms: Option<f64>,
     elapsed_ms: f64,
@@ -178,6 +191,7 @@ impl Practice {
     }
 }
 
+#[cfg(windows)]
 fn record(seconds: u32, parking: Option<&mut layout::Garage>) -> io::Result<Practice> {
     eprintln!("Start a timed practice session. Select Drive to start the clock.");
     capture(
@@ -192,6 +206,7 @@ fn record(seconds: u32, parking: Option<&mut layout::Garage>) -> io::Result<Prac
     )
 }
 
+#[cfg(windows)]
 fn capture(
     seconds: u32,
     mut parking: Option<&mut layout::Garage>,
@@ -244,6 +259,7 @@ fn capture(
     Ok(practice)
 }
 
+#[cfg(windows)]
 fn options<'a>(args: &'a [OsString], command: &str) -> io::Result<(&'a Path, u32)> {
     let usage = || {
         io::Error::other(format!(
@@ -264,6 +280,7 @@ fn options<'a>(args: &'a [OsString], command: &str) -> io::Result<(&'a Path, u32
     Ok((Path::new(map), seconds))
 }
 
+#[cfg(windows)]
 pub fn record_height(args: &[OsString]) -> io::Result<()> {
     let (map, seconds) = options(args, "--record-height")?;
     replay::write_height(map, |course| record(seconds, None)?.select(course))
@@ -373,6 +390,7 @@ mod tests {
         }
     }
 
+    #[cfg(windows)]
     #[test]
     fn reject_bad_arguments_before_waiting_for_a_session() {
         for s in ["0", "59", "1201", "1.5", "-75"] {

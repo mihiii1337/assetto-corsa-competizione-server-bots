@@ -4,8 +4,8 @@ mod drive;
 #[cfg(test)]
 mod loopback;
 mod pits;
-#[cfg(windows)]
 mod practice;
+pub use practice::{import_measurements, import_practice};
 mod private;
 pub use private::{circuit_files, PrivateSession, RosterChange};
 mod relay;

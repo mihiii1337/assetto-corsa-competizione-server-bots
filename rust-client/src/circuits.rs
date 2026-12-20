@@ -78,7 +78,7 @@ fn layouts(folder: &Path) -> Vec<Circuit> {
                 Some("Check the circuit file names and access permissions.".into())
             } else if create_line {
                 record_map = Some(folder.join(format!("{stem}-raceline.csv")));
-                Some("No files for this circuit. Select Record to estimate the racing line (experimental).".into())
+                Some("No files for this circuit. Import a practice file or select Record to estimate the racing line (experimental).".into())
             } else if !available {
                 Some(format!(
                     "Select Folder… and open an empty folder or one with {stem}-raceline.csv."
@@ -148,6 +148,7 @@ fn folder(p: &Preferences) -> PathBuf {
 enum Kind {
     Session,
     Recording,
+    Import,
 }
 
 struct DriverControls {
@@ -182,6 +183,7 @@ impl Task {
             .name(match kind {
                 Kind::Session => "circuit-session".into(),
                 Kind::Recording => "circuit-recording".into(),
+                Kind::Import => "circuit-import".into(),
             })
             .spawn(move || {
                 run(&cancel, &mut |row| {
@@ -233,6 +235,20 @@ impl Panel {
     pub fn running(&self) -> bool {
         self.task.is_some()
     }
+    fn importing(&self) -> bool {
+        self.task.as_ref().is_some_and(|t| t.kind == Kind::Import)
+    }
+
+    fn import(&mut self, map: PathBuf, input: PathBuf) -> io::Result<()> {
+        self.task = Some(Task::spawn(Kind::Import, move |stop, _| {
+            misano_bridge::independent::import_measurements(&map, &input, stop)
+        })?);
+        self.state = Value::Null;
+        self.message.clear();
+        self.error = false;
+        Ok(())
+    }
+
     fn recording(&self) -> bool {
         self.task
             .as_ref()
@@ -257,7 +273,7 @@ impl Panel {
             let result = task.thread.join().unwrap_or_else(|_| {
                 Err(io::Error::other("The circuit worker stopped unexpectedly."))
             });
-            if task.kind == Kind::Recording {
+            if task.kind != Kind::Session {
                 self.refresh();
             }
             (self.error, self.message) = match result {
@@ -265,6 +281,13 @@ impl Panel {
                     (false, "Session stopped.".into())
                 }
                 Ok(message) => (false, message),
+                Err(e)
+                    if task.kind == Kind::Import
+                        && stopped
+                        && e.kind() == io::ErrorKind::Interrupted =>
+                {
+                    (false, "Import stopped.".into())
+                }
                 Err(e)
                     if task.kind == Kind::Recording
                         && stopped
@@ -354,7 +377,9 @@ impl Panel {
         ui.horizontal(|ui| {
             ui.label(RichText::new("Circuit sessions").size(29.).strong());
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                let status = if self.recording() {
+                let status = if self.importing() {
+                    "Importing"
+                } else if self.recording() {
                     "Recording"
                 } else if self.running() {
                     self.state["phase"].as_str().unwrap_or("Starting")
@@ -453,12 +478,49 @@ impl Panel {
         if layout.estimated {
             ui.colored_label(ALERT,"The 24h layout uses estimated timing distances. Check the sector positions in the game.");
         }
-        if !busy || self.recording() {
-            if let Some(map) = &layout.record_map {
-                self.recorder(ui, map.clone(), layout.create_line);
+        if self.importing() {
+            ui.horizontal_wrapped(|ui| {
+                if self
+                    .task
+                    .as_ref()
+                    .is_some_and(|t| t.stop.load(Ordering::Relaxed))
+                {
+                    caption(ui, "Stopping…");
+                } else {
+                    if primary(ui, "Stop import") {
+                        self.stop();
+                    }
+                    caption(
+                        ui,
+                        "Checking local measurements. Existing files stay unchanged.",
+                    );
+                }
+            });
+            return;
+        }
+        if let Some(map) = layout.record_map.clone() {
+            let create_line = layout.create_line;
+            if !busy {
+                ui.horizontal_wrapped(|ui| {
+                    if smallbtn(ui, "Import practice…") {
+                        if let Some(input) = rfd::FileDialog::new()
+                            .add_filter("Practice measurements", &["jsonl"])
+                            .pick_file()
+                        {
+                            if let Err(e) = self.import(map.clone(), input) {
+                                self.message = e.to_string();
+                                self.error = true;
+                            }
+                        }
+                    }
+                    caption(ui, "Use a local JSONL file. No game or server required.");
+                });
+            }
+            if !self.running() || self.recording() {
+                self.recorder(ui, map, create_line);
             }
         }
-        if self.recording() {
+        if self.recording() || self.importing() {
             return;
         }
         if !self.message.is_empty() {
@@ -958,6 +1020,27 @@ mod tests {
             thread::sleep(Duration::from_millis(1));
             panel.poll();
         }
+    }
+
+    #[test]
+    fn a_wrong_circuit_in_the_import_leaves_the_folder_unchanged() {
+        let mut panel = Panel::new(&Preferences::default());
+        panel.folder = temporary_folder("import");
+        panel.track = "misano".into();
+        let input = panel.folder.join("test.private.jsonl");
+        fs::write(&input, r#"{"track":"spa","player":1}"#).unwrap();
+        panel
+            .import(panel.folder.join("misano-raceline.csv"), input)
+            .unwrap();
+        assert!(panel.running() && panel.importing() && !panel.recording());
+        finish(&mut panel);
+        assert!(panel.error && panel.message.contains("circuit ID"));
+        assert_eq!(fs::read_dir(&panel.folder).unwrap().count(), 1);
+        assert!(panel
+            .layouts
+            .iter()
+            .any(|c| c.id == "misano" && c.record_map.is_some()));
+        fs::remove_dir_all(&panel.folder).unwrap();
     }
 
     #[test]

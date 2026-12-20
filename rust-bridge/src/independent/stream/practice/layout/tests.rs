@@ -178,6 +178,7 @@ fn keep_the_existing_layout() {
     std::fs::remove_dir(folder).unwrap();
 }
 
+#[cfg(windows)]
 #[test]
 fn reject_bad_arguments_before_capture() {
     for args in [

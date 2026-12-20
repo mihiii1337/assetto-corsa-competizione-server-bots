@@ -25,7 +25,6 @@ impl GradeRetry {
         }
     }
 
-    #[cfg(windows)]
     pub(crate) fn finish(self) -> std::io::Result<Vec<Point>> {
         self.pass.ok_or_else(|| {
             std::io::Error::other(if self.failed_grade {

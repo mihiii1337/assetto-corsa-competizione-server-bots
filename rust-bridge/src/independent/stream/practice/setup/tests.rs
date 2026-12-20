@@ -68,6 +68,17 @@ fn save_one_practice_and_create_only_missing_files_on_retry() {
         writeln!(csv, "{x},{z}").unwrap();
     }
     fs::write(&map, csv).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let job = Setup::new(&map).unwrap();
+        let retry = Setup::new(&job.path(LINE)).unwrap();
+        for stage in [&job, &retry] {
+            for path in [stage.folder.clone(), stage.path(LINE)] {
+                assert_eq!(fs::metadata(path).unwrap().permissions().mode() & 0o077, 0);
+            }
+        }
+    }
 
     let files = [&height, &sectors, &lane];
     let other = log.replace("barcelona", "monza");
@@ -77,11 +88,19 @@ fn save_one_practice_and_create_only_missing_files_on_retry() {
     // Stop before capture or after measurement. Neither action must
     // write a result to the user's circuit folder.
     let stopped = AtomicBool::new(true);
-    let error = record_missing(&map, 300, &stopped, |_, _| unreachable!()).unwrap_err();
-    assert_eq!(error.kind(), std::io::ErrorKind::Interrupted);
+    #[cfg(windows)]
+    {
+        let error = record_missing(&map, 300, &stopped, |_, _| unreachable!()).unwrap_err();
+        assert_eq!(error.kind(), std::io::ErrorKind::Interrupted);
+    }
     let mut job = Setup::new(&map).unwrap();
-    job.measure(&practice, Some(&first), Some(&log), &AtomicBool::new(false))
-        .unwrap();
+    job.measure(
+        &practice,
+        Some(&first),
+        Some(Events::Log(&log)),
+        &AtomicBool::new(false),
+    )
+    .unwrap();
     assert_eq!(
         job.publish(&map, &stopped).unwrap_err().kind(),
         std::io::ErrorKind::Interrupted
@@ -183,14 +202,14 @@ fn check_the_next_batch_without_reusing_files_from_a_failed_lap() {
     ];
     let (practice, first, log) = field(&line, &cars);
     let mut lines = vec![b"x,z\n".to_vec(); sectors::LINE_BATCH];
-    let valid = sectors::estimate_lines(&practice, &log, "barcelona").unwrap();
+    let valid = sectors::estimate_lines(&practice, Events::Log(&log), "barcelona").unwrap();
     lines.extend(valid);
     let mut setup = Setup::new(&map).unwrap();
     let measure = |setup: &mut Setup, stop| {
         setup.measure_lines(
             &practice,
             Some(&first),
-            &log,
+            Events::Log(&log),
             &lines,
             &AtomicBool::new(stop),
         )
