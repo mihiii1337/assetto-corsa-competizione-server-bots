@@ -53,6 +53,7 @@ impl PassRecord {
 #[derive(Clone, Copy, PartialEq)]
 enum GapMode {
     FullRow,
+    RelayEntry,
     EarlyEntry,
 }
 
@@ -60,6 +61,9 @@ enum GapMode {
 // A single report cannot increase the target gap.
 #[derive(Clone, Copy)]
 pub(super) struct RearReserve {
+    // Partner first, outside car second. A relay can reuse a race
+    // number before the 200 ms allowance for missing reports ends.
+    server_ids: Option<[u16; 2]>,
     matched_speed: Option<f64>,
     mode: GapMode,
     pair: PassingPair,
@@ -67,6 +71,24 @@ pub(super) struct RearReserve {
 }
 
 impl RearReserve {
+    pub(super) fn same_sources(&self, sources: &[(u16, u16)]) -> bool {
+        let Some([partner, outside]) = self.server_ids else {
+            return sources.is_empty();
+        };
+        !sources.is_empty()
+            && sources.iter().all(|&(number, id)| {
+                (number != self.pair.partner || id == partner)
+                    && (number != self.pair.outside || id == outside)
+            })
+    }
+
+    pub(super) fn record_sources(&mut self, sources: &[(u16, u16)]) {
+        let id = |number| sources.iter().find(|p| p.0 == number).map(|p| p.1);
+        if let (Some(partner), Some(outside)) = (id(self.pair.partner), id(self.pair.outside)) {
+            self.server_ids = Some([partner, outside]);
+        }
+    }
+
     // The outside car must be able to draw level within one response
     // interval plus the maximum time between reports (100 ms).
     // The driver must already have the row gap at the partner speed.
@@ -95,7 +117,7 @@ impl RearReserve {
     // over one response interval.
     fn target_gap(self, gap: f64, gain: f64) -> f64 {
         match self.mode {
-            GapMode::FullRow => ROW_M,
+            GapMode::FullRow | GapMode::RelayEntry => ROW_M,
             GapMode::EarlyEntry => gap.max(ROW_M - gain.max(0.) * RESPONSE_S * 0.5),
         }
     }
@@ -212,6 +234,7 @@ impl OutsideCar {
     }
 
     fn turning_away(
+        mode: GapMode,
         body: &Body,
         other: &Body,
         number: u16,
@@ -222,7 +245,18 @@ impl OutsideCar {
         // Check the heading and velocity independently. A car can slide.
         let (across, along) = (other.yaw - heading).sin_cos();
         let outward = side * (other.velocity[0] * sin - other.velocity[1] * cos);
-        if side * other.yaw_rate >= 0. || side * across >= 0. || along <= 0. || outward <= 0. {
+        // A relay has no measured rate. Only continue a reserve
+        // that started with a relay estimate. Both directions must
+        // be outside the tolerance for a parallel car.
+        let relay = mode == GapMode::RelayEntry
+            && other.yaw_rate == 0.
+            && across.abs() > 1e-6
+            && outward > PARALLEL_MPS;
+        if (!relay && side * other.yaw_rate >= 0.)
+            || side * across >= 0.
+            || along <= 0.
+            || outward <= 0.
+        {
             return None;
         }
         Self::relative(body, other, number, side, (sin, cos))
@@ -369,6 +403,7 @@ impl OutsideCar {
             _ => return None,
         };
         Some(RearReserve {
+            server_ids: None,
             matched_speed: None,
             pair,
             mode,
@@ -1418,8 +1453,15 @@ impl RollingField {
                         let opening = along > forward || lead > STOP_GAP_M + body.half_length;
                         let time_to_respond =
                             car.gap + (car.speed - along) * RESPONSE_S < -STOP_GAP_M;
+                        let inferred = other.yaw_rate == 0. && report.entry_turn.rate_rps != 0.;
+                        let rate = side
+                            * if inferred {
+                                report.entry_turn.rate_rps
+                            } else {
+                                other.yaw_rate
+                            };
                         let turns_back = near
-                            && side * other.yaw_rate > 0.
+                            && rate > 0.
                             && (brake == 0. || lead > STOP_GAP_M)
                             && (opening || (brake == 0. && lead >= STOP_GAP_M && time_to_respond));
                         let space = lateral - width;
@@ -1430,19 +1472,28 @@ impl RollingField {
                         // A partner that starts to straighten can still
                         // enter the lane. If the rear gap is open, check
                         // the road up to the end of this pass.
-                        let shorter_check = || {
+                        let predicts_entry = || {
                             // Allow 0.1 s between reports. Do not rely
                             // on the last 0.1 s of the 0.2 s response.
                             // Estimate the lateral travel in this time from
                             // the speed along the lane and the turn rate.
-                            let rate = side * other.yaw_rate;
                             let report_s = 0.1;
                             let buffer = forward * rate * report_s * (RESPONSE_S - 0.5 * report_s);
+                            // The relay has already projected the position
+                            // to this tick. Use the clearance at measurement.
+                            let initial = if inferred {
+                                space + closing.max(0.) * report.entry_turn.age_s
+                            } else {
+                                space
+                            };
                             turns_back
                                 && report.measured
                                 && lead >= STOP_GAP_M
-                                && (space < 0.
-                                    || forward.hypot(closing) - forward > rate * (space + buffer))
+                                && (initial < 0.
+                                    || forward.hypot(closing) - forward > rate * (initial + buffer))
+                        };
+                        let shorter_check = || {
+                            predicts_entry()
                                 && lane.straight_for_reserve(
                                     progress,
                                     &car,
@@ -1451,11 +1502,16 @@ impl RollingField {
                                     cos,
                                 )
                         };
-                        let start = if !(turns_back || moves_across)
+                        // Even on a long straight an inferred turn must
+                        // predict entry. Keep the original crossing check.
+                        let confirmed = turns_back && (!inferred || predicts_entry());
+                        let start = if !(confirmed || moves_across)
                             || !(lane.straight(progress, sin, cos) || shorter_check())
                         {
                             None
-                        } else if turns_back || car.overlaps_entry(forward, space, closing) {
+                        } else if confirmed && inferred {
+                            Some(GapMode::RelayEntry)
+                        } else if confirmed || car.overlaps_entry(forward, space, closing) {
                             Some(GapMode::FullRow)
                         } else if car.enters_first(lead, forward, space, closing) {
                             Some(GapMode::EarlyEntry)
@@ -1503,6 +1559,7 @@ impl RollingField {
                         // separate from the clearance and brake checks.
                         let outside = 1 - report.index;
                         let turning = OutsideCar::turning_away(
+                            old.mode,
                             &body,
                             &traffic[outside],
                             numbers[outside],
@@ -1871,6 +1928,7 @@ mod tests {
     fn require_outward_motion_and_both_reports_on_each_turn_step() {
         let body = Vehicle::default().body();
         let plan = RearReserve {
+            server_ids: None,
             pair: PassingPair {
                 partner: 10,
                 outside: 20,
@@ -1887,7 +1945,9 @@ mod tests {
                 yaw_rate: -side * 0.12,
                 ..body
             };
-            let turn = |car: &Body| OutsideCar::turning_away(&body, car, 20, side, 0., (0., 1.));
+            let turn = |car: &Body| {
+                OutsideCar::turning_away(GapMode::FullRow, &body, car, 20, side, 0., (0., 1.))
+            };
             let mut car = turn(&other).unwrap();
             let next = plan.during_turn(&car, 10, 110).unwrap();
             assert_eq!(next.matched_speed, None);
@@ -1909,6 +1969,21 @@ mod tests {
             other.yaw *= -1.;
             other.yaw_rate = 0.;
             assert!(turn(&other).is_none());
+            let relay = |car: &Body| {
+                OutsideCar::turning_away(GapMode::RelayEntry, &body, car, 20, side, 0., (0., 1.))
+            };
+            assert!(relay(&other).is_some());
+            assert!(relay(&Body { yaw: 0., ..other }).is_none());
+            assert!(relay(&Body {
+                velocity: [27., side * 0.27],
+                ..other
+            })
+            .is_none());
+            assert!(relay(&Body {
+                yaw_rate: side * 0.12,
+                ..other
+            })
+            .is_none());
             other.yaw_rate = side * 0.12;
             assert!(turn(&other).is_none());
         }
@@ -1924,6 +1999,7 @@ mod tests {
             offset: 2.06,
         };
         let mut plan = RearReserve {
+            server_ids: None,
             mode: GapMode::FullRow,
             pair: PassingPair {
                 partner: 10,
@@ -2105,10 +2181,9 @@ mod tests {
         assert!(lane.straight(160., 0., 1.));
     }
 
-    #[test]
-    fn start_a_short_preview_only_on_a_measured_step() {
+    fn straight_with_a_rear_row(end_m: f64) -> (RollingField, Body) {
         use crate::rolling::{schedule::Schedule, Circuit, Phase, Road, TrafficStep};
-        let line = [[0., 0.], [220., 0.], [600., 30.]];
+        let line = [[0., 0.], [end_m, 0.], [600., 30.]];
         let road = Road::new(&line, 6.).unwrap();
         let mut field = RollingField::new(&[1, 3, 4], &line, 140., &road).unwrap();
         field.schedule = Some(Schedule::new(
@@ -2122,7 +2197,7 @@ mod tests {
             Some(200.),
             0.,
         ));
-        let mut partner = Body {
+        let partner = Body {
             center: [140., -OFFSET_M],
             velocity: [15., 0.],
             ..Vehicle::default().body()
@@ -2133,6 +2208,58 @@ mod tests {
             assert!(field.samples()[0].tick < u64::from(10 * HZ));
             field.step(Phase::Formation).unwrap();
         }
+        (field, partner)
+    }
+
+    #[test]
+    fn keep_the_source_ids_when_a_pass_starts_on_a_projected_step() {
+        use crate::rolling::{EntryTurn, TrafficStep};
+        let (mut field, mut partner) = straight_with_a_rear_row(320.);
+        let [x, y] = field.samples()[0].center;
+        let ids = [12, 17].map(|server_id| EntryTurn {
+            server_id,
+            ..EntryTurn::default()
+        });
+        let mut outside = Body {
+            center: [x - 6.15, y + 2.05],
+            velocity: [30., 0.],
+            ..Vehicle::default().body()
+        };
+        partner.center = [x - 5.08, y - 2.56];
+        partner.velocity = [10.5, 0.8];
+        partner.yaw = 0.8_f64.atan2(10.5);
+        let command = |field: &mut RollingField, partner, outside, step| {
+            field.form_commands(&[0.; 3], &[partner, outside], &[2, 200], step);
+            field.positions[0].rear_reserve
+        };
+        assert!(command(&mut field, partner, outside, TrafficStep::Relay(&[], &ids)).is_none());
+        let project = |partner: &mut Body, outside: &mut Body, dt: f64| {
+            partner.center[0] += (10.5 - PACE) * dt;
+            partner.center[1] += 0.8 * dt;
+            outside.center[0] += (30. - PACE) * dt;
+        };
+        project(&mut partner, &mut outside, 0.005);
+        let plan = command(&mut field, partner, outside, TrafficStep::Projected).unwrap();
+        assert!(plan.mode == GapMode::EarlyEntry);
+        // At 30 ms the outside car is too close for a new pass.
+        project(&mut partner, &mut outside, 0.025);
+        assert!(command(&mut field, partner, outside, TrafficStep::Relay(&[], &ids)).is_some());
+        let mut changed = ids;
+        changed[1].server_id += 1;
+        assert!(command(
+            &mut field,
+            partner,
+            outside,
+            TrafficStep::Relay(&[], &changed)
+        )
+        .is_none());
+    }
+
+    #[test]
+    fn start_a_short_preview_only_on_a_measured_step() {
+        use crate::rolling::TrafficStep;
+        let (mut field, mut partner) = straight_with_a_rear_row(220.);
+        let measured = TrafficStep::Measured(&[]);
         // The partner can move 0.200 m towards the lane before
         // it straightens. The initial clearance is 0.220 m.
         let [x, y] = field.samples()[0].center;
@@ -2157,6 +2284,77 @@ mod tests {
         partner.yaw -= 0.06 * 0.06;
         outside.center[0] += (28. - PACE) * 0.06;
         assert!(!check(&mut field, partner, outside, TrafficStep::Projected));
+        // A new packet can also have 60 ms of projection before the
+        // first step. Use the clearance from the original measurement.
+        use crate::rolling::EntryTurn;
+        let relay = Body {
+            yaw_rate: 0.,
+            ..partner
+        };
+        let estimates = |age_s| {
+            [
+                EntryTurn {
+                    server_id: 12,
+                    rate_rps: -0.06,
+                    age_s,
+                },
+                EntryTurn {
+                    server_id: 17,
+                    ..EntryTurn::default()
+                },
+            ]
+        };
+        let delayed = estimates(0.06);
+        let current = estimates(0.);
+        assert!(!check(
+            &mut field,
+            relay,
+            outside,
+            TrafficStep::Relay(&[], &delayed)
+        ));
+        assert!(!check(&mut field, relay, outside, measured));
+        assert!(check(
+            &mut field,
+            relay,
+            outside,
+            TrafficStep::Relay(&[], &current)
+        ));
+        assert!(field.positions[0].rear_reserve.unwrap().mode == GapMode::RelayEntry);
+        // The outside car can miss one batch. Only that car can
+        // resume the pass without a new turn estimate.
+        let zero = [
+            EntryTurn {
+                rate_rps: 0.,
+                ..current[0]
+            },
+            current[1],
+        ];
+        let saved = field.positions[0].rear_reserve;
+        for replacement in [None, Some(0), Some(1)] {
+            field.positions[0].rear_reserve = saved;
+            field.form_commands(
+                &[0.; 3],
+                &[relay],
+                &[2],
+                TrafficStep::Relay(&[], &zero[..1]),
+            );
+            assert!(field.positions[0].rear_reserve.is_some());
+            let mut returned = zero;
+            if let Some(i) = replacement {
+                returned[i].server_id += 100;
+            }
+            field.form_commands(
+                &[0.; 3],
+                &[outside, relay],
+                &[200, 2],
+                TrafficStep::Relay(&[], &[returned[1], returned[0]]),
+            );
+            assert_eq!(
+                field.positions[0].rear_reserve.is_some(),
+                replacement.is_none()
+            );
+        }
+        field.positions[0].rear_reserve = None;
         assert!(check(&mut field, partner, outside, measured));
         assert!(check(&mut field, partner, outside, TrafficStep::Projected));
     }

@@ -27,10 +27,21 @@ pub enum Phase {
     Green,
 }
 
+/// Estimate from two position reports. Use only to open a rear gap
+/// during formation. A zero rate means that no estimate is available.
+#[derive(Clone, Copy, Default)]
+pub struct EntryTurn {
+    /// Supply the server ID even if the turn rate is zero.
+    pub server_id: u16,
+    pub rate_rps: f64,
+    pub age_s: f64,
+}
+
 /// Only a new report supplies speed measurements and optional turn estimates.
 #[derive(Clone, Copy)]
 pub(crate) enum TrafficStep<'a> {
     Measured(&'a [f64]),
+    Relay(&'a [f64], &'a [EntryTurn]),
     Projected,
 }
 
@@ -214,6 +225,9 @@ pub struct RollingField {
     field: Field,
     motion: MotionSink,
     positions: Vec<Position>,
+    // Keep the IDs for passes that start between two relay reports.
+    // The turn estimate still applies only on the measured step.
+    relay_sources: Vec<(u16, u16)>,
     circuit: Option<Circuit>,
     // Optional timing for controllers that share a one-lap formation.
     schedule: Option<schedule::Schedule>,
@@ -287,6 +301,7 @@ impl RollingField {
             field,
             motion,
             positions,
+            relay_sources: Vec::new(),
             circuit: None,
             schedule: None,
             lanes,
@@ -479,13 +494,29 @@ impl RollingField {
             (reference, pace) = plan.limit(&self.lanes, traffic, numbers, reference, step);
         }
         let rates: &[f64] = match step {
-            TrafficStep::Measured(rates) => rates,
+            TrafficStep::Measured(rates) | TrafficStep::Relay(rates, _) => rates,
             TrafficStep::Projected => &[],
         };
         let allowance = self.row_allowance_m;
         let mut reductions = [0.; crate::field::MAX_CARS];
         let mut limits = [f64::INFINITY; crate::field::MAX_CARS];
         let mut crossings = [Crossing::default(); crate::field::MAX_CARS];
+        if !matches!(step, TrafficStep::Projected) {
+            self.relay_sources.clear();
+            if let TrafficStep::Relay(_, reports) = step {
+                self.relay_sources.extend(
+                    numbers
+                        .iter()
+                        .zip(reports)
+                        .map(|(&number, report)| (number, report.server_id)),
+                );
+            }
+            for pos in &mut self.positions {
+                pos.rear_reserve = pos
+                    .rear_reserve
+                    .filter(|plan| plan.same_sources(&self.relay_sources));
+            }
+        }
         let mut front = self.crossing_rows(traffic, numbers, &mut crossings);
         // Only a committed speed plan can continue if reports stop.
         for (pos, crossing) in self.positions.iter_mut().zip(&crossings) {
@@ -495,6 +526,9 @@ impl RollingField {
             pos.room_for_partner = crossing.partner_behind_m > 0.;
             pos.outside_pass = crossing.outside_pass;
             pos.rear_reserve = crossing.rear_reserve;
+            if let Some(reserve) = &mut pos.rear_reserve {
+                reserve.record_sources(&self.relay_sources);
+            }
             pos.rear_gap = crossing.rear_gap;
             pos.passing_pair = crossing.passing_pair;
             // A later omission must not restart a cancelled crossing.

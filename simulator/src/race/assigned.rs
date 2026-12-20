@@ -202,6 +202,21 @@ impl<'a> AssignedField<'a> {
         numbers: &[u16],
         rates: &[f64],
     ) -> Result<&[AssignedCar], String> {
+        self.step_with_relay_turns(phase, traffic, numbers, rates, &[])
+    }
+
+    /// Keep the group pace estimates separate from lane entry estimates.
+    /// A lane entry estimate applies only on the first step of a new report.
+    /// Supply one server ID and estimate per car. Use a zero rate if
+    /// there is no estimate. An empty slice selects direct measurements.
+    pub fn step_with_relay_turns(
+        &mut self,
+        phase: Phase,
+        traffic: &[Body],
+        numbers: &[u16],
+        rates: &[f64],
+        turns: &[crate::rolling::EntryTurn],
+    ) -> Result<&[AssignedCar], String> {
         if !rates.is_empty()
             && (rates.len() != traffic.len()
                 || phase != Phase::Formation
@@ -209,7 +224,18 @@ impl<'a> AssignedField<'a> {
         {
             return Err("Supply one rate from -1 to 1 rad/s per car during formation.".into());
         }
-        self.step_numbered(phase, traffic, numbers, TrafficStep::Measured(rates))
+        if turns.is_empty() {
+            return self.step_numbered(phase, traffic, numbers, TrafficStep::Measured(rates));
+        }
+        if phase != Phase::Formation
+            || turns.len() != traffic.len()
+            || turns
+                .iter()
+                .any(|t| !(-1.0..=1.0).contains(&t.rate_rps) || !(0.0..=0.1).contains(&t.age_s))
+        {
+            return Err("Check the number, rate and age of the formation turn estimates.".into());
+        }
+        self.step_numbered(phase, traffic, numbers, TrafficStep::Relay(rates, turns))
     }
 
     /// Supply projected poses between two numbered traffic reports.

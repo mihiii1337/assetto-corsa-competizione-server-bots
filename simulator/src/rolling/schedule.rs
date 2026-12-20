@@ -33,7 +33,7 @@ impl Partner {
     // braking has ended. Use the interval between actual measurements.
     fn report(&mut self, index: usize, speed: f64, step: TrafficStep<'_>) -> Report {
         let slowing = match step {
-            TrafficStep::Measured(_) => {
+            TrafficStep::Measured(_) | TrafficStep::Relay(_, _) => {
                 let (drop, steps) = self
                     .last_speed
                     .as_ref()
@@ -60,7 +60,11 @@ impl Partner {
         Report {
             index,
             slowing,
-            measured: matches!(step, TrafficStep::Measured(_)),
+            measured: !matches!(step, TrafficStep::Projected),
+            entry_turn: match step {
+                TrafficStep::Relay(_, turns) => turns[index],
+                _ => super::EntryTurn::default(),
+            },
         }
     }
 
@@ -96,6 +100,7 @@ pub(super) struct Report {
     pub index: usize,
     pub slowing: bool,
     pub measured: bool,
+    pub entry_turn: super::EntryTurn,
 }
 
 pub(super) struct Schedule {

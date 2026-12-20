@@ -1,7 +1,10 @@
 //! Transport for one car. Dropping the connection stops its reader.
 use super::{relay, PrivateSession};
 use crate::{
-    independent::{traffic::MAX_OBSERVED, Assignment, LocalCar, Observation, StartPlan},
+    independent::{
+        traffic::{RelaySample, MAX_OBSERVED},
+        Assignment, LocalCar, Observation, StartPlan,
+    },
     join::Join,
     schedule::Schedule,
 };
@@ -239,7 +242,8 @@ impl Peer {
 #[derive(Default)]
 pub(super) struct Outside {
     pub local: Vec<LocalCar>,
-    cars: BTreeMap<u16, (Instant, Observation)>,
+    cars: BTreeMap<u16, (Instant, RelaySample)>,
+    pub samples: Vec<RelaySample>,
 }
 impl Outside {
     pub fn set_local(&mut self, local: Vec<LocalCar>) {
@@ -248,7 +252,7 @@ impl Outside {
         self.cars.retain(|id, (_, observed)| {
             !local
                 .iter()
-                .any(|car| car.car_id == *id || car.number == observed.number)
+                .any(|car| car.car_id == *id || car.number == observed.pose.number)
         });
         self.local = local;
     }
@@ -257,6 +261,7 @@ impl Outside {
     }
     pub fn reset(&mut self) {
         self.cars.clear();
+        self.samples.clear();
     }
     fn store(&mut self, row: &[u8; 63], now: Instant) -> io::Result<()> {
         let id = u16::from_le_bytes([row[0], row[1]]);
@@ -264,35 +269,43 @@ impl Outside {
             return Ok(());
         }
         let number = match self.cars.get(&id) {
-            Some((_, car)) => car.number,
+            Some((_, car)) => car.pose.number,
             // Keep the same capacity if the server gives one or more
             // numbers in this range to local cars.
             None => (901..=999)
                 .filter(|&n| self.local.iter().all(|car| car.number != n))
                 .take(MAX_OBSERVED)
-                .find(|&n| self.cars.values().all(|(_, car)| car.number != n))
+                .find(|&n| self.cars.values().all(|(_, car)| car.pose.number != n))
                 .ok_or_else(|| io::Error::other("More than 24 other cars."))?,
         };
         // The other car uses a separate clock. Start the local age at receipt.
         let stamp = u32::from_le_bytes(row[3..7].try_into().unwrap());
         let car = relay::observe(row, number, f64::from(stamp), 0).map_err(io::Error::other)?;
+        if let Some((received, old)) = self.cars.get(&id) {
+            let dt = stamp.wrapping_sub(old.stamp_ms);
+            if now.duration_since(*received) <= Duration::from_millis(70)
+                && (dt == 0 || dt > i32::MAX as u32)
+            {
+                return Ok(());
+            }
+        }
         self.cars.insert(id, (now, car));
         Ok(())
     }
     pub fn snapshot(&mut self, now: Instant) -> Vec<Observation> {
         self.cars
             .retain(|_, (time, _)| now.duration_since(*time) <= Duration::from_millis(70));
-        self.cars
-            .values()
-            .map(|&(time, mut car)| {
-                let dt = now.duration_since(time).as_secs_f64();
-                car.x_m += car.vx_mps * dt;
-                car.z_m += car.vz_mps * dt;
-                car
-            })
-            .collect()
+        self.samples.clear();
+        for &(time, mut sample) in self.cars.values() {
+            sample.age_s = now.duration_since(time).as_secs_f64();
+            self.samples.push(sample);
+        }
+        self.samples.iter().map(|s| s.projected()).collect()
     }
 }
+#[cfg(test)]
+mod entry;
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -469,6 +482,35 @@ mod tests {
         row[..2].copy_from_slice(&1001u16.to_le_bytes());
         cache.store(&row, now).unwrap();
         assert_eq!(cache.len(), 3);
+    }
+
+    #[test]
+    fn keep_the_original_receipt_time_when_a_packet_repeats_or_arrives_late() {
+        let mut cache = Outside::default();
+        let start = Instant::now();
+        let mut store = |stamp: u32, ms: u64, x: f32| {
+            let mut row = [0; 63];
+            row[..2].copy_from_slice(&12u16.to_le_bytes());
+            row[3..7].copy_from_slice(&stamp.to_le_bytes());
+            row[9..13].copy_from_slice(&x.to_le_bytes());
+            row[33..37].copy_from_slice(&10f32.to_le_bytes());
+            cache
+                .store(&row, start + Duration::from_millis(ms))
+                .unwrap();
+        };
+        store(u32::MAX - 19, 0, 5.);
+        store(10, 30, 6.);
+        store(10, 40, 8.);
+        store(u32::MAX, 50, 7.);
+        let snap = cache.snapshot(start + Duration::from_millis(60));
+        assert_eq!(snap[0].x_m, 6.3);
+        assert_eq!(cache.samples[0].pose.x_m, 6.);
+        assert_eq!(cache.samples[0].stamp_ms, 10);
+        assert_eq!(cache.samples[0].age_s, 0.03);
+        assert!(cache
+            .snapshot(start + Duration::from_millis(101))
+            .is_empty());
+        assert!(cache.samples.is_empty());
     }
 
     #[test]
