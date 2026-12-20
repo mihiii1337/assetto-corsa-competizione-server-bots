@@ -506,3 +506,25 @@ fn late_join_gives_way_to_the_returning_car() {
         assert!(joined, "no handover after release at tick {at}");
     }
 }
+
+#[test]
+fn keep_a_blocked_exit_clear_until_the_stopped_car_leaves() {
+    for side in [-1., 1.] {
+        let course = ClosedCourse::mixed()
+            .unwrap()
+            .with_pit_layout(layout(side))
+            .unwrap();
+        let mut field = PracticeField::new_at(&course, &[2, 7], 0).unwrap();
+        let parked = straight(&course, 185., 0., 0.);
+        for _ in 0..24 * HZ {
+            let cars = field.step_with_traffic(true, &[parked]).unwrap();
+            assert!(cars.iter().all(|c| c.station_m < 80.));
+        }
+        assert!((79.0..80.0).contains(&field.cars()[0].station_m));
+        assert!(field.cars().iter().all(|c| c.motion.speed_mps < 0.01));
+        for _ in 0..20 * HZ {
+            field.step(true).unwrap();
+        }
+        assert!(field.cars().iter().all(|c| c.station_m > 185.));
+    }
+}

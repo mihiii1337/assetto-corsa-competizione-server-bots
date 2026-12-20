@@ -231,10 +231,41 @@ impl<'a> PracticeField<'a> {
         Ok(())
     }
 
+    // The moving traffic check projects speed along the circuit. For
+    // stopped cars, check the actual route from the yield point to the
+    // handover. The route and circuit use different distance scales.
+    fn blocked_exit(
+        &self,
+        index: usize,
+        exit: &Exit,
+        traffic: &[Body],
+        start: f64,
+        end: f64,
+    ) -> bool {
+        // Allow small velocity changes when an observed car is at rest.
+        // At 0.1 m/s it moves at most 1 cm between 100 ms reports.
+        let mut stopped = traffic
+            .iter()
+            .filter(|b| b.velocity[0].hypot(b.velocity[1]) <= 0.1)
+            .peekable();
+        if stopped.peek().is_none() {
+            return false;
+        }
+        let samples = &exit.samples;
+        let from = samples.partition_point(|p| p[1] <= start).saturating_sub(1);
+        let to = samples
+            .partition_point(|p| p[1] < end)
+            .min(samples.len() - 1);
+        let driver = self.field.driver(index);
+        let car = &self.field.cars()[index];
+        stopped.any(|&other| driver.blocks_exit(car, other, samples[from][0], samples[to][0]))
+    }
+
     // Check for a car approaching from behind before the two paths
     // overlap. The usual following check can see the other car only
     // after it reaches the exit path. At that point it is too late.
-    fn exit_limit(&self, car: &AssignedCar, exit: &Exit, traffic: &[Body]) -> f64 {
+    fn exit_limit(&self, index: usize, exit: &Exit, traffic: &[Body]) -> f64 {
+        let car = &self.cars[index];
         let s = car.station_m;
         if let Some(pits) = &self.course.pits {
             // The route already limits the car to 16.5 m/s in a 60 km/h
@@ -250,15 +281,17 @@ impl<'a> PracticeField<'a> {
             if s < pits.limit_end_m - 2. || s >= pits.yield_m {
                 return limit;
             }
-            if self.traffic_at_exit(
-                car,
-                traffic.iter().copied(),
-                pits.yield_m,
-                pits.join_m,
-                exit.merge,
-            ) || exit
-                .merge
-                .is_some_and(|plan| self.returning_at_exit(car, plan, pits.join_m))
+            if self.blocked_exit(index, exit, traffic, pits.yield_m, pits.join_m)
+                || self.traffic_at_exit(
+                    car,
+                    traffic.iter().copied(),
+                    pits.yield_m,
+                    pits.join_m,
+                    exit.merge,
+                )
+                || exit
+                    .merge
+                    .is_some_and(|plan| self.returning_at_exit(car, plan, pits.join_m))
             {
                 // Allow 0.5 m for the controller's brake response.
                 return (12. * (pits.yield_m - 0.5 - s).max(0.))
@@ -270,6 +303,9 @@ impl<'a> PracticeField<'a> {
         }
         if !(0.0..74.0).contains(&s) {
             return f64::INFINITY;
+        }
+        if s < YIELD_M && self.blocked_exit(index, exit, traffic, YIELD_M, f64::from(JOIN_M)) {
+            return (12. * (YIELD_M - 0.5 - s).max(0.)).sqrt().min(16.5);
         }
         if !traffic.is_empty()
             && self.traffic_at_exit(
@@ -456,7 +492,7 @@ impl<'a> PracticeField<'a> {
             road.grades[i] = car.grade;
             road.heights_m[i] = car.elevation_m;
             if let Some(exit) = &self.runs[i].exit {
-                limits[i] = self.exit_limit(car, exit, traffic);
+                limits[i] = self.exit_limit(i, exit, traffic);
             }
         }
         if self.field.advance(release, true, &road, &limits, traffic)? != 0 {

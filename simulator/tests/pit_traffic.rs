@@ -189,3 +189,36 @@ fn leave_room_for_fast_and_slow_cars_across_the_full_width_of_the_merge() {
         assert!(field.cars()[0].station_m > 135.);
     }
 }
+
+#[test]
+fn wait_before_the_merge_when_the_handover_is_blocked() {
+    let course = ClosedCourse::mixed().unwrap();
+    let mut field = PracticeField::new_at(&course, &[1], 0).unwrap();
+    let mut stopped = straight(&course, 135., 3.25, 0.);
+    stopped.yaw += std::f64::consts::FRAC_PI_2;
+    let clear = straight(&course, 135., 4., 0.);
+    for i in 0..15 * HZ {
+        // The reported speed can vary around zero. Include a small
+        // reverse velocity that the forward traffic check cannot use.
+        if i == HZ {
+            stopped.velocity = straight(&course, 135., 0., -0.05).velocity;
+        }
+        let traffic = if i % 2 == 0 {
+            [clear, stopped]
+        } else {
+            [stopped, clear]
+        };
+        let car = field.step_with_traffic(true, &traffic).unwrap()[0];
+        assert!(car.station_m <= 47., "passed the yield point at tick {i}");
+        assert!(resolve(&mut observation(&car), &mut { stopped })
+            .unwrap()
+            .is_none());
+    }
+    let waiting = field.cars()[0];
+    assert!((46.0..=47.).contains(&waiting.station_m));
+    assert_eq!(waiting.motion.speed_mps, 0.);
+    for _ in 0..12 * HZ {
+        field.step_with_traffic(true, &[clear]).unwrap();
+    }
+    assert!(field.cars()[0].station_m > 140.);
+}

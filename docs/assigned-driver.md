@@ -582,6 +582,12 @@ Keep the same number for each car in successive lists. You can change the order 
 
 The driver waits if it detects an oncoming car or a car below 10 m/s ahead in the passing lane. This can delay a pass even when the other car is far away. If the leader leaves during a lane change, the driver completes the change. It checks the road and all remaining cars before it returns. Only local cars get lap times. Practice and qualifying use the observations to control speed and pit release.
 
+### Check a blocked pit exit
+
+If a car stops across the merge, the driver can wait before the yield point. The check uses the path from the yield point to the handover and includes a 6 m stopping gap beyond the handover. It uses the heading and size of the other car. It treats a reported speed of 0.1 m/s or less as a stop for this check.
+
+Send the observation before the driver needs to brake. Continue to report the car while it blocks the exit. The driver checks the path again at each step. When the path is clear, the driver can continue if other traffic permits. A late observation can still put the car on the racing line.
+
 ### Read server motion messages
 
 Build the current source. A local controller can supply server motion messages to `advance`. Use `relay` in place of `traffic`. The driver does not connect to a server.

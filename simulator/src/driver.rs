@@ -958,6 +958,14 @@ impl Driver {
         self.departed
     }
 
+    /// Test the part of the pit exit that must stay clear until handover.
+    /// Include the stopping gap so that the whole car can leave the merge.
+    pub(crate) fn blocks_exit(&self, car: &Vehicle, other: Body, start: f64, end: f64) -> bool {
+        !self
+            .route
+            .path_clear(car.body(), other, start, end + STOP_GAP_M)
+    }
+
     /// Do not put a new car within a departing driver's stopping
     /// distance or block it before it can clear the merge.
     pub(crate) fn clear_of_box(&self, car: &Vehicle, incoming: Body) -> bool {
