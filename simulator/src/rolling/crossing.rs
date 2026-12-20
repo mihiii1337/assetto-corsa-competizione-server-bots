@@ -68,7 +68,14 @@ impl PassRecord {
 enum GapMode {
     FullRow,
     RelayEntry,
+    LimitedRelay(f64),
     EarlyEntry,
+}
+
+impl GapMode {
+    fn from_relay(self) -> bool {
+        matches!(self, Self::RelayEntry | Self::LimitedRelay(_))
+    }
 }
 
 // Keep the pair, its mode and any matched speed for up to 0.2 s if one report stops.
@@ -89,7 +96,7 @@ impl RearReserve {
     // supply a missing position for a steering correction.
     pub(super) fn relay_pair(&self, numbers: &[u16]) -> Option<(u16, u16)> {
         let PassingPair { partner, outside } = self.pair;
-        (self.mode == GapMode::RelayEntry
+        (self.mode.from_relay()
             && self.server_ids.is_some()
             && numbers.len() == 2
             && numbers.contains(&partner)
@@ -143,7 +150,7 @@ impl RearReserve {
     // over one response interval.
     fn target_gap(self, gap: f64, gain: f64) -> f64 {
         match self.mode {
-            GapMode::FullRow | GapMode::RelayEntry => ROW_M,
+            GapMode::FullRow | GapMode::RelayEntry | GapMode::LimitedRelay(_) => ROW_M,
             GapMode::EarlyEntry => gap.max(ROW_M - gain.max(0.) * RESPONSE_S * 0.5),
         }
     }
@@ -274,7 +281,7 @@ impl OutsideCar {
         // A relay has no measured rate. Only continue a reserve
         // that started with a relay estimate. Both directions must
         // be outside the tolerance for a parallel car.
-        let relay = mode == GapMode::RelayEntry
+        let relay = mode.from_relay()
             && other.yaw_rate == 0.
             && across.abs() > 1e-6
             && outward > PARALLEL_MPS;
@@ -395,6 +402,25 @@ impl OutsideCar {
         let entry = space / closing;
         let finish = (STOP_GAP_M - self.gap) / gain;
         lead + (PACE - forward) * entry > ROW_M && entry < finish + RESPONSE_S
+    }
+
+    // Estimate the speed that gives a full row gap when the outside
+    // car draws level. The two observed cars close the distance from
+    // the outside car to a point one row ahead of the partner.
+    fn pass_limit(&self, speed: f64, lead: f64, forward: f64) -> Option<f64> {
+        if !self.can_cause_braking()
+            || self.gap >= -STOP_GAP_M
+            || lead < STOP_GAP_M
+            || forward >= LANE_SPEED
+        {
+            return None;
+        }
+        let missing = (ROW_M - lead).max(0.);
+        let time = (missing - self.gap) / (self.speed - forward);
+        let target = forward + missing / time;
+        // Do not start this correction with a new brake demand.
+        let limit = target.max(speed).max(LANE_SPEED - COAST_MARGIN_MPS);
+        (limit + COAST_MARGIN_MPS < PACE).then_some(limit)
     }
 
     // A close outside pass requires braking. Start to open a row gap
@@ -534,7 +560,10 @@ impl Crossing {
             if self.pass.rear_guard == RearGuard::Lane {
                 return LANE_SPEED - COAST_MARGIN_MPS;
             }
-            f64::INFINITY
+            match self.rear_reserve.map(|plan| plan.mode) {
+                Some(GapMode::LimitedRelay(limit)) => limit,
+                _ => f64::INFINITY,
+            }
         } else if self.bend_pass.is_some_and(|pass| pass.remaining_m <= 0.) {
             // The partner has cleared us. Leave room for the outside car.
             BOX_SPEED
@@ -614,10 +643,20 @@ impl Lane {
         if !car.can_cause_braking() || car.gap >= -STOP_GAP_M {
             return false;
         }
-        let time = (STOP_GAP_M - car.gap) / (car.speed - PACE);
-        // At this time the outside car is one stop gap ahead. Include
-        // its nose and the two response intervals used by rear_reserve.
-        let nose = progress + PACE * time + STOP_GAP_M + 2. * RESPONSE_S * car.speed + half_length;
+        self.straight_at_speed(progress, car, half_length, PACE, (sin, cos))
+    }
+
+    // Include the nose and both response intervals at either speed.
+    fn straight_at_speed(
+        &self,
+        progress: f64,
+        car: &OutsideCar,
+        half_length: f64,
+        speed: f64,
+        (sin, cos): (f64, f64),
+    ) -> bool {
+        let time = (STOP_GAP_M - car.gap) / (car.speed - speed);
+        let nose = progress + speed * time + STOP_GAP_M + 2. * RESPONSE_S * car.speed + half_length;
         self.straight_between(progress - STRAIGHT_M, nose, sin, cos)
     }
 
@@ -1547,8 +1586,8 @@ impl RollingField {
                                             report.entry_turn.age_s,
                                         )))
                         };
+                        let half_length = traffic[1 - report.index].half_length;
                         let shorter_check = || {
-                            let half_length = traffic[1 - report.index].half_length;
                             predicts_entry()
                                 && (lane.straight_for_reserve(
                                     progress,
@@ -1569,10 +1608,27 @@ impl RollingField {
                         // Even on a long straight an inferred turn must
                         // predict entry. Keep the original crossing check.
                         let confirmed = turns_back && (!inferred || predicts_entry());
-                        let start = if !(confirmed || moves_across)
-                            || !(lane.straight(progress, sin, cos) || shorter_check())
-                        {
+                        let start = if !(confirmed || moves_across) {
                             None
+                        } else if !(lane.straight(progress, sin, cos) || shorter_check()) {
+                            // A lower speed can let the outside car pass
+                            // before the bend. Keep this limit for the
+                            // same pair. Do not change an existing plan.
+                            if confirmed && inferred && pos.rear_reserve.is_none() {
+                                car.pass_limit(speed, lead, forward)
+                                    .filter(|limit| {
+                                        lane.straight_at_speed(
+                                            progress,
+                                            &car,
+                                            half_length,
+                                            limit + COAST_MARGIN_MPS,
+                                            (sin, cos),
+                                        )
+                                    })
+                                    .map(GapMode::LimitedRelay)
+                            } else {
+                                None
+                            }
                         } else if confirmed && inferred {
                             Some(GapMode::RelayEntry)
                         } else if confirmed || car.overlaps_entry(forward, space, closing) {
@@ -2425,6 +2481,61 @@ mod tests {
         field.positions[0].rear_reserve = None;
         assert!(check(&mut field, partner, outside, measured));
         assert!(check(&mut field, partner, outside, TrafficStep::Projected));
+    }
+
+    #[test]
+    fn set_a_temporary_limit_for_the_same_outside_pass() {
+        let car = OutsideCar {
+            number: 20,
+            speed: 27.,
+            gap: -15.,
+            margin: 0.05,
+            offset: 2.05,
+        };
+        // A speed of 17 m/s gives the missing 3 m in 1.5 s.
+        let limit = car.pass_limit(16., 6., 15.).unwrap();
+        assert_eq!(limit, 17.);
+        assert_eq!(car.pass_limit(18., 6., 15.), Some(18.));
+        assert_eq!(car.pass_limit(PACE, 6., 15.), None);
+        assert_eq!(car.pass_limit(16., 5.9, 15.), None);
+        assert_eq!(car.pass_limit(16., 6., LANE_SPEED), None);
+
+        let plan = car
+            .rear_reserve(10, 6., 15., Some(GapMode::LimitedRelay(limit)), None, 10)
+            .unwrap();
+        let mut crossing = Crossing {
+            rear_reserve: car.rear_reserve(10, 6., 15., None, Some(plan), 11),
+            ..Crossing::default()
+        };
+        assert_eq!(crossing.speed_limit(), limit);
+        crossing.pass.rear_guard = RearGuard::Lane;
+        assert_eq!(crossing.speed_limit(), LANE_SPEED - COAST_MARGIN_MPS);
+        crossing.brake = true;
+        assert_eq!(crossing.speed_limit(), YIELD_SPEED);
+        assert!(car
+            .rear_reserve(11, 6., 15., None, Some(plan), 11)
+            .is_none());
+        assert!(car
+            .rear_reserve(10, 6., 15., None, Some(plan), 92)
+            .is_none());
+    }
+
+    #[test]
+    fn keep_the_outside_nose_on_the_straight_at_the_lower_speed() {
+        let line = CircuitLine::new(&[[0., 0.], [140., 0.], [160., 5.]]).unwrap();
+        let lane = Lane::new(&line, 0.).unwrap();
+        let outside = OutsideCar {
+            number: 20,
+            speed: 27.,
+            gap: -15.,
+            margin: 0.05,
+            offset: 2.05,
+        };
+        let limit = outside.pass_limit(16., 6., 15.).unwrap();
+        let clear = |s, speed| lane.straight_at_speed(s, &outside, 2.4, speed, (0., 1.));
+        assert!(!clear(80., PACE));
+        assert!(clear(80., limit + COAST_MARGIN_MPS));
+        assert!(!clear(85., limit + COAST_MARGIN_MPS));
     }
 
     #[test]
