@@ -1417,9 +1417,46 @@ fn check_the_rear_gap_before_the_partner_enters_the_lane() {
 }
 
 #[test]
+fn keep_the_rear_gap_if_the_partner_can_cross_before_the_bend() {
+    let course = ClosedCourse::mixed().unwrap();
+    // The partner can cross the whole lane before the bend. A brake
+    // request when the outside car draws level would close the rear gap.
+    for slot in [1, 2] {
+        for (interval, phase) in [(1, None), (8, Some(5)), (40, Some(23))] {
+            for cancel_after_s in [None, Some(2.6 - 0.67583)] {
+                let mut field = AssignedField::new(&course, &[slot, 3, 4]).unwrap();
+                let run = simulate_reports(
+                    &mut field,
+                    slot,
+                    171.67713,
+                    (0.86111, 0.67583, 12.08843, 0.74628),
+                    false,
+                    Reports {
+                        steps: 14 * HZ,
+                        cancel_after_s,
+                        ..Reports::new(interval, phase)
+                    },
+                    Some((29.19043, 2.42351, 27.69557)),
+                );
+                assert_eq!(run.contact_ticks, 0, "{slot} {interval} {cancel_after_s:?}");
+                // The outside car passes the driver between 2.46 and 2.86 s.
+                assert!(!run.brakes.iter().any(|t| (980..1150).contains(t)));
+            }
+        }
+    }
+}
+
+#[test]
 fn keep_the_front_row_clear_of_a_faster_lane_change_before_the_bend() {
     let course = ClosedCourse::mixed().unwrap();
     for (station, change, outside) in [
+        // In the second column the bend first enters the preview
+        // at the nose of the car during the outside pass.
+        (
+            160.723317,
+            (0.133185, 1.029777, 12.99426, 0.91532),
+            (30.079874, 2.354537, 31.161545),
+        ),
         (
             169.674316,
             (0.993203, 0.5015, 13.284048, 0.676398),
