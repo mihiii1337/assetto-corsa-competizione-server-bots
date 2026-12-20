@@ -36,11 +36,7 @@ pub(super) fn open_map(
         return read(file, gates);
     };
     let points = line_points(file)?;
-    let timing = match File::open(path.with_file_name(format!("{prefix}-segments.json"))) {
-        Ok(file) => sector_ends(file)?,
-        Err(err) if err.kind() == ErrorKind::NotFound => None,
-        Err(_) => return Err("Cannot open the sector file.".into()),
-    };
+    let timing = read_sectors(&path.with_file_name(format!("{prefix}-segments.json")))?;
     if measured && timing.is_none() && gates.is_none() {
         return Err(format!(
             "Set both sectors in {prefix}-segments.json or supply three timing distances."
@@ -74,7 +70,7 @@ fn recorded_heights(course: ClosedCourse, file: impl Read) -> Result<ClosedCours
     course.with_recorded_heights(&positions)
 }
 
-fn line_points(file: impl Read) -> Result<Vec<[f64; 2]>, String> {
+pub(super) fn line_points(file: impl Read) -> Result<Vec<[f64; 2]>, String> {
     let data = text(file, "track")?;
     let mut rows = data.trim_start_matches('\u{feff}').lines();
     if rows.next().map(str::trim) != Some("x,z") {
@@ -97,6 +93,15 @@ fn line_points(file: impl Read) -> Result<Vec<[f64; 2]>, String> {
         points.push([parse(x)?, parse(z)?]);
     }
     Ok(points)
+}
+
+/// An absent file or key permits a fallback. Invalid data does not.
+pub fn read_sectors(path: &Path) -> Result<Option<[f64; 2]>, String> {
+    match File::open(path) {
+        Ok(file) => sector_ends(file),
+        Err(err) if err.kind() == ErrorKind::NotFound => Ok(None),
+        Err(_) => Err("Cannot open the sector file.".into()),
+    }
 }
 
 fn sector_ends(file: impl Read) -> Result<Option<[f64; 2]>, String> {
@@ -186,10 +191,7 @@ pub fn read(file: impl Read, gates: Option<[f64; 3]>) -> Result<ClosedCourse, St
     prepare(outline, gates)
 }
 
-fn prepare(
-    Outline { mut points, timing }: Outline,
-    gates: Option<[f64; 3]>,
-) -> Result<ClosedCourse, String> {
+pub(super) fn smooth(mut points: Vec<[f64; 2]>) -> Result<Vec<[f64; 2]>, String> {
     if !(32..=100_000).contains(&points.len()) || points.iter().flatten().any(|v| v.abs() > 1e6) {
         return Err("Use 32 to 100,000 points within 1,000 km of the origin.".into());
     }
@@ -223,6 +225,22 @@ fn prepare(
         }
         std::mem::swap(&mut next, &mut lap);
     }
+    Ok(lap)
+}
+
+fn prepare(
+    Outline { points, timing }: Outline,
+    gates: Option<[f64; 3]>,
+) -> Result<ClosedCourse, String> {
+    prepare_lap(smooth(points)?, timing, gates)
+}
+
+pub(super) fn prepare_lap(
+    mut lap: Vec<[f64; 2]>,
+    timing: Option<[f64; 2]>,
+    gates: Option<[f64; 3]>,
+) -> Result<ClosedCourse, String> {
+    let n = lap.len();
     // Put the signal 270 m into the straightest 330 m span. For a fixed
     // finish, keep the finish clear of the signal and the last grid row.
     // The pit boxes and the grid still need a straight section of road.

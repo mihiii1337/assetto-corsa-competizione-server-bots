@@ -90,7 +90,7 @@ Use the standalone driver from the current source. This option runs offline. The
 4. Send the [pit command](#start-in-the-pits) with the assigned numbers and slots. Check the reply before you advance the cars.
 5. For the race, use the [grid order](#use-a-server-grid-and-clock). Start a new process if the circuit changes.
 
-For this example, supply `spielberg-raceline.csv`, `spielberg-positions.csv` and `spielberg-segments.json`. The driver requires a [height recording](local-outlines.md#add-height-from-a-recorded-drive). The sector file must give both `s1End` and `s2End`. If there are no sector positions, supply `--timing start_m first_m second_m` with three distances in metres. The option `--timing default` alone cannot supply missing sector positions.
+For this example, supply `spielberg-raceline.csv`, `spielberg-positions.csv` and `spielberg-segments.json`. The driver requires a [height recording](local-outlines.md#add-height-from-a-recorded-drive). You can [measure the sectors in local practice](local-outlines.md#measure-sector-positions-on-windows). The sector file must give both `s1End` and `s2End`. If there are no sector positions, supply `--timing start_m first_m second_m` with three distances in metres. The option `--timing default` alone cannot supply missing sector positions.
 
 Use one of these two sources for the pit lane.
 

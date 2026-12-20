@@ -32,6 +32,7 @@ struct Circuit {
     id: &'static str,
     name: String,
     missing: Option<String>,
+    estimated: bool,
 }
 
 fn layouts(folder: &Path) -> Vec<Circuit> {
@@ -59,7 +60,16 @@ fn layouts(folder: &Path) -> Vec<Circuit> {
             } else {
                 None
             };
+            let estimated = id == "nurburgring_24h"
+                && missing.is_none()
+                && matches!(
+                    misano_bridge::independent::read_sectors(
+                        &folder.join(format!("{stem}-segments.json"))
+                    ),
+                    Ok(None)
+                );
             Circuit {
+                estimated,
                 id,
                 name: label(id),
                 missing,
@@ -175,11 +185,16 @@ impl Panel {
         self.message.clear();
         self.error = false;
     }
+    fn estimate_timing(&self) -> bool {
+        self.layouts
+            .iter()
+            .any(|r| r.id == self.track && r.estimated)
+    }
     fn launch(&mut self, p: &mut Preferences, passwords: &mut Passwords) -> io::Result<()> {
         let config = PrivateSession {
             track: self.track.clone(),
             folder: self.folder.clone(),
-            timing: (self.track == "nurburgring_24h").then_some([100., 8392., 16784.]),
+            timing: self.estimate_timing().then_some([100., 8392., 16784.]),
             host: p
                 .host
                 .trim()
@@ -326,7 +341,7 @@ impl Panel {
         if let Some(text) = &missing {
             ui.colored_label(ALERT, text);
         }
-        if self.track == "nurburgring_24h" {
+        if self.estimate_timing() {
             ui.colored_label(ALERT,"The 24h layout uses estimated timing distances. Check the sector positions in the game.");
         }
         self.connection(ui, p, passwords, busy, missing.is_none());
@@ -521,5 +536,35 @@ mod tests {
         assert_eq!(panel.track, "misano");
         assert_ne!(panel.folder, Path::new("old-profile"));
         assert!(!panel.running());
+    }
+
+    #[test]
+    fn estimate_only_if_the_24h_layout_has_no_sector_data() {
+        let folder = std::env::temp_dir().join(format!(
+            "layout-24h-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir(&folder).unwrap();
+        for tail in ["-raceline.csv", "-positions.csv", ".private.lane.json"] {
+            std::fs::write(folder.join(format!("nordschleife{tail}")), "").unwrap();
+        }
+        let estimate = || {
+            layouts(&folder)
+                .iter()
+                .any(|r| r.id == "nurburgring_24h" && r.estimated)
+        };
+        let path = folder.join("nordschleife-segments.json");
+        assert!(estimate());
+        std::fs::write(&path, "{}").unwrap();
+        assert!(estimate());
+        std::fs::write(&path, r#"{"sectors":{"s1End":0.3,"s2End":0.6}}"#).unwrap();
+        assert!(!estimate());
+        std::fs::write(&path, "broken").unwrap();
+        assert!(!estimate());
+        std::fs::remove_dir_all(folder).unwrap();
     }
 }
