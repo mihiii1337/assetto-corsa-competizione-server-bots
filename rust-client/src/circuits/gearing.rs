@@ -1,4 +1,5 @@
-//! Keep only the six-speed calibration in memory. Never save the source path.
+//! Keep only the ratios and optional shift and braking estimates in memory.
+//! Never save the source path.
 use super::*;
 use std::io::Read;
 
@@ -84,10 +85,19 @@ impl Panel {
                     None => "Default upshift speed".into(),
                 };
                 ui.colored_label(GREEN, format!("Calibrated gearing   /   {shift}"))
-                    .on_hover_text(format!(
-                        "Estimated ratios for gears 1–6   {:.3?}",
-                        gearing.ratios()
-                    ));
+                    .on_hover_ui(|ui| {
+                        ui.label(format!(
+                            "Estimated ratios for gears 1–6   {:.3?}",
+                            gearing.ratios()
+                        ));
+                        match gearing.braking_reduction() {
+                            Some(fraction) => ui.label(format!(
+                                "Estimated engine speed reduction under braking   {:.1}%",
+                                fraction * 100.0
+                            )),
+                            None => ui.label("No engine speed adjustment under braking"),
+                        };
+                    });
             } else if self.running() {
                 caption(ui, "Model gearing");
             } else {

@@ -30,6 +30,7 @@ const START_TICKS: u32 = HZ * 400 / 1000;
 const UPSHIFT_RPM: f64 = 7900.0;
 const DOWNSHIFT_RPM: f64 = 4800.0;
 const SHIFT_MARGIN_RPM: f64 = 400.0;
+const SHIFT_TICKS: u32 = HZ * 80 / 1000;
 pub const MAX_STEER_RAD: f64 = 0.45;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -73,6 +74,9 @@ pub struct Vehicle {
     longitudinal_accel: f64,
     road_accel: f64,
     shift_ticks: u32,
+    shift_start_rpm: f64,
+    braking_reduction: f64,
+    shaft_reduction: f64,
 }
 
 impl Default for Vehicle {
@@ -91,6 +95,9 @@ impl Default for Vehicle {
             longitudinal_accel: 0.0,
             road_accel: 0.0,
             shift_ticks: 0,
+            shift_start_rpm: 0.,
+            braking_reduction: 0.,
+            shaft_reduction: 0.,
         }
     }
 }
@@ -165,11 +172,27 @@ impl Vehicle {
         Ok(car)
     }
 
+    /// Set the same initial transmission for a rolling test and a field car.
+    pub fn with_calibration(
+        speed_mps: f64,
+        gear: u8,
+        calibration: crate::gearing::Calibration,
+    ) -> Result<Self, String> {
+        let mut car = Self::with_ratios(speed_mps, gear, calibration.ratios())?;
+        car.set_response(calibration);
+        Ok(car)
+    }
+
     /// Apply the field settings at placement, before the first step.
     pub(crate) fn set_gearing(&mut self, calibration: crate::gearing::Calibration) {
         debug_assert_eq!(self.state.speed_mps, 0.);
         self.ratios = calibration.ratios();
+        self.set_response(calibration);
+    }
+
+    fn set_response(&mut self, calibration: crate::gearing::Calibration) {
         self.upshift_rpm = calibration.upshift_rpm().unwrap_or(UPSHIFT_RPM);
+        self.braking_reduction = calibration.braking_reduction().unwrap_or(0.);
     }
 
     pub fn state(&self) -> State {
@@ -184,6 +207,10 @@ impl Vehicle {
     /// Stop the engine without changing the position or motion of the car.
     pub fn stall(&mut self) {
         self.engine = Engine::Stopped;
+        // A restart must not resume an interrupted shift at the old rpm.
+        self.shift_ticks = 0;
+        self.shift_start_rpm = 0.;
+        self.shaft_reduction = 0.;
         self.state.rpm = 0.0;
     }
 
@@ -260,8 +287,32 @@ impl Vehicle {
         match self.engine {
             Engine::Stopped => 0.0,
             Engine::Starting(ticks) => IDLE_RPM * ticks as f64 / START_TICKS as f64,
-            Engine::Running => self.shaft_rpm(self.state.gear).max(IDLE_RPM),
+            Engine::Running => {
+                let target =
+                    (self.shaft_rpm(self.state.gear) * (1. - self.shaft_reduction)).max(IDLE_RPM);
+                if self.shift_ticks == 0 || self.shift_start_rpm == 0. {
+                    return target;
+                }
+                let remaining = f64::from(self.shift_ticks) / f64::from(SHIFT_TICKS);
+                target + (self.shift_start_rpm - target) * remaining
+            }
         }
+    }
+
+    fn lower_gear_safe(&self, lower: u8, slowing: bool) -> bool {
+        let free = self.shaft_rpm(lower);
+        if !slowing || self.shaft_reduction == 0. {
+            return free <= self.upshift_rpm - SHIFT_MARGIN_RPM;
+        }
+        // The grade can change during the cut. Allow for a 20% descent
+        // throughout, even if the driver releases the brake at the crest.
+        // Use total speed in case the car straightens during the shift.
+        let gain = 9.81 * 0.20 * f64::from(SHIFT_TICKS) * DT;
+        let released =
+            (self.state.speed_mps + gain) / WHEEL_RADIUS * self.ratios[lower as usize - 1] * 60.
+                / TAU;
+        free * (1. - self.shaft_reduction) <= self.upshift_rpm - SHIFT_MARGIN_RPM
+            && released <= self.upshift_rpm - 50.
     }
 
     fn drive_force(&mut self, throttle: f64, brake: f64) -> f64 {
@@ -283,12 +334,18 @@ impl Vehicle {
                 self.state.gear += 1;
             } else if (self.state.rpm < DOWNSHIFT_RPM || slowing)
                 && old > 1
-                && self.shaft_rpm(old - 1) <= self.upshift_rpm - SHIFT_MARGIN_RPM
+                && self.lower_gear_safe(old - 1, slowing)
             {
                 self.state.gear -= 1;
             }
             if self.state.gear != old {
-                self.shift_ticks = HZ * 80 / 1000;
+                self.shift_start_rpm =
+                    if self.state.gear < old && slowing && self.shaft_reduction > 0. {
+                        self.state.rpm
+                    } else {
+                        0.
+                    };
+                self.shift_ticks = SHIFT_TICKS;
             }
         }
         if self.shift_ticks > 0 {
@@ -374,6 +431,16 @@ impl Vehicle {
             165_000.0,
             GRIP,
         );
+
+        // Scale the measured reduction with the rear braking force.
+        // Use the force after tire limits and opposing pedal requests.
+        // The next shift decision uses the load from this step.
+        self.shaft_reduction = if self.braking_reduction > 0. && self.engine_running() {
+            let load_fraction = (-rear_x / (1.38 * (normal - front_load))).clamp(0., 1.);
+            self.braking_reduction * load_fraction * coupled
+        } else {
+            0.
+        };
 
         // Integrate in the current body's fixed axes, then rotate velocity
         // into the new body frame. Resistance opposes the direction of travel.
@@ -612,6 +679,158 @@ mod tests {
         let stop = run(&mut car, Controls { brake: 1.0, ..GAS }, 6);
         assert_eq!((stop.speed_mps, stop.gear, stop.rpm), (0.0, 1, IDLE_RPM));
         assert_eq!(run(&mut car, Controls::default(), 1), stop);
+    }
+
+    #[test]
+    fn brake_response_does_not_reduce_brake_force_or_apply_under_power() {
+        let mut normal = Vehicle::rolling(42., 4).unwrap();
+        let mut measured = normal.clone();
+        measured.braking_reduction = 0.06;
+        for input in [
+            GAS,
+            Controls {
+                brake: 1.,
+                ..Controls::default()
+            },
+            GAS,
+        ] {
+            normal.step(input);
+            measured.step(input);
+            if input.brake > 0. {
+                assert_eq!(normal.state.speed_mps, measured.state.speed_mps);
+                let reduction = 1. - measured.state.rpm / normal.state.rpm;
+                assert!(reduction > 0.04 && reduction <= 0.060001);
+            } else {
+                assert_eq!(measured.shaft_reduction, 0.);
+                assert_eq!(measured.state.rpm, measured.shaft_rpm(measured.state.gear));
+            }
+        }
+    }
+
+    #[test]
+    fn stall_during_a_downshift_clears_the_previous_engine_speed() {
+        let mut car = Vehicle::rolling(22., 2).unwrap();
+        car.braking_reduction = 0.06;
+        let stop = Controls {
+            brake: 1.,
+            ..Controls::default()
+        };
+        for _ in 0..HZ {
+            car.step(stop);
+            if car.shift_ticks != 0 {
+                break;
+            }
+        }
+        assert!(car.shift_start_rpm > IDLE_RPM);
+        car.stall();
+        run(&mut car, stop, 4);
+        assert!(car.start_if_stopped());
+        for _ in 0..START_TICKS {
+            car.step(GAS);
+        }
+        assert!(car.engine_running());
+        assert_eq!(car.state.rpm, IDLE_RPM);
+        car.step(GAS);
+        assert!(car.state.speed_mps > 0.);
+        assert_eq!(car.state.rpm, IDLE_RPM);
+    }
+
+    #[test]
+    fn reserve_speed_for_brake_release_on_a_descent() {
+        let ratios = [15., 10., 8., 6., 5., 4.];
+        let speed = 7903. * TAU * WHEEL_RADIUS / (60. * ratios[0]);
+        let mut car = Vehicle::with_ratios(speed, 2, ratios).unwrap();
+        car.braking_reduction = 0.06;
+        for _ in 0..4 {
+            car.step_on_grade(
+                Controls {
+                    brake: 1.,
+                    ..Controls::default()
+                },
+                -0.20,
+            );
+        }
+        let light_brake = Controls {
+            brake: 0.11,
+            ..Controls::default()
+        };
+        car.step_on_grade(light_brake, -0.20);
+        let mut released = car.clone();
+        for _ in 0..SHIFT_TICKS {
+            released.step_on_grade(Controls::default(), -0.20);
+        }
+        assert_eq!(released.state.gear, 2);
+        assert_eq!(
+            released.shift_ticks, 0,
+            "unexpected second shift at {} rpm",
+            released.state.rpm
+        );
+        assert_eq!(car.state.gear, 2);
+
+        // Continue braking to a safe shift point. Release the brake
+        // immediately after the downshift starts.
+        for _ in 0..HZ {
+            car.step_on_grade(
+                Controls {
+                    brake: 1.,
+                    ..Controls::default()
+                },
+                -0.20,
+            );
+            if car.state.gear == 1 {
+                break;
+            }
+        }
+        assert_eq!(car.state.gear, 1);
+        for _ in 0..SHIFT_TICKS {
+            car.step_on_grade(Controls::default(), -0.20);
+        }
+        assert_eq!(car.state.gear, 1);
+        assert_eq!(car.shift_ticks, 0);
+        assert!(car.state.rpm < car.upshift_rpm);
+    }
+
+    #[test]
+    fn a_downshift_keeps_a_margin_if_the_driver_releases_the_brake() {
+        for threshold in [6000., 7250., 8000.] {
+            for gear in 2..=6 {
+                let speed =
+                    (threshold + 100.) * TAU * WHEEL_RADIUS / (60. * RATIOS[gear as usize - 2]);
+                let mut car = Vehicle::rolling(speed, gear)
+                    .unwrap()
+                    .with_upshift_rpm(threshold)
+                    .unwrap();
+                car.braking_reduction = 0.06;
+                let mut shifted = false;
+                for _ in 0..HZ {
+                    let free = car.shaft_rpm(gear - 1);
+                    let loaded = free * (1. - car.shaft_reduction);
+                    let previous = car.state.rpm;
+                    car.step(Controls {
+                        brake: 1.,
+                        ..Controls::default()
+                    });
+                    if car.state.gear == gear {
+                        continue;
+                    }
+                    assert_eq!(car.state.gear, gear - 1);
+                    assert!(free <= threshold - 50. && free > threshold - 400.);
+                    assert!(loaded <= threshold - 400.);
+                    assert!((car.state.rpm - previous).abs() < 100.);
+                    for _ in 1..SHIFT_TICKS {
+                        car.step(Controls::default());
+                        assert!(car.state.rpm < threshold);
+                    }
+                    assert_eq!(car.shift_ticks, 0);
+                    assert_eq!(car.state.rpm, car.shaft_rpm(gear - 1));
+                    car.step(Controls::default());
+                    assert_eq!(car.state.gear, gear - 1);
+                    shifted = true;
+                    break;
+                }
+                assert!(shifted, "gear {gear}, threshold {threshold}");
+            }
+        }
     }
 
     #[test]

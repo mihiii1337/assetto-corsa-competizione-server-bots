@@ -44,6 +44,16 @@ By default the model uses generic gear ratios and a fixed upshift speed. For cal
 
 The tool estimates the upshift speed from shifts at 90% throttle or more in the calibration run. Throttle must stay at this level for the preceding 200 ms and through the first sample in the new gear. The tool needs at least five usable shifts and agreement across at least two gear pairs. If the estimate fails, the tool keeps the calibrated ratios and reports that it uses the default upshift speed.
 
+## Check the braking estimate
+
+Use the same calibration drive for the ratios and the braking estimate. The app compares engine speed with the speed from the gear ratio and road speed. It uses separate groups of nine samples at 60 Hz. The gear must stay constant for 100 ms before and after each group and through the group.
+
+Use at least 85% brake travel with the clutch released. Keep the steering wheel within 15° of the centre. The reader requires 15 to 100 m/s, 2,500 to 8,500 rpm and an average deceleration of 5 to 25 m/s². A change above 0.6 m/s between samples excludes the group.
+
+The reader takes the median fractional reduction in each group. It needs at least ten groups. The median of these values must be from 2% to 16%. At least 75% of the groups must be within four percentage points of this value. At least two gears must each supply three such groups.
+
+The command shows the [maximum reduction](vehicle-model.md#engine-speed-under-braking) that the model uses. If the check fails, the model keeps the estimated ratios and uses no reduction. A recording with no braking data can still supply the ratios.
+
 ## Compare several runs
 
 Use one calibration run and one or more independent test runs. Replace the file names and signed steering ratio with your values.
@@ -55,7 +65,7 @@ cargo build --release --locked --offline --example compare_runs
 & .\target\release\examples\compare_runs.exe 17 $gearRun @testRuns
 ```
 
-`compare_runs` tests default and calibrated gearing on the same three-second windows. It checks possible starts every three frames at 60 Hz. Each window must pass the `measure` checks. Speed must stay at or above 12 m/s and change by at most 0.6 m/s per frame. For the first 0.1 s, steering must stay within ±3° and `G_LAT` within ±0.15 g.
+`compare_runs` tests the default model and the calibrated model on the same three-second windows. It checks possible starts every three frames at 60 Hz. Each window must pass the `measure` checks. Speed must stay at or above 12 m/s and change by at most 0.6 m/s per frame. For the first 0.1 s, steering must stay within ±3° and `G_LAT` within ±0.15 g.
 
 After each valid window, the search advances 183 frames from its start. This keeps the windows separate, even if the tool excludes a duplicate. The tool excludes exact matches of all 181 speed samples in the calibration run or a previously selected window. This check can miss partial overlaps.
 

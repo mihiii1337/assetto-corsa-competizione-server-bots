@@ -1,6 +1,6 @@
-//! Compare default and calibrated gearing on the same three-second windows.
+//! Compare the default and calibrated models on the same three-second windows.
 use server_bots_sim::{
-    gearing,
+    gearing::Calibration,
     measure::{self, Report},
     recording::{self, Recording},
 };
@@ -76,8 +76,7 @@ impl Comparison {
         &mut self,
         r: &Recording,
         ratio: f64,
-        gears: [f64; 6],
-        upshift_rpm: Option<f64>,
+        calibration: Calibration,
         calibration_speed: &[f64],
     ) -> Result<(), String> {
         let n = r.speed_mps.len().min(STRIDE * r.lateral_raw.len());
@@ -111,7 +110,7 @@ impl Comparison {
                 self.duplicates += 1;
                 continue;
             }
-            let calibrated = measure::run_calibrated(r, first, last, ratio, gears, upshift_rpm)?;
+            let calibrated = measure::run_with_calibration(r, first, last, ratio, calibration)?;
             for (pair, include) in self.totals.iter_mut().zip(groups(r, first)) {
                 if include {
                     pair.windows += 1;
@@ -130,7 +129,7 @@ impl Comparison {
         );
         println!("Each 3 s window has 180 speed and rpm samples, 59 lateral samples and 60 yaw rate and gear samples.");
         println!(
-            "Group        Windows Gearing     RMS m/s   RMS rpm   RMS m/s²   RMS rad/s   Gear differences"
+            "Group        Windows Model       RMS m/s   RMS rpm   RMS m/s²   RMS rad/s   Gear differences"
         );
         for (name, pair) in GROUPS.iter().zip(&self.totals) {
             let n = pair.windows;
@@ -172,21 +171,15 @@ fn run() -> Result<(), String> {
         .filter(|v| (1.0..=60.0).contains(&v.abs()))
         .ok_or("Specify a signed steering ratio with magnitude 1 to 60")?;
     let source = load(source)?;
-    let gears = gearing::estimate(&source)?;
-    let upshift_rpm = gearing::estimate_upshift_rpm(&source, gears);
+    let calibration = Calibration::from_recording(&source)?;
     let mut comparison = Comparison::default();
     for test in tests {
-        comparison.add_run(&load(test)?, ratio, gears, upshift_rpm, &source.speed_mps)?;
+        comparison.add_run(&load(test)?, ratio, calibration, &source.speed_mps)?;
     }
     if comparison.seen.is_empty() {
         return Err("No eligible windows outside calibration".into());
     }
-    match upshift_rpm {
-        Some(rpm) => println!("Estimated upshift speed for calibrated gearing is {rpm:.1} rpm."),
-        None => {
-            println!("Insufficient shift data. Calibrated gearing uses the default upshift speed.")
-        }
-    }
+    println!("{}", measure::calibration_summary(Some(calibration)));
     comparison.print();
     Ok(())
 }
@@ -202,8 +195,8 @@ fn main() -> ExitCode {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    const GEARS: [f64; 6] = [9., 7., 5.5, 4.6, 3.9, 3.3];
+    use server_bots_sim::dynamics::WHEEL_RADIUS;
+    use std::f64::consts::TAU;
 
     fn drive(n: usize) -> Recording {
         Recording {
@@ -220,6 +213,44 @@ mod tests {
         }
     }
 
+    fn gear_run(braking: bool) -> Calibration {
+        let mut run = drive(6 * 240);
+        run.throttle.fill(0.6);
+        for (gear, ratio) in [9., 7., 5.5, 4.6, 3.9, 3.3].into_iter().enumerate() {
+            run.gear[gear * 80..(gear + 1) * 80].fill(gear as i8 + 1);
+            for i in gear * 240..(gear + 1) * 240 {
+                let mut scale = ratio * 60. / (TAU * WHEEL_RADIUS);
+                // Brake for two seconds in third and fourth gear.
+                if braking && matches!(gear, 2 | 3) && i % 240 >= 120 {
+                    run.throttle[i] = 0.;
+                    run.brake[i] = 1.;
+                    run.speed_mps[i] = run.speed_mps[i - 1] - 0.2;
+                    scale *= 0.95;
+                }
+                run.rpm[i] = run.speed_mps[i] * scale;
+            }
+        }
+        Calibration::from_recording(&run).unwrap()
+    }
+
+    #[test]
+    fn applies_the_reported_rpm_reduction_to_the_calibrated_model() {
+        let fit = gear_run(true);
+        assert!(measure::calibration_summary(Some(fit))
+            .contains("Maximum rpm reduction under braking 5.0%."));
+        let mut r = drive(SPAN + 1);
+        r.throttle.fill(0.);
+        r.brake[..60].fill(1.);
+        let mut c = Comparison::default();
+        c.add_run(&r, 17., fit, &[]).unwrap();
+        let pair = &c.totals[0];
+        assert_eq!(pair.windows, 1);
+        let gears_only = measure::run(&r, 0, SPAN, 17., Some(fit.ratios())).unwrap();
+        assert_ne!(pair.calibrated.rpm, gears_only.rpm_rms().powi(2));
+        let default = measure::run(&r, 0, SPAN, 17., None).unwrap();
+        assert_eq!(pair.default.rpm, default.rpm_rms().powi(2));
+    }
+
     #[test]
     fn pools_matching_windows_at_aligned_disjoint_starts() {
         let mut r = drive(367);
@@ -227,10 +258,16 @@ mod tests {
         r.lateral_raw[20..60].fill(0.25);
         r.yaw_rate_rps[90..].fill(-0.1);
         let mut c = Comparison::default();
-        c.add_run(&r, 17., GEARS, None, &[]).unwrap();
+        let fit = gear_run(false);
+        assert_eq!(fit.upshift_rpm(), None);
+        assert_eq!(fit.braking_reduction(), None);
+        c.add_run(&r, 17., fit, &[]).unwrap();
         let pair = &c.totals[0];
         assert_eq!(pair.windows, 2);
-        for (gears, errors) in [(None, &pair.default), (Some(GEARS), &pair.calibrated)] {
+        for (gears, errors) in [
+            (None, &pair.default),
+            (Some(fit.ratios()), &pair.calibrated),
+        ] {
             let a = measure::run(&r, 3, 183, 17., gears).unwrap();
             let b = measure::run(&r, 186, 366, 17., gears).unwrap();
             assert_eq!(errors.speed, a.speed_rms().powi(2) + b.speed_rms().powi(2));
@@ -251,7 +288,7 @@ mod tests {
         calibration.extend_from_slice(&r.speed_mps[..=SPAN]);
         let mut c = Comparison::default();
         for _ in 0..2 {
-            c.add_run(&r, 17., GEARS, None, &calibration).unwrap();
+            c.add_run(&r, 17., gear_run(false), &calibration).unwrap();
         }
         assert_eq!(c.totals[0].windows, 1);
         assert_eq!(c.duplicates, 3);
@@ -271,7 +308,7 @@ mod tests {
                 _ => r.gear[60] = 0,
             }
             let mut c = Comparison::default();
-            c.add_run(&r, 17., GEARS, None, &[]).unwrap();
+            c.add_run(&r, 17., gear_run(false), &[]).unwrap();
             assert_eq!(c.totals[0].windows, 0);
         }
     }
