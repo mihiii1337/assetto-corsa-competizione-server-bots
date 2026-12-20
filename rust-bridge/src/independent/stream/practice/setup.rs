@@ -178,19 +178,24 @@ impl Setup {
                 }
             }
         }
+        let mut retry = String::new();
         for bytes in alternatives {
             let mut trial = Self::new(&self.path(LINE))?;
             layout::save_layout(&trial.path(LINE), &bytes)?;
-            if trial.measure_lap(practice, Some(log)).is_ok()
-                && trial.finish(practice, first).is_ok()
+            match trial
+                .measure_lap(practice, Some(log))
+                .and_then(|_| trial.finish(practice, first))
             {
-                trial.straightened = true;
-                *self = trial;
-                return Ok(());
+                Ok(()) => {
+                    trial.straightened = true;
+                    *self = trial;
+                    return Ok(());
+                }
+                Err(e) => retry = format!(" Last attempt with a straight section. {e}"),
             }
         }
         Err(io::Error::other(format!(
-            "No recorded line passed all checks. {reason} Supply a racing line or record again."
+            "No recorded line passed all checks. {reason}{retry} Supply a racing line or record again."
         )))
     }
 

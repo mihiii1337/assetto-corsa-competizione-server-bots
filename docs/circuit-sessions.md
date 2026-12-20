@@ -53,7 +53,7 @@ The recorder looks for a continuous drive that returns to the same position and 
 
 If these lines fail the checks, the recorder can try a straight section near the boxes. It uses two points on the same lap. It moves the estimated line away from the boxes by a maximum of 1.75 m. It makes the change gradually at each end. It keeps the measured box positions. It checks the sectors, heights and pit lane again. It does not change a line that you supply.
 
-If the report says that the app straightened the line, check both sides of the straight. Check the full width of each car near the pit wall. If all attempts fail, check the box number and the measurement in the error message. Allow more time for practice or supply a racing line. Check the line in **Offline race** before you use a private server. Check the walls, track limits and pit exit in the game.
+If the report says that the app straightened the line, check both sides of the straight. Check the full width of each car near the pit wall. If all attempts fail, read the last error for each method. If the message identifies a box, check its position and the pit path. Allow more time for practice or supply a racing line. Check the line in **Offline race** before you use a private server. Check the walls, track limits and pit exit in the game.
 
 ### Recording test limits
 
