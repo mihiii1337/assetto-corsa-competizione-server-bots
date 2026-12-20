@@ -90,7 +90,7 @@ This mode does not load the game executable or use a Session garage profile. It 
 
 ## Supported tracks
 
-**Circuit recording on Windows.** Use [Record](docs/circuit-sessions.md#record-missing-files-on-windows) with your own racing line and a timed single-player practice. The recorder created 17 complete sets from 25 archived sessions. See the [limits for the other eight circuits](docs/circuit-sessions.md#recording-test-limits).
+**Circuit recording on Windows.** Use [Record](docs/circuit-sessions.md#record-missing-files-on-windows) with your own racing line and a timed single-player practice. The recorder created 25 complete sets from 25 archived sessions. See the [test limits and the five adjusted pit paths](docs/circuit-sessions.md#recording-test-limits).
 
 **Circuit sessions · 25/25 circuits tested with local files.** In the [offline practice test](docs/circuit-sessions.md#check-all-25-local-circuits), 24 cars started in the pits on each circuit. Each car completed a valid lap. A [separate test on isolated servers](docs/circuit-sessions.md#compare-the-times-with-the-server-results) used three cars per circuit. The server saved the lap times and sector times for all three cars. The app requires local circuit files. See the [test limits](docs/circuit-sessions.md#test-limits).
 

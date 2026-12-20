@@ -48,6 +48,7 @@ struct Setup {
     stem: &'static str,
     folder: PathBuf,
     inputs: Vec<&'static str>,
+    adjusted: bool,
     outputs: Vec<&'static str>,
 }
 
@@ -86,6 +87,7 @@ impl Setup {
             stem,
             folder,
             inputs: Vec::new(),
+            adjusted: false,
             outputs: Vec::new(),
         };
         for suffix in FILES {
@@ -133,7 +135,7 @@ impl Setup {
     }
 
     fn measure(
-        &self,
+        &mut self,
         practice: &Practice,
         first: Option<&Frame>,
         log: Option<&str>,
@@ -158,7 +160,8 @@ impl Setup {
             }
             let parked =
                 first.ok_or_else(|| io::Error::other("Start the recorder in the garage."))?;
-            let bytes = layout::estimate(parked, practice, &line)?;
+            let (bytes, adjusted) = layout::estimate(parked, practice, &line)?;
+            self.adjusted = adjusted;
             layout::save_layout(&self.path(LANE), &bytes)?;
         }
         server_track::load(self.id.as_ref(), &self.folder, None)?;
@@ -194,10 +197,12 @@ impl Setup {
             })?;
             saved.push(format!("{}{suffix}", self.stem));
         }
-        Ok(format!(
-            "Saved {}. Check the pit boxes and timing lines.",
-            saved.join(", ")
-        ))
+        let check = if self.adjusted {
+            layout::ADJUSTED
+        } else {
+            "Check the pit boxes and timing lines."
+        };
+        Ok(format!("Saved {}. {check}", saved.join(", ")))
     }
 }
 
@@ -213,7 +218,7 @@ pub fn record_missing(
         return Err(io::Error::other("Use 60 to 1200 seconds of practice."));
     }
     check_stop(stop)?;
-    let job = Setup::new(map)?;
+    let mut job = Setup::new(map)?;
     let mut garage = job.outputs.contains(&LANE).then(layout::Garage::default);
     let log = job
         .outputs
@@ -236,7 +241,7 @@ fn save(
     first: Option<&Frame>,
     log: Option<&str>,
 ) -> io::Result<String> {
-    let job = Setup::new(map)?;
+    let mut job = Setup::new(map)?;
     job.measure(practice, first, log)?;
     job.publish(map, &AtomicBool::new(false))
 }

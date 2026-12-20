@@ -69,6 +69,9 @@ impl Garage {
     }
 }
 
+pub(super) const ADJUSTED: &str =
+    "The app adjusted the pit path. Check the clearance to the walls before use.";
+
 pub fn record_layout(args: &[OsString]) -> io::Result<()> {
     let (map, seconds) = options(args, "--record-layout")?;
     let prefix = track_outline::line_name(map)
@@ -90,7 +93,10 @@ pub fn record_layout(args: &[OsString]) -> io::Result<()> {
     {
         replay::write_height(map, |_| Ok(positions))?;
     }
-    let layout = estimate(first, &practice, map)?;
+    let (layout, adjusted) = estimate(first, &practice, map)?;
+    if adjusted {
+        eprintln!("{ADJUSTED}");
+    }
     save_layout(&path, &layout)?;
     println!(
         "Saved {} local boxes in {prefix}.private.lane.json. Check the slot order and the estimated markers.",
@@ -115,12 +121,21 @@ struct Drive(Vec<(f64, Point, f64)>);
 impl Drive {
     fn new(start: Point, samples: &[(f64, Point)]) -> Self {
         let mut trace = vec![(0., start, 0.)];
+        let mut parked = true;
         for &(t, p) in samples {
             if t == 0. {
                 continue;
             }
             let &(prev, q, s) = trace.last().unwrap();
             let ds = distance(p, q).hypot(p[1] - q[1]);
+            // A gap at rest can occur while the game loads the field.
+            // Never restart the trace after a departure or a return.
+            parked &= distance(start, p) < 0.15 && (start[1] - p[1]).abs() < 0.15;
+            if parked && t - prev > 0.25 {
+                trace.clear();
+                trace.push((t, p, 0.));
+                continue;
+            }
             if t - prev > 0.25 || ds > 119. * (t - prev) {
                 break;
             }
@@ -167,9 +182,77 @@ fn nearest(line: &[[f64; 2]], p: Point) -> Point {
     hit
 }
 
+// A measured drive can run beside the circuit before it merges. Estimate
+// a separate path only if all original exits fail. Keep the boxes fixed.
+// The simulator must still validate every departure and the full lane.
+fn adjust_lane(
+    lane: &mut [Point],
+    boxes: &[Point],
+    line: &[[f64; 2]],
+    mut limit: usize,
+    wait: usize,
+) -> Option<usize> {
+    // A driver can cut across the front of a parked car. Move the shared
+    // path away from the row of boxes. End the offset after about 40 m.
+    if boxes
+        .iter()
+        .any(|&p| lane[..limit].iter().any(|&q| distance(p, q) < 3.6))
+    {
+        for (i, p) in lane.iter_mut().take(limit + 24).enumerate() {
+            let q = nearest(line, *p);
+            let fade = 1. - i.saturating_sub(limit) as f64 / 24.;
+            *p = blend(*p, q, 1.2 * fade / distance(*p, q).max(1.2));
+        }
+    }
+    // Keep the speed limit until the front car has room to turn.
+    if wait > limit + 22 && boxes.iter().any(|&p| distance(p, lane[limit]) < 19.) {
+        limit += 3;
+    }
+    // Keep a small margin above the 8 m clearance test. Do not move
+    // paths through the centre line. Bound each change to 4.3 m and
+    // taper the offset by at most 12 cm per sample on both sides.
+    let mut offsets = vec![0_f64; lane.len()];
+    for (i, &p) in lane[..=wait].iter().enumerate() {
+        let gap = distance(p, nearest(line, p));
+        if gap < 3.9 {
+            return None;
+        }
+        if gap < 8.12 {
+            offsets[i] = 8.2 - gap;
+        }
+    }
+    for i in 1..offsets.len() {
+        offsets[i] = offsets[i].max(offsets[i - 1] - 0.12);
+    }
+    for i in (1..offsets.len()).rev() {
+        offsets[i - 1] = offsets[i - 1].max(offsets[i] - 0.12);
+    }
+    if *offsets.last()? > 0. {
+        return None;
+    }
+    for (p, offset) in lane.iter_mut().zip(offsets) {
+        if offset > 0. {
+            let q = nearest(line, *p);
+            let gap = distance(*p, q);
+            // Past the yield marker the drive approaches the racing line.
+            // Reject a change of side before the taper ends.
+            if gap < 0.5 {
+                return None;
+            }
+            *p = blend(*p, q, -offset / gap);
+        }
+    }
+    Some(limit)
+}
+
 // Use an exit with a sustained speed near 50 km/h. Find the first
 // acceleration and then the point where the driver approaches the track.
-fn candidate(d: &Drive, line: &[[f64; 2]], boxes: &[Point]) -> Option<(usize, usize, Vec<u8>)> {
+fn candidate(
+    d: &Drive,
+    line: &[[f64; 2]],
+    boxes: &[Point],
+    adjust: bool,
+) -> Option<(usize, usize, Vec<u8>)> {
     let end = (d.0.last()?.2 as usize).saturating_sub(7).min(1100);
     if end < 100 {
         return None;
@@ -189,19 +272,38 @@ fn candidate(d: &Drive, line: &[[f64; 2]], boxes: &[Point]) -> Option<(usize, us
         distance(p, nearest(line, p))
     };
     let close = (limit..end).step_by(2).find(|&s| gap(s) < 8.35)?;
-    if close < limit + 32 {
+    if close < limit + 32 && (!adjust || gap(limit) < 8.35) {
         return None;
     }
-    let join = (close + 60..end - 12)
+    let earliest = if adjust {
+        (close + 60).max(limit + 87)
+    } else {
+        close + 60
+    };
+    let join = (earliest..end - 12)
         .step_by(4)
         .find(|&s| [0, 4, 8, 12].into_iter().all(|i| gap(s + i) < 1.8))?;
-    let wait = (close - 7).max(limit + 33);
+    let wait = if adjust {
+        // A long exit can pass near the road twice. Wait before the
+        // last approach and keep at least 50 m for the merge.
+        let near = (close..join)
+            .rev()
+            .find(|&s| gap(s) > 8.35)
+            .unwrap_or(close);
+        (near - 7).min(join - 52).max(limit + 33)
+    } else {
+        (close - 7).max(limit + 33)
+    };
     if join < wait + 50 {
         return None;
     }
-    let fade = (join - close - 1).min(70);
+    let fade = if adjust {
+        (join - wait - 1).min(84)
+    } else {
+        (join - close - 1).min(70)
+    };
     // Use a straight part of the lane to extend the path behind the last box.
-    let start = 40;
+    let start = if adjust { 35 } else { 40 };
     if start + 24 >= limit {
         return None;
     }
@@ -248,6 +350,11 @@ fn candidate(d: &Drive, line: &[[f64; 2]], boxes: &[Point]) -> Option<(usize, us
     let yield_at = segment(&mut lane, (limit + 2) as f64, wait);
     segment(&mut lane, wait as f64, join);
     lane.push(at(join as f64));
+    let limit_end = if adjust {
+        adjust_lane(&mut lane, boxes, line, limit_end, yield_at)?
+    } else {
+        limit_end
+    };
     let mut ordered = boxes.to_vec();
     ordered.sort_by_cached_key(|&p| {
         std::cmp::Reverse(
@@ -267,7 +374,11 @@ fn candidate(d: &Drive, line: &[[f64; 2]], boxes: &[Point]) -> Option<(usize, us
     Some((back, limit, serde_json::to_vec(&data).ok()?))
 }
 
-pub(super) fn estimate(first: &Frame, practice: &Practice, map: &Path) -> io::Result<Vec<u8>> {
+pub(super) fn estimate(
+    first: &Frame,
+    practice: &Practice,
+    map: &Path,
+) -> io::Result<(Vec<u8>, bool)> {
     let course = track_outline::open(map, None).map_err(io::Error::other)?;
     let boxes: Vec<_> = first
         .cars
@@ -275,28 +386,33 @@ pub(super) fn estimate(first: &Frame, practice: &Practice, map: &Path) -> io::Re
         .filter(|(&id, _)| id != first.player)
         .map(|(_, p)| *p)
         .collect();
-    let mut choices = vec![];
-    for (&id, &p) in &first.cars {
-        if id == first.player {
-            continue;
+    let mut last_error = "No continuous drive includes a full pit exit.".to_owned();
+    for adjust in [false, true] {
+        let mut choices = vec![];
+        for (&id, &p) in &first.cars {
+            if id == first.player {
+                continue;
+            }
+            let d = Drive::new(p, &practice.drives[&id]);
+            if let Some(c) = candidate(&d, course.outline(), &boxes, adjust) {
+                choices.push(c);
+            }
         }
-        let d = Drive::new(p, &practice.drives[&id]);
-        if let Some(c) = candidate(&d, course.outline(), &boxes) {
-            choices.push(c);
+        choices.sort_by_key(|c| (c.0, std::cmp::Reverse(c.1)));
+        for (_, _, data) in choices {
+            let lane = pits::lane(&data[..])?;
+            match track_outline::open(map, None)
+                .map_err(io::Error::other)?
+                .with_pit_lane(lane)
+            {
+                Ok(_) => return Ok((data, adjust)),
+                Err(reason) => last_error = reason,
+            }
         }
     }
-    choices.sort_by_key(|c| (c.0, std::cmp::Reverse(c.1)));
-    for (_, _, data) in choices {
-        let lane = pits::lane(&data[..])?;
-        if track_outline::open(map, None)
-            .map_err(io::Error::other)?
-            .with_pit_lane(lane)
-            .is_ok()
-        {
-            return Ok(data);
-        }
-    }
-    Err(io::Error::other("No measured pit exit passed all checks. Check the height file and supply a pit lane manually."))
+    Err(io::Error::other(format!(
+        "No pit exit passed all checks. {last_error} Check the pit lane manually."
+    )))
 }
 
 #[cfg(test)]

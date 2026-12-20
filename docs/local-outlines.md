@@ -62,6 +62,8 @@ The recorder tracks up to 60 cars by ID in memory. It stops if the set of cars c
 
 The recorder tests each car separately. It splits the drive at gaps of more than 0.25 s and speeds above 119 m/s. It uses the same map and height checks as the replay reader. It checks up to 48 candidate sections in total. If it reaches this limit before it finds a lap, use fewer cars or a shorter session.
 
+The practice recorder first tries to use a lap without changes. It can retry a lap if only the grade check failed. It averages heights over 35 samples at 1 m intervals near the steepest section. The correction decreases to zero over 51 m on each side. A change of more than 0.5 m at any sample stops that attempt. The recorder then repeats the checks, including the 20% grade limit. Replay import does not use this correction.
+
 The output contains one continuous pass with a short overlap. It has a new tick count and three coordinates. It contains no car IDs or lap times.
 
 The example creates `silverstone-positions.csv`. The recorder keeps any existing file. Keep the local measurements private. A height recording does not supply pit boxes or a profile for server sessions.
@@ -89,6 +91,10 @@ Use the standalone driver from the current source. This test estimates one commo
 ```
 
 The recorder excludes your car from the box list. It assigns local slot numbers from the front of the lane to the rear. It estimates the end of the speed limit from acceleration. It uses the distance to the racing line to estimate where cars must give way. It extends the lane behind the last box and joins the exit to the racing line.
+
+The recorder uses the last parked positions before the clock starts. A gap while a car stays in its box can start a new trace. A gap after departure ends the trace.
+
+If all initial paths fail, the recorder can estimate a second path. It can move the path up to 1.2 m away from the boxes and up to 4.3 m away from the racing line. It can also extend the speed limit and move the point to give way. The simulator checks all departures again. If the app reports an adjustment, check the wall clearance and merge point in the game.
 
 The checks cannot locate barriers or verify the official markers. If no exit passes the checks, use the [manual procedure](measured-pits.md). A local layout does not supply server assignments or a live profile.
 
