@@ -2806,6 +2806,63 @@ fn brake_before_the_centres_draw_level_with_a_delayed_relay_report() {
     }
 }
 
+#[test]
+fn keep_room_for_the_outside_car_when_a_turn_report_arrives_late() {
+    let course = ClosedCourse::mixed().unwrap();
+    // The car in the same row starts to straighten. A faster car
+    // passes on the other side and then turns away before the bend.
+    for (station, change, outside, cancel, turn, phase) in [
+        (
+            160.186294,
+            (0.573029, 1.079489, 14.651117, 0.844190),
+            (28.153083, 2.024865, 27.297615),
+            1.913242,
+            (1159, 0.252),
+            6,
+        ),
+        (
+            156.591653,
+            (0.455339, 0.910072, 16.054991, 0.810064),
+            (30.519945, 2.009693, 27.599764),
+            1.854064,
+            (1386, 0.016),
+            6,
+        ),
+        (
+            160.082575,
+            (0.549470, 0.951195, 14.852949, 0.854476),
+            (30.873394, 2.097349, 28.024419),
+            1.919937,
+            (1465, 0.186),
+            8,
+        ),
+    ] {
+        for slot in [1, 2] {
+            for age in [0, 2, 10, 14, 26] {
+                let mut field = AssignedField::new(&course, &[slot, 3, 4]).unwrap();
+                let run = simulate_reports(
+                    &mut field,
+                    slot,
+                    station,
+                    change,
+                    false,
+                    Reports {
+                        relay_age_steps: Some(age),
+                        steps: 14 * HZ,
+                        cancel_after_s: Some(cancel - change.1),
+                        outside_turn: Some(turn),
+                        ..Reports::new(12, Some(phase))
+                    },
+                    Some(outside),
+                );
+                let case = format!("slot {slot}, station {station}, age {age}");
+                assert_eq!(run.contact_ticks, 0, "{case}");
+                assert!(run.min_follow_m > 6., "{case}");
+            }
+        }
+    }
+}
+
 struct Reports {
     relay_age_steps: Option<u32>,
     steps: u32,
