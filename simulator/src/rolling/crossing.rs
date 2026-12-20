@@ -942,13 +942,16 @@ impl RollingField {
             }
             let request = forward + (gap - lead) / RESPONSE_S;
             // A slower partner can stay on the inside after it cancels
-            // a lane change. If we wait for the rear row, the two cars
-            // can reach the bend side by side. Open the gap while our
-            // car pulls ahead on a parallel path. Once the tail is clear,
-            // keep the gap as the road turns towards the partner.
+            // a lane change. On a straight, waiting for a speed advantage
+            // can keep the cars side by side up to the bend. Start to open
+            // the gap when the speeds match if the road is still straight
+            // for one stop gap. Near the bend, require a speed advantage
+            // or a clear tail.
             let inner = lead > 0.25
                 && forward < LANE_SPEED
-                && (speed > forward + COAST_MARGIN_MPS || lead > length)
+                && (speed > forward + COAST_MARGIN_MPS
+                    || lead > length
+                    || (speed >= forward && lane.straight_for(progress, sin, cos, STOP_GAP_M)))
                 && (width..2. * OFFSET_M - 0.5).contains(&lateral)
                 && other.yaw_rate == 0.
                 && (closing.abs() <= PARALLEL_MPS || (lead > length && closing > 0.))

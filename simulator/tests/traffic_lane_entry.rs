@@ -1581,6 +1581,63 @@ fn keep_the_same_pair_clear_as_the_rear_gap_and_distance_to_the_bend_change() {
 }
 
 #[test]
+fn keep_space_at_the_bend_after_a_break_in_the_outside_pass() {
+    let course = ClosedCourse::mixed().unwrap();
+    for (station, change, outside, turn_s, reports) in [
+        // The partner report stops for 150 ms after the outside pass.
+        (
+            160.73638,
+            (-0.30255, 0.96826, 11.74432, 1.05297),
+            (34.04977, 2.26197, 32.0156),
+            1.334135,
+            Reports {
+                missing_partner: 1020..1080,
+                ..Reports::new(1, Some(0))
+            },
+        ),
+        // The outside car turns away before it completes the pass.
+        (
+            167.29323,
+            (0.34262, 0.42937, 13.46406, 0.70445),
+            (19.98648, 2.44999, 30.48492),
+            1.412968,
+            Reports {
+                outside_turn: Some((660, 0.12)),
+                ..Reports::new(1, Some(0))
+            },
+        ),
+        // The outside car disappears and later returns.
+        (
+            167.29323,
+            (0.34262, 0.42937, 13.46406, 0.70445),
+            (19.98648, 2.44999, 30.48492),
+            1.412968,
+            Reports {
+                missing_outside: 660..720,
+                ..Reports::new(8, Some(7))
+            },
+        ),
+    ] {
+        let mut field = AssignedField::new(&course, &[2, 3, 4]).unwrap();
+        let run = simulate_reports(
+            &mut field,
+            2,
+            station,
+            change,
+            false,
+            Reports {
+                steps: 14 * HZ,
+                cancel_after_s: Some(turn_s - change.1),
+                ..reports
+            },
+            Some(outside),
+        );
+        assert_eq!(run.contact_ticks, 0, "station {station}");
+        assert!(run.min_follow_m > 4.8, "station {station}");
+    }
+}
+
+#[test]
 fn keep_the_rear_gap_when_the_inside_partner_stays_on_a_straight_heading() {
     let mut points = server_bots_sim::mixed_course::mixed_loop();
     for slot in [2, 1] {
