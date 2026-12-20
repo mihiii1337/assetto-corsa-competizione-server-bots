@@ -369,32 +369,24 @@ impl<'a> PracticeField<'a> {
         let entry = time(plan.overlap_m, 11.);
         let end = time(join, 7.5).max(time(plan.yield_m, 7.5) + plan.duration_s);
         let pole = self.course.pole_m + self.course.lap_m;
+        let window = MergeWindow {
+            entry,
+            end,
+            overlap: plan.overlap_m,
+            join,
+            speed: plan.speed_mps,
+        };
         for (other, run) in self.cars.iter().zip(&self.runs) {
             if run.exit.is_some() {
                 continue;
             }
-            let mut at = join + 16. - (join + 16. - other.station_m).rem_euclid(self.course.lap_m);
-            let mut v = other.motion.speed_mps;
+            let at = join + 16. - (join + 16. - other.station_m).rem_euclid(self.course.lap_m);
+            let v = other.motion.speed_mps;
             if plan.overlap_m - at > end * (v + 5. * end) + 80. {
                 continue;
             }
-            let mut t = 0.;
-            for (first, until) in [(true, entry), (false, end)] {
-                while t < until {
-                    let dt = (until - t).min(0.2);
-                    let limit = self.line.speed_at(pole + at + v * dt);
-                    let next = (v + 3. * dt).min(limit).max(v - 10. * dt);
-                    at += (v + next) * 0.5 * dt;
-                    t += dt;
-                    v = next;
-                }
-                if first && at > plan.overlap_m + 16. {
-                    break;
-                }
-                let gap = 16. + (v - plan.speed_mps).max(0.).powi(2) / 20.;
-                if at >= join - gap || (first && at >= plan.overlap_m - 16.) {
-                    return true;
-                }
+            if window.conflict(at, v, |station| self.line.speed_at(pole + station)) {
+                return true;
             }
         }
         false
@@ -631,5 +623,77 @@ impl<'a> PracticeField<'a> {
         std::mem::swap(&mut self.cars, &mut self.next);
         self.stopped = false;
         Ok(&self.cars)
+    }
+}
+
+struct MergeWindow {
+    entry: f64,
+    end: f64,
+    overlap: f64,
+    join: f64,
+    speed: f64,
+}
+
+impl MergeWindow {
+    fn conflict(&self, at: f64, v: f64, limit: impl Fn(f64) -> f64) -> bool {
+        // A car can gain more than 5 m/s each second after a bend.
+        // Keep the slower estimate too. Only release the exit for a
+        // passing car if both estimates put it clear at entry.
+        let mut passed = None;
+        for accel in [3., 6.] {
+            let (mut s, mut speed, mut t) = (at, v, 0.);
+            for (first, until) in [(true, self.entry), (false, self.end)] {
+                while t < until {
+                    let dt = (until - t).min(0.2);
+                    let target = limit(s + speed * dt);
+                    let next = (speed + accel * dt).min(target).max(speed - 10. * dt);
+                    s += (speed + next) * 0.5 * dt;
+                    t += dt;
+                    speed = next;
+                }
+                if first {
+                    let ahead = s > self.overlap + 16.;
+                    if passed
+                        .replace(ahead)
+                        .is_some_and(|previous| previous != ahead)
+                    {
+                        return true;
+                    }
+                    if ahead {
+                        break;
+                    }
+                }
+                let gap = 16. + (speed - self.speed).max(0.).powi(2) / 20.;
+                if s >= self.join - gap || (first && s >= self.overlap - 16.) {
+                    return true;
+                }
+            }
+        }
+        false
+    }
+}
+
+#[cfg(test)]
+mod merge_tests {
+    use super::MergeWindow;
+
+    #[test]
+    fn check_both_approach_speeds_before_leaving_the_pits() {
+        let window = MergeWindow {
+            entry: 3.,
+            end: 4.,
+            overlap: 100.,
+            join: 140.,
+            speed: 30.,
+        };
+        // At entry, the two estimates are 73.5 m and 87 m.
+        assert!(window.conflict(0., 20., |_| 60.));
+        // Only the faster estimate has passed the exit at entry.
+        assert!(window.conflict(30., 20., |_| 60.));
+        // Both estimates put the car ahead or safely behind.
+        assert!(!window.conflict(50., 20., |_| 60.));
+        assert!(!window.conflict(-60., 20., |_| 60.));
+        // A slow bend stops the approaching car from closing the gap.
+        assert!(!window.conflict(0., 20., |_| 20.));
     }
 }
