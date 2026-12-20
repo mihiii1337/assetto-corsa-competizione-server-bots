@@ -263,6 +263,52 @@ fn reject_a_crossing_between_samples_in_the_taper() {
 }
 
 #[test]
+fn adjust_the_lane_but_keep_the_measured_merge() {
+    let line = [[-200., 0.], [400., 0.]];
+    let boxes = [[0., 0., 15.], [20., 0., 15.]];
+    let trace: Vec<_> = (0..=360)
+        .map(|i| {
+            let s = f64::from(i);
+            let t = s.min(80.) / 13.6 + (s - 80.).max(0.) / 23.;
+            let u = ((s - 120.) / 135.).clamp(0., 1.);
+            let z = 12. * (1. - u * u * (3. - 2. * u));
+            (t, [s, 0., z + 3. * (1. - s / 15.).max(0.)])
+        })
+        .collect();
+    let drive = Drive::new(boxes[0], &trace);
+    let route = |mode| {
+        let (_, _, bytes) = candidate(&drive, &line, &boxes, mode).unwrap();
+        pits::lane(&bytes[..]).unwrap()
+    };
+    let original = route(Estimate::Offset);
+    let measured = route(Estimate::OffsetWithMeasuredMerge);
+    assert_eq!(measured.boxes, original.boxes);
+    assert_eq!(measured.limit_end, original.limit_end);
+    assert_eq!(measured.yield_at, original.yield_at);
+    let wait = measured.yield_at;
+    assert_eq!(measured.lane[..=wait], original.lane[..=wait]);
+    assert!(measured.lane.last().unwrap()[0] > original.lane.last().unwrap()[0]);
+    assert!(measured.lane.last().unwrap()[2] < 0.10);
+    for &p in &measured.lane[wait..] {
+        let i = p[0] as usize;
+        let sample = blend(trace[i].1, trace[i + 1].1, p[0].fract());
+        assert!(distance(p, sample) < 1e-6);
+    }
+}
+
+#[test]
+fn require_a_continuous_approach_to_the_recorded_merge() {
+    let gap = |s| if s == 150 { 0.09 } else { 1.7 };
+    assert_eq!(measured_merge(100, 163, gap), Some(150));
+    assert_eq!(measured_merge(100, 162, gap), None);
+    assert_eq!(measured_merge(99, 200, gap), None);
+    for split in [101, 149, 152, 162] {
+        let separate = |s| if s == split { 1.8 } else { gap(s) };
+        assert_eq!(measured_merge(100, 200, separate), None);
+    }
+}
+
+#[test]
 fn keep_the_recorded_exit_after_the_limiter() {
     let line = [[0., 0.], [300., 0.]];
     let boxes = [[5., 1., 10.5]];
