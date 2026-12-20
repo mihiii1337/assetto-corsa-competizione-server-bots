@@ -611,6 +611,12 @@ A car can start to move back to a parallel heading during transmission. If the r
 
 A bend can enter the 62 m preview during transmission. If the usual checks do not confirm the straight, the driver can check 62 m ahead of and behind its estimated position at the time of measurement. The driver uses its current speed along the lane, up to the formation speed limit, to estimate that position. For this check, the outside car must still be more than 6 m behind. The straight must extend past its nose until 0.2 s after it can get 6 m ahead at the formation speed limit.
 
+If the pass needs more straight road than is available at the formation speed limit, the driver can set a lower speed limit for this pair of cars. The turn estimate must indicate entry into the lane. The other car in the row must be at least 6 m behind. The outside car must be more than 6 m behind.
+
+- Calculate the constant speed that gives a 9 m lead over the other car in the row when the outside car draws level. Use at least the current speed and at least 16.2 m/s as the target.
+- Add 0.3 m/s for the road check. At this speed, the road must stay straight until 0.4 s after the outside car can get 6 m ahead. Include its front bumper.
+- Keep the lower limit with the rear gap for the same pair. A lower traffic limit or a brake command still applies. The estimated lead assumes constant speeds. It does not guarantee the actual distance between cars.
+
 On a straight, the driver can also use the estimate to apply the brakes before the two cars in a row come level. The other car must be slightly ahead. Its heading, velocity and turn must all point towards the local lane. At the current speeds, the centres must come level in less than 0.1 s.
 
 - Use a report that was 2.5 to 70 ms old on arrival. Multiply the turn rate by this age to estimate the change in direction before arrival.

@@ -2836,6 +2836,33 @@ fn keep_room_for_the_outside_car_when_a_turn_report_arrives_late() {
             (1465, 0.186),
             8,
         ),
+        // A lower local speed lets the outside car pass before the bend.
+        // These two cases had contact on the straight in both columns.
+        (
+            163.610912,
+            (0.529648, 0.993726, 14.623562, 0.806453),
+            (30.575226, 2.019162, 28.248854),
+            1.908863,
+            (1234, 0.023),
+            0,
+        ),
+        (
+            163.901704,
+            (0.543447, 0.929055, 14.785011, 0.813993),
+            (30.596836, 2.097460, 26.520955),
+            1.907432,
+            (1185, 0.229),
+            1,
+        ),
+        // A lower fixed speed can make the partner catch up too soon.
+        (
+            156.243081,
+            (0.498614, 0.923783, 15.687830, 0.813358),
+            (30.332494, 2.098988, 27.380394),
+            1.951099,
+            (1170, 0.148),
+            1,
+        ),
     ] {
         for slot in [1, 2] {
             for age in [0, 2, 10, 14, 26] {
