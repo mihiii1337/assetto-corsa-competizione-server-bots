@@ -1456,7 +1456,7 @@ fn keep_the_rear_gap_if_the_partner_can_cross_before_the_bend() {
 }
 
 #[test]
-fn keep_the_same_pair_clear_before_the_bend_comes_into_view() {
+fn keep_the_same_pair_clear_as_the_rear_gap_and_distance_to_the_bend_change() {
     let course = ClosedCourse::mixed().unwrap();
     for (slot, station, change, outside, turn_s, interval, phase) in [
         (
@@ -1476,6 +1476,26 @@ fn keep_the_same_pair_clear_before_the_bend_comes_into_view() {
             1.721571,
             40,
             9,
+        ),
+        // The gap to the partner changes during the outside pass.
+        // Check both columns with ten position reports per second.
+        (
+            2,
+            171.47467,
+            (0.99424, 0.71267, 12.05473, 0.73137),
+            (29.86995, 2.453, 28.23138),
+            1.372176,
+            40,
+            15,
+        ),
+        (
+            1,
+            163.04762,
+            (-0.58833, 0.61645, 10.11323, 0.88717),
+            (30.63846, 2.31667, 29.22881),
+            1.851169,
+            40,
+            31,
         ),
     ] {
         let mut field = AssignedField::new(&course, &[slot, 3, 4]).unwrap();
