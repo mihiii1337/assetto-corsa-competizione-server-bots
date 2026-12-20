@@ -73,7 +73,17 @@ impl PrivateSession {
                 return Ok(());
             }
             report(json!({"phase":"Connecting","connected":peers.len()}));
-            let peer = Peer::open(self, n, road.length_m(), group, peers.iter().map(|p| p.car))?;
+            let peer = match Peer::open(
+                self,
+                n,
+                road.length_m(),
+                group,
+                peers.iter().map(|p| p.car),
+                stop,
+            ) {
+                Err(_) if stop.load(Ordering::Relaxed) => return Ok(()),
+                result => result?,
+            };
             if peers.iter().any(|p| p.plan != peer.plan) {
                 return Err(io::Error::other(
                     "The server gave inconsistent start zones.",
