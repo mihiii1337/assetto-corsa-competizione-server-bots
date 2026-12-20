@@ -249,8 +249,15 @@ fn select_measured_pits_by_exact_server_id_without_fallbacks() {
     check(&variant);
     variant[1] = "nurburgring_24h";
     reject(&variant);
+    let full = |suffix: &str| root.join(format!("nordschleife{suffix}"));
     for suffix in files {
-        fs::remove_file(gp(suffix)).unwrap();
+        fs::rename(gp(suffix), full(suffix)).unwrap();
+    }
+    check(&variant);
+    variant[1] = "nurburgring";
+    reject(&variant);
+    for suffix in files {
+        fs::remove_file(full(suffix)).unwrap();
     }
     fs::remove_dir(root).unwrap();
 }

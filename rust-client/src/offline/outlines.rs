@@ -40,6 +40,7 @@ impl Outlines {
                 if name != selected
                     && is_map(Path::new(&name))
                     && !lower.ends_with("-segments.json")
+                    && !lower.ends_with("-markers.json")
                     && !lower.ends_with(".private.lane.json")
                     && entry.file_type().is_ok_and(|kind| kind.is_file())
                 {
