@@ -12,6 +12,7 @@ use std::f64::consts::TAU;
 pub struct Calibration {
     ratios: [f64; 6],
     upshift_rpm: Option<f64>,
+    braking_reduction: Option<f64>,
 }
 
 impl Calibration {
@@ -22,11 +23,18 @@ impl Calibration {
         Ok(Self {
             ratios,
             upshift_rpm: estimate_upshift_rpm(run, ratios),
+            braking_reduction: estimate_braking_reduction(run, ratios),
         })
     }
 
     pub fn ratios(self) -> [f64; 6] {
         self.ratios
+    }
+
+    /// Maximum fractional reduction in shaft speed under braking.
+    /// This estimate includes driveline effects. It does not measure wheel slip.
+    pub fn braking_reduction(self) -> Option<f64> {
+        self.braking_reduction
     }
 
     /// None keeps the shift threshold of the generic vehicle.
@@ -141,6 +149,60 @@ pub fn estimate(run: &Recording) -> Result<[f64; 6], String> {
     Ok(result)
 }
 
+// Use disjoint 150 ms intervals in one gear. The caller has already
+// checked the channel lengths and the six ratios. Exclude changes of
+// gear for 100 ms on either side. A gear indication can lead the rpm.
+fn estimate_braking_reduction(run: &Recording, ratios: [f64; 6]) -> Option<f64> {
+    const FRAMES: usize = 9;
+    let mut observations = Vec::new();
+    let mut gears = Vec::new();
+    for start in (3 * GUARD..run.speed_mps.len()).step_by(FRAMES) {
+        let end = start + FRAMES;
+        let Some(window) = run.gear.get(start / 3 - GUARD..end / 3 + GUARD) else {
+            break;
+        };
+        let gear = window[0];
+        if !(1..=6).contains(&gear) || window.iter().any(|&g| g != gear) {
+            continue;
+        }
+        let speed = &run.speed_mps[start..end];
+        let deceleration = (speed[0] - speed[FRAMES - 1]) * 60.0 / (FRAMES - 1) as f64;
+        if !(5.0..=25.0).contains(&deceleration)
+            || speed.windows(2).any(|v| (v[1] - v[0]).abs() > 0.6)
+            || (start..end).any(|i| {
+                !(15.0..=100.0).contains(&run.speed_mps[i])
+                    || !(0.85..=1.0).contains(&run.brake[i])
+                    || !(0.0..=0.01).contains(&run.clutch[i])
+                    || !(-15.0..=15.0).contains(&run.steer_deg[i])
+                    || !(2500.0..=8500.0).contains(&run.rpm[i])
+            })
+        {
+            continue;
+        }
+        let scale = ratios[gear as usize - 1] * 60.0 / (TAU * WHEEL_RADIUS);
+        let mut loss: [f64; FRAMES] =
+            std::array::from_fn(|j| 1.0 - run.rpm[start + j] / (speed[j] * scale));
+        observations.push(median(&mut loss));
+        gears.push(gear);
+    }
+    if observations.len() < 10 {
+        return None;
+    }
+    let center = median(&mut observations.clone());
+    let mut support = [0; 6];
+    for (value, gear) in observations.iter().zip(gears) {
+        if (value - center).abs() <= 0.04 {
+            support[gear as usize - 1] += 1;
+        }
+    }
+    // Limit the correction because the recording cannot separate wheel
+    // slip from changes in rolling radius or from a speed channel offset.
+    ((0.02..=0.16).contains(&center)
+        && support.iter().sum::<usize>() * 4 >= observations.len() * 3
+        && support.iter().filter(|&&n| n >= 3).count() >= 2)
+        .then_some(center.min(0.06))
+}
+
 /// Estimate the model shaft speed at full-load upshifts. Use the same
 /// independent calibration run and ratios as for the speed-to-rpm fit.
 /// Return None if the observations cannot support one shift threshold.
@@ -228,6 +290,45 @@ mod tests {
             lateral_raw: vec![0.0; n / 3],
             longitudinal_raw: vec![0.0; n / 3],
             yaw_rate_rps: vec![0.0; n / 3],
+        }
+    }
+
+    fn braking(loss: f64) -> Recording {
+        let mut run = drive();
+        for gear in [2, 3, 4] {
+            let first = gear * 120;
+            for j in 0..120 {
+                let i = first + j;
+                let speed = 53. - 0.16 * j as f64;
+                run.speed_mps[i] = speed;
+                run.brake[i] = 1.;
+                run.throttle[i] = 0.;
+                run.rpm[i] = speed * RATIOS[gear] * 60. / (TAU * WHEEL_RADIUS) * (1. - loss);
+            }
+        }
+        run
+    }
+
+    #[test]
+    fn brake_estimate_requires_repeated_reductions_in_at_least_two_gears() {
+        let estimate = |run: &Recording| estimate_braking_reduction(run, RATIOS);
+        assert_eq!(estimate(&braking(0.11)), Some(0.06));
+        assert!((estimate(&braking(0.035)).unwrap() - 0.035).abs() < 1e-12);
+        for loss in [-0.02, 0., 0.01, 0.2] {
+            assert_eq!(estimate(&braking(loss)), None);
+        }
+        for case in 0..7 {
+            let mut run = braking(0.1);
+            match case {
+                0 => run.brake[360..].fill(0.),
+                1 => run.rpm[360..480].iter_mut().for_each(|x| *x /= 0.9),
+                2 => run.clutch.fill(0.5),
+                3 => run.speed_mps.fill(40.),
+                4 => run.steer_deg.fill(20.),
+                5 => run.brake.fill(0.5),
+                _ => run.rpm.fill(f64::NAN),
+            }
+            assert_eq!(estimate(&run), None, "case {case}");
         }
     }
 

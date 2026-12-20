@@ -110,9 +110,11 @@ This step is optional. The app starts with the model transmission. A recording s
 
 1. Stop the bots. Select **Load gearing…** in **Circuit sessions**. Select a [55-channel MoTeC recording](recorded-inputs.md) with the extension `.ld`. The file size limit is 128 MiB. Use the same car and setup that you want to simulate. The reader does not check the model name.
 2. Use a recording with straight acceleration in all six gears. Each gear needs at least five separate intervals of 200 ms. Keep the clutch released. Avoid the pit limiter. If the shift data are insufficient, the app uses the measured ratios and the model threshold of 7,900 rpm.
-3. Check **Calibrated gearing** and the shift speed. Move the pointer over the label to see the ratios. If the load fails, the previous selection stays active.
-4. Select **Offline race** to test the setting without a server. Check speed, gear and engine speed. Return to **Circuit sessions** to start a private test. The app applies the same ratios to the pit checks, all drivers, later arrivals and the race grid.
-5. Select **Use model default** to clear the calibration. The setting stays in memory across circuit changes. The app does not save the recording, its path or the calibration. When you close the app, the setting expires. Session garage uses its own driver.
+3. Check **Calibrated gearing** and the shift speed. Move the pointer over the label to see the ratios and the engine speed adjustment under braking. If the load fails, the previous selection stays active.
+4. Select **Offline race** to test the setting without a server. Check speed, gear and engine speed. Return to **Circuit sessions** to start a private test. The app applies the same calibration to the pit checks, all drivers, later arrivals and the race grid.
+5. Select **Use model default** to clear the calibration. The app keeps only the ratios and any shift and braking estimates in memory across circuit changes. It does not save the recording, its path or the calibration. When you close the app, the setting expires. Session garage uses its own driver.
+
+The app estimates the reduction in engine speed during sustained hard braking from the same `.ld` file. It does not measure wheel slip. The model limits the reduction to 6% and smooths the engine speed for 80 ms during a downshift under braking. If too few samples agree, the model makes no braking adjustment.
 
 For a separate offline check, use the independent Windows app. Give a recording and an optional map. Without a map, the check uses Oval and Mixed. The exit code is 0 for success, 1 for a failed check or 2 for an incorrect argument list.
 

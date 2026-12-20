@@ -24,13 +24,21 @@ This is a longitudinal approximation. The car moves in the horizontal plane. The
 
 The default upshift threshold is 7,900 rpm. A [separate drive](recorded-inputs.md) can supply an estimate between 6,000 and 8,000 rpm. Above 10% brake input, an upshift requires both positive acceleration on the previous step and more effective throttle than brake. An engine speed above 8,000 rpm overrides this restriction.
 
-The model requests a lower gear below 4,800 rpm. It can also request one above 10% brake input when deceleration exceeds 0.5 m/s². The lower gear must leave at least 400 rpm below the upshift threshold. The recording gives the engaged gear. It does not give the driver's shift command.
+The model requests a lower gear below 4,800 rpm. It can also request one above 10% brake input when deceleration exceeds 0.5 m/s². With the default model, the lower gear must leave at least 400 rpm below the upshift threshold. The recording gives the engaged gear. It does not give the driver's shift command.
 
 ### Measured gearing for a field
 
 The [circuit app](circuit-sessions.md#use-local-gearing) can apply the estimates from one recording to all cars. The driver sets the ratios at rest before the first step. The [pit tests and grid tests](../simulator/tests/calibrated_gearing.rs) compare rpm with the forward speed in the vehicle frame. They also check a late arrival and the shift threshold with and without full throttle data.
 
 The effective ratios include the final drive and the assumed wheel radius. A different tyre or wheel slip can change the estimate. This option does not change the torque curve, vehicle mass or tyre model.
+
+### Engine speed under braking
+
+A [separate calibration drive](recorded-inputs.md#check-the-braking-estimate) can supply one more estimate. It gives the reduction in engine speed relative to the speed from the gear ratio. The model limits this estimate to 6%. The estimate can include tyre slip, a change in rolling radius or a difference between the speed channels. It does not give the speed of each wheel.
+
+For rear longitudinal force `F` and rear normal load `L`, multiply the estimate by `clamp(−F / (1.38L), 0, 1) × c`. Use the force after the tyre limits. The force can include engine braking. Positive drive force gives zero reduction. This calculation does not reduce the brake request.
+
+The next step uses this reduction for a downshift under braking. Keep a margin of 400 rpm with the reduction. Also keep a margin of 50 rpm if the reduction goes to zero. During this downshift, the engine speed moves from the previous speed to the new target in 80 ms. The target follows the vehicle speed at each step. Other shifts keep the usual response.
 
 ## Reproduce the grip estimate
 

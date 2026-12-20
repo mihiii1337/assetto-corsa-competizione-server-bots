@@ -3,6 +3,7 @@
 use crate::{
     comparison::ErrorStats,
     dynamics::{Controls, State, Vehicle, HZ, MAX_STEER_RAD},
+    gearing::Calibration,
     recording::Recording,
 };
 use std::fmt;
@@ -180,7 +181,10 @@ pub fn run(
     ratio: f64,
     gearing: Option<[f64; 6]>,
 ) -> Result<Report, String> {
-    compare(r, first, last, ratio, gearing, None)
+    match gearing {
+        Some(gears) => run_calibrated(r, first, last, ratio, gears, None),
+        None => compare(r, first, last, ratio, Vehicle::rolling),
+    }
 }
 
 /// Use fixed gear ratios and an optional shift threshold. Derive both from
@@ -193,7 +197,48 @@ pub fn run_calibrated(
     gears: [f64; 6],
     upshift_rpm: Option<f64>,
 ) -> Result<Report, String> {
-    compare(r, first, last, ratio, Some(gears), upshift_rpm)
+    compare(r, first, last, ratio, |speed, gear| {
+        let car = Vehicle::with_ratios(speed, gear, gears)?;
+        match upshift_rpm {
+            Some(rpm) => car.with_upshift_rpm(rpm),
+            None => Ok(car),
+        }
+    })
+}
+
+/// Apply the gear, shift and brake settings from a separate recording.
+pub fn run_with_calibration(
+    r: &Recording,
+    first: usize,
+    last: usize,
+    ratio: f64,
+    calibration: Calibration,
+) -> Result<Report, String> {
+    compare(r, first, last, ratio, |speed, gear| {
+        Vehicle::with_calibration(speed, gear, calibration)
+    })
+}
+
+/// Show the settings that the offline comparison commands apply.
+pub fn calibration_summary(calibration: Option<Calibration>) -> String {
+    let Some(fit) = calibration else {
+        return "Default gear ratios and upshift speed. No rpm adjustment under braking.".into();
+    };
+    let shift = match fit.upshift_rpm() {
+        Some(rpm) => format!("Estimated upshift speed {rpm:.1} rpm."),
+        None => "Insufficient shift data. The model uses the default upshift speed.".into(),
+    };
+    let brake = match fit.braking_reduction() {
+        Some(fraction) => format!(
+            "Maximum rpm reduction under braking {:.1}%.",
+            100.0 * fraction
+        ),
+        None => "No rpm adjustment under braking.".into(),
+    };
+    format!(
+        "Separate gear calibration {:.4?}\n{shift}\n{brake}",
+        fit.ratios()
+    )
 }
 
 fn compare(
@@ -201,19 +246,12 @@ fn compare(
     first: usize,
     last: usize,
     ratio: f64,
-    gearing: Option<[f64; 6]>,
-    upshift_rpm: Option<f64>,
+    make_vehicle: impl FnOnce(f64, u8) -> Result<Vehicle, String>,
 ) -> Result<Report, String> {
     validate(r, first, last, ratio)?;
     let speed = r.speed_mps[first];
     let gear = r.gear[first / STRIDE] as u8;
-    let mut car = match gearing {
-        Some(ratios) => Vehicle::with_ratios(speed, gear, ratios)?,
-        None => Vehicle::rolling(speed, gear)?,
-    };
-    if let Some(rpm) = upshift_rpm {
-        car = car.with_upshift_rpm(rpm)?;
-    }
+    let mut car = make_vehicle(speed, gear)?;
     let mut report = Report {
         first,
         last,
