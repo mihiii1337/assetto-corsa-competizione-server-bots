@@ -1,6 +1,6 @@
 //! Measure the horizontal gap to the supplied wall faces. These segments
 //! do not apply forces to the cars or influence the driver's commands.
-use super::{Body, ClosedCourse, PracticeField, HZ};
+use super::{layout::LENGTH_TOLERANCE_M, Body, ClosedCourse, PracticeField, HZ};
 use crate::road::segment_distance_squared;
 
 #[cfg(test)]
@@ -32,7 +32,7 @@ struct Wall {
 impl Wall {
     fn new([a, b]: Segment) -> Result<Self, String> {
         if !a.into_iter().chain(b).all(|x| x.abs() <= 100_000.)
-            || (a[0] - b[0]).hypot(a[1] - b[1]) < 0.001
+            || (a[0] - b[0]).hypot(a[1] - b[1]) < 0.001 - LENGTH_TOLERANCE_M
         {
             return Err("Supply wall segments at least 1 mm long with coordinates within 100 km of the origin.".into());
         }

@@ -69,6 +69,12 @@ fn account_for_translation_and_rotation_between_clear_samples() {
 }
 
 #[test]
+fn keep_a_one_millimetre_wall_away_from_the_origin() {
+    assert!(Wall::new([[1000., 0.], [1000.001, 0.]]).is_ok());
+    assert!(Wall::new([[1000., 0.], [1000.00099, 0.]]).is_err());
+}
+
+#[test]
 fn reject_bad_measurements() {
     for x in [0., 0.0001, f64::NAN, f64::INFINITY, 100_001.] {
         assert!(Wall::new([[0.; 2], [x, 0.]]).is_err());
