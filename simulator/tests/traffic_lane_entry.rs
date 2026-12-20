@@ -2854,6 +2854,16 @@ fn keep_room_for_the_outside_car_when_a_turn_report_arrives_late() {
             (1185, 0.229),
             1,
         ),
+        // The turn starts only 20 ms before contact without the later
+        // gap target. A 25 ms report cannot show that turn in time.
+        (
+            168.417976,
+            (0.450875, 1.079494, 15.451396, 0.886924),
+            (30.695181, 2.016980, 28.056233),
+            1.960857,
+            (1337, 0.366),
+            3,
+        ),
         // A lower fixed speed can make the partner catch up too soon.
         (
             156.243081,

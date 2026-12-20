@@ -613,8 +613,9 @@ A bend can enter the 62 m preview during transmission. If the usual checks do no
 
 If the pass needs more straight road than is available at the formation speed limit, the driver can set a lower speed limit for this pair of cars. The turn estimate must indicate entry into the lane. The other car in the row must be at least 6 m behind. The outside car must be more than 6 m behind.
 
-- Calculate the constant speed that gives a 9 m lead over the other car in the row when the outside car draws level. Use at least the current speed and at least 16.2 m/s as the target.
-- Add 0.3 m/s for the road check. At this speed, the road must stay straight until 0.4 s after the outside car can get 6 m ahead. Include its front bumper.
+- First calculate the constant speed that gives a 9 m lead over the other car in the row when the outside car draws level.
+- If this speed does not meet the limits below, check the speed difference between the two observed cars. The outside car must gain at least 12 m in one second on the other car in the row. Only then try a second target. Calculate the speed that gives the same 9 m lead when the outside car is 6 m ahead of the local car.
+- For each target, use at least the current speed and at least 16.2 m/s. Add 0.3 m/s for the road check. The result must be below the formation speed limit. At this speed, the road must stay straight until 0.4 s after the outside car can get 6 m ahead. Include its front bumper.
 - Keep the lower limit with the rear gap for the same pair. A lower traffic limit or a brake command still applies. The estimated lead assumes constant speeds. It does not guarantee the actual distance between cars.
 
 On a straight, the driver can also use the estimate to apply the brakes before the two cars in a row come level. The other car must be slightly ahead. Its heading, velocity and turn must all point towards the local lane. At the current speeds, the centres must come level in less than 0.1 s.
