@@ -2809,7 +2809,7 @@ fn brake_before_the_centres_draw_level_with_a_delayed_relay_report() {
 #[test]
 fn open_the_row_gap_during_a_fast_pass_without_changing_slower_passes() {
     let course = ClosedCourse::mixed().unwrap();
-    for (station, change, outside, cancel, turn, phase, max_missing) in [
+    for (station, change, outside, cancel, turn, phase) in [
         // The outside car draws level before the lead can reach 9 m.
         (
             152.425525,
@@ -2818,7 +2818,6 @@ fn open_the_row_gap_during_a_fast_pass_without_changing_slower_passes() {
             1.943141,
             (1255, 0.117),
             16,
-            4,
         ),
         // An earlier correction caused contact with the partner or
         // with the outside car if it also applied to slower passes.
@@ -2829,7 +2828,6 @@ fn open_the_row_gap_during_a_fast_pass_without_changing_slower_passes() {
             1.933698,
             (1197, 0.084),
             2,
-            2,
         ),
         (
             158.325933,
@@ -2838,34 +2836,38 @@ fn open_the_row_gap_during_a_fast_pass_without_changing_slower_passes() {
             1.910548,
             (1140, 0.360),
             10,
-            4,
         ),
     ] {
         // One report interval is 50 ms. The rear row can cause
         // full braking when reports from the same row stop.
-        for count in 0..=max_missing {
-            let missing = 720..720 + 20 * count;
-            for slot in [1, 2] {
-                let mut field = AssignedField::new(&course, &[slot, 3, 4]).unwrap();
-                let run = simulate_reports(
-                    &mut field,
-                    slot,
-                    station,
-                    change,
-                    false,
-                    Reports {
-                        missing_partner: missing.clone(),
-                        relay_age_steps: Some(12),
-                        steps: 14 * HZ,
-                        cancel_after_s: Some(cancel - change.1),
-                        outside_turn: Some(turn),
-                        ..Reports::new(20, Some(phase))
-                    },
-                    Some(outside),
-                );
-                let case = format!("slot {slot}, station {station}, missing {missing:?}");
-                assert_eq!(run.contact_ticks, 0, "{case}");
-                assert!(run.min_follow_m > 8., "{case}");
+        for count in 0..=4 {
+            // The bridge needs two consecutive reports from the same
+            // car to estimate the turn rate. Also test a supplied rate.
+            for require_previous_report in [false, true] {
+                let missing = 720..720 + 20 * count;
+                for slot in [1, 2] {
+                    let mut field = AssignedField::new(&course, &[slot, 3, 4]).unwrap();
+                    let run = simulate_reports(
+                        &mut field,
+                        slot,
+                        station,
+                        change,
+                        false,
+                        Reports {
+                            missing_partner: missing.clone(),
+                            require_previous_report,
+                            relay_age_steps: Some(12),
+                            steps: 14 * HZ,
+                            cancel_after_s: Some(cancel - change.1),
+                            outside_turn: Some(turn),
+                            ..Reports::new(20, Some(phase))
+                        },
+                        Some(outside),
+                    );
+                    let case = format!("slot {slot}, station {station}, missing {missing:?}, require previous {require_previous_report}");
+                    assert_eq!(run.contact_ticks, 0, "{case}");
+                    assert!(run.min_follow_m > 8., "{case}");
+                }
             }
         }
     }
@@ -2967,6 +2969,7 @@ fn keep_room_for_the_outside_car_when_a_turn_report_arrives_late() {
 
 struct Reports {
     relay_age_steps: Option<u32>,
+    require_previous_report: bool,
     steps: u32,
     interval: u32,
     phase: Option<u32>,
@@ -2982,6 +2985,7 @@ impl Reports {
     fn new(interval: u32, phase: Option<u32>) -> Self {
         Self {
             relay_age_steps: None,
+            require_previous_report: false,
             steps: 8 * HZ,
             interval,
             phase,
@@ -3024,6 +3028,7 @@ fn simulate_reports(
 ) -> CrossingResult {
     let Reports {
         relay_age_steps,
+        require_previous_report,
         steps,
         interval,
         phase,
@@ -3181,6 +3186,8 @@ fn simulate_reports(
         // A contact between local cars fails the step. Check each local
         // car against the observed car at the end of the same step.
         let fresh = tick % interval == delay;
+        let had_partner = show_partner;
+        let had_outside = show_outside;
         let age = relay_age_steps.unwrap_or(0).min(tick);
         if fresh {
             report = at(tick - age);
@@ -3229,6 +3236,10 @@ fn simulate_reports(
                 .zip(numbers.iter().zip(&cars[range.clone()]))
             {
                 turn.server_id = id;
+                let observed_before = if id == 100 { had_partner } else { had_outside };
+                if require_previous_report && !observed_before {
+                    continue;
+                }
                 turn.rate_rps = car.yaw_rate;
                 turn.age_s = f64::from(age) / f64::from(HZ);
             }

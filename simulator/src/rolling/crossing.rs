@@ -16,6 +16,7 @@ const RESPONSE_S: f64 = 0.2;
 const MATCH_ACCEL_MPS2: f64 = 6.;
 const PARALLEL_MPS: f64 = 1e-6;
 const MAX_TURN_AGE_S: f64 = 0.07;
+const REPORT_S: f64 = 0.1;
 
 // The relay projects position along a tangent. For a partner that
 // starts to straighten, integrate lateral speed along the arc instead.
@@ -428,6 +429,32 @@ impl OutsideCar {
         let time = (-STOP_GAP_M - self.gap) / (self.speed - coast);
         lead + (coast - forward) * time > length + 0.30
             && self.can_open_row(lead, forward, STOP_GAP_M, coast)
+    }
+
+    // When the partner turns back towards a parallel heading, its
+    // forward speed can increase. Use its full speed to estimate how
+    // long we need to get one stop gap ahead. Do not assume that the
+    // local car will accelerate.
+    fn opens_before_entry(
+        &self,
+        lead: f64,
+        along: f64,
+        forward: f64,
+        space: f64,
+        closing: f64,
+        rate: f64,
+    ) -> bool {
+        let gain = along - forward.hypot(closing);
+        if gain <= 0. || closing <= 0. || rate <= 0. || space <= 0. || lead >= STOP_GAP_M {
+            return false;
+        }
+        let time = (STOP_GAP_M - lead) / gain;
+        // At constant turn rate, the lateral speed decreases at
+        // least as fast as forward * rate until the cars are parallel.
+        time <= RESPONSE_S + REPORT_S
+            && time * rate <= closing.atan2(forward)
+            && (closing - 0.5 * forward * rate * time) * time < space
+            && self.gap + (self.speed - along) * time.max(RESPONSE_S) < -STOP_GAP_M
     }
 
     // At the partner speed, allow one second for the outside car to
@@ -1662,15 +1689,15 @@ impl RollingField {
                             && along > forward
                             && lane.straight(progress + forward * RESPONSE_S, sin, cos);
                         // A partner that starts to straighten can still
-                        // enter the lane. If the rear gap is open, check
-                        // the road up to the end of this pass.
+                        // enter the lane. Check that the rear gap is open
+                        // or will open before entry. Check the road up to
+                        // the end of the pass.
                         let predicts_entry = || {
                             // Allow 0.1 s between reports. Do not rely
                             // on the last 0.1 s of the 0.2 s response.
                             // Estimate the lateral travel in this time from
                             // the speed along the lane and the turn rate.
-                            let report_s = 0.1;
-                            let buffer = forward * rate * report_s * (RESPONSE_S - 0.5 * report_s);
+                            let buffer = forward * rate * REPORT_S * (RESPONSE_S - 0.5 * REPORT_S);
                             // The relay has already projected the position
                             // to this tick. Use the clearance at measurement.
                             let initial = if inferred {
@@ -1680,7 +1707,18 @@ impl RollingField {
                             };
                             turns_back
                                 && report.measured
-                                && lead >= STOP_GAP_M
+                                && (lead >= STOP_GAP_M
+                                    || (inferred
+                                        && brake == 0.
+                                        && (0.0..=MAX_TURN_AGE_S)
+                                            .contains(&report.entry_turn.age_s)
+                                        // A relay plan must open the full row by
+                                        // level. Otherwise keep the later check
+                                        // for an early lane entry.
+                                        && car.can_open_row(lead, forward, 0., PACE)
+                                        && car.opens_before_entry(
+                                            lead, along, forward, space, closing, rate,
+                                        )))
                                 && (initial < 0.
                                     || forward.hypot(closing) - forward > rate * (initial + buffer)
                                     || (inferred
@@ -2330,6 +2368,36 @@ mod tests {
     }
 
     #[test]
+    fn check_the_time_to_open_the_stop_gap_before_lane_entry() {
+        let mut car = OutsideCar {
+            number: 20,
+            speed: 26.,
+            gap: -10.,
+            margin: 0.07,
+            offset: 2.07,
+        };
+        // Gain 0.2 m/s at the full speed of the other car. A lead
+        // of 5.95 m requires 0.25 s. The side travel is at most
+        // 0.6 * 0.25 - 0.5 * 14 * 0.04 * 0.25^2 = 0.1325 m.
+        let along = 14_f64.hypot(0.6) + 0.2;
+        let check = |car: &OutsideCar, lead, space| {
+            car.opens_before_entry(lead, along, 14., space, 0.6, 0.04)
+        };
+        assert!(check(&car, 5.95, 0.133));
+        assert!(!check(&car, 5.95, 0.132));
+        assert!(!check(&car, 5.939, 0.3));
+        assert!(!car.opens_before_entry(5.95, 14.01, 14., 0.3, 0.6, 0.04));
+        assert!(!car.opens_before_entry(5.95, along, 14., 0.3, 0.6, 0.2));
+        assert!(!car.opens_before_entry(5.95, along, 14., 0.3, 0.6, 0.));
+        // The outside car would reach the stop gap too soon.
+        car.gap = -8.8;
+        assert!(!check(&car, 5.95, 0.133));
+        // Even a small deficit needs a full response interval.
+        car.gap = -8.;
+        assert!(!check(&car, 5.99, 0.133));
+    }
+
+    #[test]
     fn require_both_distances_before_coasting_for_a_fast_pass() {
         let mut car = OutsideCar {
             number: 20,
@@ -2627,6 +2695,43 @@ mod tests {
         assert!(!check(&mut field, outside, ids[1]));
         field.positions[0].rear_reserve = Some(plan);
         assert!(!check(&mut field, outside, ids[0]));
+    }
+
+    #[test]
+    fn keep_the_early_entry_plan_if_the_full_row_opens_after_the_cars_draw_level() {
+        use crate::rolling::{EntryTurn, TrafficStep};
+        let (mut field, mut partner) = straight_with_a_rear_row(320.);
+        let [x, y] = field.samples()[0].center;
+        partner.center = [x - 5.9, y - 2.15];
+        partner.velocity = [15.5, 0.8];
+        partner.yaw = 0.8_f64.atan2(15.5);
+        let outside = Body {
+            center: [x - 8.8, y + 2.05],
+            velocity: [31.5, 0.],
+            ..Vehicle::default().body()
+        };
+        let reports = [
+            EntryTurn {
+                server_id: 12,
+                rate_rps: -0.05,
+                age_s: 0.,
+            },
+            EntryTurn {
+                server_id: 17,
+                ..EntryTurn::default()
+            },
+        ];
+        field.form_commands(
+            &[0.; 3],
+            &[partner, outside],
+            &[2, 200],
+            TrafficStep::Relay(&[], &reports),
+        );
+        // At the speed limit, the lead is 8.78 m at level and
+        // 10.74 m when the outside car is 6 m ahead.
+        assert!(field.positions[0]
+            .rear_reserve
+            .is_some_and(|plan| plan.mode == GapMode::EarlyEntry));
     }
 
     #[test]

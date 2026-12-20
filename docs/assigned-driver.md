@@ -680,6 +680,10 @@ The driver can then release the crossing brake and steer away from the other car
 
 With a row behind, a second brake input can put the local car in the path of a car that passes on the outside. The driver compares the time to restore the usual 6 m gap with the time until the outside car draws level. For a close pass 1 to 2 s after the correction starts, the driver can temporarily request a 9 m gap. The speed limits still apply.
 
+If the other car in the row starts to turn back towards a parallel heading, the driver can check whether the lead will reach 6 m before lane entry. This check requires a new report with a turn estimate no more than 70 ms old. The brake must be off.
+
+The driver uses the full speed of the other car and its own current forward speed. The lead must reach 6 m within 0.3 s. At the reported turn rate, the other car must still have side clearance at that time. The driver does not calculate the turn beyond a parallel heading. The outside car must stay more than 6 m behind until the lead reaches 6 m and for at least 0.2 s. At the formation speed limit, the lead must reach 9 m by the time the outside car draws level. If it cannot, the driver can still use the later check below. The checks for lane entry and available straight road still apply.
+
 The outside car can draw level before the local driver can get a 9 m lead over the other car in its row. On a straight, the driver can try to get this lead by the time the outside car is 6 m ahead. The following conditions apply.
 
 - The local driver must be off the brake. The other car in the row must be moving towards the local lane. Both observed cars must be in the report.
