@@ -75,9 +75,9 @@ impl Locations {
 #[derive(Serialize)]
 pub(super) struct Packet {
     tick: u64,
-    number: u16,
+    pub(super) number: u16,
     #[serde(serialize_with = "array")]
-    bytes: [u8; 68],
+    pub(super) bytes: [u8; 68],
 }
 
 fn array<S: Serializer>(bytes: &[u8; 68], output: S) -> Result<S::Ok, S::Error> {

@@ -29,7 +29,7 @@ pub use crate::submission::Times as TimingStats;
 pub use assignment::{Assignment, StartPlan};
 pub use motion::{MotionCar, MotionFrame};
 pub use order::{assigned_entries, LocalCar};
-pub use stream::{import_height, run, start_plan};
+pub use stream::{circuit_files, import_height, run, start_plan, PrivateSession};
 #[cfg(windows)]
 pub use stream::{record_height, record_layout};
 pub use timing::{TimingCollector, TimingFrame};

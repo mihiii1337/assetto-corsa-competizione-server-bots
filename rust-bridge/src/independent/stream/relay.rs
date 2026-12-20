@@ -70,7 +70,12 @@ impl Relay {
     }
 }
 
-fn observe(row: &[u8; SIZE], number: u16, now: f64, ticks: u32) -> Result<Observation, String> {
+pub(super) fn observe(
+    row: &[u8; SIZE],
+    number: u16,
+    now: f64,
+    ticks: u32,
+) -> Result<Observation, String> {
     let stamp = u32::from_le_bytes(row[3..7].try_into().unwrap());
     // Keep the half millisecond at odd ticks. Include the requested batch
     // in the same 100 ms projection limit as a direct observation.

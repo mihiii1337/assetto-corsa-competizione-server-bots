@@ -23,6 +23,7 @@ pub(crate) struct Rejection {
     pub(crate) code: u8,
     empty: bool,
 }
+#[cfg(any(feature = "game", test))]
 impl Rejection {
     pub(crate) fn from_error(error: &io::Error) -> Option<&Self> {
         error.get_ref()?.downcast_ref()

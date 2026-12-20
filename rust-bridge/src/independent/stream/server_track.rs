@@ -4,7 +4,7 @@ use std::{ffi::OsStr, fs::File, io, path::Path};
 
 // Use only constant file names. Never interpret a server string as a path.
 // A variant with a different layout needs its own entry and measurements.
-const CIRCUITS: [(&str, &str); 25] = [
+pub(super) const CIRCUITS: [(&str, &str); 25] = [
     ("barcelona", "catalunya"),
     ("brands_hatch", "brands-hatch"),
     ("cota", "austin"),

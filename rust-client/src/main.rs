@@ -1,5 +1,6 @@
 #![windows_subsystem = "windows"]
 use assetto_corsa_competizione_server_bots::{icon, native_options, offline, ICON};
+mod circuits;
 mod profile;
 mod session;
 
@@ -98,6 +99,8 @@ struct Preferences {
     runtime: String,
     nurburgring_runtime: String,
     trace_bmw: bool,
+    circuit_id: String,
+    circuit_folder: String,
 }
 impl Default for Preferences {
     fn default() -> Self {
@@ -114,6 +117,8 @@ impl Default for Preferences {
             runtime: String::new(),
             nurburgring_runtime: String::new(),
             trace_bmw: false,
+            circuit_id: "misano".into(),
+            circuit_folder: String::new(),
         }
     }
 }
@@ -235,14 +240,31 @@ fn smallbtn(ui: &mut egui::Ui, s: &str) -> bool {
 #[derive(PartialEq, Clone, Copy)]
 enum Page {
     Session,
+    Circuits,
     Offline,
     Setup,
 }
+#[derive(Default)]
+struct Passwords {
+    garage: String,
+    circuit: String,
+}
+impl Passwords {
+    fn endpoint_edit(&mut self, changed: bool) -> bool {
+        if changed {
+            self.garage.clear();
+            self.circuit.clear();
+        }
+        changed
+    }
+}
+
 struct Garage {
     page: Page,
     race: offline::Dashboard,
+    circuits: circuits::Panel,
     prefs: Preferences,
-    password: String,
+    passwords: Passwords,
     worker: Option<Worker>,
     state: serde_json::Value,
     last_run: Option<PathBuf>,
@@ -286,10 +308,15 @@ impl Garage {
             ),
         };
         Self {
-            page: Page::Session,
+            page: if env::args_os().nth(1).is_some_and(|arg| arg == "--circuits") {
+                Page::Circuits
+            } else {
+                Page::Session
+            },
+            circuits: circuits::Panel::new(&prefs),
             race: offline::Dashboard::default(),
             prefs,
-            password: String::new(),
+            passwords: Passwords::default(),
             worker: None,
             state: serde_json::Value::Null,
             last_run: None,
@@ -350,7 +377,7 @@ impl Garage {
                 password: if check {
                     String::new()
                 } else {
-                    self.password.clone()
+                    self.passwords.garage.clone()
                 },
                 trace_misano_bmw: p.track == Track::Misano && p.trace_bmw,
                 check_profile_only: check,
@@ -454,10 +481,23 @@ impl Garage {
                 ui.add_space(38.);
                 for (page, name) in [
                     (Page::Session, "Session garage"),
+                    (Page::Circuits, "Circuit sessions"),
                     (Page::Offline, "Offline race"),
                     (Page::Setup, "Setup & files"),
                 ] {
                     let active = self.page == page;
+                    if self.circuits.running() && !active {
+                        ui.add_enabled(
+                            false,
+                            egui::Button::new(
+                                RichText::new(name).size(15.).color(Color32::LIGHT_GRAY),
+                            )
+                            .fill(INK)
+                            .stroke(Stroke::NONE)
+                            .min_size(Vec2::new(ui.available_width(), 39.)),
+                        );
+                        continue;
+                    }
                     if ui
                         .add_sized(
                             [ui.available_width(), 39.],
@@ -592,11 +632,11 @@ impl Garage {
                 ui.add_enabled_ui(!busy, |ui| {
                     ui.columns(2, |c| {
                         let w = c[0].available_width() - 20.;
-                        let host_changed = edit(&mut c[0], "Server IPv4", &mut self.prefs.host, w);
+                        let host_changed = self.passwords.endpoint_edit(edit(&mut c[0], "Server IPv4", &mut self.prefs.host, w));
                         let rejected = self.state["joinRejectCode"] == 6 && self.issue;
                         caption(&mut c[1], "Driver join password");
                         let input = c[1].add(
-                            egui::TextEdit::singleline(&mut self.password)
+                            egui::TextEdit::singleline(&mut self.passwords.garage)
                                 .password(true)
                                 .hint_text("Leave blank for open servers")
                                 .desired_width(w)
@@ -610,8 +650,8 @@ impl Garage {
                         }
                     });
                     ui.horizontal(|ui| {
-                        ui.vertical(|ui| edit(ui, "TCP port", &mut self.prefs.tcp, 77.));
-                        ui.vertical(|ui| edit(ui, "UDP port", &mut self.prefs.udp, 77.));
+                        ui.vertical(|ui| self.passwords.endpoint_edit(edit(ui, "TCP port", &mut self.prefs.tcp, 77.)));
+                        ui.vertical(|ui| self.passwords.endpoint_edit(edit(ui, "UDP port", &mut self.prefs.udp, 77.)));
                         ui.add_space(10.);
                         ui.vertical(|ui| {
                             caption(ui, "Bots");
@@ -781,6 +821,12 @@ impl Garage {
 impl eframe::App for Garage {
     fn update(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
         self.poll();
+        self.circuits.poll();
+        if ctx.input(|i| i.viewport().close_requested()) && self.circuits.running() {
+            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            self.quitting = true;
+            self.circuits.stop();
+        }
         if ctx.input(|i| i.viewport().close_requested()) && self.worker.is_some() {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
             if !self.quitting {
@@ -788,10 +834,22 @@ impl eframe::App for Garage {
                 self.stop()
             }
         }
-        if self.quitting && self.worker.is_none() {
+        if self.quitting && self.worker.is_none() && !self.circuits.running() {
             ctx.send_viewport_cmd(egui::ViewportCommand::Close)
         }
         self.nav(ctx);
+        if self.page == Page::Circuits {
+            self.circuits.show(
+                ctx,
+                &mut self.prefs,
+                &mut self.passwords,
+                self.worker.is_some() || self.quitting,
+            );
+            if self.worker.is_some() || self.circuits.running() {
+                ctx.request_repaint_after(Duration::from_millis(150));
+            }
+            return;
+        }
         if self.page == Page::Offline {
             if self.worker.is_some() {
                 egui::CentralPanel::default().show(ctx, |ui| {
@@ -841,7 +899,7 @@ impl eframe::App for Garage {
                         match self.page {
                             Page::Session => self.session(ui),
                             Page::Setup => self.setup(ui),
-                            Page::Offline => unreachable!(),
+                            Page::Offline | Page::Circuits => unreachable!(),
                         }
                         let inline = self.page == Page::Session
                             && self.issue
@@ -1058,4 +1116,17 @@ mod tests {
         assert!(saved.get("password").is_none());
         assert!(!saved.to_string().contains("test-only"));
     }
+}
+
+#[test]
+fn invalidate_both_passwords_when_either_page_changes_the_server() {
+    let mut secrets = Passwords {
+        garage: "previous".into(),
+        circuit: "pending".into(),
+    };
+    assert!(!secrets.endpoint_edit(false));
+    assert_eq!(secrets.garage, "previous");
+    assert_eq!(secrets.circuit, "pending");
+    assert!(secrets.endpoint_edit(true));
+    assert!(secrets.garage.is_empty() && secrets.circuit.is_empty());
 }

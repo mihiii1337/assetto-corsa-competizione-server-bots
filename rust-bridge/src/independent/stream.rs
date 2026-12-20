@@ -6,6 +6,8 @@ mod loopback;
 mod pits;
 #[cfg(windows)]
 mod practice;
+mod private;
+pub use private::{circuit_files, PrivateSession};
 mod relay;
 mod replay;
 mod server_track;

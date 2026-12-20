@@ -20,19 +20,23 @@ try {
     [IO.Directory]::CreateDirectory($engine) | Out-Null
     $buildTarget = if ($BuildCache) { [IO.Path]::GetFullPath($BuildCache) } else { Join-Path $stage 'build' }
     $env:CARGO_ENCODED_RUSTFLAGS = "--remap-path-prefix=$env:USERPROFILE=/builder$([char]31)--remap-path-prefix=$PSScriptRoot=/app"
+    # Cargo gives both bridge variants the same library name. Keep the
+    # game build separate from the independent library in the app.
+    $clientTarget = Join-Path $buildTarget 'rust-client'
     foreach ($item in @(
         @{ crate='rust-bridge'; bin='driver'; dest='engine/driver.exe' },
         @{ crate='rust-client'; bin='assetto-corsa-competizione-server-bots'; dest='Server Bots.exe' }
     )) {
-        & cargo build --locked --release --manifest-path (Join-Path $PSScriptRoot "$($item.crate)/Cargo.toml") --bin $item.bin --target-dir $buildTarget
+        $crateTarget = Join-Path $buildTarget $item.crate
+        & cargo build --locked --release --manifest-path (Join-Path $PSScriptRoot "$($item.crate)/Cargo.toml") --bin $item.bin --target-dir $crateTarget
         if ($LASTEXITCODE) { throw "Build failed for $($item.crate)." }
-        Copy-Item -LiteralPath (Join-Path $buildTarget "release/$($item.bin).exe") -Destination (Join-Path $package $item.dest)
+        Copy-Item -LiteralPath (Join-Path $crateTarget "release/$($item.bin).exe") -Destination (Join-Path $package $item.dest)
     }
     Copy-Item -LiteralPath $lib -Destination (Join-Path $engine 'unicorn.dll')
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'rust-bridge/UNICORN-COPYING.txt') -Destination $engine
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'Portable-Preview.txt') -Destination (Join-Path $package 'README.txt')
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'LICENSE') -Destination (Join-Path $package 'LICENSE.txt')
-    & cargo run --quiet --locked --release --manifest-path (Join-Path $PSScriptRoot 'rust-client/Cargo.toml') --target-dir $buildTarget --example release_notices -- (Join-Path $package 'THIRD-PARTY.txt')
+    & cargo run --quiet --locked --release --manifest-path (Join-Path $PSScriptRoot 'rust-client/Cargo.toml') --target-dir $clientTarget --example release_notices -- (Join-Path $package 'THIRD-PARTY.txt')
     if ($LASTEXITCODE) { throw 'Third-party notice generation failed.' }
     $env:PATH = "$env:SystemRoot\System32;$env:SystemRoot"
     foreach ($program in 'Server Bots.exe','engine/driver.exe') {
