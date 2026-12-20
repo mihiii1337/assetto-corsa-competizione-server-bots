@@ -1477,6 +1477,16 @@ fn leave_room_when_the_partner_gains_on_us_after_braking() {
             1.856227,
             (1, 0),
         ),
+        // The partner still moves across when the driver first
+        // brakes for the rear row. The outside pass requires the
+        // brake again while the partner turns away.
+        (
+            161.62883,
+            (0.43733, 1.01196, 13.2532, 0.89275),
+            (27.81998, 2.065, 32.62775),
+            1.842307,
+            (12, 0),
+        ),
     ] {
         for slot in [1, 2] {
             for (interval, phase) in [timing, (40, 39)] {
