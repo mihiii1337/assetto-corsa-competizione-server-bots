@@ -241,6 +241,26 @@ impl PassingPair {
     }
 }
 
+// A missing partner report can leave a rear row in control of the
+// brakes just before the nose of the partner reaches the local tail.
+// Only the same outside car can keep the previous speed request.
+#[derive(Clone, Copy)]
+pub(super) struct ApproachCoast {
+    number: u16,
+    server_id: u16,
+    tick: u64,
+}
+
+impl ApproachCoast {
+    fn current(self, numbers: &[u16], source: Option<u16>, tick: u64) -> bool {
+        numbers == [self.number]
+            && source == Some(self.server_id)
+            && tick
+                .checked_sub(self.tick)
+                .is_some_and(|age| age <= u64::from(HZ) / 5)
+    }
+}
+
 // A parallel car on the side opposite the crossing. The gap is
 // positive in front. The margin is the distance between the sides.
 struct OutsideCar {
@@ -411,6 +431,19 @@ impl OutsideCar {
             && self.margin <= PARALLEL_CLEARANCE_M
             && self.gap < 0.
             && self.gap + (self.speed - speed) * RESPONSE_S >= -STOP_GAP_M
+    }
+
+    // Keep the usual tail clearance at level and a stop gap when
+    // the outside car has a stop gap ahead. Use the lower speed
+    // while coasting to calculate the earliest time at each point.
+    fn room_to_coast(&self, speed: f64, lead: f64, length: f64, gain: f64) -> bool {
+        if !self.close_approach(speed) || self.gap < -STOP_GAP_M || gain <= 0. {
+            return false;
+        }
+        let rate = self.speed - (speed - COAST_MARGIN_MPS);
+        let level = -self.gap / rate;
+        lead + gain * level > length + 0.30
+            && lead + gain * (level + STOP_GAP_M / rate) > STOP_GAP_M
     }
 
     // Allow for speed loss while coasting. Require the normal tail
@@ -635,6 +668,7 @@ pub(super) struct Crossing {
     pub shift: f64,
     pub shift_allowed: bool,
     pub outside_pass: OutsidePass,
+    pub coast: Option<ApproachCoast>,
     pub rear_reserve: Option<RearReserve>,
     pub rear_gap: Option<RearGap>,
     pub passing_pair: Option<PassRecord>,
@@ -911,6 +945,12 @@ impl RollingField {
         // Check the outside pass separately when the bend comes into view.
         let only_partner = traffic.len() == 1;
         let last = self.positions.iter().map(|p| p.row_m).fold(0., f64::max);
+        let source = |number| {
+            self.relay_sources
+                .iter()
+                .find(|p| p.0 == number)
+                .map(|p| p.1)
+        };
         let mut front: Option<FrontRows> = None;
         for (i, pos) in self.positions.iter().enumerate() {
             let partner = plan.partner_report(self.samples()[i].slot);
@@ -970,6 +1010,17 @@ impl RollingField {
                         if let Some(limit) = reserve.matched_speed {
                             crossings[i].rear_reserve = Some(reserve);
                             FrontRows::request(&mut front, pos.row_m, speed.min(limit));
+                        }
+                    }
+                    // Keep only the speed request. Do not use an old
+                    // position for steering or extend the deadline.
+                    if let Some(coast) = pos.coast {
+                        if coast.current(numbers, source(coast.number), tick)
+                            && self.commands[i].brake == 0.
+                            && outside().is_some_and(|v| v.close_approach(speed))
+                        {
+                            crossings[i].coast = Some(coast);
+                            FrontRows::request(&mut front, pos.row_m, speed);
                         }
                     }
                     // A pass record alone cannot release the brake.
@@ -1866,6 +1917,48 @@ impl RollingField {
                     }
                 }
             }
+            // The rear row can request full braking if the next report
+            // omits the partner. Check both cars before this can occur.
+            if traffic.len() == 2
+                && pos.row_m < last
+                && straight
+                && pass
+                && brake == 0.
+                && !crossings[i].brake
+                && crossings[i].shift == 0.
+                && lead > body.half_length
+                && lead < length
+                && other.yaw_rate == 0.
+                && forward < LANE_SPEED
+            {
+                if let Some(turn) = report.recent_turn.filter(|t| side * t.rate_rps > 0.) {
+                    let (a, b) = angle.sin_cos();
+                    let time = (lateral - contact_width(a.abs(), b.abs())) / closing;
+                    let nose =
+                        body.half_length + other.half_length * b.abs() + other.half_width * a.abs();
+                    let coast_gain = speed - COAST_MARGIN_MPS - forward.hypot(closing);
+                    // Require one response plus the transmission delay.
+                    // The nose must clear even at the lower speed. At
+                    // normal speed only a close pass needs this reserve.
+                    if time > RESPONSE_S + turn.age_s
+                        && time <= RESPONSE_S + REPORT_S
+                        && lead + coast_gain * time > nose
+                        && lead + gain * time < nose + PARALLEL_CLEARANCE_M
+                        && b > 0.
+                        && a * side < 0.
+                    {
+                        crossings[i].coast = outside_cars()
+                            .find(|v| v.room_to_coast(speed, lead, length, coast_gain))
+                            .and_then(|v| {
+                                Some(ApproachCoast {
+                                    number: v.number,
+                                    server_id: source(v.number)?,
+                                    tick,
+                                })
+                            });
+                    }
+                }
+            }
             let mut request = forward + (gap - lead) / RESPONSE_S;
             if only_partner && parallel {
                 if let Some(reserve) = previous {
@@ -2656,6 +2749,75 @@ mod tests {
             TrafficStep::Relay(&[], &changed)
         )
         .is_none());
+    }
+
+    #[test]
+    fn use_a_close_approach_only_for_the_same_car_and_one_response() {
+        use crate::rolling::{EntryTurn, TrafficStep};
+        let (mut field, mut partner) = straight_with_a_rear_row(320.);
+        let [x, y] = field.samples()[0].center;
+        partner.center = [x - 4.25, y - 2.277];
+        partner.velocity = [16.39, 0.748];
+        partner.yaw = 0.748_f64.atan2(16.39);
+        let outside = Body {
+            center: [x - 5.62, y + 2.01],
+            velocity: [29.46, 0.],
+            ..Vehicle::default().body()
+        };
+        let source = EntryTurn {
+            server_id: 17,
+            ..EntryTurn::default()
+        };
+        let turn = EntryTurn {
+            server_id: 12,
+            rate_rps: -0.04,
+            age_s: 0.02,
+        };
+        let mut prepare = |input| {
+            field.form_commands(
+                &[0.; 3],
+                &[outside, partner],
+                &[200, 2],
+                TrafficStep::Relay(&[], &[source, input]),
+            );
+            field.positions[0].coast
+        };
+        // Do not rely on a turn towards us or on an old report.
+        assert!(prepare(EntryTurn {
+            rate_rps: 0.04,
+            ..turn
+        })
+        .is_none());
+        assert!(prepare(EntryTurn {
+            age_s: 0.05,
+            ..turn
+        })
+        .is_none());
+        let plan = prepare(turn).unwrap();
+        assert!(plan.current(&[200], Some(17), plan.tick + 80));
+        assert!(!plan.current(&[200], Some(17), plan.tick + 81));
+        assert!(!plan.current(&[200], None, plan.tick + 1));
+        assert!(!plan.current(&[200, 2], Some(17), plan.tick + 1));
+        assert!(!plan.current(&[201], Some(17), plan.tick + 1));
+        let report = |field: &mut RollingField, car, id| {
+            field.form_commands(&[0.; 3], &[car], &[200], TrafficStep::Relay(&[], &[id]));
+            field.positions[0].coast.is_some()
+        };
+        assert!(report(&mut field, outside, source));
+        assert!(!report(&mut field, outside, turn));
+        assert!(!report(&mut field, outside, source));
+        field.positions[0].coast = Some(plan);
+        assert!(!report(
+            &mut field,
+            Body {
+                yaw_rate: 0.05,
+                ..outside
+            },
+            source
+        ));
+        field.positions[0].coast = Some(plan);
+        field.commands[0].brake = 1.;
+        assert!(!report(&mut field, outside, source));
     }
 
     #[test]

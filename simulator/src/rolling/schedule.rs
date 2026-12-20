@@ -68,23 +68,27 @@ impl Partner {
             slowing,
             measured: !matches!(step, TrafficStep::Projected),
             entry_turn,
+            recent_turn: self.recent_turn(),
         }
     }
 
     // Use only the angle lost before the report arrived. A projected
     // step does not confirm that the car continues to turn.
     fn missed_turn_rad(&self) -> f64 {
-        let Some(last) = &self.last_speed else {
-            return 0.;
-        };
+        self.recent_turn()
+            .map_or(0., |turn| turn.rate_rps * turn.age_s)
+    }
+
+    fn recent_turn(&self) -> Option<super::EntryTurn> {
+        let last = self.last_speed.as_ref()?;
         let turn = last.entry_turn;
         if turn.age_s < 1. / f64::from(HZ)
             || turn.age_s > 0.07
             || turn.age_s >= f64::from(HZ / 10 - last.age) / f64::from(HZ)
         {
-            return 0.;
+            return None;
         }
-        turn.rate_rps * turn.age_s
+        Some(turn)
     }
 
     // Do not act on an absent car. Keep only the speed reference for up
@@ -120,6 +124,9 @@ pub(super) struct Report {
     pub slowing: bool,
     pub measured: bool,
     pub entry_turn: super::EntryTurn,
+    // A projected step can use the direction and delay of the last
+    // measurement to check clearance. It cannot confirm a new turn.
+    pub recent_turn: Option<super::EntryTurn>,
 }
 
 pub(super) struct Schedule {

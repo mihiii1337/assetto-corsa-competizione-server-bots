@@ -701,6 +701,15 @@ For a fast outside pass, the driver can prepare to coast before it has the usual
 
 If reports from the other car in the row stop, the driver can continue this plan for up to 0.2 s. The same outside car must still approach on a parallel path. It must be within 6 m behind the local car or reach that distance within 0.2 s. The driver stops this correction if the outside car draws level or turns. This correction can prevent braking for the rear row. It cannot cancel a brake input or use a missing position to steer.
 
+A short loss of reports can also cause heavy braking before the nose of the other car clears the local tail. In this case, the driver can keep its speed request for up to 0.2 s after the last check with both cars. The following conditions apply.
+
+- The local car is on a straight with a row behind. It has a lead of less than the sum of the two half-lengths. It is already moving ahead without a brake input or a steering correction for the crossing.
+- A recent relay measurement shows that the other car in the row has started to turn back towards a parallel heading. At the current lateral speed, the sides can meet within 0.3 s. The time to this point must exceed 0.2 s plus the transmission delay.
+- At this point, the calculated clearance along the road is less than 0.10 m at current speeds. It must stay positive with a local speed loss of 0.3 m/s and the full speed of the other car along the road. The check includes the angle of the nose.
+- A faster outside car approaches on a parallel path from at most 6 m behind. At the lower local speed, the estimated lead over the other car in the row must exceed the sum of the half-lengths plus 0.30 m when the outside car draws level. It must exceed 6 m when the outside car moves 6 m ahead.
+
+If the report for the other car in the row stops, the driver requests at most its current speed. Only the same outside car can keep this request. Its race number and server ID must agree. The request stops if the outside car turns, draws level or disappears. It cannot cancel braking or supply a position for steering. When both reports return, the driver checks both cars again.
+
 If the other car moves slowly across the lane, the driver can request up to 2.4 m of extra space. It checks that the road stays straight at the point where the local car can fit between the two observed cars. The extra space applies only during a close pass on the outside.
 
 Each local car also checks the nearest local car ahead in its column on the grid. At the usual 9 m distance between centres, the speed target permits a closing speed of 5 m/s. At 6 m, the target is at most the speed of the car ahead. Both cars in a row use the lower of their two limits. The check continues if a report omits an observed car. It cannot prevent all contact with observed cars.
