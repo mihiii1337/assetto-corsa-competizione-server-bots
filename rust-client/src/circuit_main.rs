@@ -86,7 +86,7 @@ struct App {
 }
 
 impl App {
-    fn new(ctx: &egui::Context, prefs: Preferences) -> Self {
+    fn new(ctx: &egui::Context, prefs: Preferences, panel: circuits::Panel) -> Self {
         apply_style(ctx);
         Self {
             logo: ctx.load_texture(
@@ -94,7 +94,7 @@ impl App {
                 egui::ColorImage::from_rgba_unmultiplied([64, 64], ICON),
                 egui::TextureOptions::LINEAR,
             ),
-            panel: circuits::Panel::new(&prefs),
+            panel,
             prefs,
             passwords: Passwords::default(),
             race: None,
@@ -164,7 +164,9 @@ impl eframe::App for App {
 fn self_test() -> io::Result<()> {
     // Do not read the user's settings, contact a server or start a recorder.
     let ctx = egui::Context::default();
-    let mut app = App::new(&ctx, Preferences::default());
+    let prefs = Preferences::default();
+    let panel = circuits::Panel::with_folder(&prefs, PathBuf::new());
+    let mut app = App::new(&ctx, prefs, panel);
     let output = ctx.run(Default::default(), |ctx| app.draw(ctx));
     if icon().rgba.len() != 64 * 64 * 4 || app.panel.running() || output.shapes.is_empty() {
         return Err(io::Error::other("The circuit page did not start."));
@@ -199,7 +201,8 @@ fn main() -> eframe::Result {
                     return Err(e.into());
                 }
             };
-            Ok(Box::new(App::new(&cc.egui_ctx, prefs)))
+            let panel = circuits::Panel::new(&prefs);
+            Ok(Box::new(App::new(&cc.egui_ctx, prefs, panel)))
         }),
     )
 }

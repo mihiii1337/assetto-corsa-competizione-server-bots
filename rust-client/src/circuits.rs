@@ -201,7 +201,9 @@ impl Drop for Panel {
 }
 impl Panel {
     pub fn new(p: &Preferences) -> Self {
-        let folder = folder(p);
+        Self::with_folder(p, folder(p))
+    }
+    pub(super) fn with_folder(p: &Preferences, folder: PathBuf) -> Self {
         Self {
             layouts: Vec::new(),
             folder,
