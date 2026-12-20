@@ -121,7 +121,7 @@ impl Elevation {
                         for (j, y) in overlap.drain(..) {
                             heights[j] = y;
                         }
-                        match Self::from_lap(&heights, outline) {
+                        match Self::from_lap(&heights, outline, super::Profile::Map) {
                             Ok(road) => return Ok((road, first..index + 2)),
                             Err(error) => profile_error = Some(error),
                         }
