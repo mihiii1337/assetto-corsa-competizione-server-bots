@@ -65,6 +65,10 @@ If you already have a list of positions, use `driver --field --map track-racelin
 
 The driver first checks the standard turn for all boxes. If the clearance check fails, the driver tries a steeper turn for all boxes. This turn moves the car towards the lane earlier. The box positions and the clearance limits stay the same. If both turns fail, the driver rejects the layout.
 
+A layout can pass this check if the cars leave in a specified sequence. If a parked neighbour can block that sequence, the driver tries a third turn. This turn moves the car towards the lane sooner. The driver uses it only if all cars can leave with all other boxes occupied and the layout and driving checks pass. Otherwise, the driver keeps the previous layout. If a car blocks the path, wait until the path is clear.
+
+In a private server session, the app sends position updates while the cars wait in the pits. It waits at least 250 ms before the first departure. A later release time from the server takes priority. The server can send traffic reports late. This delay cannot guarantee that the app has a current position for each car.
+
 ### A lane that comes near the circuit twice
 
 The driver can use one parallel section before the final merge. The section must start at least 37 m after the speed limit ends. It must end at least 30 m before the final yield point. The car must go in the same direction as traffic. The path must stay more than 3.75 m from the centre line in this section. The simulator checks the clearance of the car during a trial from each box.
