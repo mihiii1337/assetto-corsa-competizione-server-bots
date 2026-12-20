@@ -1238,6 +1238,40 @@ fn keep_clear_of_a_crossing_during_an_outside_pass() {
 }
 
 #[test]
+fn keep_the_tail_clear_when_the_outside_car_passes_just_before_a_bend() {
+    let course = ClosedCourse::mixed().unwrap();
+    for slot in [1, 2] {
+        for timing in [
+            (1, None),
+            (8, None),
+            (40, None),
+            (8, Some(2)),
+            (40, Some(37)),
+        ] {
+            for slots in [[slot, 3, 4], [4, 3, slot]] {
+                let mut field = AssignedField::new(&course, &slots).unwrap();
+                let run = timed_reports(
+                    &mut field,
+                    slot,
+                    164.950529,
+                    (0.890223, 0.765559, 14.244501, 0.572382),
+                    false,
+                    timing,
+                    Some((19.525297, 2.188913, 23.295317)),
+                );
+                assert_eq!(run.contact_ticks, 0, "{slots:?} {timing:?}");
+                // With frequent reports the partner can cross in front.
+                // Keep the brake off during the pass. The next bend can
+                // require braking and change the spacing of the rear row.
+                assert!(!run.brakes.iter().any(|t| (3 * HZ..5 * HZ).contains(t)));
+                assert!(run.min_follow_m > 8.8);
+                assert!(run.max_split_m < 0.25);
+            }
+        }
+    }
+}
+
+#[test]
 fn keep_the_normal_gap_if_the_outside_pass_extends_into_a_bend() {
     let course = ClosedCourse::mixed().unwrap();
     for slot in [1, 2] {
