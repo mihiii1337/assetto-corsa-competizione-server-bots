@@ -235,10 +235,18 @@ pub fn calibration_summary(calibration: Option<Calibration>) -> String {
         ),
         None => "No rpm adjustment under braking.".into(),
     };
-    format!(
-        "Separate gear calibration {:.4?}\n{shift}\n{brake}",
-        fit.ratios()
-    )
+    let ratios = fit.ratios();
+    let source = if fit.uses_model_sixth() {
+        format!(
+            "Measured ratios for gears 1–5 {:.4?}\n\
+             Model ratio for gear 6 {:.4} (measured fifth gear ratio and default spacing).",
+            &ratios[..5],
+            ratios[5]
+        )
+    } else {
+        format!("Separate gear calibration {ratios:.4?}")
+    };
+    format!("{source}\n{shift}\n{brake}")
 }
 
 fn compare(

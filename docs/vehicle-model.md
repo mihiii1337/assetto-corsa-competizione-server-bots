@@ -22,7 +22,11 @@ This is a longitudinal approximation. The car moves in the horizontal plane. The
 
 ## Automatic shifts
 
-The default upshift threshold is 7,900 rpm. A [separate drive](recorded-inputs.md) can supply an estimate between 6,000 and 8,000 rpm. Above 10% brake input, an upshift requires both positive acceleration on the previous step and more effective throttle than brake. An engine speed above 8,000 rpm overrides this restriction.
+The default upshift threshold is 7,900 rpm. A [separate drive](recorded-inputs.md) can supply a threshold from 6,000 to 8,300 rpm, inclusive. The model requests an upshift when engine speed exceeds the threshold.
+
+Torque starts to fade at 8,000 rpm or at the upshift threshold, whichever is higher. The model reduces the torque multiplier from 1 to 0 over the next 300 rpm. For example, a threshold of 8,300 rpm gives zero drive torque at 8,600 rpm.
+
+Above 10% brake input, an upshift requires positive acceleration on the previous step and more effective throttle than brake. This restriction ends when engine speed exceeds the speed at which torque starts to fade.
 
 The model requests a lower gear below 4,800 rpm. It can also request one above 10% brake input when deceleration exceeds 0.5 m/s². With the default model, the lower gear must leave at least 400 rpm below the upshift threshold. The recording gives the engaged gear. It does not give the driver's shift command.
 
@@ -30,7 +34,9 @@ The model requests a lower gear below 4,800 rpm. It can also request one above 1
 
 The [circuit app](circuit-sessions.md#use-local-gearing) can apply the estimates from one recording to all cars. The driver sets the ratios at rest before the first step. The [pit tests and grid tests](../simulator/tests/calibrated_gearing.rs) compare rpm with the forward speed in the vehicle frame. They also check a late arrival and the shift threshold with and without full throttle data.
 
-The effective ratios include the final drive and the assumed wheel radius. A different tyre or wheel slip can change the estimate. This option does not change the torque curve, vehicle mass or tyre model.
+The effective ratios include the final drive and the assumed wheel radius. A different tyre or wheel slip can change the estimate. The calibration keeps the same vehicle mass and tyre model.
+
+If the recording gives valid ratios for gears 1 to 5 and contains no sixth gear samples, the model supplies the sixth gear ratio. It multiplies the measured fifth gear ratio by `3.70 / 4.30`, the ratio of the two default values. If the recording contains sixth gear samples, the calibration requires a valid estimate for that gear.
 
 ### Engine speed under braking
 

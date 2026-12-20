@@ -86,7 +86,9 @@ The Windows package includes its native runtime. No Python installation or Rust 
 
 [Build the independent Windows ZIP](BUILDING.md#build-the-independent-windows-app) to use **Circuit Sessions.exe** without Session garage. The executable contains the Rust driver and the offline viewer. The package has no game adapter, external worker or Unicorn library. You need local circuit measurements for a server session. You can [import practice measurements from a local file](docs/circuit-sessions.md#import-a-practice-file) in **Circuit sessions** or with the standalone driver. The import needs no game or server. You can also record a live practice session with the game on Windows.
 
-Use [local gearing](docs/circuit-sessions.md#use-local-gearing) to set the six ratios from a local recording. If enough samples agree, the app can also estimate the shift speed and the reduction in engine speed under braking. This option applies to the independent driver and the offline race in the same app. No recording is necessary for the default transmission.
+Use [local gearing](docs/circuit-sessions.md#use-local-gearing) with a recording that has valid measurements for gears 1–5. If you never selected sixth gear, the app shows **Model 6th**. It calculates the sixth gear ratio from the measured fifth gear ratio and the default spacing between the two gears. If you selected sixth gear, the app rejects insufficient or unstable data for that gear.
+
+If enough samples agree, the app can also estimate the shift speed and the reduction in engine speed under braking. These settings apply to the independent driver and the offline race in the same app. No recording is necessary for the default transmission.
 
 Use [Circuit sessions](docs/circuit-sessions.md) to test the independent Rust driver on a private server. Select a circuit, a folder with local measurements and 1 to 24 cars. The server supplies the pit assignments, grid and start signal. Use **Add bot** and **Remove** in open practice or qualifying. Select **Stop bots** to disconnect the group.
 

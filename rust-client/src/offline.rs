@@ -253,6 +253,8 @@ impl Dashboard {
             );
         }
         let wide = r.width() >= 780.;
+        let model_sixth = self.gearing.is_some_and(Calibration::uses_model_sixth);
+        let gearing_label = "Gears 1–5 measured / Model 6th";
         if wide {
             text(
                 p,
@@ -266,7 +268,9 @@ impl Dashboard {
                 p,
                 pos2(x + 44., y + 13.),
                 Align2::LEFT_CENTER,
-                if self.gearing.is_some() {
+                if model_sixth {
+                    gearing_label
+                } else if self.gearing.is_some() {
                     "Calibrated gearing"
                 } else {
                     "24 cars    /    2 laps"
@@ -274,8 +278,22 @@ impl Dashboard {
                 13.,
                 DIM,
             );
+        } else if model_sixth {
+            // Compact windows have room below the circuit buttons.
+            text(
+                p,
+                pos2(x + 43., y + 24.),
+                Align2::LEFT_CENTER,
+                gearing_label,
+                12.,
+                DIM,
+            );
         }
-        let mut left = x + if wide { 192. } else { 43. };
+        let mut left = x + match (wide, model_sixth) {
+            (false, _) => 43.,
+            (true, true) => 252.,
+            (true, false) => 192.,
+        };
         for (circuit, width) in [
             (Circuit::Oval, 60.),
             (Circuit::Mixed, 68.),

@@ -1,4 +1,4 @@
-//! Keep only the ratios and optional shift and braking estimates in memory.
+//! Keep the ratios, the source of sixth gear and optional shift and braking estimates in memory.
 //! Never save the source path.
 use super::*;
 use std::io::Read;
@@ -84,12 +84,27 @@ impl Panel {
                     Some(rpm) => format!("Upshift at {rpm:.0} rpm"),
                     None => "Default upshift speed".into(),
                 };
-                ui.colored_label(GREEN, format!("Calibrated gearing   /   {shift}"))
+                let source = if gearing.uses_model_sixth() {
+                    "Gears 1–5 measured   /   Model 6th"
+                } else {
+                    "Calibrated gearing"
+                };
+                ui.colored_label(GREEN, format!("{source}   /   {shift}"))
                     .on_hover_ui(|ui| {
-                        ui.label(format!(
-                            "Estimated ratios for gears 1–6   {:.3?}",
-                            gearing.ratios()
-                        ));
+                        let ratios = gearing.ratios();
+                        if gearing.uses_model_sixth() {
+                            ui.label(format!(
+                                "Measured ratios for gears 1–5   {:.3?}",
+                                &ratios[..5]
+                            ));
+                            ui.label(format!("Model ratio for gear 6   {:.3}", ratios[5]));
+                            ui.label(
+                                "The model uses the measured fifth gear ratio and the default \
+                                 spacing between fifth and sixth gear.",
+                            );
+                        } else {
+                            ui.label(format!("Estimated ratios for gears 1–6   {ratios:.3?}"));
+                        }
                         match gearing.braking_reduction() {
                             Some(fraction) => ui.label(format!(
                                 "Estimated engine speed reduction under braking   {:.1}%",

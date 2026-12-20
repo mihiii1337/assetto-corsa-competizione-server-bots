@@ -32,18 +32,27 @@ Circuit sessions
 Optional gearing
 Before you start the bots, select Load gearing in Circuit sessions.
 Select a local MoTeC .ld recording of 128 MiB or less. Use straight
-acceleration in all six gears. Check the shift speed. Move the pointer
-over Calibrated gearing to see the ratios and the estimated reduction
-in engine speed under braking. Select Offline race to test.
+acceleration in gears 1 to 5. If you selected sixth gear, the app
+also requires valid measurements for that gear. It rejects insufficient
+or unstable data for any required gear.
+
+If you never selected sixth gear, the app shows Model 6th. It uses
+the measured fifth gear ratio and the default spacing between fifth
+and sixth gear to calculate the sixth gear ratio.
+
+Check the shift speed. Move the pointer over the gearing label to see
+the ratios and the estimated reduction in engine speed under braking.
+Select Offline race to test.
 
 The app uses this estimate only if enough samples from sustained hard
 braking in the same file agree. It does not measure wheel slip. With
 the estimate, the model limits the reduction to 6% and smooths the
 engine speed during a downshift under braking (80 ms).
 
-The app keeps only the ratios and any shift and braking estimates in
-memory. It does not save the file, its path or the calibration. Select
-Use model default to clear the calibration.
+The app keeps the ratios, the source of the sixth gear ratio and any
+shift and braking estimates in memory. It does not save the file,
+its path or the calibration. Select Use model default to clear the
+calibration.
 
 Local files
 Open %LOCALAPPDATA%\ACCD Bot Client\independent in File Explorer.
