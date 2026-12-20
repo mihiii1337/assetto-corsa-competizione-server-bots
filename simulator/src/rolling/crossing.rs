@@ -13,6 +13,7 @@ const MIN_CLOSING_MPS: f64 = 0.65;
 const PACE: f64 = TARGET_KMH / 3.6;
 const STRAIGHT_M: f64 = 62.;
 const RESPONSE_S: f64 = 0.2;
+const MATCH_ACCEL_MPS2: f64 = 6.;
 const PARALLEL_MPS: f64 = 1e-6;
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
@@ -447,16 +448,40 @@ pub(super) struct RearGap {
     station: f64,
     lead: f64,
     forward: f64,
+    length: f64,
 }
 
 impl RearGap {
-    fn request(self, numbers: &[u16], tick: u64, station: f64) -> Option<f64> {
+    fn lead_at(self, numbers: &[u16], tick: u64, station: f64) -> Option<f64> {
         let elapsed = tick.checked_sub(self.tick)? as f64 / f64::from(HZ);
         if numbers != [self.outside] || elapsed > RESPONSE_S {
             return None;
         }
-        let lead = self.lead + (station - self.station) - self.forward * elapsed;
-        Some(self.forward + (STOP_GAP_M - lead).min(0.) / RESPONSE_S)
+        Some(self.lead + (station - self.station) - self.forward * elapsed)
+    }
+
+    fn request(self, lead: f64) -> f64 {
+        self.forward + (STOP_GAP_M - lead).min(0.) / RESPONSE_S
+    }
+
+    // Only continue an established pass. The traffic check also requires
+    // parallel motion and a straight road to the end of the pass.
+    fn can_continue(self, pair: PassingPair, car: &OutsideCar, lead: f64, speed: f64) -> bool {
+        if pair.outside != car.number
+            || !car.can_cause_braking()
+            || car.margin <= PARALLEL_CLEARANCE_M
+            || !(-STOP_GAP_M..STOP_GAP_M).contains(&car.gap)
+            || speed > LANE_SPEED - COAST_MARGIN_MPS
+        {
+            return false;
+        }
+        // Behind us, the car only keeps its identity. When it draws
+        // level, check the lead again for the rest of the pass.
+        if car.gap < 0. {
+            return lead > self.length + 0.30;
+        }
+        let time = (STOP_GAP_M - car.gap) / (car.speed - speed);
+        lead + (speed - self.forward).min(0.) * time > self.length + 0.30
     }
 }
 
@@ -529,16 +554,42 @@ impl RollingField {
             let Some(report) = partner else {
                 if let Some(pass) = prior_pass {
                     crossings[i].continue_pass(pass, None, speed, numbers);
-                } else if let Some(gap) = pos.rear_gap {
-                    if let Some(request) = gap.request(numbers, tick, self.station(pos)) {
-                        crossings[i].rear_gap = Some(gap);
-                        if request > 0. && front.as_ref().is_none_or(|f| pos.row_m > f.last_row_m) {
-                            front = Some(FrontRows {
-                                last_row_m: pos.row_m,
-                                request,
-                                correction: f64::INFINITY,
-                            });
-                        }
+                    continue;
+                }
+                let Some(gap) = pos.rear_gap else { continue };
+                let Some(lead) = gap.lead_at(numbers, tick, self.station(pos)) else {
+                    continue;
+                };
+                crossings[i].rear_gap = Some(gap);
+                let request = gap.request(lead);
+                if request > 0. && front.as_ref().is_none_or(|f| pos.row_m > f.last_row_m) {
+                    front = Some(FrontRows {
+                        last_row_m: pos.row_m,
+                        request,
+                        correction: f64::INFINITY,
+                    });
+                }
+                let Some(pair) = pos.passing_pair else {
+                    continue;
+                };
+                let lane = &self.lanes[pos.lane];
+                let heading = lane.line.heading(lane.distance(pos.s));
+                let side = if pos.lane == 0 { -1. } else { 1. };
+                // The gap estimate requires exactly one outside report.
+                if let Some(outside) = OutsideCar::parallel(
+                    &car.body(),
+                    &traffic[0],
+                    numbers[0],
+                    side,
+                    heading,
+                    heading.sin_cos(),
+                )
+                .filter(|v| gap.can_continue(pair, v, lead, speed))
+                {
+                    crossings[i].passing_pair = Some(pair);
+                    if outside.gap >= 0. {
+                        crossings[i].pass.parallel_side = -side;
+                        crossings[i].pass.rear_guard = RearGuard::Lane;
                     }
                 }
                 continue;
@@ -960,7 +1011,6 @@ impl RollingField {
                 // Braking for a car that turns away can put our tail
                 // in the path of the partner. Allow room to match the
                 // partner speed at 6 m/s² before we change the response.
-                const MATCH_ACCEL_MPS2: f64 = 6.;
                 let match_distance = gain.min(0.).powi(2) / (2. * MATCH_ACCEL_MPS2);
                 if clear
                     && lateral < width + 0.5
@@ -1172,28 +1222,38 @@ impl RollingField {
                     && lateral > width
                     && closing > 0.
                     && side * other.yaw_rate > 0.;
-                if near || crossing || straightening {
-                    let along = body.velocity[0] * cos + body.velocity[1] * sin;
-                    if let Some(car) = outside_cars().next() {
-                        // The outside car has passed. The partner is now
-                        // parallel and can catch us if we wait for the rows
-                        // behind it. Use only the normal stop gap.
-                        if near
+                if gain < 0. && lead <= ROW_M {
+                    if let Some(car) = outside_cars().find(OutsideCar::can_cause_braking) {
+                        // After the pass, keep the normal gap for a parallel partner.
+                        let after_pass = near
                             && closing.abs() <= PARALLEL_MPS
                             && other.yaw_rate == 0.
-                            && lead <= ROW_M
-                            && gain < 0.
-                            && car.gap >= STOP_GAP_M
-                            && car.can_cause_braking()
-                        {
+                            && car.gap >= STOP_GAP_M;
+                        // During the pass, limit the distance the partner can
+                        // travel in one response interval to half its length.
+                        // Leave room to match its speed at 6 m/s².
+                        let entering = forward * RESPONSE_S <= other.half_length
+                            && lead > length + gain.powi(2) / (2. * MATCH_ACCEL_MPS2)
+                            && (width - 0.5..2. * OFFSET_M - 0.5).contains(&lateral)
+                            && side * other.yaw_rate >= 0.
+                            && (near || closing > 0.3)
+                            && car.margin > PARALLEL_CLEARANCE_M
+                            && (-2. * STOP_GAP_M..STOP_GAP_M).contains(&car.gap);
+                        if after_pass || entering {
                             crossings[i].rear_gap = Some(RearGap {
                                 outside: car.number,
                                 tick,
                                 station: self.station(pos),
                                 lead,
                                 forward,
+                                length,
                             });
                         }
+                    }
+                }
+                if near || crossing || straightening {
+                    let along = body.velocity[0] * cos + body.velocity[1] * sin;
+                    if let Some(car) = outside_cars().next() {
                         let opening = along > forward || lead > STOP_GAP_M + body.half_length;
                         let time_to_respond =
                             car.gap + (car.speed - along) * RESPONSE_S < -STOP_GAP_M;
@@ -1301,17 +1361,56 @@ mod tests {
             station: 120.,
             lead: 8.,
             forward: 13.,
+            length: 4.8,
         };
         // We travel 0.7 m while the partner gains 0.6 m on us.
-        let request = gap.request(&[200], 140, 120.7).unwrap();
+        let request = gap.request(gap.lead_at(&[200], 140, 120.7).unwrap());
         assert!((request - 6.).abs() < 1e-9);
         // Even if the partner closes the gap, do not exceed its speed.
-        assert_eq!(gap.request(&[200], 180, 120.5), Some(13.));
-        assert_eq!(gap.request(&[200], 181, 120.5), None);
-        assert_eq!(gap.request(&[200], 99, 120.), None);
+        assert_eq!(gap.request(gap.lead_at(&[200], 180, 120.5).unwrap()), 13.);
+        assert_eq!(gap.lead_at(&[200], 181, 120.5), None);
+        assert_eq!(gap.lead_at(&[200], 99, 120.), None);
         for numbers in [&[][..], &[201], &[100, 200]] {
-            assert_eq!(gap.request(numbers, 140, 120.7), None);
+            assert_eq!(gap.lead_at(numbers, 140, 120.7), None);
         }
+    }
+
+    #[test]
+    fn check_the_outside_car_and_the_projected_lead_when_the_partner_is_missing() {
+        let gap = RearGap {
+            outside: 200,
+            tick: 100,
+            station: 120.,
+            lead: 6.,
+            forward: 10.,
+            length: 4.8,
+        };
+        let pair = PassingPair {
+            partner: 100,
+            outside: 200,
+        };
+        let mut car = OutsideCar {
+            number: 200,
+            gap: -1.,
+            offset: 2.3,
+            margin: 0.3,
+            speed: 26.,
+        };
+        // The outside car has not reached us. Keep its identity.
+        assert!(gap.can_continue(pair, &car, 5.4, 8.));
+        car.gap = 0.;
+        // At 8 m/s the partner gains two thirds of a metre during the pass.
+        assert!(!gap.can_continue(pair, &car, 5.4, 8.));
+        assert!(gap.can_continue(pair, &car, 6., 8.));
+        assert!(!gap.can_continue(pair, &car, 6., LANE_SPEED));
+        car.number = 201;
+        assert!(!gap.can_continue(pair, &car, 6., 8.));
+        car.number = 200;
+        car.margin = PARALLEL_CLEARANCE_M;
+        assert!(!gap.can_continue(pair, &car, 6., 8.));
+        car.margin = 0.3;
+        car.gap = STOP_GAP_M;
+        assert!(!gap.can_continue(pair, &car, 6., 8.));
     }
 
     #[test]
