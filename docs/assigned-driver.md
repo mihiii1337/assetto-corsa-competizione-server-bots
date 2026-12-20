@@ -27,6 +27,20 @@ Check that one test ran. Each car must leave the pit lane and receive motion fro
 
 The test uses one Rust field for all cars. It checks the relay of motion. It does not use the relayed positions to control the same cars a second time. Check the physical pit positions and the display in the game separately.
 
+## Check a short formation on a local server
+
+Start a fresh [isolated qualifying server](#check-qualifying-on-a-local-server). Keep lobby registration and LAN discovery off. Set `shortFormationLap` to 1, `formationLapType` to 3 and the pre-race wait to 30 seconds. Use one qualifying session and a race. Set the same environment variables as for the qualifying test.
+
+Use one minute of qualifying to check the fallback grid. If you want the server to sort all cars by lap time, allow enough time for all cars to set a time. The short start test accepts cars without a qualifying time. Use the separate qualifying test to require a valid time for each car.
+
+```powershell
+cargo test --manifest-path rust-bridge/Cargo.toml --lib --locked --no-default-features --profile release-test independent::stream::loopback::private_short_start -- --exact --ignored --nocapture
+```
+
+Check that one test ran. Each car must receive the same grid. Each welcome must give the same [approach](#calculate-the-approach-for-a-short-formation). The test checks the slot of each car against the server grid. During formation, each client must receive motion from each other car.
+
+The test samples speeds every 30 ms. No sample before green can exceed 70 km/h. The highest sample for the field must reach 69 km/h. Each car must move in the last sample before green. The field stops at green. The test waits up to two seconds for the other clients to receive the signal. It fails if the start takes more than five minutes after the grid arrives. Check timed race laps separately.
+
 ## Calculate the approach for a short formation
 
 Build the current driver. Use a private test server with a short formation. The command reads the formation and green zones from the server welcome. It uses the length of the local centre line. A fixed approach distance can put the leader past the zone that the server checks before it gives green.
