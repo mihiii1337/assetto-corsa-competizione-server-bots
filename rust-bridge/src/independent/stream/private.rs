@@ -171,6 +171,8 @@ impl PrivateSession {
                 unreachable!()
             };
             if advancing {
+                #[cfg(test)]
+                trials::check_motion_clock(&reply, peers.len(), &state, origin, Instant::now());
                 transmit(&mut peers, &reply)?;
             }
             let mut row = reply.fields;
@@ -408,6 +410,75 @@ impl Run {
 #[cfg(test)]
 mod trials {
     use super::*;
+
+    // Check the encoded time before any socket write or server correction.
+    // Use elapsed time for the deadline. Only the wire clock wraps.
+    pub(super) fn check_motion_clock(
+        reply: &Reply<'_>,
+        cars: usize,
+        run: &Run,
+        origin: Instant,
+        now: Instant,
+    ) {
+        let packets = reply.updates.as_ref().unwrap();
+        let end = reply.fields["tick"].as_u64().unwrap();
+        // A final partial batch can end before the next sample.
+        let sample = run.tick / 12 * 12 + 12;
+        if end < sample {
+            assert!(packets.is_empty());
+            return;
+        }
+        assert_eq!(packets.len(), cars);
+        let due = run.origin.unwrap() + Duration::from_micros(sample * 2500);
+        assert!(
+            due <= now,
+            "Early motion at epoch {}, tick {sample}",
+            run.epoch
+        );
+        let expected = due.duration_since(origin).as_millis() as u32;
+        for packet in packets {
+            let stamp = u32::from_le_bytes(packet.bytes[6..10].try_into().unwrap());
+            assert_eq!(stamp, expected, "Car #{} at tick {sample}", packet.number);
+        }
+    }
+
+    #[test]
+    fn keep_the_sample_time_when_the_clock_wraps_and_delivery_is_late() {
+        let course = ClosedCourse::mixed().unwrap();
+        let reports = Reports {
+            motion: Some(12),
+            ..Reports::default()
+        };
+        let mut field = None;
+        let mut locations = updates::Locations::default();
+        let origin = Instant::now();
+        let start = (1_u64 << 32) - 15;
+        let run = Run {
+            epoch: 2,
+            origin: Some(origin + Duration::from_millis(start)),
+            ..Run::default()
+        };
+        let grid = json!({"op":"grid","epoch":2,"startMs":start,
+            "cars":[{"number":33,"slot":1}],"releaseMs":500,"greenMs":3000});
+        handle(
+            &course,
+            reports,
+            &mut field,
+            &mut locations,
+            &serde_json::to_vec(&grid).unwrap(),
+        )
+        .unwrap();
+        let step = br#"{"op":"advance","epoch":2,"ticks":12,"updates":[{"number":33,"connectionId":1,"carId":1001,"sequence":0}]}"#;
+        let Response::Once(reply) =
+            handle(&course, reports, &mut field, &mut locations, step).unwrap()
+        else {
+            unreachable!()
+        };
+        assert_eq!(reply.fields["tick"], 12);
+        let due = run.origin.unwrap() + Duration::from_millis(30);
+        check_motion_clock(&reply, 1, &run, origin, due);
+        check_motion_clock(&reply, 1, &run, origin, due + Duration::from_millis(80));
+    }
 
     #[test]
     fn wait_for_pit_traffic_and_keep_a_later_release() {

@@ -96,6 +96,24 @@ The driver waits for all clients to receive the same grid. The session clock con
 
 Use the start zone and the green signal from the server to check the start. The front row can pass the start of the zone before the server gives green. An offline test with a fixed approach distance and time can give a different position.
 
+### Check the time of car updates
+
+Use a local test server. Select Misano, one minute of qualifying and a three-minute race. Allow 24 drivers. Set the TCP port to 49632 and the UDP port to 49631. Use no driver password. Disable lobby registration and LAN discovery. Keep the server on an isolated network.
+
+Run this test from the project folder. To test two groups, run the same command in two terminals during qualifying. Use one terminal per group.
+
+```powershell
+$env:BOT_TEST_LAYOUTS = "$env:LOCALAPPDATA\ACCD Bot Client\independent\circuits"
+$env:BOT_TEST_TRACK = 'misano'
+$env:BOT_TEST_CARS = '12'
+$env:BOT_TEST_FINISH = '1'
+cargo test --locked --profile release-test --manifest-path rust-bridge/Cargo.toml --no-default-features --lib -- --ignored --exact independent::stream::private::trials::drive_private --nocapture
+```
+
+Check that one test passed in each terminal. The test checks the time in each motion packet before transmission. It uses the clock for heartbeat replies. It also checks that the sample time has passed. Compare the grid slots, lap times and three sector times with the server results.
+
+A server warning about a future timestamp can include a clock correction. If this occurs, compare the packet time with the server time before and after the correction. A delay in the first update after a clock reset can affect later corrections. See [issue #141](https://github.com/mihiii1337/assetto-corsa-competizione-server-bots/issues/141).
+
 ## Check all 25 local circuits
 
 Use the [sector recorder](local-outlines.md#measure-sector-positions-on-windows) if you need to measure the sector lines. Keep the measurements on your computer. This test requires two sector positions for each circuit. It does not accept the default estimates for the 24-hour circuit.
