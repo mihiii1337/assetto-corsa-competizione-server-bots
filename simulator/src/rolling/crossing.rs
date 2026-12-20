@@ -1439,6 +1439,7 @@ impl RollingField {
                             let report_s = 0.1;
                             let buffer = forward * rate * report_s * (RESPONSE_S - 0.5 * report_s);
                             turns_back
+                                && report.measured
                                 && lead >= STOP_GAP_M
                                 && (space < 0.
                                     || forward.hypot(closing) - forward > rate * (space + buffer))
@@ -2102,6 +2103,62 @@ mod tests {
         assert!(!lane.straight(70., 0., 1.));
         assert!(!lane.straight(105., 0., 1.));
         assert!(lane.straight(160., 0., 1.));
+    }
+
+    #[test]
+    fn start_a_short_preview_only_on_a_measured_step() {
+        use crate::rolling::{schedule::Schedule, Circuit, Phase, Road, TrafficStep};
+        let line = [[0., 0.], [220., 0.], [600., 30.]];
+        let road = Road::new(&line, 6.).unwrap();
+        let mut field = RollingField::new(&[1, 3, 4], &line, 140., &road).unwrap();
+        field.schedule = Some(Schedule::new(
+            None,
+            Circuit {
+                shift_at_m: 540.,
+                lap_m: 200.,
+            },
+            field.samples(),
+            &field.lanes,
+            Some(200.),
+            0.,
+        ));
+        let mut partner = Body {
+            center: [140., -OFFSET_M],
+            velocity: [15., 0.],
+            ..Vehicle::default().body()
+        };
+        let measured = TrafficStep::Measured(&[]);
+        field.form_commands(&[0.; 3], &[partner], &[2], measured);
+        while field.samples()[0].center[0] < 160. {
+            assert!(field.samples()[0].tick < u64::from(10 * HZ));
+            field.step(Phase::Formation).unwrap();
+        }
+        // The partner can move 0.200 m towards the lane before
+        // it straightens. The initial clearance is 0.220 m.
+        let [x, y] = field.samples()[0].center;
+        partner.center = [x - 6.5, y - 2.220];
+        partner.velocity = [15., 0.6];
+        partner.yaw = 0.6_f64.atan2(15.);
+        partner.yaw_rate = -0.06;
+        let mut outside = Body {
+            center: [x - 10., y + 2.05],
+            velocity: [28., 0.],
+            ..Vehicle::default().body()
+        };
+        let check = |field: &mut RollingField, partner, outside, step| {
+            field.form_commands(&[0.; 3], &[partner, outside], &[2, 200], step);
+            field.positions[0].rear_reserve.is_some()
+        };
+        assert!(!check(&mut field, partner, outside, measured));
+        // At 60 ms the projection gives only 0.184 m of clearance.
+        // The velocity still comes from the first report.
+        partner.center[0] += (15. - PACE) * 0.06;
+        partner.center[1] += 0.6 * 0.06;
+        partner.yaw -= 0.06 * 0.06;
+        outside.center[0] += (28. - PACE) * 0.06;
+        assert!(!check(&mut field, partner, outside, TrafficStep::Projected));
+        assert!(check(&mut field, partner, outside, measured));
+        assert!(check(&mut field, partner, outside, TrafficStep::Projected));
     }
 
     #[test]

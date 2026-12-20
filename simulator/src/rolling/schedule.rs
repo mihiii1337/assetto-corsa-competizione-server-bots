@@ -57,7 +57,11 @@ impl Partner {
                 self.last_speed.as_ref().is_some_and(|m| m.hard_braking)
             }
         };
-        Report { index, slowing }
+        Report {
+            index,
+            slowing,
+            measured: matches!(step, TrafficStep::Measured(_)),
+        }
     }
 
     // Do not act on an absent car. Keep only the speed reference for up
@@ -91,6 +95,7 @@ impl Partner {
 pub(super) struct Report {
     pub index: usize,
     pub slowing: bool,
+    pub measured: bool,
 }
 
 pub(super) struct Schedule {
