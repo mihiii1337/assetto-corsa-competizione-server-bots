@@ -62,3 +62,58 @@ fn each_circuit_has_one_distinct_id_and_file_name() {
         assert!(stem.bytes().all(|b| b.is_ascii_lowercase() || b == b'-'));
     }
 }
+
+/// Check the local measurements with the same practice field as the driver.
+/// This test has no game or server connection.
+#[test]
+#[ignore = "requires local circuit files in BOT_TEST_LAYOUTS"]
+fn drive_from_24_pits_on_each_circuit() {
+    use super::{Entry, Pits};
+    use server_bots_sim::dynamics::HZ;
+    use std::collections::BTreeSet;
+
+    let folder = std::env::var_os("BOT_TEST_LAYOUTS")
+        .filter(|p| !p.is_empty())
+        .expect("Set BOT_TEST_LAYOUTS to the circuit folder.");
+    for (id, stem) in CIRCUITS {
+        let folder = Path::new(&folder);
+        // An estimated fallback can hide a missing set of sector lines.
+        let file = folder.join(format!("{stem}-segments.json"));
+        assert!(
+            matches!(track_outline::read_sectors(&file), Ok(Some(_))),
+            "{id}: supply two sector positions"
+        );
+        let course = load(OsStr::new(id), folder, None).unwrap_or_else(|e| panic!("{id}: {e}"));
+        let entries = (1..=24)
+            .map(|slot| Entry {
+                number: 100 + u16::from(slot),
+                slot,
+            })
+            .collect();
+        let mut pits = Pits::new(&course, entries, 1, 0, 0).unwrap_or_else(|e| panic!("{id}: {e}"));
+        let mut complete = BTreeSet::new();
+        let seconds = if id == "nurburgring_24h" { 1800 } else { 600 };
+        for second in 1..=seconds {
+            pits.advance_with_traffic(1, HZ, None)
+                .unwrap_or_else(|e| panic!("{id} at {second} s: {e}"));
+            for lap in &pits.session.finishes {
+                assert!((1..=24).contains(&lap.slot), "{id}: {lap:?}");
+                assert_eq!(lap.number, 100 + u16::from(lap.slot), "{id}");
+                if lap.valid {
+                    assert!(!lap.sectors_ms.contains(&0), "{id}: {lap:?}");
+                    assert_eq!(lap.elapsed_ms, lap.sectors_ms.iter().sum::<u64>(), "{id}");
+                    complete.insert(lap.slot);
+                }
+            }
+            if complete.len() == 24 {
+                println!("{id}: 24 cars have a valid lap after {second} s.");
+                break;
+            }
+        }
+        let missing: Vec<_> = (1..=24).filter(|s| !complete.contains(s)).collect();
+        assert!(
+            missing.is_empty(),
+            "{id}: no valid lap for slots {missing:?}"
+        );
+    }
+}

@@ -37,6 +37,27 @@ Use this experimental mode to test the independent Rust driver. The app uses loc
 5. Check the pit boxes and speeds. In the race, check the grid positions. The first crossing after green starts the clock for each car. A car that passed the line before green must cross it again to start its first timed lap. Allow time for two full laps. The table shows the times from the driver. Use the server results to confirm the times.
 6. Select **Stop bots** before you change the circuit or group size. The app waits up to 12 seconds for the first UDP heartbeat from each connection. The group stops if a TCP connection closes or a car receives no heartbeat for 10 seconds. The app does not retry a rejected connection.
 
+## Check all 25 local circuits
+
+Use the [sector recorder](local-outlines.md#measure-sector-positions-on-windows) if you need to measure the sector lines. Keep the measurements on your computer. This test requires two sector positions for each circuit. It does not accept the default estimates for the 24-hour circuit.
+
+Run these commands from the project folder. If necessary, change the path to the folder that contains your circuit files.
+
+```powershell
+$env:BOT_TEST_LAYOUTS = Join-Path $env:LOCALAPPDATA 'ACCD Bot Client\circuits'
+cargo test --locked --profile release-test --manifest-path rust-bridge/Cargo.toml --no-default-features --lib -- --ignored --exact independent::stream::server_track::drive_from_24_pits_on_each_circuit --nocapture
+```
+
+Check that one test ran. The test has no network connection. It starts 24 cars in the pits on each circuit. Each car must complete a valid lap. The three sector times must be positive. Their sum must equal the lap time. The test stops at the first error.
+
+The time limit is 600 seconds of simulated practice for each circuit. For the 24-hour circuit, the limit is 1,800 seconds. The test shows the time when all 24 cars have a valid lap. A car can complete more than one lap in this time.
+
+## Compare the times with the server results
+
+For a separate test, use the [private server procedure](#prepare-the-server). The local tests used three cars on each circuit. Each test started in qualifying. It included a short formation and a race. Each car had a valid race lap in the server results. The car numbers, lap times and three sector times agreed with the driver reports for all 75 cars.
+
+This comparison checks the transfer and storage of times. It cannot show if a line is in the correct place. Check the location of the lines in the game.
+
 ## Test limits
 
 - Tests use isolated ACCD servers. They check the network messages and saved times. They do not verify each pit box, track limit, collision or car position in a game client.
