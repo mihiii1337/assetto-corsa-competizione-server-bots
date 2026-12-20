@@ -68,6 +68,17 @@ fn save_one_practice_and_create_only_missing_files_on_retry() {
         writeln!(csv, "{x},{z}").unwrap();
     }
     fs::write(&map, csv).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let job = Setup::new(&map).unwrap();
+        let retry = Setup::new(&job.path(LINE)).unwrap();
+        for stage in [&job, &retry] {
+            for path in [stage.folder.clone(), stage.path(LINE)] {
+                assert_eq!(fs::metadata(path).unwrap().permissions().mode() & 0o077, 0);
+            }
+        }
+    }
 
     let files = [&height, &sectors, &lane];
     let other = log.replace("barcelona", "monza");

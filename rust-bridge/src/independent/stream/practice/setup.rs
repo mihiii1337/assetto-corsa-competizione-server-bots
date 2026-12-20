@@ -87,6 +87,14 @@ impl Setup {
                 .map_err(io::Error::other)?
                 .as_nanos()
         ));
+        // Create the directory with restricted access before we copy
+        // any measurements. The system can share the temporary path.
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::DirBuilderExt;
+            fs::DirBuilder::new().mode(0o700).create(&folder)?;
+        }
+        #[cfg(not(unix))]
         fs::create_dir(&folder)?;
         let mut job = Self {
             id,

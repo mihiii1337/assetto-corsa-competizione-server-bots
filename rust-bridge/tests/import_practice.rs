@@ -112,6 +112,12 @@ fn make_a_complete_circuit_and_replace_only_a_missing_file() {
     assert_eq!(fs::read_dir(&dir.0).unwrap().count(), 1);
     dir.run(&source, true);
     assert_eq!(dir.text(INPUT), source);
+    #[cfg(unix)]
+    for name in [MAP, HEIGHT, SECTORS, LANE] {
+        use std::os::unix::fs::PermissionsExt;
+        let permissions = fs::metadata(dir.0.join(name)).unwrap().permissions();
+        assert_eq!(permissions.mode() & 0o077, 0, "{name}");
+    }
     assert!(dir.text(MAP).starts_with("x,z\n"));
     let positions = server_bots_sim::trajectory::positions(&dir.text(HEIGHT)).unwrap();
     assert!(positions.len() > 1000 && positions.iter().all(|p| p[1] == 7.));

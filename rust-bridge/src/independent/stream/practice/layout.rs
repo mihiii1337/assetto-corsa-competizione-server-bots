@@ -114,7 +114,11 @@ pub fn record_layout(args: &[OsString]) -> io::Result<()> {
 }
 
 pub(super) fn save_layout(path: &Path, layout: &[u8]) -> io::Result<()> {
-    let mut file = File::create_new(path)?;
+    let mut options = File::options();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    let mut file = options.open(path)?;
     if let Err(e) = file.write_all(layout).and_then(|_| file.sync_all()) {
         drop(file);
         let _ = std::fs::remove_file(path);
