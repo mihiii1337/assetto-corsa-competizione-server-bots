@@ -331,6 +331,17 @@ mod tests {
         assert!(Elevation::from_lap(&twice, &line, Profile::Map).is_err());
         assert!(Elevation::from_lap(&descent(4.5), &line, Profile::Map).is_err());
 
+        // The peak exceeds 21% for less than 8 m. The wider filter alone
+        // would accept it. The first check must prevent this retry.
+        let high: Vec<_> = (0..600)
+            .map(|i| {
+                let x = f64::from(i) - 300.;
+                2.74 * (x / 300. - (x / 10.).tanh())
+            })
+            .collect();
+        assert!(Elevation::from_lap(&high, &line, Profile::WideMap).is_ok());
+        assert!(Elevation::from_lap(&high, &line, Profile::Map).is_err());
+
         let ordinary = descent(3.);
         let map = Elevation::from_lap(&ordinary, &line, Profile::Map).unwrap();
         let fixed = Elevation::from_lap(&ordinary, &line, Profile::Recording).unwrap();
