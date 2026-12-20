@@ -53,15 +53,22 @@ impl Approach {
         if self.inside.abs() < limit {
             return true;
         }
-        // For an entry, require extra room behind us. The other car
-        // must not be gaining on us at the time of the check.
-        if self.gap >= -STOP_GAP_M - half_length * 0.5
-            || self.gain > 0.
+        // For a small overlap or an entry, keep the stop gap now and
+        // require an extra quarter of a car length after we steer. If
+        // the gap decreases, check it at the end of the longer preview.
+        let time = if self.gain > 0. { PREVIEW_S } else { STEER_S };
+        if self.gap + time * self.gain >= -STOP_GAP_M - half_length * 0.5
             || self.inside <= 0.
-            || self.closing <= 0.
             || forward <= 0.
-            || rate <= 0.
         {
+            return false;
+        }
+        // The car can straighten with only part of its width in our
+        // lane. Keep the space unless it moves away from the lane.
+        if self.inside < self.width && self.closing >= -PARALLEL {
+            return true;
+        }
+        if self.gain > 0. || self.closing <= 0. || rate <= 0. {
             return false;
         }
 
@@ -73,7 +80,7 @@ impl Approach {
         let travel = self.closing.powi(2) / ((speed + forward) * rate);
         let turn = (rate * STEER_S).min(self.closing.atan2(forward));
         let entry = (self.closing * turn.sin() - 2. * forward * (turn * 0.5).sin().powi(2)) / rate;
-        self.inside - entry < self.width && (self.inside - travel).abs() < limit
+        self.inside - entry < self.width && (self.inside - travel).abs() < self.width
     }
 }
 
@@ -316,7 +323,45 @@ mod tests {
         assert!(!car.in_line(15., 0.05, 2.4));
         car.gain = -3.;
         car.gap = -7.2;
+        // The gap grows to 8.1 m during the steering input.
+        assert!(car.in_line(15., 0.05, 2.4));
+        car.gap = -6.29;
         assert!(!car.in_line(15., 0.05, 2.4));
+        car.gap = -6.31;
+        assert!(car.in_line(15., 0.05, 2.4));
+    }
+
+    #[test]
+    fn require_extra_space_for_a_small_overlap_behind_the_row() {
+        let mut car = Approach {
+            gap: -8.,
+            inside: 1.96,
+            gain: 0.,
+            closing: 0.,
+            width: 2.,
+        };
+        assert!(car.in_line(15., 0., 2.4));
+        car.closing = -0.01;
+        assert!(!car.in_line(15., 0., 2.4));
+        car.closing = 0.;
+        car.inside = -1.96;
+        assert!(!car.in_line(15., 0., 2.4));
+        car.inside = 1.96;
+        // A car that gains on us must keep 7.2 m for the full 0.5 s.
+        car.gain = 1.59;
+        assert!(car.in_line(15., 0., 2.4));
+        car.gain = 1.61;
+        assert!(!car.in_line(15., 0., 2.4));
+        car.gain = -5.;
+        car.gap = -6.;
+        assert!(!car.in_line(15., 0., 2.4));
+        car.gap = -6.01;
+        assert!(car.in_line(15., 0., 2.4));
+        // The car must enter the lane and still overlap it when straight.
+        car.inside = 2.05;
+        car.closing = 0.6;
+        assert!(car.in_line(15., 0.12, 2.4));
+        assert!(!car.in_line(15., 0.25, 2.4));
     }
 
     #[test]
