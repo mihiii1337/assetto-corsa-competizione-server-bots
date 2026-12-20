@@ -1,5 +1,6 @@
 #![windows_subsystem = "windows"]
 use assetto_corsa_competizione_server_bots::{icon, native_options, offline, ICON};
+mod circuits;
 mod profile;
 mod session;
 
@@ -98,6 +99,8 @@ struct Preferences {
     runtime: String,
     nurburgring_runtime: String,
     trace_bmw: bool,
+    circuit_id: String,
+    circuit_folder: String,
 }
 impl Default for Preferences {
     fn default() -> Self {
@@ -114,6 +117,8 @@ impl Default for Preferences {
             runtime: String::new(),
             nurburgring_runtime: String::new(),
             trace_bmw: false,
+            circuit_id: "misano".into(),
+            circuit_folder: String::new(),
         }
     }
 }
@@ -235,12 +240,14 @@ fn smallbtn(ui: &mut egui::Ui, s: &str) -> bool {
 #[derive(PartialEq, Clone, Copy)]
 enum Page {
     Session,
+    Circuits,
     Offline,
     Setup,
 }
 struct Garage {
     page: Page,
     race: offline::Dashboard,
+    circuits: circuits::Panel,
     prefs: Preferences,
     password: String,
     worker: Option<Worker>,
@@ -286,7 +293,12 @@ impl Garage {
             ),
         };
         Self {
-            page: Page::Session,
+            page: if env::args_os().nth(1).is_some_and(|arg| arg == "--circuits") {
+                Page::Circuits
+            } else {
+                Page::Session
+            },
+            circuits: circuits::Panel::new(&prefs),
             race: offline::Dashboard::default(),
             prefs,
             password: String::new(),
@@ -454,10 +466,23 @@ impl Garage {
                 ui.add_space(38.);
                 for (page, name) in [
                     (Page::Session, "Session garage"),
+                    (Page::Circuits, "Circuit sessions"),
                     (Page::Offline, "Offline race"),
                     (Page::Setup, "Setup & files"),
                 ] {
                     let active = self.page == page;
+                    if self.circuits.running() && !active {
+                        ui.add_enabled(
+                            false,
+                            egui::Button::new(
+                                RichText::new(name).size(15.).color(Color32::LIGHT_GRAY),
+                            )
+                            .fill(INK)
+                            .stroke(Stroke::NONE)
+                            .min_size(Vec2::new(ui.available_width(), 39.)),
+                        );
+                        continue;
+                    }
                     if ui
                         .add_sized(
                             [ui.available_width(), 39.],
@@ -781,6 +806,12 @@ impl Garage {
 impl eframe::App for Garage {
     fn update(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
         self.poll();
+        self.circuits.poll();
+        if ctx.input(|i| i.viewport().close_requested()) && self.circuits.running() {
+            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            self.quitting = true;
+            self.circuits.stop();
+        }
         if ctx.input(|i| i.viewport().close_requested()) && self.worker.is_some() {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
             if !self.quitting {
@@ -788,10 +819,18 @@ impl eframe::App for Garage {
                 self.stop()
             }
         }
-        if self.quitting && self.worker.is_none() {
+        if self.quitting && self.worker.is_none() && !self.circuits.running() {
             ctx.send_viewport_cmd(egui::ViewportCommand::Close)
         }
         self.nav(ctx);
+        if self.page == Page::Circuits {
+            self.circuits
+                .show(ctx, &mut self.prefs, self.worker.is_some() || self.quitting);
+            if self.worker.is_some() || self.circuits.running() {
+                ctx.request_repaint_after(Duration::from_millis(150));
+            }
+            return;
+        }
         if self.page == Page::Offline {
             if self.worker.is_some() {
                 egui::CentralPanel::default().show(ctx, |ui| {
@@ -841,7 +880,7 @@ impl eframe::App for Garage {
                         match self.page {
                             Page::Session => self.session(ui),
                             Page::Setup => self.setup(ui),
-                            Page::Offline => unreachable!(),
+                            Page::Offline | Page::Circuits => unreachable!(),
                         }
                         let inline = self.page == Page::Session
                             && self.issue

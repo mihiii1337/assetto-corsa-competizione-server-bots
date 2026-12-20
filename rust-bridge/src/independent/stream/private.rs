@@ -1,0 +1,385 @@
+//! Run one field against a private server. All cars share a clock and road.
+mod peer;
+use super::*;
+use crate::schedule::Schedule;
+use peer::{Outside, Peer};
+use std::{
+    net::Ipv4Addr,
+    path::PathBuf,
+    sync::atomic::{AtomicBool, Ordering},
+    thread,
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+};
+
+/// Use one fresh group of car numbers. No connection starts until the
+/// layout, timing lines and pit lane have loaded.
+pub struct PrivateSession {
+    pub track: String,
+    pub folder: PathBuf,
+    pub timing: Option<[f64; 3]>,
+    pub host: Ipv4Addr,
+    pub tcp: u16,
+    pub udp: u16,
+    pub password: String,
+    pub count: u8,
+}
+
+pub fn circuit_files() -> &'static [(&'static str, &'static str)] {
+    &server_track::CIRCUITS
+}
+
+impl PrivateSession {
+    pub fn run(&self, stop: &AtomicBool, mut report: impl FnMut(Value)) -> io::Result<()> {
+        if !(1..=24).contains(&self.count)
+            || self.tcp == 0
+            || self.udp == 0
+            || !(self.host.is_private() || self.host.is_loopback())
+            || self.folder.as_os_str().is_empty()
+        {
+            return Err(io::Error::other(
+                "Select a layout folder, a private IPv4 address, both ports and 1 to 24 cars.",
+            ));
+        }
+        if self
+            .timing
+            .is_some_and(|times| times.iter().any(|v| !v.is_finite() || *v < 10.))
+        {
+            return Err(io::Error::other("Check the timing distances."));
+        }
+        report(json!({"phase":"Loading circuit"}));
+        let road = server_track::load(OsStr::new(&self.track), &self.folder, self.timing)?;
+        let group = (SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos()
+            % 10_000_000_000_000) as u64;
+        let mut peers: Vec<Peer> = Vec::with_capacity(usize::from(self.count));
+        for n in 101..101 + u16::from(self.count) {
+            if stop.load(Ordering::Relaxed) {
+                return Ok(());
+            }
+            report(json!({"phase":"Connecting","connected":peers.len()}));
+            let peer = Peer::open(self, n, road.length_m(), group)?;
+            if peers.iter().any(|p| {
+                p.car.car_id == peer.car.car_id
+                    || p.car.connection_id == peer.car.connection_id
+                    || p.car.slot == peer.car.slot
+                    || p.plan != peer.plan
+            }) {
+                return Err(io::Error::other(
+                    "The server gave inconsistent assignments or start zones.",
+                ));
+            }
+            peers.push(peer);
+        }
+        let plan = peers[0].plan;
+        let course = road
+            .with_short_green(plan.short_green)
+            .map_err(io::Error::other)?;
+        let reports = Reports {
+            motion: Some(12),
+            location_frames: true,
+            timing_frames: true,
+            lines: false,
+        };
+        let mut outside = Outside::default();
+        outside.local = peers.iter().map(|p| p.car.car_id).collect();
+        let mut field = None;
+        let mut locations = updates::Locations::default();
+        let mut state = Run::default();
+        let mut ping = Instant::now();
+        let mut publish = ping;
+        let mut waiting = None;
+        report(json!({"phase":"Waiting for the server clock","connected":peers.len()}));
+        while !stop.load(Ordering::Relaxed) {
+            let heartbeat = Instant::now() >= ping;
+            for (i, p) in peers.iter_mut().enumerate() {
+                p.poll(heartbeat, (i == 0).then_some(&mut outside))?;
+            }
+            if heartbeat {
+                ping = Instant::now() + Duration::from_secs(1);
+            }
+            let Some(cmd) = state.command(&peers, &mut outside)? else {
+                let since = waiting.get_or_insert_with(Instant::now);
+                if since.elapsed() > Duration::from_secs(90) {
+                    return Err(io::Error::other(
+                        "The server did not send the next clock or grid. Check the session format.",
+                    ));
+                }
+                thread::sleep(Duration::from_millis(10));
+                continue;
+            };
+            waiting = None;
+            if stop.load(Ordering::Relaxed) {
+                break;
+            }
+            let advancing = cmd["op"] == "advance";
+            let Response::Once(reply) = handle(
+                &course,
+                reports,
+                &mut field,
+                &mut locations,
+                &serde_json::to_vec(&cmd)?,
+            )
+            .map_err(io::Error::other)?
+            else {
+                unreachable!()
+            };
+            if advancing {
+                transmit(&mut peers, &reply)?;
+            }
+            let mut row = reply.fields;
+            state.tick = row["tick"].as_u64().unwrap();
+            state.finished = row["results"]
+                .as_array()
+                .is_some_and(|v| v.len() == peers.len());
+            if !advancing
+                || Instant::now() >= publish
+                || state.finished
+                || row["laps"].as_array().is_some_and(|v| !v.is_empty())
+            {
+                publish = Instant::now() + Duration::from_millis(250);
+                row["connected"] = peers.len().into();
+                row["observed"] = outside.len().into();
+                if let Some(obj) = row.as_object_mut() {
+                    for key in ["locationFrames", "timingFrames", "traffic"] {
+                        obj.remove(key);
+                    }
+                }
+                report(row);
+            }
+            if state.finished && state.kind == 10 {
+                break;
+            }
+        }
+        Ok(())
+    }
+}
+
+fn transmit(peers: &mut [Peer], reply: &Reply<'_>) -> io::Result<()> {
+    for key in ["locationFrames", "updates", "timingFrames"] {
+        if key == "updates" {
+            for packet in reply.updates.iter().flatten() {
+                destination(peers, packet.number)?.send(true, &packet.bytes)?;
+            }
+        } else {
+            for f in reply.fields[key].as_array().into_iter().flatten() {
+                let n = serde_json::from_value(f["number"].clone())?;
+                let bytes: Vec<u8> = serde_json::from_value(f["bytes"].clone())?;
+                destination(peers, n)?.send(false, &bytes)?;
+            }
+        }
+    }
+    Ok(())
+}
+fn destination(peers: &mut [Peer], n: u16) -> io::Result<&mut Peer> {
+    peers
+        .iter_mut()
+        .find(|p| p.car.number == n)
+        .ok_or_else(|| io::Error::other("Unknown car in a field update."))
+}
+
+#[derive(Default)]
+struct Run {
+    epoch: u64,
+    index: u8,
+    kind: u8,
+    seen: u8,
+    tick: u64,
+    origin: Option<Instant>,
+    finished: bool,
+    grid: Option<Vec<u8>>,
+}
+impl Run {
+    fn command(&mut self, peers: &[Peer], outside: &mut Outside) -> io::Result<Option<Value>> {
+        let Some((clock, frame)) = peers[0].schedule.as_ref() else {
+            return Ok(None);
+        };
+        let Schedule {
+            index,
+            kind,
+            present,
+            ..
+        } = *clock;
+        if peers.iter().any(|p| {
+            !p.schedule
+                .as_ref()
+                .is_some_and(|(c, _)| c.index == index && c.kind == kind)
+        }) {
+            return Ok(None);
+        }
+        let race = kind == 10;
+        let new = self.epoch == 0 || self.index != index || self.kind != kind;
+        let grid = peers[0].grid.as_ref();
+        if race && (grid.is_none() || peers.iter().any(|p| p.grid.as_ref() != grid)) {
+            return Ok(None);
+        }
+        if new {
+            if race && self.epoch == 0 {
+                return Err(io::Error::other(
+                    "Connect during practice or qualifying before the race.",
+                ));
+            }
+            if !matches!(kind, 0 | 4 | 10) {
+                return Err(io::Error::other("Unsupported server session."));
+            }
+            if race && present != 3 {
+                return Err(io::Error::other("The race countdown has ended."));
+            }
+            if !race && present != 63 {
+                return Ok(None);
+            }
+            let epoch = self.epoch + 1;
+            // The initial clock starts with the first connection. For
+            // later sessions use the new hold marker on that same clock.
+            let start = if epoch == 1 {
+                0
+            } else {
+                clock.bounds[0].round().rem_euclid(4294967296.) as u32
+            };
+            *self = Self {
+                epoch,
+                index,
+                kind,
+                seen: present,
+                tick: 0,
+                origin: Some(Instant::now()),
+                finished: false,
+                grid: grid.cloned(),
+            };
+            outside.reset();
+            if race {
+                let local: Vec<_> = peers
+                    .iter()
+                    .map(|p| json!({"number":p.car.number,"carId":p.car.car_id}))
+                    .collect();
+                return Ok(Some(
+                    json!({"op":"race","epoch":epoch,"startMs":start,"grid":grid,"local":local,"schedule":frame,"formationM":peers[0].plan.formation_m}),
+                ));
+            }
+            let cars: Vec<_> = peers
+                .iter()
+                .map(|p| json!({"number":p.car.number,"slot":p.car.slot}))
+                .collect();
+            return Ok(Some(
+                json!({"op":"pitclock","epoch":epoch,"startMs":start,"index":index,"cars":cars,"schedule":frame}),
+            ));
+        }
+        if self.finished || (!race && peers.iter().any(|p| p.grid.is_some())) {
+            return Ok(None);
+        }
+        let epoch = self.epoch;
+        if race {
+            if self.grid.as_ref() != grid {
+                self.grid = grid.cloned();
+                return Ok(Some(json!({"op":"regrid","epoch":epoch,"grid":grid})));
+            }
+            if present > self.seen && self.seen & 8 == 0 {
+                self.seen = present;
+                return Ok(Some(json!({"op":"signal","epoch":epoch,"schedule":frame})));
+            }
+            if self.seen & 8 == 0 && self.origin.unwrap().elapsed() > Duration::from_secs(300) {
+                return Err(io::Error::other(
+                    "No green signal. Check the short formation settings.",
+                ));
+            }
+        }
+        let target = self.origin.unwrap() + Duration::from_millis((self.tick + 12) * 5 / 2);
+        if target.elapsed() > Duration::from_secs(2) {
+            return Err(io::Error::other(
+                "The field is more than two seconds behind the server.",
+            ));
+        }
+        thread::sleep(target.saturating_duration_since(Instant::now()));
+        let updates:Vec<_>=peers.iter().map(|p|json!({"number":p.car.number,"carId":p.car.car_id,"connectionId":p.car.connection_id,"sequence":p.sequence})).collect();
+        let observed = outside.snapshot(Instant::now());
+        Ok(Some(
+            json!({"op":"advance","epoch":epoch,"ticks":12,"updates":updates,"traffic":{"tick":self.tick,"cars":observed}}),
+        ))
+    }
+}
+
+#[cfg(test)]
+mod trials {
+    use super::*;
+    #[test]
+    fn check_settings_before_loading_files_or_opening_sockets() {
+        let mut config = PrivateSession {
+            host: Ipv4Addr::new(192, 0, 2, 1),
+            tcp: 49632,
+            udp: 49631,
+            track: "misano".into(),
+            count: 1,
+            password: String::new(),
+            folder: "unused".into(),
+            timing: None,
+        };
+        let check = |c: &PrivateSession| {
+            assert!(c
+                .run(&AtomicBool::new(false), |_| panic!("Unexpected load"))
+                .is_err());
+        };
+        check(&config);
+        config.host = Ipv4Addr::LOCALHOST;
+        for n in [0, 25] {
+            config.count = n;
+            check(&config);
+        }
+        config.count = 1;
+        config.timing = Some([100., f64::NAN, 123.]);
+        check(&config);
+    }
+
+    #[test]
+    #[ignore = "requires a private local ACCD server and circuit files"]
+    fn drive_private() {
+        let track = std::env::var("BOT_TEST_TRACK").unwrap();
+        let timing = std::env::var("BOT_TEST_DISTANCES").ok().map(|s| {
+            s.split_whitespace()
+                .map(|v| v.parse::<f64>().unwrap())
+                .collect::<Vec<_>>()
+                .try_into()
+                .unwrap()
+        });
+        let count = std::env::var("BOT_TEST_CARS").unwrap().parse().unwrap();
+        let config = PrivateSession {
+            host: Ipv4Addr::LOCALHOST,
+            tcp: 49632,
+            udp: 49631,
+            track,
+            count,
+            password: String::new(),
+            folder: std::env::var_os("BOT_TEST_LAYOUTS").unwrap().into(),
+            timing,
+        };
+        let stop = AtomicBool::new(false);
+        let mut previous = String::new();
+        let finish = std::env::var_os("BOT_TEST_FINISH").is_some();
+        let mut ended = false;
+        let mut green = false;
+        let mut timed = std::collections::BTreeSet::new();
+        config
+            .run(&stop, |row| {
+                let key = format!("{} {}", row["session"], row["phase"]);
+                if key != previous {
+                    println!("Phase {key} {}", row["tick"]);
+                    previous = key;
+                }
+                green |= row["phase"] == "green";
+                for lap in row["laps"].as_array().into_iter().flatten() {
+                    println!("{} lap {lap}", row["session"]);
+                    if row["session"] == "race" && lap["valid"] == true {
+                        timed.insert(lap["number"].as_u64().unwrap());
+                    }
+                }
+                ended |= row["session"] == "race" && row["phase"] == "ended";
+                if !finish && timed.len() == usize::from(count) {
+                    stop.store(true, Ordering::Relaxed);
+                }
+            })
+            .unwrap();
+        assert!(green);
+        assert!(!finish || ended);
+        assert_eq!(timed.len(), usize::from(count));
+    }
+}

@@ -18,7 +18,7 @@ A Windows desktop app by [mihiii1337](https://github.com/mihiii1337) for adding 
 Extract each package into a separate folder. Keep the desktop app and its `engine` folder together. The app needs Windows x64, DirectX 12 and the Microsoft Visual C++ v14 x64 runtime. The Linux driver needs x86-64, glibc 2.35 or later and `libgcc_s.so.1`. All three offline tests work without a game installation or a server.
 
 > [!IMPORTANT]
-> **Live sessions require a prepared profile and a matching local scene cache.** Preview 9 needs Misano. A source build also accepts an experimental [Nürburgring GP profile](docs/gp-profile.md). The app cannot generate these files on a fresh installation. Neither the ZIP nor the source includes game data. See [issue #5](https://github.com/mihiii1337/assetto-corsa-competizione-server-bots/issues/5) for first-run setup progress.
+> **Session garage profiles require a prepared profile and a matching local scene cache.** Preview 9 needs Misano. A source build also accepts an experimental [Nürburgring GP profile](docs/gp-profile.md). The app cannot generate these files on a fresh installation. Neither the ZIP nor the source includes game data. See [issue #5](https://github.com/mihiii1337/assetto-corsa-competizione-server-bots/issues/5) for first-run setup progress.
 
 ## Offline race
 
@@ -74,7 +74,7 @@ The Windows preview runs code from `AC2-Win64-Shipping.exe` in your separately i
 
 The offline race uses a generic vehicle model. Live sessions still use the existing driver. See the [runtime dependency map](docs/runtime-dependencies.md) for the remaining work.
 
-## Requirements for live sessions
+## Requirements for Session garage
 
 - Windows x64 with DirectX 12 and Windows Hypervisor Platform enabled.
 - A licensed copy of Assetto Corsa Competizione installed on the bot computer. The driver checks for the tested 1.10.4 executable.
@@ -82,7 +82,15 @@ The offline race uses a generic vehicle model. Live sessions still use the exist
 
 The Windows package includes its native runtime. No Python installation or Rust toolchain is needed to run it.
 
+## Circuit sessions (source build)
+
+Use [Circuit sessions](docs/circuit-sessions.md) to test the independent Rust driver on a private server. Select a circuit, a folder with local measurements and 1 to 24 cars. The server supplies the pit assignments, grid and start signal. Select **Stop bots** to disconnect the group.
+
+This mode does not load the game executable or use a Session garage profile. It uses an experimental driving model. Preview 9 does not include this mode.
+
 ## Supported tracks
+
+**Circuit sessions · 25 circuit IDs in the source build.** The list shows which sets of files are present on your computer. The app checks the selected files before it connects. A file check cannot confirm the position of a car in the game. See the [test limits](docs/circuit-sessions.md#test-limits).
 
 **Offline race · 25/25 layouts tested with local outlines.** [Build the current source and select a local map](docs/local-outlines.md). You can use a racing line in CSV format without conversion to JSON. Preview 9 has no map selector. Track files are not included.
 
@@ -90,7 +98,7 @@ The standalone driver can [select local files by server track ID](docs/assigned-
 
 **Height from a recording.** The viewer and the standalone driver can [add height to a racing line](docs/local-outlines.md#add-height-from-a-recorded-drive). Put a matching `<track>-positions.csv` beside `<track>-raceline.csv`. You can also [import road height from a saved replay](docs/local-outlines.md#import-height-from-a-saved-replay) with `driver --import-height track-raceline.csv session.rpy`. Local replay tests covered Indianapolis, Misano, Nürburgring GP and the Red Bull Ring. On Windows, the current source can also [record a lap during single-player practice](docs/local-outlines.md#record-height-during-practice-on-windows). These commands do not create a live profile.
 
-**Server sessions · 1/25 layouts in Preview 9.** The current source also has experimental support for Nürburgring GP. Both layouts need local profiles. The total includes DLC.
+**Session garage · 1/25 layouts in Preview 9.** The current source also has experimental support for Nürburgring GP. Both layouts need local profiles. The total includes DLC.
 
 | Track | Tested on |
 | --- | --- |
