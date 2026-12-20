@@ -62,6 +62,12 @@ and open the folder with your local circuit files. The list shows 25 IDs.
 The package does not include the measurements. See docs/circuit-sessions.md
 in the source repository for file names and test limits.
 
+To record missing measurements, supply a racing line. Start a timed
+single-player practice with 24 opponents on that circuit. Select Record
+in the app. Wait two seconds in the garage. Select Drive in the game.
+Stay in the pit box until the recorder stops. Check the pit exit and
+timing lines before you connect. Some circuits need manual checks.
+
 Keep lobby registration off. Use short formation type 3 and join during
 practice or qualifying. Reserve numbers 101 to 124. Allow up to 24 grid
 slots in total. Select Start bots to connect. Select Stop bots to disconnect.

@@ -39,6 +39,8 @@ The recorder reads positions from the graphics page. It uses the circuit ID and 
 
 The recorder uses one set of three crossings per car. A crossing must be within 7 m of the racing line. The finish must be within 5 m of the first point along the line. At least three cars and more than half of the cars with complete sets must agree within 4 m of the median at each line. The recorder uses the median distances along the filtered line. These positions are estimates. A common time delay can move all the measurements in the same direction.
 
+If fewer than three cars have a complete set of split events with IDs, the recorder also checks split times without IDs. Each car and time can count only once at each line. At least five cars must pass the three lines in order. If another location more than 12 m away has almost as many votes, the recorder rejects the estimate. Use 24 opponents for this check. See [Record missing files](circuit-sessions.md#record-missing-files-on-windows) to make all three files in one session.
+
 ## Record height during practice on Windows
 
 Use a Windows build of the standalone driver from the current source. This command reads the local graphics data of Assetto Corsa Competizione. Use a single-player session. No server is necessary.

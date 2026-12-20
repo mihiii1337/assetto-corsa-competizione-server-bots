@@ -1,0 +1,128 @@
+use super::super::super::{pits, server_track, track_outline};
+use super::super::{Frame, Practice, Update};
+use super::*;
+use server_bots_sim::{driver::CircuitLine, mixed_course::mixed_loop};
+use std::{ffi::OsStr, fmt::Write as _, fs};
+
+fn drive(line: &CircuitLine) -> (Practice, Frame, String) {
+    let mut practice = Practice::default();
+    let mut log = String::from("[0]LogKsPhysics: Selected Track : barcelona\n");
+    let mut first = None;
+    let (sin, cos) = line.heading(0.).sin_cos();
+    let lap = line.length_m().round() as i32;
+    // One sample each 40 ms. Drive at 13.6 m/s in the lane, then 1 m per sample.
+    for tick in 0..=lap + 400 {
+        let ms = tick * 40;
+        let mut frame = Frame {
+            player: 77,
+            remaining_ms: 300_000. - f64::from(ms),
+            cars: Default::default(),
+        };
+        for (id, exit) in [(42, 150), (77, 125), (5, 100)] {
+            let after_exit = tick - exit;
+            let s = f64::from(after_exit) * if after_exit < 0 { 13.6 * 0.04 } else { 1. };
+            let [x, z] = line.point(s.rem_euclid(line.length_m()));
+            // Leave the box in one second. Join the start straight from 60 to 160 m.
+            let u = ((s - 60.) / 100.).clamp(0., 1.);
+            let offset =
+                (12. + 6. * (1. - f64::from(ms) / 1000.).max(0.)) * (1. - u * u * (3. - 2. * u));
+            frame
+                .cars
+                .insert(id, [x - offset * sin, 7., z + offset * cos]);
+            for (k, split) in [lap * 3 / 10, lap * 13 / 20, lap].into_iter().enumerate() {
+                if after_exit == split {
+                    writeln!(
+                        log,
+                        "[1970.01.01-00.{:02}.{:02}:{:03}][ 12]LogKsPhysics: CarID {id} : new split on sector {k} (0)",
+                        ms / 60000, ms / 1000 % 60, ms % 1000
+                    )
+                    .unwrap();
+                }
+            }
+        }
+        if tick == 0 {
+            first = Some(frame.clone());
+        }
+        assert!(matches!(practice.observe(frame), Update::Added));
+        practice.utc_ms.push(ms as u64);
+    }
+    (practice, first.unwrap(), log)
+}
+
+#[test]
+fn save_one_practice_and_create_only_missing_files_on_retry() {
+    let folder = std::env::temp_dir().join(format!("practice-setup-{}", std::process::id()));
+    fs::create_dir(&folder).unwrap();
+    // Use a known file name and its distinct game ID with the synthetic Mixed loop.
+    let map = folder.join("catalunya-raceline.csv");
+    let height = folder.join("catalunya-positions.csv");
+    let sectors = folder.join("catalunya-segments.json");
+    let lane = folder.join("catalunya.private.lane.json");
+    let points = mixed_loop();
+    let (practice, first, log) = drive(&CircuitLine::new(&points).unwrap());
+    let mut csv = String::from("x,z\n");
+    for [x, z] in points {
+        writeln!(csv, "{x},{z}").unwrap();
+    }
+    fs::write(&map, csv).unwrap();
+
+    let files = [&height, &sectors, &lane];
+    let other = log.replace("barcelona", "monza");
+    assert!(save(&map, &practice, Some(&first), Some(&other)).is_err());
+    assert!(files.iter().all(|path| !path.exists()));
+
+    // Stop before capture or after measurement. Neither action must
+    // write a result to the user's circuit folder.
+    let stopped = AtomicBool::new(true);
+    let error = record_missing(&map, 300, &stopped, |_, _| unreachable!()).unwrap_err();
+    assert_eq!(error.kind(), std::io::ErrorKind::Interrupted);
+    let job = Setup::new(&map).unwrap();
+    job.measure(&practice, Some(&first), Some(&log)).unwrap();
+    assert_eq!(
+        job.publish(&map, &stopped).unwrap_err().kind(),
+        std::io::ErrorKind::Interrupted
+    );
+    assert!(files.iter().all(|path| !path.exists()));
+    // A file can appear while the user drives.
+    fs::write(&lane, b"keep").unwrap();
+    assert!(job.publish(&map, &AtomicBool::new(false)).is_err());
+    assert_eq!(fs::read(&lane).unwrap(), b"keep");
+    assert!(!height.exists() && !sectors.exists());
+    fs::remove_file(&lane).unwrap();
+    let message = save(&map, &practice, Some(&first), Some(&log)).unwrap();
+    assert!(!message.is_empty());
+    let course = server_track::load(OsStr::new("barcelona"), &folder, None).unwrap();
+    assert!((course.green_y_m() - 7.).abs() < 1e-6);
+    let [a, b] = track_outline::read_sectors(&sectors).unwrap().unwrap();
+    assert!((a - 0.30).abs() < 0.001 && (b - 0.65).abs() < 0.001);
+    let layout = pits::lane(&fs::read(&lane).unwrap()[..]).unwrap();
+    assert_eq!(layout.boxes, [(1, first.cars[&5]), (2, first.cars[&42])]);
+
+    // Mark each valid file so that a second write of the same data is detectable.
+    let mut marked = files.map(|path| fs::read_to_string(path).unwrap());
+    marked[0].insert(0, '\u{feff}');
+    marked[1].push('\n');
+    marked[2].push('\n');
+    for (path, data) in files.into_iter().zip(&marked) {
+        fs::write(path, data).unwrap();
+    }
+    assert!(save(&map, &practice, Some(&first), Some(&log)).is_err());
+    for (i, missing) in files.into_iter().enumerate() {
+        let parked = (missing == &lane).then_some(&first);
+        let events = (missing == &sectors).then_some(log.as_str());
+        assert!(fs::read_to_string(missing).unwrap() == marked[i]);
+        fs::remove_file(missing).unwrap();
+        save(&map, &practice, parked, events).unwrap();
+        for (path, data) in files.into_iter().zip(&marked) {
+            if path != missing {
+                assert!(&fs::read_to_string(path).unwrap() == data, "{path:?}");
+            }
+        }
+        server_track::load(OsStr::new("barcelona"), &folder, None).unwrap();
+        fs::write(missing, &marked[i]).unwrap();
+    }
+    for path in [&map, &height, &sectors, &lane] {
+        fs::remove_file(path).unwrap();
+    }
+    fs::remove_dir(folder).unwrap();
+}

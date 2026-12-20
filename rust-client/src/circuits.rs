@@ -33,6 +33,15 @@ struct Circuit {
     name: String,
     missing: Option<String>,
     estimated: bool,
+    record_map: Option<PathBuf>,
+}
+
+fn recording_seconds(id: &str) -> u32 {
+    if id == "nurburgring_24h" {
+        900
+    } else {
+        300
+    }
 }
 
 fn layouts(folder: &Path) -> Vec<Circuit> {
@@ -45,20 +54,34 @@ fn layouts(folder: &Path) -> Vec<Circuit> {
             let lane = has(".private.lane.json");
             let drive = has("-drive.csv");
             let markers = has("-markers.json");
-            let missing = if !has("-raceline.csv") {
-                Some(format!("Missing {stem}-raceline.csv."))
-            } else if !has("-positions.csv") {
-                Some(format!("Missing {stem}-positions.csv."))
+            let positions = has("-positions.csv");
+            let segments = has("-segments.json");
+            let line = has("-raceline.csv");
+            let pit_missing = !lane && !drive && !markers;
+            let mut record_map = None;
+            let missing = if !line {
+                Some(format!(
+                    "Select Folder… and open the folder that contains {stem}-raceline.csv."
+                ))
             } else if lane && (drive || markers) {
                 Some("Keep only one source for the pit lane in this folder.".into())
-            } else if !(lane || drive && markers) {
+            } else if drive != markers {
                 Some(format!(
-                    "Add a pit lane or a recorded drive and markers for {stem}."
+                    "Use {stem}-drive.csv and {stem}-markers.json together."
                 ))
-            } else if !has("-segments.json") && id != "nurburgring_24h" {
-                Some(format!("Missing {stem}-segments.json."))
             } else {
-                None
+                if !positions || pit_missing || !segments {
+                    record_map = Some(folder.join(format!("{stem}-raceline.csv")));
+                }
+                if !positions {
+                    Some(format!("Missing {stem}-positions.csv."))
+                } else if pit_missing {
+                    Some(format!("Missing pit lane for {stem}."))
+                } else if !segments && id != "nurburgring_24h" {
+                    Some(format!("Missing {stem}-segments.json."))
+                } else {
+                    None
+                }
             };
             let estimated = id == "nurburgring_24h"
                 && missing.is_none()
@@ -73,6 +96,7 @@ fn layouts(folder: &Path) -> Vec<Circuit> {
                 id,
                 name: label(id),
                 missing,
+                record_map,
             }
         })
         .collect();
@@ -95,27 +119,41 @@ fn folder(p: &Preferences) -> PathBuf {
     }
 }
 
+#[derive(Clone, Copy, PartialEq)]
+enum Kind {
+    Session,
+    Recording,
+}
+
 struct Task {
+    kind: Kind,
     stop: Arc<AtomicBool>,
     state: Arc<Mutex<Value>>,
-    thread: thread::JoinHandle<io::Result<()>>,
+    thread: thread::JoinHandle<io::Result<String>>,
 }
 impl Task {
-    fn spawn(config: PrivateSession) -> io::Result<Self> {
+    fn spawn(
+        kind: Kind,
+        run: impl FnOnce(&AtomicBool, &mut dyn FnMut(Value)) -> io::Result<String> + Send + 'static,
+    ) -> io::Result<Self> {
         let stop = Arc::new(AtomicBool::new(false));
         let state = Arc::new(Mutex::new(Value::Null));
         let cancel = stop.clone();
         let output = state.clone();
         let thread = thread::Builder::new()
-            .name("circuit-session".into())
+            .name(match kind {
+                Kind::Session => "circuit-session".into(),
+                Kind::Recording => "circuit-recording".into(),
+            })
             .spawn(move || {
-                config.run(&cancel, |row| {
+                run(&cancel, &mut |row| {
                     if let Ok(mut state) = output.lock() {
                         *state = row;
                     }
                 })
             })?;
         Ok(Self {
+            kind,
             stop,
             state,
             thread,
@@ -126,6 +164,7 @@ pub(super) struct Panel {
     folder: PathBuf,
     layouts: Vec<Circuit>,
     track: String,
+    seconds: u32,
     task: Option<Task>,
     state: Value,
     message: String,
@@ -143,6 +182,7 @@ impl Panel {
             layouts: Vec::new(),
             folder,
             track: p.circuit_id.clone(),
+            seconds: recording_seconds(&p.circuit_id),
             task: None,
             state: Value::Null,
             message: String::new(),
@@ -151,6 +191,11 @@ impl Panel {
     }
     pub fn running(&self) -> bool {
         self.task.is_some()
+    }
+    fn recording(&self) -> bool {
+        self.task
+            .as_ref()
+            .is_some_and(|t| t.kind == Kind::Recording)
     }
     pub fn stop(&self) {
         if let Some(task) = &self.task {
@@ -169,13 +214,24 @@ impl Panel {
             let task = self.task.take().unwrap();
             let stopped = task.stop.load(Ordering::Relaxed);
             let result = task.thread.join().unwrap_or_else(|_| {
-                Err(io::Error::other("The session worker stopped unexpectedly."))
+                Err(io::Error::other("The circuit worker stopped unexpectedly."))
             });
-            self.error = result.is_err();
-            self.message = match result {
-                Ok(()) if stopped => "Session stopped.".into(),
-                Ok(()) => "Race complete. All cars disconnected.".into(),
-                Err(e) => e.to_string(),
+            if task.kind == Kind::Recording {
+                self.refresh();
+            }
+            (self.error, self.message) = match result {
+                Ok(_) if stopped && task.kind == Kind::Session => {
+                    (false, "Session stopped.".into())
+                }
+                Ok(message) => (false, message),
+                Err(e)
+                    if task.kind == Kind::Recording
+                        && stopped
+                        && e.kind() == io::ErrorKind::Interrupted =>
+                {
+                    (false, "Recording stopped.".into())
+                }
+                Err(e) => (true, e.to_string()),
             };
         }
     }
@@ -220,7 +276,10 @@ impl Panel {
             .ok_or_else(|| io::Error::other("Check the folder name."))?
             .to_owned();
         save_config(p)?;
-        self.task = Some(Task::spawn(config)?);
+        self.task = Some(Task::spawn(Kind::Session, move |cancel, report| {
+            config.run(cancel, report)?;
+            Ok("Race complete. All cars disconnected.".into())
+        })?);
         Ok(())
     }
     pub fn show(
@@ -251,7 +310,9 @@ impl Panel {
         ui.horizontal(|ui| {
             ui.label(RichText::new("Circuit sessions").size(29.).strong());
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                let status = if self.running() {
+                let status = if self.recording() {
+                    "Recording"
+                } else if self.running() {
                     self.state["phase"].as_str().unwrap_or("Starting")
                 } else {
                     "Offline"
@@ -330,21 +391,33 @@ impl Panel {
         });
         if selected != self.track {
             self.track = selected;
+            self.seconds = recording_seconds(&self.track);
             self.state = Value::Null;
             self.message.clear();
         }
-        let missing = self
-            .layouts
-            .iter()
-            .find(|r| r.id == self.track)
-            .map_or(Some("Select a circuit.".to_string()), |r| r.missing.clone());
-        if let Some(text) = &missing {
+        let Some(layout) = self.layouts.iter().find(|r| r.id == self.track) else {
+            ui.colored_label(ALERT, "Select a circuit.");
+            return;
+        };
+        let ready = layout.missing.is_none();
+        if let Some(text) = &layout.missing {
             ui.colored_label(ALERT, text);
         }
-        if self.estimate_timing() {
+        if layout.estimated {
             ui.colored_label(ALERT,"The 24h layout uses estimated timing distances. Check the sector positions in the game.");
         }
-        self.connection(ui, p, passwords, busy, missing.is_none());
+        if !busy || self.recording() {
+            if let Some(map) = &layout.record_map {
+                self.recorder(ui, map.clone());
+            }
+        }
+        if self.recording() {
+            return;
+        }
+        if !self.message.is_empty() {
+            ui.colored_label(if self.error { ALERT } else { GREEN }, &self.message);
+        }
+        self.connection(ui, p, passwords, busy, ready);
         title(
             ui,
             if busy {
@@ -357,6 +430,66 @@ impl Panel {
         );
 
         self.roster(ui);
+    }
+    #[cfg(not(windows))]
+    fn recorder(&mut self, ui: &mut egui::Ui, _: PathBuf) {
+        caption(ui, "Use Windows to record circuit files.");
+    }
+    #[cfg(windows)]
+    fn recorder(&mut self, ui: &mut egui::Ui, map: PathBuf) {
+        frame(Color32::WHITE, 14)
+            .stroke(Stroke::new(1_f32, LINE))
+            .show(ui, |ui| {
+                ui.set_min_width(ui.available_width());
+                ui.strong("Record missing circuit files locally");
+                if !self.running() {
+                    caption(ui, "Start a timed single-player practice in Assetto Corsa Competizione on this circuit with 3 to 24 opponents.");
+                    caption(ui, "Select Record here. Stay in the garage for 2 seconds. Then select Drive and stay in your pit box.");
+                } else if self.state.is_null() {
+                    caption(ui, "Waiting for practice data from the game. Keep your car in the garage.");
+                } else if self.state["elapsed"] == 0 {
+                    caption(ui, "Wait 2 seconds in the garage. Then select Drive and stay in your pit box.");
+                } else {
+                    caption(ui, "Stay in your pit box until the recording stops.");
+                }
+                ui.horizontal_wrapped(|ui| {
+                    if let Some(task) = &self.task {
+                        if task.stop.load(Ordering::Relaxed) {
+                            caption(ui, "Stopping…");
+                        } else if primary(ui, "Stop recording") {
+                            self.stop();
+                        }
+                        if !self.state.is_null() {
+                            let elapsed = &self.state["elapsed"];
+                            let cars = &self.state["carCount"];
+                            caption(ui, &format!("{elapsed} / {} s   /   {cars} cars", self.seconds));
+                        }
+                    } else {
+                        caption(ui, "Duration");
+                        ui.add(egui::DragValue::new(&mut self.seconds).range(60..=1200).suffix(" s"));
+                        if primary(ui, "Record") {
+                            self.state = Value::Null;
+                            self.message.clear();
+                            self.error = false;
+                            if let Err(e) = self.record(map) {
+                                self.message = e.to_string();
+                                self.error = true;
+                            }
+                        }
+                        caption(ui, "No server connection. Existing files stay unchanged.");
+                    }
+                });
+            });
+    }
+    #[cfg(windows)]
+    fn record(&mut self, map: PathBuf) -> io::Result<()> {
+        let seconds = self.seconds;
+        self.task = Some(Task::spawn(Kind::Recording, move |cancel, report| {
+            misano_bridge::independent::record_missing(&map, seconds, cancel, |elapsed, cars| {
+                report(serde_json::json!({"elapsed":elapsed, "carCount":cars}));
+            })
+        })?);
+        Ok(())
     }
     fn connection(
         &mut self,
@@ -410,9 +543,6 @@ impl Panel {
                 });
                 self.buttons(ui, p, passwords, busy, ready);
             });
-        if !self.message.is_empty() {
-            ui.colored_label(if self.error { ALERT } else { GREEN }, &self.message);
-        }
     }
     fn buttons(
         &mut self,
@@ -526,6 +656,15 @@ mod tests {
         assert_eq!(list.len(), 25);
         assert!(list.windows(2).all(|items| items[0].name < items[1].name));
         assert!(list.iter().all(|item| item.missing.is_some()));
+        assert!(list.iter().all(|item| item.record_map.is_none()));
+        let text = list
+            .iter()
+            .find(|r| r.id == "cota")
+            .unwrap()
+            .missing
+            .as_deref()
+            .unwrap();
+        assert!(text.contains("Folder") && text.contains("austin-raceline.csv"));
     }
 
     #[test]
@@ -534,14 +673,14 @@ mod tests {
             serde_json::from_str(r#"{"runtime":"old-profile","host":"127.0.0.1"}"#).unwrap();
         let panel = Panel::new(&prefs);
         assert_eq!(panel.track, "misano");
+        assert_eq!(panel.seconds, 300);
         assert_ne!(panel.folder, Path::new("old-profile"));
         assert!(!panel.running());
     }
 
-    #[test]
-    fn estimate_only_if_the_24h_layout_has_no_sector_data() {
+    fn temporary_folder(name: &str) -> PathBuf {
         let folder = std::env::temp_dir().join(format!(
-            "layout-24h-{}-{}",
+            "layout-{name}-{}-{}",
             std::process::id(),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
@@ -549,22 +688,127 @@ mod tests {
                 .as_nanos()
         ));
         std::fs::create_dir(&folder).unwrap();
+        folder
+    }
+
+    #[test]
+    fn offer_recording_only_for_missing_files_with_one_clear_pit_source() {
+        let folder = temporary_folder("cota");
+        let layout = || {
+            layouts(&folder)
+                .into_iter()
+                .find(|r| r.id == "cota")
+                .unwrap()
+        };
+        let map = folder.join("austin-raceline.csv");
+        fs::write(&map, "").unwrap();
+        assert_eq!(layout().record_map, Some(map));
+        fs::write(folder.join("austin-drive.csv"), "").unwrap();
+        assert!(layout().record_map.is_none());
+        fs::write(folder.join("austin-markers.json"), "").unwrap();
+        assert!(layout().record_map.is_some());
+        fs::write(folder.join("austin-positions.csv"), "").unwrap();
+        assert!(layout().record_map.is_some());
+        fs::write(
+            folder.join("austin-segments.json"),
+            r#"{"sectors":{"s1End":0.3,"s2End":0.6}}"#,
+        )
+        .unwrap();
+        assert!(layout().record_map.is_none() && layout().missing.is_none());
+        fs::write(folder.join("austin.private.lane.json"), "").unwrap();
+        assert!(layout().record_map.is_none() && layout().missing.is_some());
+        fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn estimate_only_if_the_24h_layout_has_no_sector_data() {
+        let folder = temporary_folder("24h");
+        assert_eq!(recording_seconds("nurburgring_24h"), 900);
         for tail in ["-raceline.csv", "-positions.csv", ".private.lane.json"] {
             std::fs::write(folder.join(format!("nordschleife{tail}")), "").unwrap();
         }
-        let estimate = || {
+        let layout = || {
             layouts(&folder)
-                .iter()
-                .any(|r| r.id == "nurburgring_24h" && r.estimated)
+                .into_iter()
+                .find(|r| r.id == "nurburgring_24h")
+                .unwrap()
         };
         let path = folder.join("nordschleife-segments.json");
-        assert!(estimate());
+        assert!(layout().estimated && layout().record_map.is_some());
         std::fs::write(&path, "{}").unwrap();
-        assert!(estimate());
+        assert!(layout().estimated && layout().record_map.is_none());
         std::fs::write(&path, r#"{"sectors":{"s1End":0.3,"s2End":0.6}}"#).unwrap();
-        assert!(!estimate());
+        assert!(!layout().estimated);
         std::fs::write(&path, "broken").unwrap();
-        assert!(!estimate());
+        assert!(!layout().estimated);
         std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    fn finish(panel: &mut Panel) {
+        let start = std::time::Instant::now();
+        while panel.running() {
+            assert!(start.elapsed() < Duration::from_secs(5));
+            thread::sleep(Duration::from_millis(1));
+            panel.poll();
+        }
+    }
+
+    #[test]
+    fn recording_reports_progress_and_accepts_stop() {
+        let mut panel = Panel::new(&Preferences::default());
+        panel.folder.clear();
+        let (send, receive) = std::sync::mpsc::channel();
+        panel.task = Some(
+            Task::spawn(Kind::Recording, move |stop, report| {
+                report(serde_json::json!({"elapsed":7,"carCount":4}));
+                send.send(()).unwrap();
+                while !stop.load(Ordering::Relaxed) {
+                    thread::sleep(Duration::from_millis(1));
+                }
+                Err(io::ErrorKind::Interrupted.into())
+            })
+            .unwrap(),
+        );
+        receive.recv_timeout(Duration::from_secs(5)).unwrap();
+        panel.poll();
+        assert!(panel.running() && panel.recording());
+        assert_eq!(panel.state["elapsed"], 7);
+        assert_eq!(panel.state["carCount"], 4);
+        panel.stop();
+        finish(&mut panel);
+        assert!(!panel.error && panel.state.is_null());
+        assert_eq!(panel.message, "Recording stopped.");
+    }
+
+    #[test]
+    fn recording_refreshes_layouts_and_keeps_the_result() {
+        let mut panel = Panel::new(&Preferences::default());
+        panel.folder = temporary_folder("refresh");
+        let map = panel.folder.join("misano-raceline.csv");
+        panel.refresh();
+        for failed in [false, true] {
+            let path = map.clone();
+            panel.task = Some(
+                Task::spawn(Kind::Recording, move |_, _| {
+                    if failed {
+                        fs::remove_file(path)?;
+                        Err(io::Error::other("Missing map."))
+                    } else {
+                        fs::write(path, "")?;
+                        Ok("Saved.".into())
+                    }
+                })
+                .unwrap(),
+            );
+            finish(&mut panel);
+            assert_eq!(panel.error, failed);
+            assert_eq!(
+                panel.message,
+                if failed { "Missing map." } else { "Saved." }
+            );
+            let selected = panel.layouts.iter().find(|r| r.id == panel.track).unwrap();
+            assert_eq!(selected.record_map.is_none(), failed);
+        }
+        fs::remove_dir_all(&panel.folder).unwrap();
     }
 }
