@@ -12,6 +12,7 @@ const MIN_CLOSING_MPS: f64 = 0.65;
 const PACE: f64 = TARGET_KMH / 3.6;
 const STRAIGHT_M: f64 = 62.;
 const RESPONSE_S: f64 = 0.2;
+const PARALLEL_MPS: f64 = 1e-6;
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 pub(super) enum OutsidePass {
@@ -42,7 +43,7 @@ impl PassingPair {
         // Allow at most 0.30 m of nose movement before the outside car clears.
         previous == Some(self)
             // Projection can give parallel motion a small negative speed.
-            && closing >= -1e-6
+            && closing >= -PARALLEL_MPS
             && side * partner.yaw_rate >= 0.
             && partner.half_length * partner.yaw_rate.abs() * time <= 0.30
     }
@@ -68,7 +69,7 @@ impl OutsideCar {
         (sin, cos): (f64, f64),
     ) -> Option<Self> {
         if other.yaw_rate != 0.
-            || (other.velocity[0] * sin - other.velocity[1] * cos).abs() > 1e-6
+            || (other.velocity[0] * sin - other.velocity[1] * cos).abs() > PARALLEL_MPS
             || (other.yaw - heading).sin().abs() > 1e-6
         {
             return None;
@@ -785,17 +786,20 @@ impl RollingField {
                     partner: numbers[report.index],
                     outside: car.number,
                 };
-                // The partner can start to turn away before the outside
-                // car draws level. Remember the two numbers over the last
-                // stop gap. Do not change the controls on the approach.
+                // The partner can finish its turn before the outside car
+                // draws level. Remember the pair during the approach if
+                // the partner turns away or already runs parallel.
                 if let Some(car) = outside
                     .as_ref()
                     .filter(|v| (-STOP_GAP_M..0.).contains(&v.gap))
                 {
+                    let parallel = closing.abs() <= PARALLEL_MPS
+                        && other.yaw_rate == 0.
+                        && angle.sin().abs() <= 1e-6
+                        && angle.cos() > 0.;
                     if car.passing(PACE)
-                        && closing > 0.
                         && lateral > 0.
-                        && side * other.yaw_rate > 0.
+                        && (parallel || (closing > 0. && side * other.yaw_rate > 0.))
                         && (lead - STOP_GAP_M).abs() <= RESPONSE_S * COAST_MARGIN_MPS
                     {
                         crossings[i].passing_pair = Some(pair_for(car));
@@ -821,18 +825,20 @@ impl RollingField {
                     // that crosses the lane before the bend still needs
                     // the rear gap during the pass.
                     let clear_at_finish = closing > 0. && lateral > lane_time * closing + 0.5;
-                    // Check for the bend from the nose of our car.
-                    // Both cars must already hold the stop gap.
-                    let guard = if (enters || continues)
+                    // A new crossing needs a bend in view. Keep the gap
+                    // for the same pair even on a longer straight. The
+                    // pass must still finish on the straight.
+                    let guard = if (continues
+                        || (enters
+                            && !lane.straight_between(
+                                progress,
+                                progress + STRAIGHT_M + body.half_length,
+                                sin,
+                                cos,
+                            )))
                         && speed.max(forward) <= LANE_SPEED - COAST_MARGIN_MPS
                         && gain.abs() <= COAST_MARGIN_MPS
                         && (lead - STOP_GAP_M).abs() <= RESPONSE_S * COAST_MARGIN_MPS
-                        && !lane.straight_between(
-                            progress,
-                            progress + STRAIGHT_M + body.half_length,
-                            sin,
-                            cos,
-                        )
                         && (slow(lane_time) || clear_at_finish)
                     {
                         RearGuard::Lane
@@ -1021,6 +1027,8 @@ mod tests {
             ));
             assert!(!allow(Some(pair), side, -turn, 0.1));
             assert!(allow(Some(pair), side, 0., -1e-12));
+            assert!(allow(Some(pair), side, 0., -PARALLEL_MPS));
+            assert!(!allow(Some(pair), side, 0., (-PARALLEL_MPS).next_down()));
             assert!(!allow(Some(pair), side, turn, -0.1));
             assert!(!allow(Some(pair), side, 0.2 * side, 0.1));
         }
