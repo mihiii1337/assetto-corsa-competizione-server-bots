@@ -18,8 +18,21 @@ pub(super) fn line_name(path: &Path) -> Option<&str> {
 
 /// Only a racing line can select local sector and position files.
 pub fn open(path: &Path, gates: Option<[f64; 3]>) -> Result<ClosedCourse, String> {
+    open_map(path, gates, false)
+}
+
+/// A controller that selects a measured layout must not get a flat road
+/// if the position file is absent when the reader opens it.
+pub(super) fn open_map(
+    path: &Path,
+    gates: Option<[f64; 3]>,
+    measured: bool,
+) -> Result<ClosedCourse, String> {
     let file = File::open(path).map_err(|_| "Cannot open the track file.")?;
     let Some(prefix) = line_name(path) else {
+        if measured {
+            return Err("Use a racing line with a position file.".into());
+        }
         return read(file, gates);
     };
     let points = line_points(file)?;
@@ -28,13 +41,18 @@ pub fn open(path: &Path, gates: Option<[f64; 3]>) -> Result<ClosedCourse, String
         Err(err) if err.kind() == ErrorKind::NotFound => None,
         Err(_) => return Err("Cannot open the sector file.".into()),
     };
+    if measured && timing.is_none() && gates.is_none() {
+        return Err(format!(
+            "Set both sectors in {prefix}-segments.json or supply three timing distances."
+        ));
+    }
     let course = prepare(Outline { points, timing }, gates)?;
     let positions = path.with_file_name(format!("{prefix}-positions.csv"));
     match File::open(&positions) {
         Ok(file) => {
             recorded_heights(course, file).map_err(|e| format!("Check {prefix}-positions.csv. {e}"))
         }
-        Err(err) if err.kind() == ErrorKind::NotFound => Ok(course),
+        Err(err) if !measured && err.kind() == ErrorKind::NotFound => Ok(course),
         Err(_) => Err(format!("Cannot open {prefix}-positions.csv.")),
     }
 }
@@ -90,14 +108,28 @@ fn sector_ends(file: impl Read) -> Result<Option<[f64; 2]>, String> {
         sectors: Option<[f64; 2]>,
     }
     fn ends<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<[f64; 2]>, D::Error> {
-        let fields = std::collections::BTreeMap::<String, serde_json::Value>::deserialize(d)?;
-        let get = |key| {
-            fields
-                .get(key)
-                .and_then(serde_json::Value::as_f64)
-                .ok_or_else(|| serde::de::Error::custom("Missing sector position."))
-        };
-        Ok(Some([get("s1End")?, get("s2End")?]))
+        // Demand a map. Derived structs also accept positional arrays.
+        // Deserialize directly so a second value cannot replace the first.
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct Ends {
+            s1_end: f64,
+            s2_end: f64,
+        }
+        struct Object;
+        impl<'de> serde::de::Visitor<'de> for Object {
+            type Value = Ends;
+
+            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str("a sector object")
+            }
+
+            fn visit_map<A: serde::de::MapAccess<'de>>(self, map: A) -> Result<Ends, A::Error> {
+                Ends::deserialize(serde::de::value::MapAccessDeserializer::new(map))
+            }
+        }
+        let fields = d.deserialize_map(Object)?;
+        Ok(Some([fields.s1_end, fields.s2_end]))
     }
     let data = text(file, "sector")?;
     let err = "Check sectors.s1End and sectors.s2End in the sector file.";
@@ -260,6 +292,9 @@ mod tests {
         assert_eq!(sector_ends(&valid[..]).unwrap(), Some([0.33, 0.71]));
         for data in [
             r#"{"sectors":null}"#,
+            r#"{"sectors":{"s1End":0.25,"s1End":0.28,"s2End":0.7}}"#,
+            r#"{"sectors":{"s1End":0.25,"s2End":0.7,"s2End":0.8}}"#,
+            r#"{"sectors":[0.25,0.7]}"#,
             r#"{"sectors":{"s1End":0.26}}"#,
             r#"{"sectors":[0.26,0.71]}"#,
             r#"{"sectors":{"s1End":"0.3","s2End":0.71}}"#,

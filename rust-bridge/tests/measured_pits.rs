@@ -171,6 +171,91 @@ fn reject(args: &[&str]) {
 }
 
 #[test]
+fn select_measured_pits_by_exact_server_id_without_fallbacks() {
+    let root = std::env::temp_dir().join(format!("server layout {}", std::process::id()));
+    fs::create_dir(&root).unwrap();
+    let path = |suffix: &str| root.join(format!("spielberg{suffix}"));
+    let folder = root.to_str().unwrap();
+    let args = ["--server-track", "red_bull_ring", folder, "--motion", "1"];
+    let pts = server_bots_sim::mixed_course::mixed_loop();
+    let mut line = String::from("x,z\n");
+    for [x, z] in &pts {
+        writeln!(&mut line, "{x},{z}").unwrap();
+    }
+    fs::write(path("-raceline.csv"), line).unwrap();
+    fs::write(path(".private.lane.json"), layout().to_string()).unwrap();
+    let sectors = path("-segments.json");
+    fs::write(&sectors, r#"{"sectors":{"s1End":0.26,"s2End":0.71}}"#).unwrap();
+    reject(&args); // No height.
+    let route = server_bots_sim::driver::CircuitLine::new(&pts).unwrap();
+    let mut height = String::from("tick,x_m,y_m,z_m\n");
+    for tick in 0..((route.length_m() + 60.) * 5.) as usize {
+        let [x, z] = route.point((42. + tick as f64 / 5.).rem_euclid(route.length_m()));
+        writeln!(&mut height, "{tick},{x},0,{z}").unwrap();
+    }
+    fs::write(path("-positions.csv"), height).unwrap();
+    let commands = [
+        json!({"op":"pits","session":"qualifying","epoch":1,"releaseMs":3000,
+            "cars":[{"number":105,"slot":19},{"number":112,"slot":2}]})
+        .to_string(),
+        json!({"op":"advance","epoch":1,"ticks":1}).to_string(),
+    ];
+    let check = |options: &[&str]| {
+        let rows = common::run_with(&commands, options);
+        let cars = rows[1]["motion"][0]["cars"].as_array().unwrap();
+        assert_eq!(cars.len(), 2);
+        for (number, slot, station) in [(105, 19, -80.), (112, 2, -45.)] {
+            let car = cars.iter().find(|c| c["number"] == number).unwrap();
+            assert_eq!(car["slot"], slot);
+            for (axis, value) in ["xM", "yM", "zM"].into_iter().zip(point(station, 18.)) {
+                assert!((car[axis].as_f64().unwrap() - value).abs() < 1e-5);
+            }
+        }
+    };
+    check(&args);
+    for id in ["spielberg", "Red_Bull_Ring", "../red_bull_ring"] {
+        reject(&["--server-track", id, folder]);
+    }
+    fs::write(&sectors, "{}").unwrap();
+    reject(&args);
+    let timing = [args.as_slice(), &["--timing", "100", "800", "1415"]].concat();
+    check(&timing);
+    let mut drive = String::from("tick,x_m,y_m,z_m\n");
+    for t in 0..=2500 {
+        let [x, y, z] = point(-70. + f64::from(t) / 10., 12.);
+        writeln!(&mut drive, "{t},{x},{y},{z}").unwrap();
+    }
+    fs::write(path("-drive.csv"), drive).unwrap();
+    reject(&timing); // Mixed sources.
+    fs::remove_file(path(".private.lane.json")).unwrap();
+    reject(&timing); // No markers.
+    let markers = json!({"boxes":boxes(),"startTick":0,"limitEndTick":700,"yieldTick":1200,
+        "joinTick":2500,"extendBackM":30,"speedLimitKmh":50});
+    fs::write(path("-markers.json"), markers.to_string()).unwrap();
+    check(&timing);
+    let files = [
+        "-drive.csv",
+        "-markers.json",
+        "-segments.json",
+        "-positions.csv",
+        "-raceline.csv",
+    ];
+    let gp = |suffix: &str| root.join(format!("nurburgring{suffix}"));
+    for suffix in files {
+        fs::rename(path(suffix), gp(suffix)).unwrap();
+    }
+    let mut variant = timing;
+    variant[1] = "nurburgring";
+    check(&variant);
+    variant[1] = "nurburgring_24h";
+    reject(&variant);
+    for suffix in files {
+        fs::remove_file(gp(suffix)).unwrap();
+    }
+    fs::remove_dir(root).unwrap();
+}
+
+#[test]
 fn reject_wrong_track_and_invalid_markers_or_boxes() {
     let file = Input::new("invalid.json", "{}");
     for (key, value) in [

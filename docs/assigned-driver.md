@@ -22,6 +22,42 @@ The reader selects the local car by its full ID. The standalone driver accepts r
 
 In Rust, call `Assignment::read(message, track_id)`. Use `pit_entry()` for a pit session and `local_car()` for a race.
 
+## Select a local layout by server ID
+
+Use the standalone driver from the current source. This option runs offline. The controller must use the same track ID for the welcome check and the field.
+
+1. Check each welcome with [`--assignment`](#read-a-pit-assignment). Keep the assigned number and slot together.
+2. Find the file name in the table below. Put the files for that circuit in one local folder outside Git.
+3. Start the field with the exact server ID and the folder. For example, use this command for the Red Bull Ring.
+
+```powershell
+.\driver.exe --field --server-track red_bull_ring ".\tracks" --timing default
+```
+
+4. Send the [pit command](#start-in-the-pits) with the assigned numbers and slots. Check the reply before you advance the cars.
+5. For the race, use the [grid order](#use-a-server-grid-and-clock). Start a new process if the circuit changes.
+
+For this example, supply `spielberg-raceline.csv`, `spielberg-positions.csv` and `spielberg-segments.json`. The driver requires a [height recording](local-outlines.md#add-height-from-a-recorded-drive). The sector file must give both `s1End` and `s2End`. If there are no sector positions, supply `--timing start_m first_m second_m` with three distances in metres. The option `--timing default` alone cannot supply missing sector positions.
+
+Use one of these two sources for the pit lane.
+
+- A [lane file](local-outlines.md#record-pit-boxes-and-height-on-windows), for example `spielberg.private.lane.json`.
+- A [recorded drive and its markers](measured-pits.md), for example `spielberg-drive.csv` and `spielberg-markers.json`.
+
+Keep the two sources in separate folders. Do not add a map or pit option to this command. The driver stops if the ID is unknown, a required file is missing or the two sources are mixed.
+
+| Server ID | File name before the suffix |
+| --- | --- |
+| `barcelona` | `catalunya` |
+| `cota` | `austin` |
+| `hungaroring` | `budapest` |
+| `nurburgring_24h` | `nordschleife` |
+| `red_bull_ring` | `spielberg` |
+| `brands_hatch`, `laguna_seca`, `mount_panorama`, `oulton_park`, `paul_ricard`, `watkins_glen` | Replace the underscore with a hyphen. |
+| `donington`, `imola`, `indianapolis`, `kyalami`, `misano`, `monza`, `nurburgring`, `silverstone`, `snetterton`, `spa`, `suzuka`, `valencia`, `zandvoort`, `zolder` | Use the ID without changes. |
+
+The name selects the files. It cannot confirm their origin or the order of the boxes. Check the positions, pit markers and timing lines in the game. The server supplies a box number only. The local file supplies its coordinates.
+
 ## Drive two cars
 
 [Build the standalone driver](../BUILDING.md#build-the-standalone-driver). Run the following example in PowerShell 7 from the repository root. Leave the live driver in the Windows package in its original folder.

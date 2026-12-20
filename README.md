@@ -84,7 +84,9 @@ The Windows package includes its native runtime. No Python installation or Rust 
 
 ## Supported tracks
 
-**Offline race · 25/25 layouts tested with local outlines.** [Build the current source and select a local map](docs/local-outlines.md). You can use a racing line in CSV format without conversion to JSON. Preview 9 has no map selector. These tests use flat roads and local timing lines. Track files are not included.
+**Offline race · 25/25 layouts tested with local outlines.** [Build the current source and select a local map](docs/local-outlines.md). You can use a racing line in CSV format without conversion to JSON. Preview 9 has no map selector. Track files are not included.
+
+The standalone driver can [select local files by server track ID](docs/assigned-driver.md#select-a-local-layout-by-server-id). Offline tests used recorded heights and 24 cars on each of the 25 circuits. Spa required a separate test line for 24 boxes. The Nürburgring 24h test used estimated sector positions. The tests do not confirm the order of the boxes in the game.
 
 **Height from a recording.** The viewer and the standalone driver can [add height to a racing line](docs/local-outlines.md#add-height-from-a-recorded-drive). Put a matching `<track>-positions.csv` beside `<track>-raceline.csv`. You can also [import road height from a saved replay](docs/local-outlines.md#import-height-from-a-saved-replay) with `driver --import-height track-raceline.csv session.rpy`. Local replay tests covered Indianapolis, Misano, Nürburgring GP and the Red Bull Ring. On Windows, the current source can also [record a lap during single-player practice](docs/local-outlines.md#record-height-during-practice-on-windows). These commands do not create a live profile.
 
