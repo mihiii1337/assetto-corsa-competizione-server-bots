@@ -624,6 +624,12 @@ On a straight, the driver can also use the estimate to apply the brakes before t
 - Check if the other car can reach the lane margin in less than 2 s with this correction. Apply the usual low speed limit for a crossing car. Keep the original position, heading and velocity for all other checks.
 - Keep the same angle between reports. Discard it at the next measurement, when the report is missing or when the total age reaches 100 ms.
 
+On a straight, a faster car can pass on the outside while the other car in the row moves behind the local car. Braking for the outside car can cause contact with the car behind. The relay can give the heading and velocity of the outside car with a body turn rate of zero.
+
+For a zero turn rate, the driver can use a straight path for the outside car. If the other car in the row closes the gap, the driver allows 0.1 s at the current closing speed. It must then have space to match the speed of that car at 6 m/s² and keep more than 0.30 m between the cars along the road. The heading and velocity of the outside car must both point away from the local lane. The side clearance must exceed 0.10 m. The driver includes the angle of the outside car in this check.
+
+At the formation speed limit, the outside car must move more than 6 m ahead in one second. The road must stay straight up to the nose of that car when the gap reaches 6 m. The driver checks the conditions again at each step. Other speed limits still apply.
+
 When the rear gap is active, the driver can move the steering target by up to 0.06 m to give the outside car more space. The tail of that car can move inwards when it turns away. Both cars must still be in the report. A different server ID cannot continue the steering correction for the same race number.
 
 - For the additional correction, the partner must stay more than 6 m behind for the next 0.5 s at the current relative speed.

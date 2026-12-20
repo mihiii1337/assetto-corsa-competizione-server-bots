@@ -118,7 +118,7 @@ fn outward_pass(
     let rate = side * other.yaw_rate;
     let turn = rate * PREVIEW_S;
     let radius = other.half_length.hypot(other.half_width);
-    if rate <= 0.
+    if rate < 0.
         || turn >= std::f64::consts::FRAC_PI_2
         || along <= 0.
         || outward < 0.
@@ -434,6 +434,10 @@ impl Route {
                             && pass.outward_side == side
                             && b > 0.
                             && side * a > 0.
+                            // The relay can supply heading and velocity
+                            // without a turn rate. Use a straight path
+                            // only if both point out of the lane.
+                            && (other.yaw_rate != 0. || (a.abs() > 1e-6 && -closing > 1e-6))
                             && outward_pass(
                                 body,
                                 other,
@@ -1447,6 +1451,42 @@ mod tests {
                     },
                 )
             };
+            // The relay can report the direction of travel without
+            // a turn rate. Keep the checks for the nose and the bend.
+            let diagonal = Body {
+                yaw_rate: 0.,
+                ..outside
+            };
+            assert!(limit(22., side, &[diagonal]).is_infinite());
+            assert!(limit(18., side, &[diagonal]) < 15.);
+            for unsafe_pass in [
+                Body {
+                    yaw: yaw + side * 0.000_000_5,
+                    ..diagonal
+                },
+                Body {
+                    yaw: yaw - side * 0.04,
+                    ..diagonal
+                },
+                Body {
+                    velocity: xy(28., 0.000_000_5),
+                    ..diagonal
+                },
+                Body {
+                    velocity: xy(28., -1.),
+                    ..diagonal
+                },
+                Body {
+                    center: xy(1., 2.15),
+                    ..diagonal
+                },
+                Body {
+                    velocity: xy(24., 1.),
+                    ..diagonal
+                },
+            ] {
+                assert!(limit(70., side, &[unsafe_pass]) < 15., "{unsafe_pass:?}");
+            }
             // On entry the centre moves out at only 0.14 m/s.
             // The projected width includes the current angle. At
             // 0.12 rad/s allow another 14.5 mm for the tail.
