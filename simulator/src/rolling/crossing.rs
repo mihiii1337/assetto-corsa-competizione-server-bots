@@ -71,36 +71,21 @@ pub(super) struct RearReserve {
 }
 
 impl RearReserve {
-    pub(super) fn same_sources(&self, numbers: &[u16], step: super::TrafficStep<'_>) -> bool {
-        match (self.server_ids, step) {
-            (_, super::TrafficStep::Projected) => true,
-            (None, super::TrafficStep::Measured(_)) => true,
-            (Some(ids), super::TrafficStep::Relay(_, reports)) => {
-                [self.pair.partner, self.pair.outside]
-                    .into_iter()
-                    .zip(ids)
-                    .all(|(number, id)| {
-                        numbers
-                            .iter()
-                            .position(|&n| n == number)
-                            .is_none_or(|i| reports[i].server_id == id)
-                    })
-            }
-            _ => false,
-        }
+    pub(super) fn same_sources(&self, sources: &[(u16, u16)]) -> bool {
+        let Some([partner, outside]) = self.server_ids else {
+            return sources.is_empty();
+        };
+        !sources.is_empty()
+            && sources.iter().all(|&(number, id)| {
+                (number != self.pair.partner || id == partner)
+                    && (number != self.pair.outside || id == outside)
+            })
     }
 
-    pub(super) fn record_sources(&mut self, numbers: &[u16], step: super::TrafficStep<'_>) {
-        if let super::TrafficStep::Relay(_, reports) = step {
-            let id = |number| {
-                numbers
-                    .iter()
-                    .position(|&n| n == number)
-                    .map(|i| reports[i].server_id)
-            };
-            if let (Some(partner), Some(outside)) = (id(self.pair.partner), id(self.pair.outside)) {
-                self.server_ids = Some([partner, outside]);
-            }
+    pub(super) fn record_sources(&mut self, sources: &[(u16, u16)]) {
+        let id = |number| sources.iter().find(|p| p.0 == number).map(|p| p.1);
+        if let (Some(partner), Some(outside)) = (id(self.pair.partner), id(self.pair.outside)) {
+            self.server_ids = Some([partner, outside]);
         }
     }
 
@@ -418,9 +403,7 @@ impl OutsideCar {
             _ => return None,
         };
         Some(RearReserve {
-            server_ids: previous
-                .filter(|old| old.pair == pair)
-                .and_then(|old| old.server_ids),
+            server_ids: None,
             matched_speed: None,
             pair,
             mode,
@@ -2198,10 +2181,9 @@ mod tests {
         assert!(lane.straight(160., 0., 1.));
     }
 
-    #[test]
-    fn start_a_short_preview_only_on_a_measured_step() {
+    fn straight_with_a_rear_row(end_m: f64) -> (RollingField, Body) {
         use crate::rolling::{schedule::Schedule, Circuit, Phase, Road, TrafficStep};
-        let line = [[0., 0.], [220., 0.], [600., 30.]];
+        let line = [[0., 0.], [end_m, 0.], [600., 30.]];
         let road = Road::new(&line, 6.).unwrap();
         let mut field = RollingField::new(&[1, 3, 4], &line, 140., &road).unwrap();
         field.schedule = Some(Schedule::new(
@@ -2215,7 +2197,7 @@ mod tests {
             Some(200.),
             0.,
         ));
-        let mut partner = Body {
+        let partner = Body {
             center: [140., -OFFSET_M],
             velocity: [15., 0.],
             ..Vehicle::default().body()
@@ -2226,6 +2208,58 @@ mod tests {
             assert!(field.samples()[0].tick < u64::from(10 * HZ));
             field.step(Phase::Formation).unwrap();
         }
+        (field, partner)
+    }
+
+    #[test]
+    fn keep_the_source_ids_when_a_pass_starts_on_a_projected_step() {
+        use crate::rolling::{EntryTurn, TrafficStep};
+        let (mut field, mut partner) = straight_with_a_rear_row(320.);
+        let [x, y] = field.samples()[0].center;
+        let ids = [12, 17].map(|server_id| EntryTurn {
+            server_id,
+            ..EntryTurn::default()
+        });
+        let mut outside = Body {
+            center: [x - 6.15, y + 2.05],
+            velocity: [30., 0.],
+            ..Vehicle::default().body()
+        };
+        partner.center = [x - 5.08, y - 2.56];
+        partner.velocity = [10.5, 0.8];
+        partner.yaw = 0.8_f64.atan2(10.5);
+        let command = |field: &mut RollingField, partner, outside, step| {
+            field.form_commands(&[0.; 3], &[partner, outside], &[2, 200], step);
+            field.positions[0].rear_reserve
+        };
+        assert!(command(&mut field, partner, outside, TrafficStep::Relay(&[], &ids)).is_none());
+        let project = |partner: &mut Body, outside: &mut Body, dt: f64| {
+            partner.center[0] += (10.5 - PACE) * dt;
+            partner.center[1] += 0.8 * dt;
+            outside.center[0] += (30. - PACE) * dt;
+        };
+        project(&mut partner, &mut outside, 0.005);
+        let plan = command(&mut field, partner, outside, TrafficStep::Projected).unwrap();
+        assert!(plan.mode == GapMode::EarlyEntry);
+        // At 30 ms the outside car is too close for a new pass.
+        project(&mut partner, &mut outside, 0.025);
+        assert!(command(&mut field, partner, outside, TrafficStep::Relay(&[], &ids)).is_some());
+        let mut changed = ids;
+        changed[1].server_id += 1;
+        assert!(command(
+            &mut field,
+            partner,
+            outside,
+            TrafficStep::Relay(&[], &changed)
+        )
+        .is_none());
+    }
+
+    #[test]
+    fn start_a_short_preview_only_on_a_measured_step() {
+        use crate::rolling::TrafficStep;
+        let (mut field, mut partner) = straight_with_a_rear_row(220.);
+        let measured = TrafficStep::Measured(&[]);
         // The partner can move 0.200 m towards the lane before
         // it straightens. The initial clearance is 0.220 m.
         let [x, y] = field.samples()[0].center;

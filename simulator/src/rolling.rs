@@ -225,6 +225,9 @@ pub struct RollingField {
     field: Field,
     motion: MotionSink,
     positions: Vec<Position>,
+    // Keep the IDs for passes that start between two relay reports.
+    // The turn estimate still applies only on the measured step.
+    relay_sources: Vec<(u16, u16)>,
     circuit: Option<Circuit>,
     // Optional timing for controllers that share a one-lap formation.
     schedule: Option<schedule::Schedule>,
@@ -298,6 +301,7 @@ impl RollingField {
             field,
             motion,
             positions,
+            relay_sources: Vec::new(),
             circuit: None,
             schedule: None,
             lanes,
@@ -497,10 +501,21 @@ impl RollingField {
         let mut reductions = [0.; crate::field::MAX_CARS];
         let mut limits = [f64::INFINITY; crate::field::MAX_CARS];
         let mut crossings = [Crossing::default(); crate::field::MAX_CARS];
-        for pos in &mut self.positions {
-            pos.rear_reserve = pos
-                .rear_reserve
-                .filter(|plan| plan.same_sources(numbers, step));
+        if !matches!(step, TrafficStep::Projected) {
+            self.relay_sources.clear();
+            if let TrafficStep::Relay(_, reports) = step {
+                self.relay_sources.extend(
+                    numbers
+                        .iter()
+                        .zip(reports)
+                        .map(|(&number, report)| (number, report.server_id)),
+                );
+            }
+            for pos in &mut self.positions {
+                pos.rear_reserve = pos
+                    .rear_reserve
+                    .filter(|plan| plan.same_sources(&self.relay_sources));
+            }
         }
         let mut front = self.crossing_rows(traffic, numbers, &mut crossings);
         // Only a committed speed plan can continue if reports stop.
@@ -512,7 +527,7 @@ impl RollingField {
             pos.outside_pass = crossing.outside_pass;
             pos.rear_reserve = crossing.rear_reserve;
             if let Some(reserve) = &mut pos.rear_reserve {
-                reserve.record_sources(numbers, step);
+                reserve.record_sources(&self.relay_sources);
             }
             pos.rear_gap = crossing.rear_gap;
             pos.passing_pair = crossing.passing_pair;
