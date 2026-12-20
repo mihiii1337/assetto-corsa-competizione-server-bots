@@ -60,7 +60,7 @@ impl PreparedPits {
             .any(|(_, exit, _)| exit.heights.is_some())
     }
 
-    pub(super) fn check_clearance(&self) -> Result<(), String> {
+    pub(super) fn check_clearance(&self) -> Result<bool, String> {
         let join_m = self.join_m;
         let mut field = PitField::empty(vec![], 0)?;
         for (slot, _, route) in &self.routes {
@@ -70,7 +70,7 @@ impl PreparedPits {
                 stalled: false,
             })?;
         }
-        field.check_release_order()?;
+        let independent = field.check_release_order()?;
         // A driver can stop beyond the initial reservation and block a
         // parked car. Check the full lane even for an unassigned box.
         for (slot, exit, route) in &self.routes {
@@ -82,7 +82,7 @@ impl PreparedPits {
                 }
             }
         }
-        Ok(())
+        Ok(independent)
     }
 
     pub(super) fn exit(&self, slot: u8) -> Result<(Exit, Route), String> {
@@ -155,12 +155,17 @@ impl ClosedCourse {
     }
 
     pub(super) fn check_pit_routes(mut self, pits: PreparedPits) -> Result<Self, String> {
+        self.install_pit_routes(pits)?;
+        Ok(self)
+    }
+
+    pub(super) fn install_pit_routes(&mut self, pits: PreparedPits) -> Result<(), String> {
         let (join_m, yield_m) = (pits.join_m, pits.yield_m);
         let slots: Vec<_> = pits.routes.iter().map(|r| r.0).collect();
         self.pits = Some(pits);
         // Use the same driver, slope and steering as the actual session.
         // Reuse the circuit line. Keep all trial times out of the session.
-        let mut trial = PracticeField::new_at(&self, &slots[..1], 0)?;
+        let mut trial = PracticeField::new_at(self, &slots[..1], 0)?;
         let mut plans = Vec::with_capacity(slots.len());
         for (index, slot) in slots.into_iter().enumerate() {
             if index > 0 {
@@ -177,7 +182,7 @@ impl ClosedCourse {
                 exit.merge = Some(plan);
             }
         }
-        Ok(self)
+        Ok(())
     }
 }
 

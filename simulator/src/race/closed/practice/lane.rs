@@ -74,7 +74,7 @@ impl Lane {
         line: &CircuitLine,
         box_pos: Point,
         limit: f64,
-        steep: bool,
+        power: i32,
     ) -> Result<(Exit, Route), String> {
         let at = self.project(box_pos);
         let foot = self.position(at);
@@ -111,8 +111,8 @@ impl Lane {
                 box_pos
             } else {
                 // A steeper departure gives more space beside the next
-                // parked car. Both curves reach the lane with zero slope.
-                let offset = (1. - u).powi(if steep { 4 } else { 2 });
+                // parked car. All curves reach the lane with zero slope.
+                let offset = (1. - u).powi(power);
                 std::array::from_fn(|k| lane[k] + (box_pos[k] - foot[k]) * offset)
             };
             if course
@@ -192,7 +192,7 @@ pub(super) struct Approach {
 impl ClosedCourse {
     /// Install and test a common lane. A world layout does not use
     /// offsets from the circuit until the handover.
-    pub fn with_pit_lane(self, layout: PitLane) -> Result<Self, String> {
+    pub fn with_pit_lane(mut self, layout: PitLane) -> Result<Self, String> {
         let PitLane {
             mut lane,
             boxes,
@@ -348,7 +348,7 @@ impl ClosedCourse {
             approach,
             routes: vec![],
         };
-        let build = |pits: &mut PreparedPits, steep| -> Result<(), String> {
+        let build = |pits: &mut PreparedPits, power| -> Result<(), String> {
             pits.routes.clear();
             for &(slot, position) in &boxes {
                 if !(1..=MAX_CARS as u8).contains(&slot)
@@ -358,7 +358,7 @@ impl ClosedCourse {
                     return Err(format!("Invalid or repeated pit box {slot}."));
                 }
                 let (exit, route) = lane
-                    .route(&self, &line, position, limit, steep)
+                    .route(&self, &line, position, limit, power)
                     .map_err(|e| format!("Pit box {slot}. {e}"))?;
                 if pits.yield_m - pits.limit_end_m < 30.
                     && pits.yield_m - 30. - exit.samples[0][1] < 18.
@@ -371,13 +371,27 @@ impl ClosedCourse {
             }
             Ok(())
         };
-        build(&mut pits, false)?;
-        if let Err(first) = pits.check_clearance() {
-            // Keep existing departures if they work. Try one alternative
-            // for the full field before rejecting closely spaced boxes.
-            build(&mut pits, true)
+        build(&mut pits, 2)?;
+        let independent = match pits.check_clearance() {
+            Ok(all) => all,
+            Err(first) => build(&mut pits, 4)
                 .and_then(|()| pits.check_clearance())
-                .map_err(|_| first)?;
+                .map_err(|_| first)?,
+        };
+        // A valid sequence can still require a player to leave first.
+        // Test the turn and merge for each car with all boxes occupied.
+        // Keep the original routes if the alternative fails any test.
+        if !independent {
+            let mut candidate = PreparedPits {
+                routes: Vec::new(),
+                ..pits
+            };
+            if build(&mut candidate, 6).is_ok()
+                && candidate.check_clearance() == Ok(true)
+                && self.install_pit_routes(candidate).is_ok()
+            {
+                return Ok(self);
+            }
         }
         self.check_pit_routes(pits)
     }

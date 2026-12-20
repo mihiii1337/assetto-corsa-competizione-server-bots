@@ -181,7 +181,8 @@ pub(crate) fn crossing(car: &Vehicle, own: Body, other: Body) -> Option<(f64, f6
 /// reach lane speed near `merge`. Invalid input prevents release.
 ///
 /// Project moving traffic along its current velocity. Allow for acceleration
-/// and one extra second of travel. This cannot predict a change of course
+/// and one extra second of travel. For drift up to 2 mm/s outside the lane,
+/// use the measured sweep only. This cannot predict a change of course
 /// or a new departure from rest.
 pub fn clear_to_merge(
     merge: [f64; 2],
@@ -207,15 +208,6 @@ pub fn clear_to_merge(
         let [x, y] = lane([car.center[0] - merge[0], car.center[1] - merge[1]]);
         let [vx, vy] = lane(car.velocity);
         let speed = vx.hypot(vy);
-        // Sweep the entire segment up to v*t + a*t²/2. A car at rest
-        // occupies only its current position, including in adjacent boxes.
-        let extra = if speed > 0.0 {
-            0.5 * ACCEL_MPS2 * horizon * horizon / speed
-        } else {
-            0.0
-        };
-        let (dx, dy) = (vx * (horizon + extra), vy * (horizon + extra));
-
         // Project the rectangle onto both lane axes. If the car turns at its
         // current rate, a corner moves at most its arc length about the centre.
         let (sin, cos) = (car.yaw - heading).sin_cos();
@@ -223,6 +215,23 @@ pub fn clear_to_merge(
         let arc = radius * car.yaw_rate.abs() * horizon;
         let length = car.half_length * cos.abs() + car.half_width * sin.abs();
         let width = car.half_length * sin.abs() + car.half_width * cos.abs();
+        let side = HALF_WIDTH + (width + arc).min(radius);
+
+        // Sweep the entire segment up to v*t + a*t²/2. A car at rest
+        // occupies only its current position, including in adjacent boxes.
+        // A parked car can report a drift of 1 mm/s. Keep its measured
+        // sweep and rotation. Do not project a new departure from this
+        // drift alone (90 m of extra travel over six seconds).
+        // Preserve the acceleration allowance for traffic in the lane.
+        let end_y = y + vy * horizon;
+        let adjacent = (y > side && end_y > side) || (y < -side && end_y < -side);
+        let extra = if speed > 0. && (!adjacent || speed > 0.002) {
+            0.5 * ACCEL_MPS2 * horizon * horizon / speed
+        } else {
+            0.0
+        };
+        let (dx, dy) = (vx * (horizon + extra), vy * (horizon + extra));
+
         if ![x, y, dx, dy, radius, length, width]
             .into_iter()
             .all(f64::is_finite)
@@ -230,7 +239,6 @@ pub fn clear_to_merge(
             return false;
         }
         let reach = (length + arc).min(radius);
-        let side = HALF_WIDTH + (width + arc).min(radius);
 
         // Clip to the same fraction of the segment on both axes. A crossing
         // between the two endpoints must also prevent release.
@@ -280,6 +288,30 @@ mod tests {
         assert!(clear([passed, parked, car(-12.0, -4.5, 0.0, 0.0)]));
         assert!(!clear([passed, parked, car(-15.0, 0.0, 0.0, 0.0)]));
         assert!(!clear([car(6.0, 0.0, -12.0, 0.0)]));
+    }
+
+    #[test]
+    fn keep_the_measured_sweep_for_a_parked_car() {
+        assert!(clear([car(-12., 5., 0., -0.001)]));
+        assert!(!clear([car(-12., 2.754, 0., -0.001)]));
+        assert!(!clear([car(-12., 5., 0., -0.003)]));
+        assert!(!clear([car(-40., 0., 0.001, 0.)]));
+        // Drift can reach the lane before the start of the reservation.
+        for sign in [-1., 1.] {
+            assert!(!clear([car(-22., sign * 2.751, 0.001, -sign * 0.0004)]));
+            assert!(clear([car(-22., sign * 2.753, 0.001, -sign * 0.0004)]));
+        }
+    }
+
+    #[test]
+    fn allow_for_acceleration_when_a_corner_extends_into_the_lane() {
+        let yaw = -0.2_f64;
+        let mut angled = car(-22., 3., 0.001 * yaw.cos(), 0.001 * yaw.sin());
+        angled.yaw = yaw;
+        assert!(!clear([angled]));
+        angled.yaw = 0.;
+        angled.yaw_rate = -0.04;
+        assert!(!clear([angled]));
     }
 
     #[test]

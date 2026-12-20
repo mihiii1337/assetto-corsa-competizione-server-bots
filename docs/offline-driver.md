@@ -72,7 +72,7 @@ The [tests](../simulator/tests/crossing.rs) use level roads and straight paths. 
 
 Give one waiting car at a time permission to leave a shared lane of boxes. Keep the permission until departure. The caller must prevent conflicting departures from adjacent boxes.
 
-The [release check](../simulator/src/traffic.rs) reserves a straight lane from 18 m before the merge to 3 m after it. The lane extends 1.75 m to each side. The check includes the dimensions of each other car. It projects traffic along its current direction of travel for five seconds plus one second of reserve. It allows for acceleration of 5 m/s². This estimate cannot predict sudden changes of direction or a new start from rest.
+The [release check](../simulator/src/traffic.rs) reserves a straight lane from 18 m before the merge to 3 m after it. The lane extends 1.75 m to each side. The check includes the dimensions of each other car. It projects traffic along its current direction of travel for five seconds plus one second of reserve. It allows for acceleration of 5 m/s². If the full car stays outside the lane width and its speed is 2 mm/s or less, the check uses only the measured movement and rotation. This estimate cannot predict sudden changes of direction or a new start from rest.
 
 Before release, the driver also checks the turn between the box and the lane. It projects the dimensions of nearby cars onto the local direction at each sample. It allows 0.75 m for path error and 0.25 m for sample spacing. A car in the next box can block this turn even when the lane is empty.
 
