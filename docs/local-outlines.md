@@ -19,6 +19,26 @@ You can use the [RaceIQ track folder](https://github.com/SpeedHQ/RaceIQ/tree/36a
 
 Use **Local CSV** for a 400 Hz position recording alone. Use **Track map** for a racing line. Use UTF-8. The maximum size of each map or sector file is 8 MiB.
 
+## Measure sector positions on Windows
+
+Use the standalone driver from this source. Use a timed practice session in single-player mode. You do not need a server or a broadcast connection.
+
+1. Copy the racing line to a new local folder. Use the [file name for the circuit](assigned-driver.md#select-a-local-layout-by-server-id). The first point must be at the finish. Keep the original files.
+2. Select the same circuit in the game. Add at least three opponents. Allow time for the cars to leave the pits and complete a lap.
+3. In the garage, start the recorder. For example, use this command for Zolder.
+
+   ```powershell
+   .\driver.exe --record-sectors ".\tracks\zolder-raceline.csv" 250
+   ```
+
+4. Select **Drive** within five minutes. You can stay in the garage. Keep the same session open until the command ends. The optional duration is 60 to 1,200 seconds of practice time. The default is 300 seconds. For the 24-hour Nürburgring layout, allow at least 900 seconds.
+5. Check the number of cars in the report. The recorder creates `zolder-segments.json` next to the racing line. It does not replace a file. The output contains only the two sector fractions.
+6. Test the new file with the same racing line, heights and pit lane in a separate local folder. Select **Refresh** in **Circuit sessions**. Check the sector times before you use the file.
+
+The recorder reads positions from the graphics page. It uses the circuit ID and UTC times of sector events in `%LOCALAPPDATA%\AC2\Saved\Logs\AC2.log`. The maximum log size is 64 MiB. A missing event, an incorrect system clock or a gap of more than 100 ms can prevent a measurement. Keep the log and the measurements private.
+
+The recorder uses one set of three crossings per car. A crossing must be within 7 m of the racing line. The finish must be within 5 m of the first point along the line. At least three cars and more than half of the cars with complete sets must agree within 4 m of the median at each line. The recorder uses the median distances along the filtered line. These positions are estimates. A common time delay can move all the measurements in the same direction.
+
 ## Record height during practice on Windows
 
 Use a Windows build of the standalone driver from the current source. This command reads the local graphics data of Assetto Corsa Competizione. Use a single-player session. No server is necessary.

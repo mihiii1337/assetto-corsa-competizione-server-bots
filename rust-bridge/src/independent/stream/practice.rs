@@ -1,8 +1,10 @@
 //! Use the Windows graphics page to collect one timed practice session.
 //! Store one road profile and, on request, one local pit layout.
 mod layout;
+mod sectors;
 use super::replay;
 pub use layout::record_layout;
+pub use sectors::record_sectors;
 use server_bots_sim::race::ClosedCourse;
 use std::{
     collections::BTreeMap,
@@ -103,6 +105,7 @@ fn snapshot() -> Option<Frame> {
 struct Practice {
     // Store by car ID. The order on the graphics page can change.
     drives: BTreeMap<i32, Vec<(f64, Point)>>,
+    utc_ms: Vec<u64>,
     last_ms: Option<f64>,
     elapsed_ms: f64,
 }
@@ -191,7 +194,13 @@ fn record(seconds: u32, mut parking: Option<&mut layout::Garage>) -> io::Result<
         match practice.observe(frame) {
             Update::Stop => break,
             Update::Wait => continue,
-            Update::Added => last = Instant::now(),
+            Update::Added => {
+                last = Instant::now();
+                let utc = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map_err(io::Error::other)?;
+                practice.utc_ms.push(utc.as_millis() as u64);
+            }
         }
         if practice.elapsed_ms >= report {
             eprintln!(

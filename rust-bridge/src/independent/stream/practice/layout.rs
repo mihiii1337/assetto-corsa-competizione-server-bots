@@ -94,7 +94,7 @@ pub fn record_layout(args: &[OsString]) -> io::Result<()> {
     Ok(())
 }
 
-fn save_layout(path: &Path, layout: &[u8]) -> io::Result<()> {
+pub(super) fn save_layout(path: &Path, layout: &[u8]) -> io::Result<()> {
     let mut file = File::create_new(path)?;
     if let Err(e) = file.write_all(layout).and_then(|_| file.sync_all()) {
         drop(file);

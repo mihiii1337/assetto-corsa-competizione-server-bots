@@ -23,7 +23,7 @@ Use this experimental mode to test the independent Rust driver. The app uses loc
    | --- | --- |
    | `spielberg-raceline.csv` | Road path in game coordinates |
    | `spielberg-positions.csv` | [Recorded heights](local-outlines.md#add-height-from-a-recorded-drive) |
-   | `spielberg-segments.json` | End of sectors 1 and 2 |
+   | `spielberg-segments.json` | [End of sectors 1 and 2](local-outlines.md#measure-sector-positions-on-windows) |
    | `spielberg.private.lane.json` | [Pit lane and boxes](local-outlines.md#record-pit-boxes-and-height-on-windows) |
 
    You can replace the lane file with [a drive and its markers](measured-pits.md). Do not keep both sources in one folder. Keep these files outside Git.
@@ -40,6 +40,6 @@ Use this experimental mode to test the independent Rust driver. The app uses loc
 ## Test limits
 
 - Tests use isolated ACCD servers. They check the network messages and saved times. They do not verify each pit box, track limit, collision or car position in a game client.
-- The 24-hour Nürburgring layout uses estimated timing distances of 100, 8392 and 16784 metres. The local Spa test uses a separate test line. Check the timing lines and pit order before you use a layout.
+- For the 24-hour Nürburgring layout, the app reads the sectors from `nordschleife-segments.json`. If the file or the `sectors` key is absent, the app shows a warning and uses 100, 8392 and 16784 metres. Correct invalid data before you start. The local Spa test uses a separate test line. Check the timing lines and pit order before you use a layout.
 - The driver uses a short formation. Join before the race. Stop the group after the race if it is still connected. Start a new group for the next event.
 - The source includes no private layouts. The simulator does not reproduce the original vehicle physics.
