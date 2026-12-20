@@ -817,6 +817,33 @@ fn course(args: &[OsString]) -> io::Result<(ClosedCourse, Reports)> {
     ))
 }
 
+/// Read the same circuit as --field. Reject options that can change
+/// the signal or supply a different source for the layout.
+pub fn start_plan(args: &[OsString], welcome: &[u8]) -> io::Result<super::StartPlan> {
+    let [id, folder, rest @ ..] = args else {
+        return Err(io::Error::other(
+            "Use driver --start-plan track_id folder [--timing start_m first_m second_m].",
+        ));
+    };
+    if !rest.is_empty()
+        && !matches!(rest, [flag, first, _, _] if flag=="--timing" && first!="default")
+    {
+        return Err(io::Error::other(
+            "Supply only the three timing distances after --timing.",
+        ));
+    }
+    let mut field = vec!["--server-track".into(), id.clone(), folder.clone()];
+    field.extend_from_slice(rest);
+    let (course, _) = course(&field)?;
+    super::StartPlan::read(
+        welcome,
+        id.to_str()
+            .ok_or_else(|| io::Error::other("Check the track ID."))?,
+        course.length_m(),
+    )
+    .map_err(io::Error::other)
+}
+
 pub fn run() -> io::Result<()> {
     let (course, reports) = course(&std::env::args_os().skip(2).collect::<Vec<_>>())?;
     serve(

@@ -113,11 +113,30 @@ impl<'a> Reader<'a> {
         self.bytes(2)?;
         Ok(())
     }
-    fn welcome_tail(&mut self) -> Result<()> {
+    fn welcome_tail(&mut self, track: &str) -> Result<Option<[f32; 3]>> {
         self.bytes(102)?;
-        for _ in 0..self.u16()? {
-            self.counted(4)?;
-            self.bytes(136)?;
+        let count = self.u16()?;
+        let mut zones = None;
+        for _ in 0..count {
+            let n = usize::from(self.u8()?);
+            let name = self.bytes(n * 4)?;
+            let event = self.bytes(136)?;
+            // A single event identifies the current circuit. Ignore other
+            // formats for the ordinary pit assignment.
+            if count == 1
+                && event[..3] == [1, 32, 3]
+                && name
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
+                    .map(|v| u32::from_le_bytes(*v))
+                    .eq(track.chars().map(u32::from))
+            {
+                zones = Some(std::array::from_fn(|i| {
+                    let at = 3 + 4 * i;
+                    f32::from_le_bytes(event[at..at + 4].try_into().unwrap())
+                }));
+            }
         }
         self.bytes(1)?;
         for _ in 0..7 {
@@ -150,7 +169,7 @@ impl<'a> Reader<'a> {
             self.bytes(15)?;
         }
         self.bytes(3)?;
-        Ok(())
+        Ok(zones)
     }
 }
 #[derive(Serialize)]
@@ -175,6 +194,8 @@ pub(crate) struct Welcome {
     pub(crate) server_name: String,
     pub(crate) track: String,
     pub(crate) spawns: BTreeMap<u16, Spawn>,
+    #[serde(skip)]
+    pub(crate) zones: Option<[f32; 3]>,
     pub(crate) consumed: usize,
 }
 impl Welcome {
@@ -201,7 +222,7 @@ impl Welcome {
                 return Err(INVALID);
             }
         }
-        r.welcome_tail()?;
+        let zones = r.welcome_tail(&track)?;
         Ok(Self {
             udp_port,
             conn_id,
@@ -209,6 +230,7 @@ impl Welcome {
             server_name,
             track,
             spawns,
+            zones,
             consumed: packet.len() - r.0.len(),
         })
     }

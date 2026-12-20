@@ -18,6 +18,10 @@ impl Assignment {
     /// Supply the track ID selected by the controller. Include the welcome
     /// type byte. Remove the TCP length. Never return names or profiles.
     pub fn read(message: &[u8], expected_track: &str) -> Result<Self, String> {
+        Self::parse(message, expected_track).map(|(assignment, _)| assignment)
+    }
+
+    fn parse(message: &[u8], expected_track: &str) -> Result<(Self, Welcome), String> {
         if message.len() > usize::from(u16::MAX) {
             return Err("The welcome exceeds 65535 bytes.".into());
         }
@@ -41,14 +45,17 @@ impl Assignment {
         if !(1..=999).contains(&own.number) || !(1..=24).contains(&own.slots[0]) {
             return Err("Use a local race number from 1 to 999 and a pit box from 1 to 24.".into());
         }
-        Ok(Self {
-            udp_port: welcome.udp_port,
-            connection_id: welcome.conn_id,
-            car_id,
-            number: own.number as u16,
-            slot: own.slots[0],
-            model: own.model,
-        })
+        Ok((
+            Self {
+                udp_port: welcome.udp_port,
+                connection_id: welcome.conn_id,
+                car_id,
+                number: own.number as u16,
+                slot: own.slots[0],
+                model: own.model,
+            },
+            welcome,
+        ))
     }
 
     pub fn pit_entry(self) -> Entry {
@@ -63,5 +70,68 @@ impl Assignment {
             number: self.number,
             car_id: self.car_id,
         }
+    }
+}
+
+/// Short formation for an isolated server. The clock controls the start.
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StartPlan {
+    pub short_green: f64,
+    pub formation_m: f64,
+}
+
+impl StartPlan {
+    /// Use the local centre line length. The car positions in motion
+    /// packets and the formation distance must use the same lap length.
+    pub fn read(message: &[u8], expected_track: &str, lap_m: f64) -> Result<Self, String> {
+        let (_, welcome) = Assignment::parse(message, expected_track)?;
+        let [start, green, end] = welcome
+            .zones
+            .ok_or("Supply one event for the selected circuit.")?
+            .map(f64::from);
+        if ![start, green, end].iter().all(|v| (0.0..=1.).contains(v))
+            || !lap_m.is_finite()
+            || lap_m <= 0.
+        {
+            return Err("Check the start zones and the lap length.".into());
+        }
+        let approach = (green - start).rem_euclid(1.);
+        let width = (end - green).rem_euclid(1.);
+        if approach == 0. || width == 0. || approach + width >= 1. {
+            return Err("Check the order of the formation and green zones.".into());
+        }
+        // The server checks for formation up to 5% of a lap before
+        // green. Keep the leader inside that interval. For a wrapped
+        // gate on a long course, start just after the formation marker.
+        let margin = if approach > 0.05 {
+            (approach - 0.05) * 0.5
+        } else {
+            approach * 0.02
+        };
+        let distance = (approach - margin).min(0.08) * lap_m;
+        if distance < 1. || distance >= lap_m {
+            return Err("Check the distance to the start signal.".into());
+        }
+        // Compare the position at the precision of a motion packet.
+        // In a wrapped check, ACCD selects the side of the finish by
+        // the half of the circuit that contains the leader.
+        let pos = (green - distance / lap_m).rem_euclid(1.) as f32;
+        let lower = start as f32;
+        let upper = (green as f32 - 0.05).rem_euclid(1.);
+        let inside = if upper > lower {
+            (lower..upper).contains(&pos)
+        } else if pos < 0.5 {
+            pos < upper
+        } else {
+            pos >= lower
+        };
+        if !inside {
+            return Err("The front row is outside the server formation zone.".into());
+        }
+        Ok(Self {
+            short_green: green.rem_euclid(1.),
+            formation_m: distance,
+        })
     }
 }

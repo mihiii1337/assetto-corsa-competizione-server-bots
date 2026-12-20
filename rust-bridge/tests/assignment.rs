@@ -142,3 +142,101 @@ fn reject_missing_ambiguous_or_unsupported_assignments() {
         assert!(Assignment::read(&data, "indianapolis").is_err());
     }
 }
+
+fn event(name: &str, zones: [f32; 3]) -> Vec<u8> {
+    let mut bytes = welcome(&[spawn(1001, 3, 720, 35)]);
+    let offset =
+        bytes.len() - (2 + 1 + 7 + 23 + 10 + 48 + 4 + 68 + 1 + 2 + 6 + 6 + 1 + 6 + 4 + 4 + 3);
+    let mut data = vec![1, 0, name.len() as u8];
+    for c in name.bytes() {
+        data.extend(u32::from(c).to_le_bytes());
+    }
+    let mut info = [0; 136];
+    info[..3].copy_from_slice(&[1, 32, 3]);
+    for (i, v) in zones.iter().enumerate() {
+        info[3 + 4 * i..7 + 4 * i].copy_from_slice(&v.to_le_bytes());
+    }
+    data.extend(info);
+    bytes.splice(offset..offset + 2, data);
+    bytes
+}
+
+#[test]
+fn plan_from_one_event_and_keep_the_assignment_private() {
+    let input = event("indianapolis", [0.75, 0.9375, 0.98]);
+    let start = misano_bridge::independent::StartPlan::read(&input, "indianapolis", 4000.).unwrap();
+    let plan = serde_json::to_value(start).unwrap();
+    assert_eq!(plan, json!({"shortGreen":0.9375,"formationM":320.0}));
+    assert!(run("indianapolis", &input).status.success());
+}
+
+#[test]
+fn plan_handles_both_sides_of_the_finish_and_a_narrow_approach() {
+    use misano_bridge::independent::StartPlan;
+    for zones in [
+        [0.8, 1., 0.018],
+        [0.8, 0., 0.02],
+        [0.87, 0.04, 0.066],
+        [0.75, 0.98, 0.01],
+        [0.94, 0.995, 1.],
+        [0.9434, 0.9933, 1.],
+    ] {
+        let p = StartPlan::read(&event("indianapolis", zones), "indianapolis", 5000.).unwrap();
+        assert_eq!(p.short_green, f64::from(zones[1]).rem_euclid(1.));
+        let space = (p.short_green - f64::from(zones[0])).rem_euclid(1.);
+        let approach = p.formation_m / 5000.;
+        assert!(approach > 0. && approach < space && approach <= 0.08);
+        assert!(space <= 0.05 || approach > 0.05);
+    }
+}
+
+#[test]
+fn refuse_a_start_plan_with_incomplete_or_inconsistent_input() {
+    use misano_bridge::independent::StartPlan;
+    let id = "indianapolis";
+    let data = event(id, [0.7, 0.95, 1.]);
+    for length in [f64::NAN, f64::INFINITY, -1000., 0., 0.5] {
+        assert!(StartPlan::read(&data, id, length).is_err());
+    }
+    for invalid in [
+        // With this custom zone, a leader at 0.4006 must be below 0.38.
+        [0.40, 0.43, 0.46],
+        [0.7, 0.95, 0.95],
+        [0.7, 0.7, 1.],
+        [0., 1., 0.02],
+        [0.7, 0.95, 0.8],
+        [0.7, f32::NAN, 1.],
+        [0.7, 0.95, 1.01],
+        [-0.01, 0.9, 0.95],
+    ] {
+        assert!(StartPlan::read(&event(id, invalid), id, 4000.).is_err());
+    }
+    assert!(StartPlan::read(&event("other", [0.7, 0.95, 1.]), id, 4000.).is_err());
+    assert!(StartPlan::read(&data, "other", 4000.).is_err());
+    assert!(StartPlan::read(&welcome(&[spawn(1001, 3, 720, 35)]), id, 4000.).is_err());
+    for i in 0..data.len() {
+        assert!(StartPlan::read(&data[..i], id, 4000.).is_err());
+    }
+}
+
+#[test]
+fn start_plan_command_rejects_extra_options_before_loading_a_circuit() {
+    let out = Command::new(env!("CARGO_BIN_EXE_driver"))
+        .args([
+            "--start-plan",
+            "indianapolis",
+            "missing",
+            "--timing",
+            "default",
+            "--short-green",
+            "0.4",
+        ])
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    assert!(!out.status.success());
+    assert!(out.stdout.is_empty());
+    assert!(String::from_utf8(out.stderr)
+        .unwrap()
+        .contains("three timing distances"));
+}
