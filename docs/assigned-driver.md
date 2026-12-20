@@ -39,7 +39,7 @@ Build the current driver. Use a private test server with a short formation. The 
 
 For example, a test circuit has a length of 4,000 m. The formation zone starts at 0.75 of a lap. The green zone starts at 0.9375 and ends at 0.98. The reply is `{"shortGreen":0.9375,"formationM":320.0}`.
 
-The front row starts up to 8% of a lap before the green zone. The calculation uses the 5% margin in the ACCD formation check. If the formation check crosses the finish, the row can start just after the formation marker. This calculation does not give the positions of the painted grid boxes. Do not use it for a full formation lap.
+The front row starts up to 8% of a lap before the green zone. The calculation uses the 5% margin in the ACCD formation check. If the formation check crosses the finish, the row can start just after the formation marker. The command rejects a front row outside the formation zone. This calculation does not give the positions of the painted grid boxes. Do not use it for a full formation lap.
 
 ## Read a pit assignment
 

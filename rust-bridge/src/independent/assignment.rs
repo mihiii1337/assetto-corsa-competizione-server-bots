@@ -113,6 +113,22 @@ impl StartPlan {
         if distance < 1. || distance >= lap_m {
             return Err("Check the distance to the start signal.".into());
         }
+        // Compare the position at the precision of a motion packet.
+        // In a wrapped check, ACCD selects the side of the finish by
+        // the half of the circuit that contains the leader.
+        let pos = (green - distance / lap_m).rem_euclid(1.) as f32;
+        let lower = start as f32;
+        let upper = (green as f32 - 0.05).rem_euclid(1.);
+        let inside = if upper > lower {
+            (lower..upper).contains(&pos)
+        } else if pos < 0.5 {
+            pos < upper
+        } else {
+            pos >= lower
+        };
+        if !inside {
+            return Err("The front row is outside the server formation zone.".into());
+        }
         Ok(Self {
             short_green: green.rem_euclid(1.),
             formation_m: distance,

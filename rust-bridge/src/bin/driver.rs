@@ -62,9 +62,9 @@ fn run() -> io::Result<()> {
         _ => Err(io::Error::new(
             io::ErrorKind::InvalidInput,
             if cfg!(windows) {
-                "Use driver --field, --record-height, --record-layout, --import-height, --assignment or --self-test."
+                "Use driver --field, --record-height, --record-layout, --import-height, --assignment, --start-plan or --self-test."
             } else {
-                "Use driver --field, --import-height, --assignment or --self-test."
+                "Use driver --field, --import-height, --assignment, --start-plan or --self-test."
             },
         )),
     }

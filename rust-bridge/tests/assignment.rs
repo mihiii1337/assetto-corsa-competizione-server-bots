@@ -199,6 +199,8 @@ fn refuse_a_start_plan_with_incomplete_or_inconsistent_input() {
         assert!(StartPlan::read(&data, id, length).is_err());
     }
     for invalid in [
+        // With this custom zone, a leader at 0.4006 must be below 0.38.
+        [0.40, 0.43, 0.46],
         [0.7, 0.95, 0.95],
         [0.7, 0.7, 1.],
         [0., 1., 0.02],
@@ -215,4 +217,26 @@ fn refuse_a_start_plan_with_incomplete_or_inconsistent_input() {
     for i in 0..data.len() {
         assert!(StartPlan::read(&data[..i], id, 4000.).is_err());
     }
+}
+
+#[test]
+fn start_plan_command_rejects_extra_options_before_loading_a_circuit() {
+    let out = Command::new(env!("CARGO_BIN_EXE_driver"))
+        .args([
+            "--start-plan",
+            "indianapolis",
+            "missing",
+            "--timing",
+            "default",
+            "--short-green",
+            "0.4",
+        ])
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    assert!(!out.status.success());
+    assert!(out.stdout.is_empty());
+    assert!(String::from_utf8(out.stderr)
+        .unwrap()
+        .contains("three timing distances"));
 }
