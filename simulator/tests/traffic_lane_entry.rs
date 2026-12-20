@@ -1161,25 +1161,66 @@ fn leave_space_for_a_slow_crossing_until_the_outside_car_is_clear() {
 fn limit_the_whole_rear_row_when_the_leader_brakes() {
     let course = ClosedCourse::mixed().unwrap();
     for slot in [1, 2] {
-        // The crossing is too slow for the extra front gap. Check the
-        // distance between local cars independently of observed traffic.
         for slots in [[slot, 3, 4], [4, 3, slot]] {
+            // Cancel the crossing before the outside car passes.
+            // The leader must brake and both rear cars must respond.
             let mut field = AssignedField::new(&course, &slots).unwrap();
-            let run = timed_reports(
+            let run = simulate_reports(
                 &mut field,
                 slot,
                 92.22929,
                 (-0.507436, 0.696992, 14.970757, 0.515882),
                 false,
-                (1, None),
+                Reports {
+                    cancel_crossing: true,
+                    ..Reports::new(1, None)
+                },
                 Some((16.085931, 2.101508, 22.117068)),
             );
+            assert_eq!(run.contact_ticks, 0);
             assert!(
                 (4.8..9.).contains(&run.min_follow_m),
                 "gap {}",
                 run.min_follow_m
             );
             assert!(run.max_split_m < 0.01, "row split {}", run.max_split_m);
+        }
+    }
+}
+
+#[test]
+fn keep_clear_of_a_crossing_during_an_outside_pass() {
+    let course = ClosedCourse::mixed().unwrap();
+    for (station, change, outside) in [
+        (
+            92.22929,
+            (-0.507436, 0.696992, 14.970757, 0.515882),
+            (16.085931, 2.101508, 22.117068),
+        ),
+        (
+            114.7019,
+            (-0.60596, 1.3639, 13.2013, 1.44013),
+            (23.96984, 2.31317, 27.63566),
+        ),
+    ] {
+        for slot in [1, 2] {
+            for slots in [[slot, 3, 4], [4, 3, slot]] {
+                for timing in [(1, None), (8, Some(3)), (40, Some(5))] {
+                    let mut field = AssignedField::new(&course, &slots).unwrap();
+                    let run = timed_reports(
+                        &mut field,
+                        slot,
+                        station,
+                        change,
+                        false,
+                        timing,
+                        Some(outside),
+                    );
+                    assert_eq!(run.contact_ticks, 0, "{station} {slots:?} {timing:?}");
+                    assert!(run.min_follow_m > 4.8, "gap {}", run.min_follow_m);
+                    assert!(run.max_split_m < 0.01, "row split {}", run.max_split_m);
+                }
+            }
         }
     }
 }
