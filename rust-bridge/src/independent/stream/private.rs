@@ -197,6 +197,28 @@ struct Run {
     grid: Option<Vec<u8>>,
 }
 impl Run {
+    // The server projects the schedule onto the clock used for UDP
+    // replies. The hold can start before all peers receive the grid.
+    // Use the same instant for the first timestamp and the step timer.
+    fn begin(
+        &mut self,
+        clock: &Schedule,
+        grid: Option<Vec<u8>>,
+        clock_origin: Instant,
+        now: Instant,
+    ) -> u32 {
+        *self = Self {
+            epoch: self.epoch + 1,
+            index: clock.index,
+            kind: clock.kind,
+            seen: clock.present,
+            origin: Some(now),
+            grid,
+            ..Self::default()
+        };
+        now.duration_since(clock_origin).as_millis() as u32
+    }
+
     fn batch_traffic(
         &self,
         outside: &mut Outside,
@@ -249,24 +271,8 @@ impl Run {
             if !race && present != 63 {
                 return Ok(None);
             }
-            let epoch = self.epoch + 1;
-            // The initial clock starts with the first connection. For
-            // later sessions use the new hold marker on that same clock.
-            let start = if epoch == 1 {
-                clock_origin.elapsed().as_millis() as u32
-            } else {
-                clock.bounds[0].round().rem_euclid(4294967296.) as u32
-            };
-            *self = Self {
-                epoch,
-                index,
-                kind,
-                seen: present,
-                tick: 0,
-                origin: Some(Instant::now()),
-                finished: false,
-                grid: grid.cloned(),
-            };
+            let start = self.begin(clock, grid.cloned(), clock_origin, Instant::now());
+            let epoch = self.epoch;
             outside.reset();
             if race {
                 let local: Vec<_> = peers
@@ -332,6 +338,77 @@ impl Run {
 #[cfg(test)]
 mod trials {
     use super::*;
+    #[test]
+    fn a_late_grid_uses_only_the_remaining_countdown() {
+        let origin = Instant::now();
+        let course = ClosedCourse::mixed().unwrap();
+        // Start the hold at 8 s. Repeat with the hold 512 ms before
+        // the 32-bit clock wraps. In both cases the grid takes 800 ms.
+        for (hold, elapsed) in [(8000_f32, 8800_u64), (-512., (1_u64 << 32) + 288)] {
+            let mut frame = vec![40, 1];
+            for boundary in [hold, hold + 3000.] {
+                frame.push(1);
+                frame.extend(boundary.to_le_bytes());
+            }
+            frame.extend([0; 5]);
+            let mut tail = [0; 23];
+            tail[18] = 10;
+            frame.extend(tail);
+            let clock = Schedule::decode(&frame).unwrap();
+            let grid = vec![63, 1, 5, 0, 1, 0, 0, 0, 0, 2];
+            let mut run = Run {
+                epoch: 1,
+                tick: 120,
+                finished: true,
+                ..Run::default()
+            };
+            let now = origin + Duration::from_millis(elapsed);
+            let start = run.begin(&clock, Some(grid.clone()), origin, now);
+            assert_eq!(run.origin, Some(now));
+            assert_eq!((run.epoch, run.tick, run.finished), (2, 0, false));
+            assert_eq!(start, elapsed as u32);
+            let mut worker = Worker::from_server(
+                &course,
+                vec![LocalCar {
+                    car_id: 5,
+                    number: 101,
+                }],
+                2,
+                start,
+                &grid,
+                &frame,
+                Some(150.),
+            )
+            .unwrap();
+            // The phase applies at the start of the physics step.
+            for _ in 0..8 {
+                worker.advance(2, 110).unwrap();
+            }
+            assert_eq!(worker.phase(), Phase::Hold);
+            worker.advance(2, 1).unwrap();
+            assert_eq!(worker.phase(), Phase::Formation);
+        }
+    }
+
+    #[test]
+    fn keep_the_clock_across_practice_qualifying_and_race() {
+        let origin = Instant::now();
+        let mut run = Run::default();
+        for (index, kind) in [0, 4, 10].into_iter().enumerate() {
+            let time = 90000 * index as u64;
+            let clock = Schedule {
+                index: index as u8,
+                kind,
+                present: if kind == 10 { 3 } else { 63 },
+                bounds: [time as f64; 7],
+            };
+            let now = origin + Duration::from_millis(time + 450);
+            assert_eq!(run.begin(&clock, None, origin, now), time as u32 + 450);
+            assert_eq!(run.epoch, index as u64 + 1);
+            assert_eq!(run.origin, Some(now));
+        }
+    }
+
     #[test]
     fn check_settings_before_loading_files_or_opening_sockets() {
         let mut config = PrivateSession {
