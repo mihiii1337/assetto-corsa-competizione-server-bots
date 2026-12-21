@@ -3,7 +3,7 @@
 use crate::lap_test::{gates, stadium, HALF_WIDTH_M};
 use server_bots_sim::{
     driver::Route,
-    dynamics::{HZ, WHEEL_RADIUS},
+    dynamics::HZ,
     motion::Sample,
     pit::Assignment,
     road::{Road, Surface},
@@ -56,22 +56,21 @@ impl Drive {
         })
     }
 
-    fn observe(&mut self, sample: &TimedSample) -> Result<(), String> {
+    fn observe(&mut self, sample: &TimedSample, steer: f64) -> Result<(), String> {
         let car = sample.motion;
         let slot = car.slot;
         let tick = car.tick;
-        let from = self.previous.wheel_centers();
-        let to = car.wheel_centers();
         if car.speed_mps > 0.0 {
             self.first_motion.get_or_insert(tick);
         }
         if tick != self.previous.tick + 1
             || (self.first_motion.is_some() && car.speed_mps == 0.0)
-            || !(0..4).all(|i| {
-                let distance = (to[i][0] - from[i][0]).hypot(to[i][1] - from[i][1]);
-                let rolled = (car.wheel_rad[i] - self.previous.wheel_rad[i]) * WHEEL_RADIUS;
-                (rolled - distance).abs() < 1e-8 && (self.first_motion.is_none() || rolled > 0.0)
-            })
+            || !crate::wheel_check::forward(
+                &self.previous,
+                &car,
+                steer,
+                self.first_motion.is_some(),
+            )
         {
             return Err(format!("interrupted motion in slot {slot} at tick {tick}"));
         }
@@ -127,16 +126,24 @@ fn step(runs: &mut [Session<'_>; 2], drives: &mut [Drive]) -> Result<(), String>
     {
         return Err(format!("incorrect slot order at tick {tick}"));
     }
-    for drive in &mut *drives {
-        let slot = drive.previous.slot;
-        let sample = a
-            .iter()
-            .find(|s| s.motion.slot == slot)
-            .ok_or("missing car")?;
+    for sample in a {
+        let slot = sample.motion.slot;
         if b.iter().find(|s| s.motion.slot == slot) != Some(sample) {
             return Err(format!("different results in slot {slot} at tick {tick}"));
         }
-        drive.observe(sample)?;
+    }
+    // Both orders gave the same poses. Use the second set to keep
+    // the first session available for the input check.
+    for drive in &mut *drives {
+        let slot = drive.previous.slot;
+        let sample = b
+            .iter()
+            .find(|s| s.motion.slot == slot)
+            .ok_or("missing car")?;
+        drive.observe(
+            sample,
+            ordered.controls(slot).ok_or("missing controls")?.steer,
+        )?;
     }
     for run in runs {
         for drive in &*drives {

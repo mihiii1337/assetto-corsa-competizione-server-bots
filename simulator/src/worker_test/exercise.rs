@@ -1,7 +1,7 @@
 //! Run the 24-car exercise on the left-hand test course.
 use crate::test_course::station;
 use server_bots_sim::{
-    dynamics::{HZ, WHEEL_RADIUS},
+    dynamics::HZ,
     formation::TARGET_KMH,
     motion::Sample,
     road::{Road, Surface},
@@ -33,20 +33,14 @@ pub(super) struct Exercise<'a> {
     tick: u64,
 }
 
-fn continuous(last: &Sample, car: &Sample) -> bool {
+fn continuous(last: &Sample, car: &Sample, steer: f64) -> bool {
     let dx = car.center[0] - last.center[0];
     let dy = car.center[1] - last.center[1];
     let travel = (last.speed_mps + car.speed_mps) * 0.5 / f64::from(HZ);
-    let a = last.wheel_centers();
-    let b = car.wheel_centers();
     (dx.hypot(dy) - travel).abs() < 1e-4
         && (car.speed_mps - last.speed_mps).abs() < 0.1
         && (car.yaw_rad - last.yaw_rad).abs() < 0.01
-        && (0..4).all(|i| {
-            let rolled = (car.wheel_rad[i] - last.wheel_rad[i]) * WHEEL_RADIUS;
-            let distance = (b[i][0] - a[i][0]).hypot(b[i][1] - a[i][1]);
-            rolled >= 0.0 && (rolled - distance).abs() < 1e-8
-        })
+        && crate::wheel_check::forward(last, car, steer, false)
 }
 
 impl<'a> Exercise<'a> {
@@ -97,7 +91,7 @@ impl<'a> Exercise<'a> {
                 || car.slot != slot
                 || sample.surface != Surface::Road
                 || (station(x, y, 1.).1 - offset).abs() > 1.
-                || !continuous(last, &car)
+                || !continuous(last, &car, self.field.commands()[i].steer)
                 || (tick <= HOLD
                     && (kmh != 0.
                         || car.center != last.center

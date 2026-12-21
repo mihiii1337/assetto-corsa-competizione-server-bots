@@ -15,12 +15,12 @@ fn pair(leader: u8) -> Result<(), String> {
     let mut first = PassingField::new(&[leader, chaser], &centre, 140., &road, &[(leader, 22.)])?;
     let mut second = PassingField::new(&[chaser, leader], &centre, 140., &road, &[(leader, 22.)])?;
     let mut check = Observer::new(leader, chaser);
-    check.observe(first.samples())?;
+    check.observe(first.samples(), first.commands())?;
     for (phase, seconds) in [(Phase::Hold, 3), (Phase::Formation, 6), (Phase::Green, 20)] {
         for _ in 0..seconds * HZ {
             first.step(phase)?;
             second.step(phase)?;
-            check.observe(first.samples())?;
+            check.observe(first.samples(), first.commands())?;
             if !first.samples().iter().eq(second.samples().iter().rev())
                 || !first.commands().iter().eq(second.commands().iter().rev())
             {

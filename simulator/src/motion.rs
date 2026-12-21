@@ -13,17 +13,46 @@ const WHEELS: [[f64; 2]; 4] = [
     [-REAR_ARM, -HALF_TRACK],
 ];
 
-/// Instantaneous angular speeds in the order of Sample::wheel_rad.
-/// Use the velocity at each wheel centre before the tyre response.
+/// Instantaneous angular speeds with the front wheels straight.
+/// Use steered_wheel_rates for a nonzero front wheel angle.
 pub fn wheel_rates(yaw_rad: f64, velocity_mps: [f64; 2], yaw_rate_rps: f64) -> [f64; 4] {
-    let (sin, cos) = yaw_rad.sin_cos();
-    let [vx, vz] = velocity_mps;
-    let forward = vx * cos + vz * sin;
-    let lateral = vz * cos - vx * sin;
+    steered_wheel_rates(yaw_rad, velocity_mps, yaw_rate_rps, 0.)
+}
+
+/// Free rolling rates in the order of Sample::wheel_rad.
+/// The front wheel angle is in radians. Positive angles turn left.
+pub fn steered_wheel_rates(
+    yaw_rad: f64,
+    velocity_mps: [f64; 2],
+    yaw_rate_rps: f64,
+    front_rad: f64,
+) -> [f64; 4] {
+    wheel_roll(
+        yaw_rad.sin_cos(),
+        velocity_mps,
+        yaw_rate_rps,
+        front_rad.sin_cos(),
+    )
+}
+
+// Use the same projection for instantaneous velocity and for the
+// displacement over one step. Only motion along a wheel turns it.
+fn wheel_roll(
+    (sin, cos): (f64, f64),
+    [dx, dy]: [f64; 2],
+    turn: f64,
+    (steer_sin, steer_cos): (f64, f64),
+) -> [f64; 4] {
+    let forward = dx * cos + dy * sin;
+    let lateral = dy * cos - dx * sin;
     WHEELS.map(|[x, y]| {
-        let along = forward - yaw_rate_rps * y;
-        let across = lateral + yaw_rate_rps * x;
-        along.hypot(across).copysign(along) / WHEEL_RADIUS
+        let along = forward - turn * y;
+        let roll = if x > 0. {
+            along * steer_cos + (lateral + turn * x) * steer_sin
+        } else {
+            along
+        };
+        roll / WHEEL_RADIUS
     })
 }
 
@@ -72,19 +101,33 @@ impl Sample {
         })
     }
 
-    fn roll_from(&mut self, previous: &Self, factors: [f64; 2]) -> Result<(), String> {
-        let (s0, c0) = previous.yaw_rad.sin_cos();
-        let (s1, c1) = self.yaw_rad.sin_cos();
+    fn roll_from(
+        &mut self,
+        previous: &Self,
+        factors: [f64; 2],
+        front_direction: (f64, f64),
+    ) -> Result<(), String> {
         let dx = self.center[0] - previous.center[0];
         let dy = self.center[1] - previous.center[1];
-        for (i, [x, y]) in WHEELS.into_iter().enumerate() {
-            // Add the change in each rotated offset to the centre movement.
-            // The mean heading gives the direction of roll.
-            let wx = dx + (c1 - c0) * x - (s1 - s0) * y;
-            let wy = dy + (s1 - s0) * x + (c1 - c0) * y;
-            let reverse = wx * (c0 + c1) + wy * (s0 + s1) < 0.0;
-            let angle = wx.hypot(wy) / WHEEL_RADIUS * factors[i / 2];
-            self.wheel_rad[i] = previous.wheel_rad[i] + if reverse { -angle } else { angle };
+        // Reject overflow even if the motion is entirely sideways.
+        if !(dx.abs().max(dy.abs()) / WHEEL_RADIUS).is_finite() {
+            return Err(format!("invalid wheel motion in slot {}", self.slot));
+        }
+        // In the mean body frame the change of each wheel offset
+        // is 2 sin(half turn) times the perpendicular offset. Choose
+        // the short turn when the heading crosses the angle boundary.
+        let half = (self.yaw_rad - previous.yaw_rad) * 0.5;
+        let (s, c) = half.sin_cos();
+        let sign = c.signum();
+        let (sin, cos) = (previous.yaw_rad + half).sin_cos();
+        let roll = wheel_roll(
+            (sign * sin, sign * cos),
+            [dx, dy],
+            sign * 2. * s,
+            front_direction,
+        );
+        for (i, angle) in roll.into_iter().enumerate() {
+            self.wheel_rad[i] = previous.wheel_rad[i] + angle * factors[i / 2];
             if !self.wheel_rad[i].is_finite() {
                 return Err(format!("invalid wheel rotation in slot {}", self.slot));
             }
@@ -166,7 +209,7 @@ impl MotionSink {
         self.next.clear();
         for (previous, car) in self.current.iter().zip(cars) {
             let mut sample = Sample::new(previous.slot, tick, car)?;
-            sample.roll_from(previous, car.wheel_factors())?;
+            sample.roll_from(previous, car.wheel_factors(), car.front_direction)?;
             self.next.push(sample);
         }
         std::mem::swap(&mut self.current, &mut self.next);
@@ -204,7 +247,7 @@ mod tests {
         let rate = 0.4;
         next.yaw_rad += rate * dt;
         next.center = [10. * dt, 8. * dt];
-        next.roll_from(&previous, [1.; 2]).unwrap();
+        next.roll_from(&previous, [1.; 2], (0., 1.)).unwrap();
         let speeds = wheel_rates(previous.yaw_rad + rate * dt / 2., [10., 8.], rate);
         for (angle, speed) in next.wheel_rad.into_iter().zip(speeds) {
             assert!((angle / dt - speed).abs() < 1e-6);
@@ -268,7 +311,7 @@ mod tests {
     }
 
     #[test]
-    fn left_and_right_turns_follow_each_wheels_chord() {
+    fn straight_wheels_roll_along_the_mean_heading_in_both_turns() {
         let radius = 10.0;
         let speed = 12.0;
         for side in [1.0, -1.0] {
@@ -285,12 +328,7 @@ mod tests {
             assert_eq!(sample.speed_mps, speed);
             let left = radius - side * HALF_TRACK;
             let right = radius + side * HALF_TRACK;
-            let radii = [
-                left.hypot(FRONT_ARM),
-                right.hypot(FRONT_ARM),
-                left.hypot(REAR_ARM),
-                right.hypot(REAR_ARM),
-            ];
+            let radii = [left, right, left, right];
             for (angle, r) in sample.wheel_rad.into_iter().zip(radii) {
                 let chord = 2.0 * r * (yaw.abs() * 0.5).sin();
                 assert!((angle * WHEEL_RADIUS - chord).abs() < 1e-12);

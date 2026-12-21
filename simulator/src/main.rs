@@ -10,6 +10,7 @@ mod roster_test;
 mod session_test;
 mod step_times;
 mod wall_test;
+mod wheel_check;
 mod worker_test;
 
 use server_bots_sim::{

@@ -4,7 +4,7 @@ use super::{relay::Relay, Active, ClosedCourse, MotionFrame, Named};
 use crate::independent::{Entry, MotionCar};
 use serde::{Deserialize, Serialize, Serializer};
 use serde_json::{json, Value};
-use server_bots_sim::{dynamics::MAX_STEER_RAD, motion::wheel_rates};
+use server_bots_sim::{dynamics::MAX_STEER_RAD, motion::steered_wheel_rates};
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
 #[derive(Deserialize)]
@@ -177,14 +177,14 @@ fn motion(b: &mut [u8; 68], c: &MotionCar, course: &ClosedCourse) {
     }
     // Apply the front and rear factors to the free wheel speeds. The first wheel
     // on each axle is on the right in the simulator's coordinate system.
-    let rates = wheel_rates(o.yaw_rad, [o.vx_mps, o.vz_mps], o.yaw_rate_rps);
+    let steer = c.steer.clamp(-1., 1.) * MAX_STEER_RAD;
+    let rates = steered_wheel_rates(o.yaw_rad, [o.vx_mps, o.vz_mps], o.yaw_rate_rps, steer);
     for (dst, i) in b[46..50].iter_mut().zip([1, 0, 3, 2]) {
         let rate = (rates[i] * c.wheel_factors[i / 2]).clamp(-300., 300.);
         let code = 127. * rate.signum() * rate.abs().ln_1p() / 301_f64.ln();
         *dst = (127. + code.round()) as u8;
     }
     // Estimates from local observations. Leave slip and unknown data at zero.
-    let steer = c.steer * MAX_STEER_RAD;
     b[50] = (127. + 1159. * steer).round().clamp(0., 254.) as u8;
     b[51] = (127. + 127. * steer).clamp(0., 254.) as u8;
     b[52..54].copy_from_slice(&(c.rpm.round() as u16).to_le_bytes());
@@ -203,6 +203,37 @@ fn motion(b: &mut [u8; 68], c: &MotionCar, course: &ClosedCourse) {
 mod tests {
     use super::*;
     use crate::independent::{Entry, Worker};
+
+    #[test]
+    fn report_side_motion_only_along_the_steered_wheels() {
+        let course = ClosedCourse::mixed().unwrap();
+        let mut worker = Worker::new(
+            &course,
+            vec![Entry { number: 7, slot: 1 }],
+            1,
+            0,
+            1000,
+            4000,
+        )
+        .unwrap();
+        worker.sample_motion(1).unwrap();
+        worker.advance(1, 1).unwrap();
+        let mut car = worker.motion()[0].cars[0];
+        car.observation.yaw_rad = 0.;
+        car.observation.vx_mps = 0.;
+        car.observation.vz_mps = 10.;
+        car.observation.yaw_rate_rps = 0.;
+        let mut b = [0; 68];
+        for steer in [0., 0.5, -0.5] {
+            car.steer = steer;
+            motion(&mut b, &car, &course);
+            let rate =
+                10. * (steer * MAX_STEER_RAD).sin() / server_bots_sim::dynamics::WHEEL_RADIUS;
+            let code =
+                (127. + (127. * rate.signum() * rate.abs().ln_1p() / 301_f64.ln()).round()) as u8;
+            assert_eq!(&b[46..50], &[code, code, 127, 127]);
+        }
+    }
 
     #[test]
     fn keep_the_height_and_turn_direction_on_a_slope() {

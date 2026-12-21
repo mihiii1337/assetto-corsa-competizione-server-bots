@@ -1,6 +1,6 @@
-//! Check the pass on a straight from the motion samples alone.
+//! Check the pass on a straight from the motion samples and steering.
 use server_bots_sim::{
-    dynamics::{Vehicle, HZ, WHEEL_RADIUS},
+    dynamics::{Controls, Vehicle, HZ},
     motion::Sample,
 };
 
@@ -23,22 +23,16 @@ pub(super) struct Observer {
     min_clearance_m: f64,
 }
 
-fn continuous(last: &Sample, car: &Sample) -> bool {
+fn continuous(last: &Sample, car: &Sample, steer: f64) -> bool {
     let dx = car.center[0] - last.center[0];
     let dy = car.center[1] - last.center[1];
     let travel = (last.speed_mps + car.speed_mps) * 0.5 / f64::from(HZ);
-    let from = last.wheel_centers();
-    let to = car.wheel_centers();
     last.tick.checked_add(1) == Some(car.tick)
         && dx >= 0.
         && (dx.hypot(dy) - travel).abs() < 1e-4
         && (car.speed_mps - last.speed_mps).abs() < 0.1
         && (car.yaw_rad - last.yaw_rad).abs() < 0.01
-        && (0..4).all(|i| {
-            let distance = (to[i][0] - from[i][0]).hypot(to[i][1] - from[i][1]);
-            let rolled = (car.wheel_rad[i] - last.wheel_rad[i]) * WHEEL_RADIUS;
-            rolled >= 0. && (rolled - distance).abs() < 1e-8
-        })
+        && crate::wheel_check::forward(last, car, steer, false)
 }
 
 // Project the 4.8 m by 2 m body onto the road axes, including yaw.
@@ -62,14 +56,21 @@ impl Observer {
         }
     }
 
-    pub(super) fn observe(&mut self, samples: &[Sample]) -> Result<(), String> {
+    pub(super) fn observe(
+        &mut self,
+        samples: &[Sample],
+        commands: &[Controls],
+    ) -> Result<(), String> {
         let [a, b] = samples else {
             return Err("expected two cars".into());
         };
-        let (lead, chase) = if a.slot == self.slots[0] {
-            (a, b)
+        let [u, v] = commands else {
+            return Err("expected two commands".into());
+        };
+        let (lead, chase, lead_cmd, chase_cmd) = if a.slot == self.slots[0] {
+            (a, b, u, v)
         } else {
-            (b, a)
+            (b, a, v, u)
         };
         if [lead.slot, chase.slot] != self.slots || lead.tick != chase.tick {
             return Err("incorrect slots or different sample times".into());
@@ -81,7 +82,9 @@ impl Observer {
         let (lx, ly) = reach(lead.yaw_rad);
         let (cx, cy) = reach(chase.yaw_rad);
         if let Some([last_lead, last_chase]) = &self.previous {
-            if !continuous(last_lead, lead) || !continuous(last_chase, chase) {
+            if !continuous(last_lead, lead, lead_cmd.steer)
+                || !continuous(last_chase, chase, chase_cmd.steer)
+            {
                 return Err(format!("motion discontinuity at tick {tick}"));
             }
         } else if tick != 0
