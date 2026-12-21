@@ -23,7 +23,7 @@ t,id,u,lat,left,right,corner,x,y,z,load,category,course,pit
 ```
 
 - Use one row per tyre and sample. Use finite numbers. Use an unsigned integer for the car ID, corner (0 to 3) and category. Use 0 or 1 for each flag.
-- Supply the tyre contact point in metres. The second coordinate is the height. Use the same reference system for all drives.
+- Supply the tyre contact point in metres. Do not use the wheel centre as the contact point. If you estimate a height from a wheel centre, use the radius under load. Check the estimate on a separate drive. The second coordinate is the height. Use the same reference system for all drives.
 - The tool selects contacts with a load above 0 N and below 100 000 N. The category must be 1. Select the course and pit flags with one of the modes below.
 - The tool checks the other columns for valid numbers. It does not use them for the height estimate.
 
@@ -87,6 +87,23 @@ For a measured profile, put the SHA-256 of the local racing line in `scene.lane.
 - For an existing full profile, keep both `nodes` and `metadataU32`. Omit `calibration`. The loader checks each position against the installed line.
 
 The loader checks the file hash and the line length for both formats. A valid file does not confirm the accuracy of the measurements. Check them with a separate drive.
+
+## Run the offline driving tests
+
+Use a complete local profile with a separate `session-start` folder. For Misano, use the [existing tests](gp-profile.md#test-coverage). Install Windows Hypervisor Platform. Add the folder with the matching runtime library to the process path. The name of the profile folder must be the circuit ID.
+
+```powershell
+$env:ACC_BOT_TEST_GAME = 'D:\Games\Assetto Corsa Competizione\AC2\Binaries\Win64\AC2-Win64-Shipping.exe'
+$env:ACC_BOT_TEST_PROFILE = 'D:\Local\profiles\spa'
+cargo test --locked --manifest-path .\rust-bridge\Cargo.toml --lib --profile release-test measured_circuit_ -- --ignored --nocapture --test-threads 1
+```
+
+The commands use your own files. The example path does not indicate support for that circuit.
+
+- `measured_circuit_start` checks 24 drivers. It assigns pit positions in practice and qualifying. It releases three cars in each session. It starts the field on the grid with one vacant position. The test uses the recorded times for the start commands and the position of the simulated leader for close order. It checks all five modes, movement after green and the 70 km/h limit in close order. It puts the cars back in the pits after the test.
+- `measured_circuit_lap` releases one car from box 2. It checks for a pit exit and a valid lap with three sector times in 600 seconds of simulation time.
+
+These tests use no server. Check a full race lap and the drive back to the pits separately. The tests do not measure the position error against a live player.
 
 ## Check before you claim support
 
