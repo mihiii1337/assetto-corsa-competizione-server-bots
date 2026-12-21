@@ -127,6 +127,23 @@ $test = Start-Process -FilePath '.\Circuit Sessions.exe' -ArgumentList '--check-
 $test.ExitCode
 ```
 
+## Check pit walls offline
+
+1. Select a circuit and a folder with a complete layout. Load the gearing first if you use measured ratios. Keep the bots stopped.
+2. Select **Check pit walls…**. Open a private [wall file](measured-pits.md#check-the-car-body-against-measured-walls) for this circuit. The file must contain the positions of the wall faces in the coordinate system of the pit lane. The app cannot find these positions from the racing line.
+3. Wait for the report or select **Stop check**. The app simulates the practice departure from each available box with the selected gearing and no external traffic. It makes no server connection. It does not save the wall file or the report.
+4. Open **Box results**. Check the boxes with contact or possible contact first. The app sorts the boxes by the lower bound of the gap, then by the smallest sampled gap. Move the pointer over the sample gap to see the car centre. Move it over the lower bound to see the end tick of the interval. The sample and the interval can occur at different times.
+
+| Result | Meaning |
+| --- | --- |
+| Contact | The car rectangle touched or crossed a supplied segment at a sample. |
+| Possible contact | The samples have a positive gap. The check cannot confirm separation between samples. |
+| Clear | The lower bound is positive for the supplied segments. |
+
+The segment number starts at 0 and refers to the closest sample. The clock runs at 400 steps per second. The app rounds gaps down to whole millimetres. A positive gap below 1 mm has a separate label.
+
+Select **Dismiss** to close the report. After you change a file, select **Refresh** and repeat the check. A positive result cannot confirm the position of an unmeasured wall. Check the path in a private session.
+
 ## Start and stop the bots
 
 1. Select **Circuit sessions**. Select **Folder** to change the folder. Use **Refresh** after you add a file.

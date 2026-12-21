@@ -46,6 +46,7 @@ impl Panel {
     }
 
     pub(super) fn load_gearing(&mut self, path: PathBuf) -> io::Result<()> {
+        self.walls = None;
         self.task = Some(Task::spawn(Kind::Gearing, move |stop, _| {
             load(&path, stop)
                 .map(Outcome::Gearing)
@@ -74,6 +75,7 @@ impl Panel {
                     }
                 }
                 if !self.running() && self.gearing.is_some() && smallbtn(ui, "Use model default") {
+                    self.walls = None;
                     self.gearing = None;
                     self.error = false;
                     self.message.clear();

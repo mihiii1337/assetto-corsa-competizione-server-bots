@@ -12,6 +12,7 @@ use std::sync::{
 use std::thread;
 
 pub(super) mod gearing;
+mod walls;
 
 fn label(id: &str) -> String {
     match id {
@@ -152,11 +153,13 @@ enum Kind {
     Session,
     Recording,
     Import,
+    Walls,
     Gearing,
 }
 
 enum Outcome {
     Message(String),
+    Walls(walls::Report),
     Gearing(Calibration),
 }
 
@@ -193,6 +196,7 @@ impl Task {
                 Kind::Session => "circuit-session".into(),
                 Kind::Recording => "circuit-recording".into(),
                 Kind::Import => "circuit-import".into(),
+                Kind::Walls => "circuit-pit-walls".into(),
                 Kind::Gearing => "circuit-gearing".into(),
             })
             .spawn(move || {
@@ -217,6 +221,7 @@ pub(super) struct Panel {
     track: String,
     seconds: u32,
     gearing: Option<Calibration>,
+    walls: Option<walls::Report>,
     task: Option<Task>,
     state: Value,
     message: String,
@@ -238,6 +243,7 @@ impl Panel {
             track: p.circuit_id.clone(),
             seconds: recording_seconds(&p.circuit_id),
             gearing: None,
+            walls: None,
             task: None,
             state: Value::Null,
             message: String::new(),
@@ -294,6 +300,13 @@ impl Panel {
                 self.refresh();
             }
             (self.error, self.message) = match result {
+                _ if stopped && task.kind == Kind::Walls => {
+                    (false, "Pit wall check stopped.".into())
+                }
+                Ok(Outcome::Walls(report)) => {
+                    self.walls = Some(report);
+                    (false, String::new())
+                }
                 _ if stopped && task.kind == Kind::Gearing => {
                     (false, "Gearing load stopped.".into())
                 }
@@ -324,6 +337,7 @@ impl Panel {
         }
     }
     fn refresh(&mut self) {
+        self.walls = None;
         self.layouts = layouts(&self.folder);
         self.state = Value::Null;
         self.message.clear();
@@ -357,6 +371,7 @@ impl Panel {
             count: p.count,
             password: std::mem::take(&mut passwords.circuit),
         };
+        self.walls = None;
         p.circuit_id = self.track.clone();
         p.circuit_folder = self
             .folder
@@ -408,6 +423,8 @@ impl Panel {
                     "Importing"
                 } else if self.recording() {
                     "Recording"
+                } else if self.checking_walls() {
+                    "Checking pit walls"
                 } else if self.loading_gearing() {
                     "Loading gearing"
                 } else if self.running() {
@@ -491,6 +508,7 @@ impl Panel {
             .on_hover_text(self.folder.display().to_string());
         });
         if selected != self.track {
+            self.walls = None;
             self.track = selected;
             self.seconds = recording_seconds(&self.track);
             self.state = Value::Null;
@@ -550,6 +568,9 @@ impl Panel {
             }
         }
         if self.recording() || self.importing() {
+            return;
+        }
+        if self.wall_controls(ui, ready) {
             return;
         }
         if !self.message.is_empty() {
@@ -965,7 +986,7 @@ mod tests {
         assert!(!panel.running());
     }
 
-    fn temporary_folder(name: &str) -> PathBuf {
+    pub(super) fn temporary_folder(name: &str) -> PathBuf {
         let folder = std::env::temp_dir().join(format!(
             "layout-{name}-{}-{}",
             std::process::id(),

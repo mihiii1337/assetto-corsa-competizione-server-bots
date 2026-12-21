@@ -94,6 +94,8 @@ Use [Circuit sessions](docs/circuit-sessions.md) to test the independent Rust dr
 
 This mode does not load the game executable or use a Session garage profile. It uses an experimental driving model. Preview 9 does not include this mode.
 
+With a complete layout, select [Check pit walls…](docs/circuit-sessions.md#check-pit-walls-offline) to test the car body from each pit box to the circuit. Supply your own wall measurements. This offline check needs no server or game.
+
 ## Supported tracks
 
 **Circuit recording on Windows.** Build the current source. Select [Record](docs/circuit-sessions.md#record-missing-files-on-windows) in **Circuit sessions**. You can start with an empty folder or supply a racing line. The recorder made all 25 sets from local practice recordings in an empty folder. At Spa, it straightened an estimated line near the boxes. Check the clearance in the game. See the [test limits](docs/circuit-sessions.md#recording-test-limits).

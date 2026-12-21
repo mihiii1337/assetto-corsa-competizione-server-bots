@@ -90,11 +90,11 @@ The correction ends at the yield point. The driver continues to use the usual st
 
 ## Check the car body against measured walls
 
-Use the [standalone driver](../BUILDING.md#build-the-standalone-driver) with local [circuit files](assigned-driver.md#select-a-local-layout-by-server-id). This offline check needs no game, server or profile.
+Use [Circuit sessions](circuit-sessions.md#check-pit-walls-offline) or the [standalone driver](../BUILDING.md#build-the-standalone-driver) with local [circuit files](assigned-driver.md#select-a-local-layout-by-server-id). This offline check needs no game, server or profile.
 
 1. Measure each wall face on the pit side. Use the same horizontal X and Z coordinates in metres as the pit lane. Include both sides of the route from the boxes through the merge. Check that the parked cars are on the correct side of each wall.
 2. Make a private UTF-8 JSON file. Use the exact circuit ID. Supply 1 to 512 straight segments. Each segment contains two points in the order `[x,z]`. Use a length of at least 1 mm. The absolute value of each coordinate must be at most 100000 m. The file size limit is 128 KiB. The driver does not connect separate segments. Use a common endpoint for adjacent segments. Replace the example coordinates with your measurements.
-3. Run the command. Use the folder that contains the racing line and pit files.
+3. In the app, select **Check pit walls…** and open the file. For the command line, use the command below with the folder that contains the racing line and pit files.
 
 ```json
 {"track":"spa","segments":[[[0,1],[5,1]],[[5,1],[10,1.5]]]}
@@ -106,7 +106,7 @@ driver --check-pit-walls spa tracks walls.private.json
 
 The driver selects all the available slots in ascending order. It uses the practice release sequence with no external traffic. It checks each 4.8 m by 2.0 m car from rest through the step at which the car joins the circuit. The walls do not change the vehicle motion. The driver stops the test if a car cannot join within 300 s.
 
-Read the JSON report on standard output. The clock starts at tick 0 and runs at 400 Hz. The report gives these values for each `slot`.
+The command uses the default gearing. Read the JSON report on standard output. The clock starts at tick 0 and runs at 400 Hz. The report gives these values for each `slot`.
 
 | Field | Meaning |
 | --- | --- |

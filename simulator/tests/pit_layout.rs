@@ -540,6 +540,21 @@ fn keep_a_blocked_exit_clear_until_the_stopped_car_leaves() {
     }
 }
 
+#[test]
+fn stop_a_wall_check_between_steps_without_a_partial_report() {
+    let course = ClosedCourse::mixed()
+        .unwrap()
+        .with_pit_lane(parallel_lane(5.))
+        .unwrap();
+    let calls = std::cell::Cell::new(0);
+    let result = course.check_pit_walls_until(&[[[0., 0.], [0., 1.]]], || {
+        calls.set(calls.get() + 1);
+        calls.get() == 10
+    });
+    assert_eq!(result.unwrap_err(), "Pit wall check stopped.");
+    assert_eq!(calls.get(), 10);
+}
+
 // The first section runs beside the track. It turns away before the
 // final merge. All dimensions are in metres on the Mixed straight.
 fn parallel_lane(gap: f64) -> PitLane {
