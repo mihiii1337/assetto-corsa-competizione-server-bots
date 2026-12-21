@@ -72,7 +72,7 @@ fn save_one_practice_and_create_only_missing_files_on_retry() {
     {
         use std::os::unix::fs::PermissionsExt;
         let job = Setup::new(&map).unwrap();
-        let retry = Setup::new(&job.path(LINE)).unwrap();
+        let retry = job.trial().unwrap();
         for stage in [&job, &retry] {
             for path in [stage.folder.clone(), stage.path(LINE)] {
                 assert_eq!(fs::metadata(path).unwrap().permissions().mode() & 0o077, 0);
@@ -94,6 +94,7 @@ fn save_one_practice_and_create_only_missing_files_on_retry() {
         assert_eq!(error.kind(), std::io::ErrorKind::Interrupted);
     }
     let mut job = Setup::new(&map).unwrap();
+    assert_eq!(job.folder.parent(), Some(folder.as_path()));
     job.measure(
         &practice,
         Some(&first),
@@ -111,6 +112,7 @@ fn save_one_practice_and_create_only_missing_files_on_retry() {
     assert!(job.publish(&map, &AtomicBool::new(false)).is_err());
     assert_eq!(fs::read(&lane).unwrap(), b"keep");
     assert!(!height.exists() && !sectors.exists());
+    drop(job);
     fs::remove_file(&lane).unwrap();
     let message = save(&map, &practice, Some(&first), Some(&log)).unwrap();
     assert!(!message.is_empty());
@@ -262,6 +264,7 @@ fn check_the_next_batch_without_reusing_files_from_a_failed_lap() {
     let csv = fs::read(setup.path(LINE)).unwrap();
     assert!(lines[sectors::LINE_BATCH..].contains(&csv));
     server_track::load(OsStr::new("barcelona"), &setup.folder, None).unwrap();
+    drop(setup);
     assert_eq!(fs::read_dir(&folder).unwrap().count(), 0);
     fs::remove_dir(folder).unwrap();
 }
@@ -295,6 +298,8 @@ fn retain_only_the_first_fallback_and_prefer_a_measured_merge() {
         );
         assert_eq!(fs::read(best.path(suffix)).unwrap(), [3]);
     }
+    drop(best);
+    drop(fallback);
     fs::remove_dir(folder).unwrap();
 }
 

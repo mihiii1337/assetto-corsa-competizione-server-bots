@@ -103,4 +103,66 @@ mod tests {
             assert!(layout("../bad").is_err());
         }
     }
+
+    #[test]
+    fn a_built_in_circuit_reaches_the_server_without_a_local_folder() {
+        use std::{
+            net::{Ipv4Addr, TcpListener, UdpSocket},
+            sync::{atomic::AtomicBool, mpsc},
+            thread,
+            time::{Duration, Instant},
+        };
+        if !included() {
+            return;
+        }
+        let host = Ipv4Addr::LOCALHOST;
+        let listener = TcpListener::bind((host, 0)).unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let udp = UdpSocket::bind((host, 0)).unwrap();
+        let session = independent::PrivateSession {
+            host,
+            tcp: listener.local_addr().unwrap().port(),
+            udp: udp.local_addr().unwrap().port(),
+            track: "misano".into(),
+            folder: Default::default(),
+            timing: None,
+            count: 1,
+            password: String::new(),
+        };
+        let data = layout(&session.track).unwrap();
+        thread::scope(|scope| {
+            let client = scope.spawn(|| {
+                session.run_with_layout(
+                    &data,
+                    &AtomicBool::new(false),
+                    &mpsc::channel().1,
+                    None,
+                    |_| {},
+                )
+            });
+            let limit = Instant::now() + Duration::from_secs(15);
+            let mut conn = loop {
+                match listener.accept() {
+                    Ok((stream, _)) => break stream,
+                    Err(e)
+                        if e.kind() == io::ErrorKind::WouldBlock
+                            && Instant::now() < limit
+                            && !client.is_finished() =>
+                    {
+                        thread::sleep(Duration::from_millis(5))
+                    }
+                    Err(e) => panic!("No local connection: {e}"),
+                }
+            };
+            conn.set_nonblocking(false).unwrap();
+            conn.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
+            let mut header = [0; 2];
+            conn.read_exact(&mut header).unwrap();
+            let mut request = vec![0; usize::from(u16::from_le_bytes(header))];
+            conn.read_exact(&mut request).unwrap();
+            assert_eq!(request.first(), Some(&9));
+            drop(conn);
+            assert!(client.join().unwrap().is_err());
+        });
+    }
 }

@@ -18,8 +18,8 @@ report valid bot laps to the lobby, even over LAN. On ACCD, check that the
 active cfg/configuration.json has "registerToLobby": 0. The app does not
 check this setting. You are responsible for server use.
 
-Use only a server that you have permission to operate. You can use a rented
-server. Make sure the server has a free pit box and connection for each bot.
+Use only a server that you have permission to operate.
+Make sure the server has a free pit box and connection for each bot.
 
 NATIVE ENGINE
 

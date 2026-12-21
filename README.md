@@ -29,7 +29,7 @@ The Windows release contains compressed measurements for **Native Engine**. The 
 
 ## Run a session
 
-Use a server that you have permission to operate. This can be a rented server. Check that public lobby registration is off. Human drivers use their regular game clients.
+Use a server that you have permission to operate. Check that public lobby registration is off. Human drivers use their regular game clients.
 
 1. Start practice or qualifying on the server. For **Native Engine**, use [short formation type 3](docs/circuit-sessions.md#prepare-the-server). Check the available pit boxes and grid slots.
 2. On **Session**, select the engine. Select **Change circuit** and choose the circuit that runs on the server. This selection does not change the server.

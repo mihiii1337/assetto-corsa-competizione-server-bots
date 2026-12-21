@@ -412,15 +412,19 @@ impl Panel {
         blocked: bool,
     ) {
         if self.layouts.is_empty() {
-            if let Ok(default) = data_dir().and_then(|d| storage::child(&d, "circuits")) {
-                if self.folder == default {
-                    if let Err(e) = std::fs::create_dir_all(default) {
-                        self.message = format!("Cannot create the local circuits folder. {e}");
-                        self.error = true;
+            let create = data_dir()
+                .and_then(|d| storage::child(&d, "circuits"))
+                .and_then(|default| {
+                    if self.folder == default {
+                        std::fs::create_dir_all(default)?;
                     }
-                }
-            }
+                    Ok(())
+                });
             self.refresh();
+            if let Err(e) = create {
+                self.message = format!("Cannot create the local circuits folder. {e}");
+                self.error = true;
+            }
         }
         egui::CentralPanel::default()
             .frame(egui::Frame::new().fill(PAPER).inner_margin(22))

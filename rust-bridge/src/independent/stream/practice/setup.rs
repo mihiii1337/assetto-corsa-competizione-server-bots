@@ -73,21 +73,31 @@ impl Setup {
     }
 
     fn new(map: &Path) -> io::Result<Self> {
+        // The launcher restricts the output to its data tree. The standalone
+        // importer can use its selected output even if its executable is read-only.
+        let output = std::path::absolute(map)?;
+        let data = output
+            .parent()
+            .ok_or_else(|| io::Error::other("Select an existing circuit folder."))?;
+        Self::stage(map, data)
+    }
+
+    // A trial can replace its parent. Keep the two folders at the same level
+    // so that either one can be dropped first.
+    fn trial(&self) -> io::Result<Self> {
+        let root = self
+            .folder
+            .parent()
+            .ok_or_else(|| io::Error::other("No circuit folder."))?;
+        Self::stage(&self.path(LINE), root)
+    }
+
+    fn stage(map: &Path, data: &Path) -> io::Result<Self> {
         let &(id, stem) = server_track::CIRCUITS
             .iter()
             .find(|(_, name)| track_outline::line_name(map) == Some(*name))
             .ok_or_else(|| io::Error::other("Select the racing line for a known circuit."))?;
         static NEXT: AtomicU64 = AtomicU64::new(0);
-        // Trials can outlive the input they replace. Give each one a sibling
-        // directory in the portable data tree, outside the published layout.
-        let exe = std::env::current_exe()?.canonicalize()?;
-        let data = exe.with_file_name("data");
-        fs::create_dir_all(&data)?;
-        if data.canonicalize()? != data {
-            return Err(io::Error::other(
-                "Use a local data folder next to the launcher.",
-            ));
-        }
         let folder = data.join(format!(
             "circuit-{}-{}-{}",
             std::process::id(),
@@ -195,7 +205,7 @@ impl Setup {
             for bytes in batch {
                 check_stop(stop)?;
                 // Each attempt owns its line, sectors, heights and lane.
-                let mut trial = Self::new(&self.path(LINE))?;
+                let mut trial = self.trial()?;
                 layout::save_layout(&trial.path(LINE), bytes)?;
                 if let Err(e) = trial.measure_lap(practice, Some(events)) {
                     reason = e.to_string();
@@ -222,7 +232,7 @@ impl Setup {
             }
             for bytes in alternatives {
                 check_stop(stop)?;
-                let mut trial = Self::new(&self.path(LINE))?;
+                let mut trial = self.trial()?;
                 layout::save_layout(&trial.path(LINE), &bytes)?;
                 match trial
                     .measure_lap(practice, Some(events))

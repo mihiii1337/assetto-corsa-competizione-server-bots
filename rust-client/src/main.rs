@@ -630,10 +630,7 @@ impl eframe::App for Garage {
             if self.worker.is_some() {
                 egui::CentralPanel::default().show(ctx, |ui| {
                     title(ui, "Offline race");
-                    caption(
-                        ui,
-                        "Go to Session and stop the bots first.",
-                    );
+                    caption(ui, "Go to Session and stop the bots first.");
                 });
                 ctx.request_repaint_after(Duration::from_millis(400));
             } else {

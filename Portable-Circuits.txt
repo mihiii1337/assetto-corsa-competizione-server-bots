@@ -11,8 +11,8 @@ Select Offline race to check the driver without a server or data files.
 Select Circuit sessions to return to the connection page.
 
 Circuit sessions
-1. Use a server that you have permission to operate. This can be a rented
-   server. Keep public lobby registration off. Set registerToLobby to 0.
+1. Use a server that you have permission to operate.
+   Keep public lobby registration off. Set registerToLobby to 0.
    The server can send valid bot times to the public lobby. Check the
    setting before you start. The application does not check it for you.
 2. Select the same circuit as the server. Select Folder and choose the
