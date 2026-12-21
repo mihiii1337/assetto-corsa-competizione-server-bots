@@ -45,6 +45,7 @@ fn car(slot: u8, kind: u8) -> (Peer, Server) {
         incoming: read_frames(&tcp, number).unwrap(),
         tcp,
         udp,
+        reads: diagnostics::Reads::default(),
         heartbeat: Heartbeat {
             start: None,
             last: Some(Instant::now()),
@@ -157,6 +158,8 @@ fn keep_qualifying_with_one_heartbeat_and_two_timeouts() {
             assert_eq!(row["cars"][0]["number"], 72);
             assert!(warnings.contains("#71") && warnings.contains("#73"));
             assert!(warnings.contains("timeout"));
+            assert!(warnings.contains("UDP heartbeat"));
+            assert!(warnings.contains("poll gap"));
             if continued {
                 return true;
             }
@@ -630,4 +633,30 @@ fn keep_racing_after_the_first_driver_and_the_leader_disconnect() {
     })
     .unwrap();
     assert_eq!(stage, 6);
+}
+
+#[test]
+fn stop_all_eight_drivers_if_only_motion_packets_arrive() {
+    let mut packets = 0;
+    let err = run(4, 8, |servers, row, _| {
+        let Some(tick) = row["tick"].as_u64() else {
+            return false;
+        };
+        let mut packet = [0; 64];
+        packet[0] = 0x1e;
+        packet[1..3].copy_from_slice(&171_u16.to_le_bytes());
+        packet[4..8].copy_from_slice(&(tick as u32).to_le_bytes());
+        for server in servers {
+            server.udp.send(&packet).unwrap();
+        }
+        packets += 1;
+        false
+    })
+    .unwrap_err();
+    assert!(packets > 10);
+    assert_eq!(err.kind(), io::ErrorKind::TimedOut);
+    let message = diagnostics::timeout_report(&err).unwrap();
+    assert!(message.contains("UDP heartbeat"));
+    assert!(message.contains("Last motion packet"));
+    assert!(message.contains("Largest batch"));
 }

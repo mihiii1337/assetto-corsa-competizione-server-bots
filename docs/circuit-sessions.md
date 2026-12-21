@@ -174,6 +174,14 @@ If a TCP connection closes or a driver receives no UDP heartbeat for 10 seconds,
 
 **Last disconnect** shows the simulation step, race numbers and reason for the most recent loss. The app does not reconnect the drivers. Check the server before you use **Add bot**. A disconnect message does not confirm a request to add or remove a driver.
 
+If a UDP heartbeat timeout occurs, check the car number in the error message. If other cars continue, **Last disconnect** includes one sample for the affected group.
+
+- **Last motion packet** gives the time since the app last read a complete motion packet on that connection. A motion packet cannot replace a heartbeat.
+- **Maximum poll gap** gives the longest time between local UDP checks since the last heartbeat. **Largest batch** gives the largest number of packets read in one check, including the check that received the heartbeat. The limit is 256. This number does not tell you how many packets are still in the socket.
+- **Previous heartbeat interval** compares the last two receipt times with the time stamps in those packets. The app omits this comparison if it has only one heartbeat or the server clock goes back. This comparison does not measure the delay in one direction.
+
+These values apply to one connection. They cannot tell you if the server sent the missing heartbeat.
+
 The group stops if all connections fail. It also stops if an active driver loses the connection before the pit lane opens, at a session change, on the grid, during formation or from the flag. The app waits for the next session clock after it receives the results for practice or qualifying. An invalid session clock still stops the group.
 
 If the server restarts the same session or resets the weekend, check the circuit and start a new group. The app stops the previous group even if the session index stays the same.

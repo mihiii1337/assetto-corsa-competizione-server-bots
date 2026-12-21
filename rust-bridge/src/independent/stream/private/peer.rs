@@ -17,6 +17,9 @@ use std::{
     time::{Duration, Instant},
 };
 
+mod diagnostics;
+pub(super) use diagnostics::timeout_report;
+
 struct Heartbeat {
     start: Option<Instant>,
     last: Option<Instant>,
@@ -64,6 +67,7 @@ impl Heartbeat {
 
 pub(super) struct Peer {
     heartbeat: Heartbeat,
+    reads: diagnostics::Reads,
     send_error: Option<io::Error>,
     pub requested: u16,
     pub car: Assignment,
@@ -195,6 +199,7 @@ impl Peer {
         udp.set_nonblocking(true)?;
         let incoming = read_frames(&tcp, car.number)?;
         Ok(Self {
+            reads: diagnostics::Reads::default(),
             heartbeat: Heartbeat {
                 start: None,
                 last: None,
@@ -314,16 +319,22 @@ impl Peer {
             return Err(error);
         }
         let mut bytes = [0; 2048];
-        for _ in 0..256 {
+        let mut motion = false;
+        let mut count = 0;
+        for _ in 0..diagnostics::BATCH {
             match self.udp.recv(&mut bytes) {
                 Ok(n) if n > 0 && matches!(bytes[0], 0x1e | 0x39) => {
+                    count += 1;
+                    let rows = relay::rows(&bytes[..n]);
+                    motion |= rows.is_ok();
                     if let Some(cache) = outside.as_deref_mut() {
-                        for row in relay::rows(&bytes[..n]).map_err(io::Error::other)? {
+                        for row in rows.map_err(io::Error::other)? {
                             cache.store(row, Instant::now())?;
                         }
                     }
                 }
                 Ok(n) => {
+                    count += 1;
                     let now = Instant::now();
                     let stamp = now.duration_since(origin).as_millis() as u32;
                     if let Some(reply) =
@@ -331,15 +342,23 @@ impl Peer {
                             .acknowledge(&bytes[..n], self.car.connection_id, stamp, now)
                     {
                         self.udp.send(&reply)?;
+                        self.reads
+                            .beat(now, u32::from_le_bytes(reply[3..7].try_into().unwrap()));
                     }
                 }
                 Err(e) if e.kind() == io::ErrorKind::WouldBlock => break,
                 Err(e) => return Err(e),
             }
         }
-        self.heartbeat
-            .ready(Instant::now())
-            .map_err(|e| io::Error::new(e.kind(), format!("Car #{}: {e}", self.car.number)))
+        let now = Instant::now();
+        self.reads.poll(now, count, motion);
+        self.heartbeat.ready(now).map_err(|e| {
+            if let Some(last) = self.heartbeat.last {
+                self.reads.timeout(self.car.number, now, last)
+            } else {
+                io::Error::new(e.kind(), format!("Car #{}: {e}", self.car.number))
+            }
+        })
     }
     pub fn send(&mut self, motion: bool, bytes: &[u8], phase: &str) -> io::Result<()> {
         // A reply borrows the field. Finish the batch for the other cars

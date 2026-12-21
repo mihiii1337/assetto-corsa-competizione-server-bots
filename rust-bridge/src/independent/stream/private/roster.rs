@@ -80,6 +80,11 @@ impl<'a, 'env> Roster<'a, 'env> {
         if !can_change(state, active, peers) && !can_retire(state, active, peers) {
             return Err(lost.into_iter().next().unwrap().1);
         }
+        // Keep the list readable for a group loss. Show one sample with its car number.
+        let detail = lost
+            .iter()
+            .find_map(|(_, e)| super::peer::timeout_report(e))
+            .map(str::to_owned);
         let mut messages = Vec::new();
         for (i, error) in lost.into_iter().rev() {
             let number = peers[i].car.number;
@@ -102,6 +107,10 @@ impl<'a, 'env> Roster<'a, 'env> {
             state.tick,
             messages.join(", ")
         );
+        if let Some(detail) = detail {
+            self.last_loss.push(' ');
+            self.last_loss.push_str(&detail);
+        }
         Ok(())
     }
 
