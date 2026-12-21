@@ -175,19 +175,31 @@ fn portable_preferences(dir: &Path, original: &Preferences) -> Preferences {
     p
 }
 fn save_config(p: &Preferences) -> io::Result<()> {
-    let dir = data_dir()?;
-    fs::create_dir_all(&dir)?;
-    let temp = storage::child(&dir, &format!("settings-{}.tmp", std::process::id()))?;
-    let dest = storage::child(&dir, "settings.json")?;
+    save_to(&data_dir()?, p)
+}
+fn save_to(dir: &Path, p: &Preferences) -> io::Result<()> {
+    // An unreadable file must survive a launch with fallback preferences.
+    load_from(dir).map_err(settings_error)?;
+    fs::create_dir_all(dir)?;
+    let temp = storage::child(dir, &format!("settings-{}.tmp", std::process::id()))?;
+    let dest = storage::child(dir, "settings.json")?;
     fs::write(
         &temp,
-        serde_json::to_vec_pretty(&portable_preferences(&dir, p))?,
+        serde_json::to_vec_pretty(&portable_preferences(dir, p))?,
     )?;
     if let Err(e) = fs::rename(&temp, dest) {
         let _ = fs::remove_file(temp);
         return Err(e);
     }
     Ok(())
+}
+fn settings_error(e: io::Error) -> io::Error {
+    io::Error::new(
+        e.kind(),
+        format!(
+            "Cannot read data/settings.json. Repair or rename the file and restart the app. {e}"
+        ),
+    )
 }
 fn game_ready(p: &Preferences) -> bool {
     let path = Path::new(&p.game);
@@ -252,6 +264,7 @@ struct Garage {
     last_run: Option<PathBuf>,
     checking: bool,
     quitting: bool,
+    settings_warning: Option<String>,
     note: String,
     issue: bool,
     logo: egui::TextureHandle,
@@ -266,13 +279,9 @@ impl Garage {
             egui::ColorImage::from_rgba_unmultiplied([64, 64], ICON),
             egui::TextureOptions::LINEAR,
         );
-        let (mut prefs, note, issue) = match load_config() {
-            Ok(p) => (p, String::new(), false),
-            Err(e) => (
-                Preferences::default(),
-                format!("Could not read settings: {e}"),
-                true,
-            ),
+        let (mut prefs, settings_warning) = match load_config() {
+            Ok(p) => (p, None),
+            Err(e) => (Preferences::default(), Some(settings_error(e).to_string())),
         };
         discovery::detect(&mut prefs);
         Self {
@@ -291,8 +300,9 @@ impl Garage {
             last_run: None,
             checking: false,
             quitting: false,
-            note,
-            issue,
+            settings_warning,
+            note: String::new(),
+            issue: false,
             logo,
         }
     }
@@ -607,6 +617,11 @@ impl eframe::App for Garage {
             ctx.send_viewport_cmd(egui::ViewportCommand::Close)
         }
         self.nav(ctx);
+        if let Some(text) = &self.settings_warning {
+            egui::TopBottomPanel::top("settings-warning").show(ctx, |ui| {
+                ui.colored_label(ALERT, text);
+            });
+        }
         if self.page == Page::Session {
             self.desk_page(ctx);
             if self.worker.is_some() || self.circuits.running() {
@@ -853,6 +868,24 @@ mod tests {
         assert_eq!(restored.folder(), "gp");
         restored.track = Track::Misano;
         assert_eq!(restored.folder(), "existing");
+    }
+
+    #[test]
+    fn preserve_damaged_settings_when_a_session_uses_defaults() {
+        let dir = data_dir()
+            .unwrap()
+            .join(format!("damaged-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("settings.json");
+        fs::write(&file, b"{").unwrap();
+        let error = save_to(&dir, &Preferences::default()).unwrap_err();
+        assert!(error.to_string().contains("data/settings.json"));
+        assert_eq!(fs::read(&file).unwrap(), b"{");
+        fs::remove_file(&file).unwrap();
+        save_to(&dir, &Preferences::default()).unwrap();
+        assert_eq!(load_from(&dir).unwrap().host, "127.0.0.1");
+        fs::remove_file(file).unwrap();
+        fs::remove_dir(dir).unwrap();
     }
 
     #[test]
