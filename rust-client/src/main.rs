@@ -169,7 +169,10 @@ fn portable_preferences(dir: &Path, original: &Preferences) -> Preferences {
         (Track::Misano, &mut p.runtime),
         (Track::Nurburgring, &mut p.nurburgring_runtime),
     ] {
-        if Path::new(value) == dir.join("profiles").join(track.id()) {
+        if ["profiles", "stock-mesh-local/tracks"]
+            .iter()
+            .any(|base| Path::new(value) == dir.join(base).join(track.id()))
+        {
             value.clear();
         }
     }
@@ -1023,15 +1026,20 @@ mod tests {
     #[test]
     fn default_profiles_follow_the_executable_after_a_move() {
         let root = Path::new("portable/data");
-        let p = Preferences {
-            runtime: "portable/data/profiles/misano".into(),
-            nurburgring_runtime: "external/selected".into(),
-            ..Default::default()
-        };
-        let stored = portable_preferences(root, &p);
-        assert!(stored.runtime.is_empty());
-        assert_eq!(stored.nurburgring_runtime, p.nurburgring_runtime);
-        assert!(!p.runtime.is_empty());
+        for base in ["profiles", "stock-mesh-local/tracks"] {
+            let mut p = Preferences {
+                runtime: root.join(base).join("misano").display().to_string(),
+                nurburgring_runtime: root.join(base).join("nurburgring").display().to_string(),
+                ..Default::default()
+            };
+            let stored = portable_preferences(root, &p);
+            assert!(stored.runtime.is_empty());
+            assert!(stored.nurburgring_runtime.is_empty());
+            assert!(!p.runtime.is_empty());
+            p.nurburgring_runtime = "external/selected".into();
+            let stored = portable_preferences(root, &p);
+            assert_eq!(stored.nurburgring_runtime, p.nurburgring_runtime);
+        }
     }
 
     #[test]

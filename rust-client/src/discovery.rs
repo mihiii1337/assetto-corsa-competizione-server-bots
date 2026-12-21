@@ -70,6 +70,15 @@ fn scene_exists(dir: &Path, track: Track, data: Option<&Path>) -> bool {
             && data.is_some_and(|d| d.join("scene-cache").join(cache).is_file()))
 }
 
+pub(super) fn has_inputs(dir: &Path, track: Track, root: &Path) -> bool {
+    dir.join("drivers.private.json").is_file()
+        && dir.join("checkpoint").is_dir()
+        && dir.join("flying/drivers.private.json").is_file()
+        && dir.join("race-start/grid-reference").is_dir()
+        && (track != Track::Nurburgring || dir.join("provenance.private.json").is_file())
+        && scene_exists(dir, track, Some(root))
+}
+
 fn suggest_profiles(p: &mut Preferences, root: &Path) {
     for (track, target) in [
         (Track::Misano, &mut p.runtime),
@@ -80,13 +89,7 @@ fn suggest_profiles(p: &mut Preferences, root: &Path) {
         }
         for base in ["profiles", "stock-mesh-local/tracks"] {
             let dir = root.join(base).join(track.id());
-            if dir.join("drivers.private.json").is_file()
-                && dir.join("checkpoint").is_dir()
-                && dir.join("flying/drivers.private.json").is_file()
-                && dir.join("race-start/grid-reference").is_dir()
-                && (track != Track::Nurburgring || dir.join("provenance.private.json").is_file())
-                && scene_exists(&dir, track, Some(root))
-            {
+            if has_inputs(&dir, track, root) {
                 if let Some(path) = dir.to_str() {
                     *target = path.to_owned();
                     break;

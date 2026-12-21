@@ -42,7 +42,9 @@ pub fn resolve(root: &Path, track: Track) -> io::Result<PathBuf> {
     }
     for relative in ["profiles", "stock-mesh-local/tracks"] {
         let dir = storage::child(&root.join(relative), track.id())?;
-        if storage::child(&dir, "drivers.private.json")?.is_file() {
+        if storage::child(&dir, "drivers.private.json")?.is_file()
+            && super::discovery::has_inputs(&dir, track, root)
+        {
             return Ok(dir);
         }
     }
