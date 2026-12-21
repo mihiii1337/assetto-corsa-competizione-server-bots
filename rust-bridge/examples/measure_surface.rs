@@ -113,6 +113,13 @@ struct Report {
     max_mm: f64,
 }
 
+fn percentiles(sorted: &[f64]) -> (f64, f64) {
+    let n = sorted.len();
+    let median = (sorted[(n - 1) / 2] + sorted[n / 2]) * 0.5;
+    let p95 = sorted[(95 * n).div_ceil(100) - 1];
+    (median, p95)
+}
+
 fn check(s: &Surface, area: Area, path: &Path, training: usize) -> io::Result<Report> {
     let mut errors = Vec::new();
     let mut missing = 0;
@@ -128,13 +135,14 @@ fn check(s: &Surface, area: Area, path: &Path, training: usize) -> io::Result<Re
     }
     errors.sort_unstable_by(f64::total_cmp);
     let n = errors.len();
+    let (median_mm, p95_mm) = percentiles(&errors);
     Ok(Report {
         area,
         training,
         checked: n,
         missing,
-        median_mm: errors[n / 2],
-        p95_mm: errors[n * 95 / 100],
+        median_mm,
+        p95_mm,
         max_mm: errors[n - 1],
     })
 }
@@ -205,6 +213,14 @@ fn main() -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn average_the_middle_pair_and_use_nearest_rank_for_p95() {
+        assert_eq!(percentiles(&[3.]), (3., 3.));
+        assert_eq!(percentiles(&[1., 9.]), (5., 9.));
+        let mut sample = [0.; 20];
+        sample[19] = 100.;
+        assert_eq!(percentiles(&sample), (0., 0.));
+    }
     #[test]
     fn measure_the_same_diagonal_as_the_output() {
         let mut s = Surface::from([((0, 0), 0.), ((0, 1), 0.), ((1, 0), 0.), ((1, 1), 0.25)]);
