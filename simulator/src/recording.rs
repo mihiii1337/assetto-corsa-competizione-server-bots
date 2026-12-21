@@ -302,6 +302,10 @@ mod tests {
     // Each gear has two seconds of acceleration and two seconds of braking.
     // The four optional channels have a different rate from the speed channel.
     fn calibrated_drive() -> Vec<u8> {
+        drive_with_counts([24 * 200; 4])
+    }
+
+    fn drive_with_counts(counts: [u32; 4]) -> Vec<u8> {
         let mut bytes = fixture();
         bytes.truncate(DATA);
         for i in 0..COUNT {
@@ -320,10 +324,15 @@ mod tests {
                 bytes[start + 22..start + 24].copy_from_slice(&200_u16.to_le_bytes());
                 200
             };
-            let count = u32::from(hz) * 24;
+            let count = if i < REQUIRED.len() {
+                u32::from(hz) * 24
+            } else {
+                counts[i - REQUIRED.len()]
+            };
             put(&mut bytes, start + 12, count);
             for j in 0..count {
-                let time = f64::from(j) / f64::from(hz);
+                // Hold the last value if a wheel channel ends later.
+                let time = f64::from(j.min(u32::from(hz) * 24 - 1)) / f64::from(hz);
                 let t = time % 4.;
                 let gear = (time / 4.) as usize;
                 let ratio = [9., 7., 5.5, 4.6, 3.9, 3.3][gear];
@@ -345,6 +354,27 @@ mod tests {
             }
         }
         bytes
+    }
+
+    #[test]
+    fn all_wheel_counts_must_agree_and_end_within_one_gear_sample() {
+        use crate::gearing::Calibration;
+        let n = 24 * 200;
+        for (counts, accepted) in [
+            ([n - 10; 4], true),
+            ([n + 10; 4], true),
+            ([n - 11; 4], false),
+            ([n + 11; 4], false),
+            ([n, n, n, n - 1], false),
+        ] {
+            let bytes = drive_with_counts(counts);
+            let (run, fit) = Calibration::read_ld(&bytes).unwrap();
+            assert_eq!(fit.wheel_response().is_some(), accepted, "{counts:?}");
+            assert_eq!(
+                fit.ratios(),
+                Calibration::from_recording(&run).unwrap().ratios()
+            );
+        }
     }
 
     #[test]
