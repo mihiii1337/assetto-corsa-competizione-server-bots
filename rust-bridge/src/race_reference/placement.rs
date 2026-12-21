@@ -3,6 +3,9 @@
 use super::*;
 use serde::Deserialize;
 
+#[cfg(test)]
+mod survey;
+
 type Vector = [f64; 3];
 fn dot(a: Vector, b: Vector) -> f64 {
     a[0] * b[0] + a[1] * b[1] + a[2] * b[2]

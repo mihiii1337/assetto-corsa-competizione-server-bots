@@ -34,6 +34,20 @@ cargo test --locked --manifest-path .\rust-bridge\Cargo.toml --lib check_recorde
 
 This test checks the recorded order, sides, driver modes and start sequence. It does not check the road surface or run a car.
 
+## Check the start positions before you build the scene
+
+Keep the race path and circuit ID from the previous check. For each car, measure the four tyre contact points while the car is stationary on the grid. Use one sample for all 25 cars. Save a local JSON object with two arrays.
+
+- `vertices` contains 100 positions in metres. Each position is an array of three numbers, `[x, y, z]`. The second value is the height. Put the four points for car ID 0 first. Continue in order of car ID through 24. Use the original car IDs even if the qualifying order changes.
+- `indices` contains 150 zero-based vertex indices. For each car, use its four points to make two triangles. Put three indices for each triangle in this array. Both normals must point up. The two triangles must have a common diagonal.
+
+```powershell
+$env:ACC_BOT_TEST_GRID_FLOOR = 'D:\Local\measurements\grid-floor.private.json'
+cargo test --locked --manifest-path .\rust-bridge\Cargo.toml --lib measured_grid_floor_placements -- --ignored --nocapture
+```
+
+The test puts each of the 24 AI cars in all 25 positions. It checks the grid side and track position. It compares the positions, orientations and velocities of the car body, tank and four suspension bodies in the local road frame. It checks the floor below the centre of the car. It does not simulate a start or check tyre contact after the move. Do not use the 25 measured areas as a circuit surface.
+
 ## Check before you claim support
 
 - [ ] Check the [profile inputs](gp-profile.md#required-local-data) and file hashes. The loader also needs surface properties, racing line and pit route metadata, a pit search grid, braking factors, environment values and vehicle model records. Leave the layout unverified if an input has no independent source.
