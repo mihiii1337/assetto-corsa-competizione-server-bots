@@ -1,6 +1,6 @@
 # Build Server Bots v0.1.1 for Windows
 
-The [Windows release](README.md#first-start) contains 25 measured layouts for **Native Engine**. For **Game Engine**, `Server Bots.exe` includes a minimized reference cache for Misano and experimental Nürburgring GP. Select a compatible game installation (tested with 1.10.4). You do not need a separate profile folder.
+The [Windows release](README.md#first-start) contains 25 measured layouts for **Native Engine**. For **Game Engine**, `Server Bots.exe` includes a minimized reference cache for Misano and experimental Nürburgring GP. Select a compatible game installation (tested with 1.10.4). Only circuits with a built-in profile can run without a separate profile folder.
 
 The source repository contains no private circuit files, game files, profiles or caches. Supply your own measurements and reference records for the circuits you use.
 
@@ -209,7 +209,7 @@ The tests marked `#[ignore]` need additional local inputs. The simulator tests u
 With those four inputs set, run the two offline Misano checks in sequence. One follows five cars as they leave boxes 2–6 and drive for 175 seconds. The other suppresses the first start for two cars and checks that each uses its starter once and moves away. Both tests use the local simulator without opening a game connection.
 
 ```powershell
-cargo test --release --locked --manifest-path .\rust-bridge\Cargo.toml --lib worker::offline -- --ignored --skip local_pit_trajectory --skip worker::offline::gp:: --test-threads 1 --nocapture
+cargo test --release --locked --manifest-path .\rust-bridge\Cargo.toml --lib worker::offline -- --ignored --skip local_pit_trajectory --skip worker::offline::gp:: --skip installed_lines_on_all_circuits --test-threads 1 --nocapture
 ```
 
 ### Optional private reference recording

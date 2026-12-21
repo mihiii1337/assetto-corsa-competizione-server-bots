@@ -129,6 +129,9 @@ fn suggest_profiles(p: &mut Preferences, root: &Path) {
 }
 
 pub(super) fn detect(p: &mut Preferences) {
+    if super::bootstrap::included().is_err() {
+        return;
+    }
     if p.game.is_empty() {
         if let Some(game) = ["ProgramFiles(x86)", "ProgramFiles"]
             .into_iter()
@@ -147,6 +150,7 @@ pub(super) fn detect(p: &mut Preferences) {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Status {
+    InvalidIndex,
     SelectGame,
     MissingCircuit,
     MissingProfile,
@@ -158,6 +162,7 @@ pub(super) enum Status {
 impl Status {
     pub(super) fn label(self) -> &'static str {
         match self {
+            Self::InvalidIndex => "Invalid reference index",
             Self::SelectGame => "Select game",
             Self::MissingCircuit => "Circuit not installed",
             Self::MissingProfile => "Profile required",
@@ -170,7 +175,10 @@ impl Status {
     pub(super) fn problem(self, track: Track) -> Option<String> {
         let name = track.label();
         Some(match self {
-            Self::SelectGame => "Select the installed game.".into(),
+            Self::InvalidIndex => super::bootstrap::INVALID_INDEX.into(),
+            Self::SelectGame => {
+                "Select the folder that contains AC2 or select AC2-Win64-Shipping.exe.".into()
+            }
             Self::MissingCircuit => format!("Check that the game installation includes {name}."),
             Self::MissingProfile | Self::IncompleteProfile => format!(
                 "Select a complete {name} profile in Advanced or put it in data/profiles/{}/.",
@@ -184,7 +192,10 @@ impl Status {
 
 // Check file names only. The worker verifies the file contents.
 pub(super) fn status(p: &Preferences) -> Status {
-    status_for(p, super::bootstrap::embedded(p.track))
+    match super::bootstrap::embedded(p.track) {
+        Ok(embedded) => status_for(p, embedded),
+        Err(_) => Status::InvalidIndex,
+    }
 }
 
 fn status_for(p: &Preferences, embedded: bool) -> Status {

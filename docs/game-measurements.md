@@ -20,6 +20,20 @@ Use this checklist for one layout at a time. **Native Engine** has measurements 
 - [ ] Check the last valid splits across the moving field in **one** save. Require one consistent position for each gate, with `0 < S1 < S2 < finish <= 1`. Use the measured finish even if it comes before the end of the racing line. If a gate is missing, save again when the cars are farther apart.
 - [ ] Keep the race H, P and R files with the qualifying order. Record all 25 starting positions, row sides, stopped vehicle states, formation changes and release point.
 
+## Check the recorded start
+
+Use `mode` for a measured driver mode. Use `gridSlot` and `gridSide` together for each AI car in the first formation sample. Do not mix those values with the older fields for the same car. Keep the original position for each car. If the grid crosses position zero, the next car can have a higher position value. The check uses the qualifying order and requires the grid to occupy less than half a lap.
+
+Set the test path as described in [BUILDING.md](../BUILDING.md#check-the-installed-circuits). Select the race folder and the circuit ID.
+
+```powershell
+$env:ACC_BOT_TEST_RACE = 'D:\Local\profiles\spa\race-start'
+$env:ACC_BOT_TEST_CIRCUIT = 'spa'
+cargo test --locked --manifest-path .\rust-bridge\Cargo.toml --lib check_recorded_start -- --ignored --nocapture
+```
+
+This test checks the recorded order, sides, driver modes and start sequence. It does not check the road surface or run a car.
+
 ## Check before you claim support
 
 - [ ] Check the [profile inputs](gp-profile.md#required-local-data) and file hashes. The loader also needs surface properties, racing line and pit route metadata, a pit search grid, braking factors, environment values and vehicle model records. Leave the layout unverified if an input has no independent source.

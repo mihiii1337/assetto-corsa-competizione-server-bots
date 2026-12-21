@@ -157,12 +157,73 @@ impl Grid {
     }
 }
 
-fn mode(sample: &Value, modes: &mut Vec<Value>) -> Result<()> {
-    let values = cars(sample)?
+// Use the order in the qualifying result. The grid can extend across
+// position zero. The two positions at this boundary can read 0 and 1.
+fn grid_progress(sample: &Value, ids: &[usize]) -> Result<Vec<f64>> {
+    let mut positions = BTreeMap::new();
+    for car in cars(sample)? {
+        let u = scalar(&car["u"])?;
+        if !(0.0..=1.).contains(&u) || positions.insert(integer(&car["id"])?, u).is_some() {
+            return Err(INVALID);
+        }
+    }
+    if ids.len() != 25 || positions.len() != ids.len() {
+        return Err(INVALID);
+    }
+    let progress = ids
         .iter()
-        .filter_map(|c| c.get("privateDriverBytes"))
-        .map(|v| word_at(v, 0x408).map(i32::from_le_bytes))
-        .collect::<Result<BTreeSet<_>>>()?;
+        .map(|id| positions.remove(id).ok_or(INVALID))
+        .collect::<Result<Vec<_>>>()?;
+    let mut span = 0.;
+    for pair in progress.windows(2) {
+        if pair[0] == pair[1] {
+            return Err(INVALID);
+        }
+        // Keep the endpoint order unambiguous. Only 0 followed by 1 can
+        // give a zero gap. A reversed pair would span almost a full lap.
+        let gap = pair[0] - pair[1];
+        span += if gap < 0. { gap + 1. } else { gap };
+    }
+    if span <= 0. || span >= 0.5 {
+        return Err(INVALID);
+    }
+    Ok(progress)
+}
+
+// Current surveys record individual values. Read the original two
+// profile formats when the named fields are absent.
+fn slot_and_side(car: &Value) -> Result<(usize, i32)> {
+    match (
+        car.get("gridSlot"),
+        car.get("gridSide"),
+        car.get("privateFormationState"),
+    ) {
+        (Some(slot), Some(side), None) => Ok((
+            integer(slot)?,
+            i32::try_from(integer(side)?).map_err(|_| INVALID)?,
+        )),
+        (None, None, Some(raw)) => Ok((
+            usize::from(u16::from_le_bytes(word_at(raw, 0x1d8)?)),
+            i32::from_le_bytes(word_at(raw, 0x1dc)?),
+        )),
+        _ => Err(INVALID),
+    }
+}
+
+fn mode(sample: &Value, modes: &mut Vec<Value>) -> Result<()> {
+    let mut values = BTreeSet::new();
+    for car in cars(sample)? {
+        match (car.get("mode"), car.get("privateDriverBytes")) {
+            (Some(value), None) => {
+                values.insert(i32::try_from(integer(value)?).map_err(|_| INVALID)?);
+            }
+            (None, Some(bytes)) => {
+                values.insert(i32::from_le_bytes(word_at(bytes, 0x408)?));
+            }
+            (None, None) => (),
+            _ => return Err(INVALID),
+        }
+    }
     if values.len() > 1 {
         return Err(INVALID);
     }
@@ -184,6 +245,7 @@ fn phase_sequence(blob: &[u8], track: &str) -> Result<(Value, Vec<Value>, Vec<Va
     let initial_remaining = scalar(&first["remainingMs"])?;
     for sample in samples {
         let sample = sample?;
+        require_track(&sample, track)?;
         mode(&sample, &mut modes)?;
         let commands = cars(&sample)?
             .iter()
@@ -265,6 +327,13 @@ impl Reference {
         let mut samples = observations(&rules);
         let first_rules = samples.next().ok_or(INVALID)??;
         require_track(&first_rules, track)?;
+        if first_rules
+            .get("playerId")
+            .is_some_and(|v| v != &first["playerId"])
+            || cars(&first_rules)?.len() != 25
+        {
+            return Err(INVALID);
+        }
         let mut qualifying = rows(&race["sessionResults"], "results")?
             .iter()
             .filter(|s| s["sessionDef"]["sessionType"] == 4);
@@ -276,18 +345,7 @@ impl Reference {
             .iter()
             .map(|v| integer(&v["car"]["carId"]))
             .collect::<Result<Vec<_>>>()?;
-        let mut observed = cars(&first)?
-            .iter()
-            .map(|c| Ok((integer(&c["id"])?, scalar(&c["u"])?)))
-            .collect::<Result<Vec<_>>>()?;
-        observed.sort_by(|a, b| b.1.total_cmp(&a.1));
-        if ids.len() != 25
-            || !observed.iter().map(|row| row.0).eq(ids.iter().copied())
-            || ids.iter().collect::<BTreeSet<_>>().len() != 25
-        {
-            return Err(INVALID);
-        }
-        let progress = observed.iter().map(|row| row.1).collect();
+        let progress = grid_progress(&first, &ids)?;
         let entries = rows(&race["officialTiming"], "entryList")?
             .iter()
             .map(|e| {
@@ -307,6 +365,7 @@ impl Reference {
         let mut close = None;
         for row in samples {
             let row = row?;
+            require_track(&row, track)?;
             if row["enginePhase"] == 6 {
                 let pole = cars(&row)?
                     .iter()
@@ -338,11 +397,10 @@ impl Reference {
                 phys.get_mut(id).ok_or(INVALID)?["body"] = c["playerGridBody"].clone();
                 slot_sides[index - 2]
             } else {
-                let raw = &c["privateFormationState"];
-                if usize::from(u16::from_le_bytes(word_at(raw, 0x1d8)?)) != index + 1 {
+                let (slot, side) = slot_and_side(c)?;
+                if slot != index + 1 {
                     return Err(INVALID);
                 }
-                let side = i32::from_le_bytes(word_at(raw, 0x1dc)?);
                 if !(0..=1).contains(&side) || slot_sides.last() == Some(&side) {
                     return Err(INVALID);
                 }
@@ -455,5 +513,107 @@ pub unsafe extern "C" fn bridge_race_reference(
 pub unsafe extern "C" fn bridge_race_reference_free(data: *mut u8, len: usize) {
     if !data.is_null() {
         drop(Box::from_raw(std::ptr::slice_from_raw_parts_mut(data, len)));
+    }
+}
+
+#[cfg(test)]
+mod grid_tests {
+    use super::*;
+
+    fn sample() -> Value {
+        let cars = (0..25)
+            .rev()
+            .map(|id| {
+                let u = if id < 17 {
+                    (16 - id) as f64 / 1000.
+                } else {
+                    1. - (id - 17) as f64 / 1000.
+                };
+                json!({"id":id,"u":u})
+            })
+            .collect::<Vec<_>>();
+        json!({"cars":cars})
+    }
+
+    #[test]
+    fn use_qualifying_order_across_zero() {
+        let ids = (0..25).collect::<Vec<_>>();
+        let progress = grid_progress(&sample(), &ids).unwrap();
+        assert_eq!(&progress[15..19], &[0.001, 0., 1., 0.999]);
+        let mut normal = sample();
+        for (i, car) in normal["cars"]
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .enumerate()
+        {
+            car["u"] = json!(0.8 + i as f64 / 1000.);
+        }
+        assert_eq!(grid_progress(&normal, &ids).unwrap()[24], 0.8);
+        let mut other = ids.clone();
+        other.rotate_left(1);
+        assert!(grid_progress(&sample(), &other).is_err());
+        for k in 0..24 {
+            let mut reversed = ids.clone();
+            reversed.swap(k, k + 1);
+            assert!(grid_progress(&sample(), &reversed).is_err());
+        }
+        for bad in [json!(-0.1), json!(1.2), Value::Null] {
+            let mut damaged = sample();
+            damaged["cars"][2]["u"] = bad;
+            assert!(grid_progress(&damaged, &ids).is_err());
+        }
+        let mut duplicate = sample();
+        duplicate["cars"][0]["id"] = json!(1);
+        assert!(grid_progress(&duplicate, &ids).is_err());
+    }
+
+    #[test]
+    fn require_consistent_numeric_formation_records() {
+        let mut modes = Vec::new();
+        mode(
+            &json!({"cars":[{"mode":2},{"mode":2}],"simMs":5}),
+            &mut modes,
+        )
+        .unwrap();
+        assert_eq!(modes[0]["mode"], 2);
+        assert!(mode(
+            &json!({"cars":[{"mode":2},{"mode":5}],"simMs":6}),
+            &mut modes
+        )
+        .is_err());
+        assert!(mode(
+            &json!({"cars":[{"mode":5,"privateDriverBytes":""}],"simMs":6}),
+            &mut modes
+        )
+        .is_err());
+        assert_eq!(
+            slot_and_side(&json!({"gridSlot":18,"gridSide":0})).unwrap(),
+            (18, 0)
+        );
+        assert!(slot_and_side(&json!({"gridSlot":18})).is_err());
+        assert!(
+            slot_and_side(&json!({"gridSlot":18,"gridSide":0,"privateFormationState":""})).is_err()
+        );
+    }
+
+    #[test]
+    #[ignore = "Requires a private race checkpoint and two start measurements"]
+    fn check_recorded_start() {
+        let root = PathBuf::from(std::env::var_os("ACC_BOT_TEST_RACE").unwrap());
+        let id = std::env::var("ACC_BOT_TEST_CIRCUIT").unwrap();
+        let track = crate::track::Circuit::from_id(&id).unwrap();
+        let r = Reference::open(&root, track.name()).expect("Check the race start");
+        assert_eq!(r.order.len(), 25);
+        assert_eq!(r.slot_sides.len(), 25);
+        assert_eq!(r.progress.len(), 25);
+        assert_eq!(r.drivers.len(), 24);
+        println!(
+            "{} checked {} positions, {} driver modes and {} phases",
+            id,
+            r.order.len(),
+            r.modes.len(),
+            r.phases.len()
+        );
     }
 }

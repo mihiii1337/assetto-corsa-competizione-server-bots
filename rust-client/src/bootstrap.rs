@@ -9,19 +9,29 @@ static PACK: &[u8] = include_bytes!(env!("LOCAL_REFERENCE_FILE"));
 type Entries = std::collections::BTreeMap<Track, &'static [u8]>;
 static INDEX: std::sync::OnceLock<io::Result<Entries>> = std::sync::OnceLock::new();
 
-pub fn included() -> bool {
-    !PACK.is_empty()
+pub const INVALID_INDEX: &str =
+    "Invalid Game Engine reference index. Replace Server Bots.exe with a valid copy.";
+
+fn read_index(pack: &'static [u8]) -> io::Result<Entries> {
+    if pack.is_empty() {
+        return Ok(Entries::new());
+    }
+    reference_files::index(pack)
 }
 
 fn entries() -> io::Result<&'static Entries> {
     INDEX
-        .get_or_init(|| reference_files::index(PACK))
+        .get_or_init(|| read_index(PACK))
         .as_ref()
-        .map_err(|_| io::Error::other("Invalid Game Engine reference index."))
+        .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, INVALID_INDEX))
 }
 
-pub fn embedded(track: Track) -> bool {
-    included() && entries().is_ok_and(|data| data.contains_key(&track))
+pub fn included() -> io::Result<bool> {
+    Ok(!entries()?.is_empty())
+}
+
+pub fn embedded(track: Track) -> io::Result<bool> {
+    Ok(entries()?.contains_key(&track))
 }
 
 pub fn pack_for(track: Track) -> io::Result<&'static [u8]> {
@@ -53,7 +63,7 @@ pub fn executable(dir: &Path) -> PathBuf {
 }
 
 pub fn resolve(root: &Path, track: Track) -> io::Result<PathBuf> {
-    if included() && entries()?.contains_key(&track) {
+    if embedded(track)? {
         reference_files::mount(pack_for(track)?)?;
         return Ok(reference_files::folder(track.id()));
     }
@@ -75,6 +85,45 @@ pub(super) fn disk_folder(root: &Path, track: Track) -> io::Result<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_an_absent_pack_allows_an_empty_index() {
+        assert!(read_index(&[]).unwrap().is_empty());
+        for invalid in [b"broken".as_slice(), reference_files::INDEX] {
+            assert_eq!(
+                read_index(invalid).unwrap_err().kind(),
+                io::ErrorKind::InvalidData
+            );
+        }
+    }
+
+    // Run with SERVER_BOTS_LOCAL_PACK set to a nonempty malformed file to
+    // check that neither the UI nor the worker can fall back to a disk path.
+    #[test]
+    fn session_sources_agree_with_the_compiled_index() {
+        if let Ok(expected) = read_index(PACK) {
+            for track in Track::ALL {
+                assert_eq!(embedded(track).unwrap(), expected.contains_key(&track));
+            }
+            return;
+        }
+        use crate::{discovery, Preferences, Settings, Worker};
+        let mut prefs = Preferences::default();
+        *prefs.folder_mut() = "manual".into();
+        assert_eq!(discovery::status(&prefs), discovery::Status::InvalidIndex);
+        assert_eq!(
+            resolve(Path::new("data"), prefs.track)
+                .unwrap_err()
+                .to_string(),
+            INVALID_INDEX
+        );
+        for (check, folder) in [(true, ""), (false, ""), (false, "manual")] {
+            let mut settings = Settings::setup("fixture".into(), prefs.track, folder.into());
+            settings.check_profile_only = check;
+            let error = Worker::launch(settings).err().expect("invalid index");
+            assert_eq!(error.to_string(), INVALID_INDEX);
+        }
+    }
 
     #[test]
     fn game_ids_match_the_server_catalog() {
