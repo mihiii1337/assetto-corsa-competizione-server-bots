@@ -35,7 +35,7 @@ fn car(slot: u8, kind: u8) -> (Peer, Server) {
         },
         plan: StartPlan {
             short_green: 100.,
-            formation_m: 150.,
+            formation_m: 20.,
         },
         grid: None,
         schedule: Some((Schedule::decode(&frame).unwrap(), frame)),
@@ -274,7 +274,7 @@ fn keep_the_group_stop_when_a_grid_arrives_before_the_disconnect() {
 }
 
 #[test]
-fn a_race_write_error_is_immediate() {
+fn a_race_write_error_without_a_grid_is_immediate() {
     let (mut peer, _server) = car(1, 10);
     peer.tcp.shutdown(Shutdown::Write).unwrap();
     assert!(connection_lost(&peer.send(false, &[1, 0, 1]).unwrap_err()));
@@ -404,4 +404,171 @@ fn open_qualifying_after_practice_results_and_a_new_clock() {
     })
     .unwrap();
     assert!(started);
+}
+
+fn send_frame(server: &mut Server, frame: &[u8]) {
+    let mut bytes = (frame.len() as u16).to_le_bytes().to_vec();
+    bytes.extend(frame);
+    server.tcp.write_all(&bytes).unwrap();
+}
+
+fn race_clock(count: usize) -> Vec<u8> {
+    let mut bytes = vec![40, 8];
+    for time in [0_f32, 1200., 1200., 3200., 60000., 70000.]
+        .into_iter()
+        .take(count)
+    {
+        bytes.push(1);
+        bytes.extend(time.to_le_bytes());
+    }
+    bytes.extend(vec![0; 7 - count]);
+    let mut tail = [0; 23];
+    tail[18] = 10;
+    bytes.extend(tail);
+    bytes
+}
+
+fn start_race(servers: &mut [Server]) {
+    // Reverse qualifying order. The pit box is not the race slot.
+    let mut grid = vec![63, servers.len() as u8];
+    for id in (171..171 + servers.len() as u16).rev() {
+        grid.extend(id.to_le_bytes());
+        grid.extend([1, 0, 0, 0, 0, 2]);
+    }
+    for server in servers {
+        send_frame(server, &grid);
+        send_frame(server, &race_clock(2));
+    }
+}
+
+#[test]
+fn stop_if_a_connection_closes_in_formation() {
+    let mut stage = 0;
+    let result = run(4, 2, |servers, row, _| {
+        match stage {
+            0 if row["phase"] == "open" => start_race(servers),
+            1 if row["session"] == "race" => {
+                for server in servers {
+                    send_frame(server, &race_clock(6));
+                }
+            }
+            2 if row["phase"] == "formation" => {
+                servers[0].tcp.shutdown(Shutdown::Both).unwrap();
+            }
+            _ => return row["lastDisconnect"].is_string(),
+        }
+        stage += 1;
+        false
+    });
+    assert_eq!(stage, 3);
+    assert!(result.as_ref().is_err_and(connection_lost), "{result:?}");
+}
+
+#[test]
+fn keep_the_other_23_cars_on_the_same_grid_after_a_race_timeout() {
+    let mut stage = 0;
+    let mut resumed = None;
+    run(4, 24, |servers, row, _| {
+        for server in &servers[1..] {
+            server.udp.send(&[0x14, 0, 0, 0, 0]).unwrap();
+        }
+        match stage {
+            0 if row["phase"] == "open" => start_race(servers),
+            1 if row["session"] == "race" => {
+                for server in servers {
+                    send_frame(server, &race_clock(6));
+                }
+            }
+            2 if row["connected"] == 23 => {
+                assert_eq!(row["epoch"], 2);
+                assert_eq!(row["phase"], "green");
+                assert!(row["lastDisconnect"]
+                    .as_str()
+                    .unwrap()
+                    .contains("#71 (connection timeout)"));
+                let tick = row["tick"].as_u64().unwrap();
+                let cars = row["cars"].as_array().unwrap();
+                assert_eq!(cars.len(), 23);
+                for (i, car) in cars.iter().enumerate() {
+                    assert_eq!(car["number"], 72 + i);
+                    assert_eq!(car["slot"], 23 - i);
+                }
+                return tick > *resumed.get_or_insert(tick) + 100;
+            }
+            _ => return false,
+        }
+        stage += 1;
+        false
+    })
+    .unwrap();
+    assert!(resumed.is_some());
+}
+
+#[test]
+fn keep_racing_after_the_first_driver_and_the_leader_disconnect() {
+    let mut stage = 0;
+    let mut lost = 0;
+    let mut last = 0.;
+    run(4, 4, |servers, row, tx| {
+        match stage {
+            0 if row["phase"] == "open" => start_race(servers),
+            1 if row["session"] == "race" => {
+                for server in servers {
+                    send_frame(server, &race_clock(6));
+                }
+            }
+            2 if row["phase"] == "green" => {
+                lost = row["tick"].as_u64().unwrap();
+                last = row["cars"][1]["stationM"].as_f64().unwrap();
+                for index in [0, 3] {
+                    servers[index].tcp.shutdown(Shutdown::Both).unwrap();
+                }
+            }
+            3 if row["connected"] == 2 => {
+                assert_eq!(row["epoch"], 2);
+                assert_eq!(row["phase"], "green");
+                assert!(row["tick"].as_u64().unwrap() > lost);
+                assert!(row["cars"][0]["stationM"].as_f64().unwrap() > last);
+                assert_eq!(row["cars"][0]["number"], 72);
+                assert_eq!(row["cars"][0]["slot"], 3);
+                assert_eq!(row["cars"][1]["number"], 73);
+                assert_eq!(row["cars"][1]["slot"], 2);
+                assert_eq!(row["rosterRevision"], 0);
+                tx.send(RosterChange::Remove {
+                    epoch: 2,
+                    number: 72,
+                })
+                .unwrap();
+            }
+            4 if row["rosterRevision"] == 1 => {
+                assert_eq!(row["rosterError"], true);
+                assert_eq!(row["connected"], 2);
+                // Only the new first connection receives the final order.
+                let mut table = practice_results()[2..].to_vec();
+                table[1] = 9;
+                let mut tail = [0; 23];
+                tail[18] = 10;
+                table.extend(tail);
+                table.extend([0, 0, 0, 0, 0, 1, 2, 0]);
+                for n in [73, 72] {
+                    table.extend([100 + n, 0, n, 0]);
+                    table.extend([0; 30]);
+                }
+                table.extend([1, 0]);
+                send_frame(&mut servers[1], &table);
+            }
+            5 if row["serverResults"] == true => {
+                assert_eq!(row["cars"][0]["number"], 73);
+                assert_eq!(row["cars"][1]["position"], 2);
+                assert_eq!(row["cars"].as_array().unwrap().len(), 2);
+                stage += 1;
+                return true;
+            }
+            _ => return false,
+        }
+        stage += 1;
+        false
+    })
+    .unwrap();
+    assert_eq!(stage, 6);
 }

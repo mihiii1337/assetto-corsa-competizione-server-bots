@@ -91,6 +91,41 @@ impl<'a> PassingField<'a> {
             .step_with(phase, Some(&mut self.plan), traffic, numbers, step)
     }
 
+    // Retire between steps. Only a green field has a driver per car.
+    pub(crate) fn retire(&mut self, i: usize) -> Result<(), String> {
+        let f = &mut self.field;
+        if f.stopped || f.phase != Phase::Green {
+            return Err("The race is not running.".into());
+        }
+        f.field.remove(i);
+        f.motion.remove(i);
+        f.positions.remove(i);
+        f.drivers.remove(i);
+        f.commands.remove(i);
+        self.plan.pace.remove(i);
+        self.plan.observations.remove(i);
+
+        // A pass stores indices in the local field. A car that moves
+        // into an empty index must not inherit either role.
+        if let Some(pass) = &mut self.plan.active {
+            if pass.car == i {
+                self.plan.active = None;
+            } else {
+                if pass.car > i {
+                    pass.car -= 1;
+                }
+                if let Rival::Local { index, .. } = &mut pass.rival {
+                    if *index == i {
+                        pass.rival = Rival::Departed;
+                    } else if *index > i {
+                        *index -= 1;
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
     pub(crate) fn use_elevation(&mut self, profile: &'a Elevation, pole_m: f64) {
         self.plan.elevation = Some((profile, pole_m));
     }

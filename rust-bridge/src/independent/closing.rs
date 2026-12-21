@@ -111,6 +111,11 @@ impl Closing {
 
     pub(super) fn remove(&mut self, slot: u8) {
         self.slots[usize::from(slot - 1)] = Score::default();
+        if self.race {
+            // A retired leader cannot set the distance required for
+            // the first remaining car to finish after the flag.
+            self.leading_laps = self.slots.iter().map(|s| s.completed).max().unwrap();
+        }
     }
 
     pub(super) fn score(&self, slot: u8) -> Score {
@@ -214,6 +219,18 @@ mod tests {
             .iter()
             .map(|row| row.slot)
             .collect()
+    }
+
+    #[test]
+    fn use_the_distance_of_the_remaining_leader_after_retirement() {
+        let mut race = Closing::new(1_000, Some(65_000), Some(100_000), true)
+            .unwrap()
+            .unwrap();
+        race.record(&[lap(4, 30_000), lap(8, 34_000)]);
+        race.record(&[lap(4, 60_000)]);
+        race.remove(4);
+        race.record(&[lap(8, 68_000)]);
+        assert_eq!(race.score(8).finish_ms, Some(68_000));
     }
 
     #[test]

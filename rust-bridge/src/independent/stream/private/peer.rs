@@ -357,11 +357,11 @@ impl Peer {
         match sent {
             Err(e)
                 if connection_lost(&e)
-                    && self.grid.is_none()
-                    && self
-                        .schedule
-                        .as_ref()
-                        .is_some_and(|(s, _)| matches!(s.kind, 0 | 4)) =>
+                    && self.schedule.as_ref().is_some_and(|(s, _)| match s.kind {
+                        0 | 4 => self.grid.is_none(),
+                        10 => self.grid.is_some() && s.present == 63,
+                        _ => false,
+                    }) =>
             {
                 self.send_error = Some(e);
                 Ok(())

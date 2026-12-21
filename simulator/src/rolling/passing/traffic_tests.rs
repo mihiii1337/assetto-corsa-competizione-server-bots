@@ -161,6 +161,50 @@ fn check_the_straight_approach_from_an_offset_section_behind_the_driver() {
 }
 
 #[test]
+fn retire_a_car_during_a_pass_without_changing_the_other_drivers() {
+    let line = [[0., 0.], [0., 2500.]];
+    let road = Road::new(&line, 5.).unwrap();
+    for retire_passer in [true, false] {
+        let mut field = PassingField::new(&[24, 1, 11], &line, 140., &road, &[(1, 22.)]).unwrap();
+        for _ in 0..6 * HZ {
+            field.step(Phase::Formation).unwrap();
+        }
+        for _ in 0..12 * HZ {
+            field.step(Phase::Green).unwrap();
+            if field.plan.active.is_some() {
+                break;
+            }
+        }
+        let before = field.samples().to_vec();
+        field.retire(0).unwrap();
+        assert_eq!(field.samples(), &before[1..]);
+        let pass = field.plan.active.as_ref().unwrap();
+        assert_eq!(pass.car, 1);
+        assert!(matches!(pass.rival, Rival::Local { index: 0, .. }));
+        field.retire(usize::from(retire_passer)).unwrap();
+        if retire_passer {
+            assert!(field.plan.active.is_none());
+        } else {
+            let pass = field.plan.active.as_ref().unwrap();
+            assert_eq!(pass.car, 0);
+            assert!(matches!(pass.rival, Rival::Departed));
+        }
+        for _ in 0..12 * HZ {
+            field.step(Phase::Green).unwrap();
+        }
+        assert!(field.plan.active.is_none());
+        let car = field.samples()[0];
+        assert_eq!(car.slot, if retire_passer { 1 } else { 11 });
+        assert!((car.center[0] + OFFSET_M).abs() < 0.1);
+        assert!(if retire_passer {
+            car.speed_mps < 24.
+        } else {
+            car.speed_mps > 28.
+        });
+    }
+}
+
+#[test]
 fn traffic_can_delay_both_the_pass_and_the_return_to_the_starting_lane() {
     let line = [[0., 0.], [0., 2500.]];
     let road = Road::new(&line, 5.).unwrap();
