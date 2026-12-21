@@ -262,26 +262,31 @@ fn with_first_gear(course: ClosedCourse, first: f64) -> ClosedCourse {
 #[test]
 fn the_first_row_reaches_green_with_a_tall_first_gear() {
     let course = with_first_gear(ClosedCourse::mixed().unwrap(), 8.5);
-    let mut field = Worker::new(
-        &course,
-        vec![Entry {
-            slot: 1,
-            number: 701,
-        }],
-        1,
-        0,
-        3000,
-        109800,
-    )
-    .unwrap();
+    // A single row has enough time even with the original launch.
+    // Include both lanes and the full distance between the end rows.
+    let entries = [1, 2, 23, 24]
+        .into_iter()
+        .map(|slot| Entry {
+            slot,
+            number: 700 + u16::from(slot),
+        })
+        .collect();
+    let mut field = Worker::new(&course, entries, 1, 0, 3000, 109800).unwrap();
     for _ in 0..1098 {
         field.advance(1, 40).unwrap();
     }
-    let car = field.cars().next().unwrap().1;
     assert_eq!(field.phase(), Phase::Formation);
-    assert!((car.station_m - course.length_m()).abs() < 2.);
-    let speed = car.motion.speed_mps * 3.6;
-    assert!(speed > 69.8 && speed <= 70.);
+    for (_, car) in field.cars() {
+        let row = f64::from((car.motion.slot - 1) / 2);
+        let error = car.station_m + row * 9. - course.length_m();
+        assert!(
+            error.abs() < 2.,
+            "slot {} at green, error {error:.2} m",
+            car.motion.slot
+        );
+        let speed = car.motion.speed_mps * 3.6;
+        assert!(speed > 69.8 && speed <= 70.);
+    }
 }
 
 #[test]
