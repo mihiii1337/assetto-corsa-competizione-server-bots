@@ -1,6 +1,8 @@
-# Build Server Bots v0.1.0 for Windows
+# Build Server Bots v0.1.1 for Windows
 
-The [Windows release](README.md#first-start) contains 25 measured layouts for **Native Engine**. The source repository contains no private circuit files, game files, profiles or caches. Choose a build before you start.
+The [Windows release](README.md#first-start) contains 25 measured layouts for **Native Engine**. For **Game Engine**, `Server Bots.exe` includes a minimized reference cache for Misano and experimental Nürburgring GP. Select a compatible game installation (tested with 1.10.4). You do not need a separate profile folder.
+
+The source repository contains no private circuit files, game files, profiles or caches. Supply your own measurements and reference records for the circuits you use.
 
 | Build | Data for server sessions |
 | --- | --- |
@@ -114,7 +116,7 @@ This command builds the full launcher without the optional circuit data. The **S
 
 ```powershell
 $layouts = (Resolve-Path -LiteralPath 'D:\Measurements\circuits').Path
-.\Build-Portable.ps1 -UnicornDll $dll -CircuitFolder $layouts -OutputPath "$PWD\dist\Server-Bots-0.1.0-windows-x64.zip" -BuildCache "$PWD\target\portable"
+.\Build-Portable.ps1 -UnicornDll $dll -CircuitFolder $layouts -OutputPath "$PWD\dist\Server-Bots-local-layouts-windows-x64.zip" -BuildCache "$PWD\target\portable"
 ```
 
 The [compiler](rust-client/examples/pack_layouts.rs) validates each set, then compresses the numeric layouts. The build includes this binary data in `Server Bots.exe`. It does not copy the input files to the ZIP. Compression does not make the measurements confidential. The script stops if a required layout is missing or invalid. It runs the executable with `--check-circuits` before it creates the ZIP. The `-Independent` build does not accept `-CircuitFolder`.
@@ -123,7 +125,7 @@ Extract the ZIP to a separate writable directory. Keep the `engine` folder next 
 
 ## Build with local Game Engine data
 
-Use this option only for a private copy. You must have both complete reference sets and the matching game installation on the build computer. The packer checks the file list and package metadata. It records SHA-256 values for the installed packages. It does not copy the game executable or game packages.
+Use `-LocalReferenceFolder` only for a private copy. You must have both complete reference sets and the matching game installation on the build computer. The packer checks the file list and package metadata. It records SHA-256 values for the installed packages. It does not copy the game executable or game packages.
 
 ```powershell
 .\Build-Portable.ps1 -OutputPath .\dist\local.zip -UnicornDll 'D:\Tools\unicorn.dll' -LocalReferenceFolder 'D:\Local\profiles' -GameFolder 'D:\Games\Assetto Corsa Competizione' -CircuitFolder 'D:\Local\circuits'
@@ -137,7 +139,7 @@ The launcher reads the pack in memory. The driver receives it through a local pi
 
 ## Existing Misano profiles
 
-Select **Game Engine** and **Misano** on **Session**. If necessary, open **Game setup** and select the game installation. To select a reference folder manually, open **Advanced**. The following layout describes an existing Misano reference set. See [Nürburgring GP](docs/gp-profile.md) for the extra inputs and checks for that layout. Profile generation is tracked in [issue #5](https://github.com/mihiii1337/assetto-corsa-competizione-server-bots/issues/5).
+For a source build without a reference cache, select **Game Engine** and **Misano** on **Session**. If necessary, open **Game setup** and select the game installation. To select a reference folder manually, open **Advanced** and select **Choose folder**. The following layout describes an existing Misano reference set. See [Nürburgring GP](docs/gp-profile.md) for the extra inputs and checks for that layout. Profile generation is tracked in [issue #5](https://github.com/mihiii1337/assetto-corsa-competizione-server-bots/issues/5).
 
 ```text
 misano/
