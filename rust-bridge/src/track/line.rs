@@ -43,11 +43,49 @@ unsafe extern "C" fn read_line(vm: *mut c_void, _: u64, _: u32, input: *mut Inpu
 pub(super) struct Reference {
     #[serde(rename = "cacheSHA256")]
     pub(super) hash: String,
+    #[serde(default)]
     nodes: Vec<Node>,
-    #[serde(rename = "metadataU32")]
+    #[serde(rename = "metadataU32", default)]
     metadata: Vec<[u32; 27]>,
+    calibration: Option<Calibration>,
     length: f64,
     flag78: u8,
+}
+// A measured profile can use the geometry and the other fields from the
+// installed line. The profile cannot select an arbitrary field to overwrite.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Calibration {
+    columns: [Vec<f32>; 7],
+}
+impl Reference {
+    fn materialize(&mut self, installed: &[[u32; 27]]) -> Result<()> {
+        let Some(measured) = self.calibration.take() else {
+            return if self.nodes.len() == installed.len() && self.metadata.len() == installed.len()
+            {
+                Ok(())
+            } else {
+                Err(INVALID)
+            };
+        };
+        if !self.nodes.is_empty() || !self.metadata.is_empty() {
+            return Err(INVALID);
+        }
+        let mut result = installed.to_vec();
+        for (index, column) in [18, 19, 20, 22, 23, 25, 26]
+            .into_iter()
+            .zip(measured.columns)
+        {
+            if column.len() != installed.len() || column.iter().any(|x| !x.is_finite()) {
+                return Err(INVALID);
+            }
+            for (node, value) in result.iter_mut().zip(column) {
+                node[index] = value.to_bits();
+            }
+        }
+        self.metadata = result;
+        Ok(())
+    }
 }
 fn digest(bytes: &[u8]) -> String {
     format!("{:x}", Sha256::digest(bytes))
@@ -169,7 +207,7 @@ impl WorldBuilder {
         &mut self,
         spline: u64,
         blob: &[u8],
-        reference: Reference,
+        mut reference: Reference,
     ) -> Result<Json> {
         let hash = digest(blob);
         let count = blob
@@ -179,8 +217,7 @@ impl WorldBuilder {
         if blob.get(..4) != Some(&8u32.to_le_bytes())
             || !(11..=16384).contains(&count)
             || hash != reference.hash
-            || reference.nodes.len() != count
-            || reference.metadata.len() != count
+            || !reference.length.is_finite()
             || reference.flag78 > 1
         {
             return Err(INVALID);
@@ -206,24 +243,30 @@ impl WorldBuilder {
                 108 * count,
             ))?;
         }
+        reference.materialize(&original)?;
         let mut changes = BTreeMap::<String, Change>::new();
         let mut max_height = 0f64;
-        for (i, &(x, y, z, d, id)) in reference.nodes.iter().enumerate() {
+        for (i, source) in original.iter().enumerate() {
             let p = a + 40 * i as u64;
             let [rx, ry, rz, rd] = self.g.read::<[f64; 4]>(p)?;
-            if ![x, y, z, d, rx, ry, rz, rd].iter().all(|v| v.is_finite())
-                || x != rx
-                || z != rz
-                || id != self.g.read::<i32>(p + 32)?
-                || (rd - d).abs() >= 1e-6
-                || (ry - y).abs() >= 0.001
-            {
+            if ![rx, ry, rz, rd].into_iter().all(f64::is_finite) {
                 return Err(INVALID);
             }
-            max_height = max_height.max((ry - y).abs());
-            self.g.write(p, [x, y, z, d])?;
-            self.g.write(p + 32, [id, 0])?;
-            for (j, (&v, w)) in original[i].iter().zip(reference.metadata[i]).enumerate() {
+            if let Some(&(x, y, z, d, id)) = reference.nodes.get(i) {
+                if ![x, y, z, d].iter().all(|v| v.is_finite())
+                    || x != rx
+                    || z != rz
+                    || id != self.g.read::<i32>(p + 32)?
+                    || (rd - d).abs() >= 1e-6
+                    || (ry - y).abs() >= 0.001
+                {
+                    return Err(INVALID);
+                }
+                max_height = max_height.max((ry - y).abs());
+                self.g.write(p, [x, y, z, d])?;
+                self.g.write(p + 32, [id, 0])?;
+            }
+            for (j, (&v, w)) in source.iter().zip(reference.metadata[i]).enumerate() {
                 if v == w {
                     continue;
                 }
@@ -306,4 +349,69 @@ pub unsafe extern "C" fn bridge_track_line(
         *written = json.len();
         Ok(())
     })())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn measured() -> Reference {
+        serde_json::from_value(json!({
+            "cacheSHA256":"test","length":100.0,"flag78":1,
+            "calibration":{"columns":[[1.,2.],[3.,4.],[5.,6.],[0.1,-0.1],[0.,1.],[2.,3.],[4.,5.]]}
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn calibration_keeps_geometry_and_all_other_installed_fields() {
+        let installed = [[71; 27], [79; 27]];
+        let mut lane = measured();
+        lane.materialize(&installed).unwrap();
+        assert!(lane.nodes.is_empty());
+        let mut expected = installed;
+        for (i, values) in [
+            (18, [1f32, 2.]),
+            (19, [3., 4.]),
+            (20, [5., 6.]),
+            (22, [0.1, -0.1]),
+            (23, [0., 1.]),
+            (25, [2., 3.]),
+            (26, [4., 5.]),
+        ] {
+            expected[0][i] = values[0].to_bits();
+            expected[1][i] = values[1].to_bits();
+        }
+        assert_eq!(lane.metadata, expected);
+    }
+
+    #[test]
+    fn reject_mixed_profiles_and_incomplete_measurements() {
+        let installed = [[0; 27]; 2];
+        for i in 0..5 {
+            let mut lane = measured();
+            match i {
+                0 => lane.nodes.push((1., 2., 3., 4., 5)),
+                1 => lane.metadata = installed.to_vec(),
+                2 => lane.calibration.as_mut().unwrap().columns[6].clear(),
+                3 => lane.calibration.as_mut().unwrap().columns[1][0] = f32::INFINITY,
+                _ => lane.calibration = None,
+            }
+            assert!(lane.materialize(&installed).is_err());
+        }
+    }
+
+    #[test]
+    fn legacy_references_require_both_tables() {
+        let installed = [[0; 27]; 2];
+        let mut lane = measured();
+        lane.calibration = None;
+        lane.metadata = vec![[99; 27]; 2];
+        assert!(lane.materialize(&installed).is_err());
+        lane.nodes = vec![(0., 0., 0., 0., 0); 2];
+        lane.materialize(&installed).unwrap();
+        assert_eq!(lane.metadata, [[99; 27]; 2]);
+        lane.metadata.pop();
+        assert!(lane.materialize(&installed).is_err());
+    }
 }
