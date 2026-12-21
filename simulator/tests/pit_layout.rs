@@ -573,13 +573,13 @@ fn parallel_lane(gap: f64) -> PitLane {
 
 #[test]
 fn follow_a_tight_bend_after_the_pit_speed_limit() {
-    let (peak, _) = exit_bend(5., 90.);
+    let (peak, _) = exit_bend(5., 90., 45);
     assert!(peak < 0.5, "peak offset {peak} m");
 }
 
 #[test]
 fn reduce_the_offset_in_a_short_double_turn_before_the_yield_point() {
-    let (peak, speed) = exit_bend(7., 65.);
+    let (peak, speed) = exit_bend(7., 65., 45);
     assert!(speed > 30., "peak speed {speed} m/s");
     assert!(peak < 0.34, "peak offset {peak} m");
 }
@@ -587,7 +587,7 @@ fn reduce_the_offset_in_a_short_double_turn_before_the_yield_point() {
 #[test]
 fn follow_fast_exit_bends_in_both_directions() {
     for amplitude in [-1.8, 1.8] {
-        let (peak, speed) = exit_bend(amplitude, 110.);
+        let (peak, speed) = exit_bend(amplitude, 110., 45);
         assert!(speed > 40., "peak speed {speed} m/s");
         assert!(
             peak < 0.10,
@@ -596,10 +596,19 @@ fn follow_fast_exit_bends_in_both_directions() {
     }
 }
 
-fn exit_bend(amplitude: f64, length: f64) -> (f64, f64) {
+#[test]
+fn follow_the_bend_across_the_pit_speed_marker() {
+    // At index 70 the speed limit ends at the peak of the lateral offset.
+    let (peak, _) = exit_bend(3., 60., 70);
+    assert!(peak < 0.50, "peak offset {peak} m");
+}
+
+fn exit_bend(amplitude: f64, length: f64, limit_end: usize) -> (f64, f64) {
     let mut lane = parallel_lane(12.);
+    lane.limit_end = limit_end;
+    let marker = 2. * limit_end as f64 - 200.;
     let (sn, cs) = 0.37_f64.sin_cos();
-    // The first bend starts 20 m after the speed limit ends.
+    // The first bend starts at -90 m. The usual speed marker is at -110 m.
     let offset = |s: f64| {
         let u = ((s + 90.) / length).clamp(0., 1.);
         amplitude * (1. - (std::f64::consts::TAU * u).cos())
@@ -619,6 +628,9 @@ fn exit_bend(amplitude: f64, length: f64) -> (f64, f64) {
         let [x, z] = car.motion.center;
         let s = cs * (x - 140.) + sn * (z + 230.);
         if (-90.0..=20.).contains(&s) {
+            if s < marker - 1. {
+                assert!(car.motion.speed_mps <= 50. / 3.6);
+            }
             let lateral = cs * (z + 230.) - sn * (x - 140.);
             samples += 1;
             speed = speed.max(car.motion.speed_mps);

@@ -79,11 +79,12 @@ The checks cannot verify the position of every barrier. Test each box and the me
 
 ## Steering on the measured exit
 
-After the speed limit ends, the driver can correct its lateral distance from the centre of the lane. This helps the car follow a tight turn. The correction moves the steering target. It does not move the car directly.
+The driver can correct its lateral distance from the centre of the lane. This helps the car follow a tight turn near the end of the speed limit. The correction moves the steering target. It does not move the car directly.
 
 - Measure the signed distance to the current point on the path along the lateral axis of the car. Limit the distance to ±0.25 m. Multiply the result by its absolute value and divide by 0.25 m. For example, a distance of 0.10 m gives a correction of 0.04 m towards the path.
 - Increase the correction from zero to full between 8 and 14 m/s. Use the full correction up to 20 m/s. Decrease it to zero at 25 m/s.
-- Increase the correction from zero during the first 12 m after the limit. Decrease it to zero during the last 12 m before the yield point. If these distances overlap, multiply the two factors.
+- Start 24 m before the end of the speed limit or 18 m from the box, whichever comes later. This keeps the usual steering for the turn out of the box. The speed limit still applies up to the marker.
+- In the next 12 m, decrease the preview distance and increase the correction from zero. Decrease the correction to zero in the last 12 m before the yield point. If these distances overlap, multiply the two factors.
 
 The correction ends at the yield point. The driver continues to use the usual steering preview through the merge. A smaller distance to the path does not confirm wall clearance.
 

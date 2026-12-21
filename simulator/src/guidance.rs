@@ -121,7 +121,11 @@ pub(crate) fn exit_steering(
     yield_m: f64,
 ) -> f64 {
     let state = car.state();
-    let blend = ((progress - limit_end) / 12.).clamp(0., 1.);
+    // At 50 km/h the long preview is about 12 m. Start two previews
+    // before the marker. Keep the long preview for the first 18 m
+    // that Route::measured_exit reserves for the turn out of the box.
+    let start = (limit_end - 24.).max(18.);
+    let blend = ((progress - start) / 12.).clamp(0., 1.);
     // Increase the preview from 0.25 s to 0.55 s between 40 and 60 m/s.
     let slow = ((60. - state.speed_mps) / 20.).clamp(0., 1.);
     let preview = 0.65 - (0.10 + 0.30 * slow) * blend;
@@ -347,7 +351,7 @@ mod tests {
     }
 
     #[test]
-    fn keep_the_usual_steering_before_the_limit_and_from_the_yield_point() {
+    fn increase_the_correction_before_the_marker_and_fade_before_yield() {
         let path = [
             Point::default(),
             Point {
@@ -362,7 +366,7 @@ mod tests {
         car.apply_body(body);
         for s in [19., 20., 26., 32., 44., 50., 56., 60.] {
             car.place(s, 0.25, 0.);
-            let command = exit_steering(&path, &car, 0, s, 20., 56.);
+            let command = exit_steering(&path, &car, 0, s, 44., 56.);
             let blend = ((s - 20.) / 12.).clamp(0., 1.);
             let target = s + 3. + (0.65 - 0.40 * blend) * 16.;
             let extra = match s as u32 {
@@ -372,6 +376,30 @@ mod tests {
             };
             let expected = steer_towards(&path, car.state(), target, blend, extra);
             assert!((command - expected).abs() < 1e-12, "at {s} m");
+        }
+    }
+
+    #[test]
+    fn shorten_the_preview_before_the_marker_only_after_the_box_departure() {
+        let path = [
+            Point::default(),
+            Point {
+                x: 100.,
+                y: 0.,
+                s: 100.,
+            },
+        ];
+        let mut car = Vehicle::rolling(13., 2).unwrap();
+        // A nearby marker must not change the turn out of the box.
+        for (marker, start) in [(20., 18.), (42., 18.), (72., 48.)] {
+            car.place(start, 0.25, 0.);
+            let command = exit_steering(&path, &car, 0, start, marker, 90.);
+            assert_eq!(command, steering(&path, car.state(), start, 0.));
+            car.place(start + 6., 0.25, 0.);
+            let halfway = exit_steering(&path, &car, 0, start + 6., marker, 90.);
+            assert!(halfway < command);
+            car.place(start + 12., 0.25, 0.);
+            assert!(exit_steering(&path, &car, 0, start + 12., marker, 90.) < halfway);
         }
     }
 
