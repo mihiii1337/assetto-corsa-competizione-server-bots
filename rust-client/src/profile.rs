@@ -522,6 +522,32 @@ mod tests {
         };
         save(&record);
         assert!(want.matches(&path));
+        let mut measured = record.clone();
+        measured["scene"]["lane"] = json!({
+           "cacheSHA256":"line", "flag78":1, "length":100.,
+           "calibration":{"columns":vec![vec![1.;11];7]}
+        });
+        save(&measured);
+        assert!(want.matches(&path));
+        want.nodes += 1;
+        assert!(!want.matches(&path));
+        want.nodes -= 1;
+        for field in ["nodes", "metadataU32"] {
+            let mut mixed = measured.clone();
+            mixed["scene"]["lane"][field] = record["scene"]["lane"][field].clone();
+            save(&mixed);
+            assert!(!want.matches(&path));
+        }
+        for values in [
+            json!([0.]),
+            json!(vec![1.0e100; 11]),
+            json!(vec!["bad"; 11]),
+        ] {
+            measured["scene"]["lane"]["calibration"]["columns"][6] = values;
+            save(&measured);
+            assert!(!want.matches(&path));
+        }
+        save(&record);
         want.identity.track = Track::Nurburgring;
         assert!(!want.matches(&path));
         record["identity"]["track"] = json!(want.identity.track);
@@ -614,13 +640,35 @@ impl<'de> Deserialize<'de> for Items {
     }
 }
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Calibration {
+    columns: [Vec<f32>; 7],
+}
+#[derive(Deserialize)]
 struct Lane {
+    calibration: Option<Calibration>,
+    #[serde(default)]
     nodes: Items,
-    #[serde(rename = "metadataU32")]
+    #[serde(rename = "metadataU32", default)]
     metadata: Items,
     #[serde(rename = "cacheSHA256")]
     hash: String,
     flag78: u8,
+}
+impl Lane {
+    fn matches_count(&self, nodes: usize) -> bool {
+        match &self.calibration {
+            Some(data) => {
+                self.nodes.0 == 0
+                    && self.metadata.0 == 0
+                    && data
+                        .columns
+                        .iter()
+                        .all(|column| column.len() == nodes && column.iter().all(|x| x.is_finite()))
+            }
+            None => self.nodes.0 == nodes && self.metadata.0 == nodes,
+        }
+    }
 }
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -714,8 +762,7 @@ impl SceneKey {
         cached.identity == self.identity
             && cached.identity.supported()
             && c.lane.hash == self.identity.line
-            && c.lane.nodes.0 == self.nodes
-            && c.lane.metadata.0 == self.nodes
+            && c.lane.matches_count(self.nodes)
             && c.lane.flag78 <= 1
             && [c.routes, c.merge, c.pit_grid, c.surfaces, c.environment]
                 .iter()
