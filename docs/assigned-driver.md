@@ -132,8 +132,6 @@ To use your own road shape, replace `--field` with `--field .\positions.csv 640`
 
 ## Start before the green signal
 
-Build the current source to use `formationM`. Preview 9 starts the front row at the signal.
-
 Use `formationM` on `grid` or `race` to set the distance from the front row to the signal. Give the distance in metres along the centre line. Use a positive number less than one lap. Omit the field to start at the signal.
 
 For example, use the same PowerShell window and driver as above. Each second has 400 steps.
@@ -249,7 +247,7 @@ The second reply shows tick 400 and phase `formation`. This check only runs the 
 
 ## Start in the pits
 
-For a source build, run these commands from the repository root in PowerShell 7. For the Windows download, open PowerShell 7 in the extracted folder. Replace the path in the first line with `.\driver.exe`.
+For a source build, run these commands from the repository root in PowerShell 7. For the Windows download, open PowerShell 7 in the extracted folder. Replace the path in the first line with `.\engine\driver.exe`.
 
 ```powershell
 $driver = '.\target\field\release\driver.exe'
@@ -407,7 +405,7 @@ Car 6 starts in slot 2. The second command moves it to slot 1 before release. At
 
 ## Read replies in real time
 
-Build the current source to use `drive`. Preview 9 does not include this command. Start `driver --field` on Mixed. Send each line after you read all replies to the previous command.
+To test `drive`, start `driver --field` on Mixed. Send each line after you read all replies to the previous command.
 
 ```jsonl
 {"op":"grid","epoch":1,"releaseMs":0,"greenMs":7000,"cars":[{"number":6,"slot":3}]}
@@ -424,8 +422,6 @@ The grid reply gives tick 0. The three `drive` replies give ticks 12, 24 and 25.
 - To [observe other cars](#observe-other-cars), use `advance`. The driver rejects a `traffic` field on `drive`. If the previous report included other cars, first send an `advance` with an empty traffic list at the current tick.
 
 ## Use the complete order
-
-Build the current source to use this option. Preview 9 accepts explicit slots only.
 
 Use the order from your local controller for `grid`, `pits`, `pitclock` or `assign`. The first position is slot 1. Include the other cars in the order. Use `null` for each vacant position. For example, send this line to `driver --field`.
 
@@ -486,7 +482,7 @@ Omit both limits to run without a time limit. The driver then omits `results` an
 
 ## Read motion between commands
 
-Build the current source to use `--motion`. This option is not in Preview 9. Set the interval to a whole number of steps from 1 to 400. At 400 Hz, an interval of 12 steps gives one sample every 30 ms of simulation time. Each reply includes all samples from its batch of steps.
+Use `--motion` to get samples between commands. Set the interval to a whole number of steps from 1 to 400. At 400 Hz, an interval of 12 steps gives one sample every 30 ms of simulation time. Each reply includes all samples from its batch of steps.
 
 Use the driver path from the two-car example. In PowerShell, run this test on **Mixed**.
 

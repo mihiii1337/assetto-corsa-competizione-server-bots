@@ -98,7 +98,7 @@ The correction ends at the yield point. The driver continues to use the usual st
 
 ## Check the car body against measured walls
 
-Use [Circuit sessions](circuit-sessions.md#check-pit-walls-offline) or the [standalone driver](../BUILDING.md#build-the-standalone-driver) with local [circuit files](assigned-driver.md#select-a-local-layout-by-server-id). This offline check needs no game, server or profile.
+Use [Local circuits](circuit-sessions.md#check-pit-walls-offline) or the [standalone driver](../BUILDING.md#build-the-standalone-driver) with local [circuit files](assigned-driver.md#select-a-local-layout-by-server-id). This offline check needs no game, server or profile.
 
 1. Measure each wall face on the pit side. Use the same horizontal X and Z coordinates in metres as the pit lane. Include both sides of the route from the boxes through the merge. Check that the parked cars are on the correct side of each wall.
 2. Make a private UTF-8 JSON file. Use the exact circuit ID. Supply 1 to 512 straight segments. Each segment contains two points in the order `[x,z]`. Use a length of at least 1 mm. The absolute value of each coordinate must be at most 100000 m. The file size limit is 128 KiB. The driver does not connect separate segments. Use a common endpoint for adjacent segments. Replace the example coordinates with your measurements.

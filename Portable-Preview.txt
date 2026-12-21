@@ -1,177 +1,127 @@
-Assetto Corsa Competizione Server Bots
-Windows x64 | Source build | mihiii1337
+Assetto Corsa Competizione Server Bots | v0.1.0 | Windows x64
 
-WARNING - PUBLIC LOBBY
+FIRST START
+
+1. Extract all files to a writable folder. Keep the engine folder next to
+   Server Bots.exe. Open Server Bots.exe.
+2. On Session, select Native Engine. Use Change circuit to select a track.
+3. Select Offline race to run 24 cars without a server. The Windows release
+   includes 25 measured layouts. No game or separate track file is necessary.
+
+Use Windows x64, DirectX 12 and the Visual C++ v14 x64 runtime.
+You do not need Python or a Rust toolchain to use the ZIP.
+
+BEFORE YOU CONNECT
 
 Do not run bots on a server registered with the public lobby. The server can
-report valid bot laps to the lobby even when the bots connect over LAN.
-As the operator, you are responsible for checking that registration is off.
-The app does not check lobby registration or block connections based on it.
-On ACCD, verify "registerToLobby": 0 in the active cfg/configuration.json.
+report valid bot laps to the lobby, even over LAN. On ACCD, check that the
+active cfg/configuration.json has "registerToLobby": 0. The app does not
+check this setting. You are responsible for server use.
+
+Use only a server that you have permission to operate.
+Make sure the server has a free pit box and connection for each bot.
+
+NATIVE ENGINE
+
+The independent Rust model controls the cars and calculates their motion.
+It does not run the installed game. For a server test, follow these steps.
+
+1. Start practice or qualifying on the server. For a race, set
+   shortFormationLap to 1 and formationLapType to 3.
+2. Select Session and Native Engine. Use Change circuit to select the same
+   circuit as the server. This selection does not change the server.
+3. Enter the server IPv4 address and the game ports. The defaults are TCP
+   9232 and UDP 9231. Only enter a driver password if the server requires it.
+4. Start with one bot. Select Start bots. Check its pit exit and lap times.
+   Allow up to 24 grid slots in total. Include human drivers.
+5. When the pit lane is open in practice or qualifying, use Add bot to
+   connect a driver. Select Remove beside a race number to disconnect it.
+6. Select Stop bots to disconnect the group. The server stays online.
+
+Local circuits is optional. Use it for your own measurements and gearing.
+For imports and recordings, create a folder under data next to the app.
+Use Folder to select it. Use Refresh after a change. The files do not change
+the built-in circuits. If you built this app without the circuit package,
+select Use local files and supply your own measurements for server sessions.
+https://github.com/mihiii1337/assetto-corsa-competizione-server-bots/blob/main/docs/circuit-sessions.md
 
 OFFLINE RACE
 
-Open Server Bots.exe and select Offline race. The app needs Windows x64,
-DirectX 12 and the Microsoft Visual C++ v14 x64 runtime.
-You need no game installation, profile, cache or server for the offline race.
-All 24 cars drive one formation lap and two timed laps.
+All cars drive one formation lap and two timed laps. You can change the
+circuit from the Circuits list. A change starts a new race. Select a car
+to see its speed and controls. Press Space to pause or continue. Select
+Grid, Green or Finish to go to that point. Stop clears the race.
 
-Oval starts automatically. Select Pass to follow car 23 on the oval.
-Select Mixed for a 2.03 km circuit with left and right turns.
-Select Local CSV to use a 400 Hz position file from your PC.
-Select Track map and Choose map to use an outline. Select a JSON
-outline or an x,z file with a name such as misano-raceline.csv.
-Keep the optional misano-segments.json file in the same folder.
-Use UTF-8. For both map formats, the limits are 100,000 points and
-8 MiB per file. For height, add a matching misano-positions.csv file
-in the same folder. Use 400 Hz, at most 400,000 positions and 24 MiB
-for this recording. Select Start race.
-To select an outline at startup, run this command in PowerShell.
-& ".\Server Bots.exe" --offline --map ".\tracks\example.json"
-Use the path to your file. The ZIP contains no track files.
-Changing the circuit clears the previous race.
+Oval and Mixed are test circuits. On the oval, select Pass to see car 23
+pass car 21. Select Track map to open a JSON outline or a CSV racing line.
+Select Local CSV to use a 400 Hz recording. The viewer sends no lap times.
+https://github.com/mihiii1337/assetto-corsa-competizione-server-bots/blob/main/docs/local-outlines.md
 
-For Local CSV, select Choose CSV. Enter the horizontal distance in metres
-from the start of the file to a point on a straight that you cross twice.
-Select Start race. The header must be tick,x_m,y_m,z_m. Start at tick 0.
-Use one row per tick. Keep 10 m before the first crossing and 10 m after
-the second. Use UTF-8. The limits are 400,000 positions and 24 MiB.
-The simulator estimates the road grade from y_m. Use zero for level ground.
+GAME ENGINE
 
-Select a car to see its controls, road grade and height relative to green.
-Select Green to inspect the start. Select Finish to see the results.
-Stop clears the race from memory. No recordings are in the ZIP.
+Game Engine requires a compatible local installation of Assetto Corsa
+Competizione, Windows Hypervisor Platform and a prepared profile with a
+matching scene cache. The ZIP contains no game executable, saved game,
+profile or scene cache. The app cannot generate these files on a new PC.
+If you have no compatible profile, select Native Engine.
 
-LONGER OFFLINE TEST
+1. Select Session and Game Engine. Select Misano or Nürburgring GP.
+   Nürburgring GP is experimental. Keep one profile per circuit.
+2. Open Game setup. Use Select game folder to open the installation folder
+   that contains AC2. You can also use Browse to select the executable
+   AC2/Binaries/Win64/AC2-Win64-Shipping.exe. Tests used version 1.10.4.
+3. Use Choose folder to select the folder that contains drivers.private.json
+   and the matching scene cache. Select Check profile. This check does not
+   connect to the server. If the check fails, inspect worker.log.
+4. Open Session. Check the circuit, server IPv4 address, ports, driver
+   password and bot count. Select Start bots.
+5. Use Add driver or Remove driver and select a race number. Select Stop
+   session to disconnect the group. The server stays online.
 
-The viewer stops after two timed laps. For ten laps per car, download the
-separate Standalone-Driver Windows ZIP from the same release. Extract it
-into a different folder. Open Run ten laps.cmd and wait for 240 valid laps.
-Open Run finish.cmd to check a two-car finish. Car 6 wins the race.
-Open Run test.cmd for practice, qualifying and a race with 24 cars.
-Keep the driver in this app's engine folder in place.
+The tests used ACCD. Compatibility with the official dedicated server
+remains unverified. Server Bots is independent of ACCD and Assetto Corsa
+Competizione. Neither project endorses Server Bots. Game Engine uses
+Unicorn to run driving, physics and motion encoding routines from your
+licensed local copy of the game.
 
-The command engine\driver.exe --field also accepts a grid and clock from
-a local program. For the input and output formats, see the driver guide.
-https://github.com/mihiii1337/assetto-corsa-competizione-server-bots/blob/main/docs/assigned-driver.md
+PACKAGE FILES
 
-CIRCUIT SESSIONS (EXPERIMENTAL)
+Server Bots.exe            Application and Native Engine
+engine/driver.exe          Game Engine worker and command-line driver
+engine/unicorn.dll         Execution library for Game Engine
+engine/UNICORN-COPYING.txt License for Unicorn Engine
+README.txt                 This guide
+LICENSE.txt                MIT license for original project code
+THIRD-PARTY.txt            Third-party component notices
 
-Select Circuit sessions to use the independent Rust driver. Select Folder
-and open the folder with your local circuit files. The list shows 25 IDs.
-The package does not include the measurements. See docs/circuit-sessions.md
-in the source repository for file names and test limits.
+PORTABLE DATA
 
-To record missing measurements, supply a racing line. Start a timed
-single-player practice with 24 opponents on that circuit. Select Record
-in the app. Wait two seconds in the garage. Select Drive in the game.
-Stay in the pit box until the recorder stops. Check the pit exit and
-timing lines before you connect. Some circuits need manual checks.
+The app saves its files under data next to Server Bots.exe. Open Game
+setup and select Open data folder. Use a writable folder. The app has no
+second storage location. The driver password stays in memory.
 
-Keep lobby registration off. Use short formation type 3 and join during
-practice or qualifying. Reserve numbers 101 to 124. Allow up to 24 grid
-slots in total. Select Start bots to connect. Select Stop bots to disconnect.
-This mode does not load the game executable or the profiles below.
+data/settings.json         Server, ports, bot count, circuit and file paths
+data/circuits/             Optional local measurements
+data/profiles/             Optional misano and nurburgring profile folders
+data/scene-cache/          Alternative location for the Misano scene cache
+data/opponent-models/      Optional local vehicle references
+data/runs/                 Game Engine logs, status and diagnostics
 
-SESSION GARAGE
+To update, stop all bots and close the app. Extract the new ZIP to a new
+folder. Copy your own data folder to that location. If you used an older
+version with separate storage, transfer your files manually. Check the saved
+paths. Do not distribute your data folder.
 
-Session garage needs a prepared profile and matching local scene cache.
-A fresh game installation alone cannot produce them yet. See issue #5.
+TROUBLESHOOTING
 
-FIRST SESSION IN SESSION GARAGE
+If the server rejects the password, check the driver password. The admin
+and spectator passwords have different functions. Check the server
+address and ports before you enter the driver password again.
 
-1. Extract the complete ZIP to a writable folder. Open Server Bots.exe.
-2. Open Setup & files. Select AC2-Win64-Shipping.exe from your licensed
-   installation of Assetto Corsa Competizione. The default Steam path is
-   detected when present. The tested game version is 1.10.4.
-3. Select the circuit and the profile folder containing drivers.private.json.
-   Keep the matching cache in that folder. Misano can also use scene-cache.
-   The experimental Nürburgring GP profile needs its own measurements,
-   a pit index, a manifest and a local nurburgring.private.json.gz.
-   Choose Check profile to verify the installation and cache without joining.
-4. Open Session garage, enter the private server IPv4 address and its game
-   ports (defaults: TCP 9232, UDP 9231). Enter the driver join password for
-   a protected server. Leave it empty on open servers. After closing the
-   app, enter the driver password again. Admin and spectator passwords
-   serve different purposes.
-   Choose 1 to 24 bots and press Start bots. Drivers wait for a gap before
-   pulling out. Use Add driver or Remove driver in the roster during a run.
-   Stop session disconnects this field. It leaves your game server running.
-   Setup & files > Save settings saves local preferences. Starting a session
-   or checking a profile also saves the settings.
+For a Game Engine problem, select Open session folder. Check worker.log
+and status.json. For a lap that cannot set a best time, read Reason and
+lap position. A new lap or a new session replaces this information.
 
-SESSION GARAGE REQUIREMENTS AND COVERAGE
-
-Server Bots is developed independently of ACCD and Assetto Corsa Competizione.
-Neither the ACCD project nor Kunos Simulazioni is affiliated with or endorses
-Server Bots. The driver uses Unicorn to run AI driving, vehicle physics and
-network motion encoding code from AC2-Win64-Shipping.exe in your separately
-installed, licensed copy of the game. This package includes no game files.
-
-The GUI requires DirectX 12. Driving uses Windows Hypervisor Platform and a
-matching local game installation, checkpoints, grid and cached scene.
-The application does not create these files on a clean PC.
-No Python, Rust toolchain or package manager is needed.
-Use a private LAN test server. The driver declines other circuits and endpoints
-outside loopback and private IPv4 networks. Use only on a server you manage.
-
-Private ACCD tests covered 2 of 25 layouts. Misano is supported.
-Nürburgring GP is experimental. Five cars used separate pit boxes, set
-valid qualifying times and completed a short rolling start on a local server.
-The official Assetto Corsa Competizione Dedicated Server still needs tests.
-
-PACKAGE LAYOUT
-
-Server Bots.exe       Windows application and session manager
-engine/driver.exe     Rust driving, timing and network worker
-engine/unicorn.dll    Native x64 execution library
-engine/UNICORN-COPYING.txt
-README.txt            This guide
-LICENSE.txt           MIT license for original Server Bots code
-THIRD-PARTY.txt       Third-party component notices
-
-Third-party components retain their own licenses. See THIRD-PARTY.txt and
-engine/UNICORN-COPYING.txt for Unicorn Engine. The MIT license grants no
-rights to Assetto Corsa Competizione or its game files.
-
-WHERE YOUR FILES GO
-
-%LOCALAPPDATA%\ACCD Bot Client\
-  settings.json       Game and profile paths, server IPv4, TCP/UDP ports,
-                      bot count and the optional corner diagnostic setting
-  scene-cache\        Existing installation-specific circuit data
-  opponent-models\    Optional local model references for other drivers
-  runs\               A new directory for each session or profile check
-    rust-...\         worker.log, status.json and available measurements
-
-Open the data folder from Setup & files. Open session folder on the garage
-page jumps to the most recent run started in the current app session. The
-join password lives in memory. Keep the ZIP contents together when moving
-the application; settings and sessions belong to the Windows user.
-
-PROBLEMS AND FEEDBACK
-
-The driver list shows the result of the last measured lap. For a lap that
-cannot set a best time, read Reason and lap position. The percentage gives
-the position around the circuit. A timing gap is in milliseconds.
-The next completed lap or a new session replaces this information.
-
-Bots now take the first 18 metres out of the box at a target of 21 km/h.
-If a driver stalls and tries to move, the worker can operate the starter
-once. A running engine against a barrier needs a different intervention.
-For a stationary driver, check stationaryDiagnostics and
-engineRestartRequests in the session's status.json while the session runs.
-
-This build updates the driving and contact lists together when a bot joins
-or leaves while another player is on track. If a physics error occurs, keep
-worker.log from that session. It includes the simulation tick and car counts.
-
-If the server rejects the password, automatic joins stop immediately.
-Check the driver password in the server settings and press Start bots
-again. The launcher shows the reason without writing the password to disk.
-
-Use Check profile first. If the profile is missing or incompatible, check
-worker.log in the run folder. For an issue report, include the preview and
-game versions, the circuit, session type and symptoms. Review logs before
-sharing them publicly.
+Give the app version, engine, circuit, session type and steps to reproduce
+the problem. Remove identifying information from logs before you share them.
 https://github.com/mihiii1337/assetto-corsa-competizione-server-bots/issues

@@ -4,6 +4,7 @@ mod appearance;
 #[path = "../../atomic_file.rs"]
 mod atomic_file;
 mod circuits;
+mod storage;
 
 use appearance::*;
 use assetto_corsa_competizione_server_bots::{icon, native_options, offline, ICON};
@@ -16,10 +17,7 @@ use std::{
 };
 
 fn data_dir() -> io::Result<PathBuf> {
-    env::var_os("LOCALAPPDATA")
-        .filter(|s| !s.is_empty())
-        .map(|p| PathBuf::from(p).join("ACCD Bot Client").join("independent"))
-        .ok_or_else(|| io::Error::other("Windows app data is unavailable."))
+    storage::child(&storage::data_dir()?, "independent")
 }
 
 #[derive(Serialize, Deserialize)]
@@ -46,7 +44,7 @@ impl Default for Preferences {
 }
 
 fn load_from(folder: &Path) -> io::Result<Preferences> {
-    match fs::read(folder.join("settings.json")) {
+    match fs::read(storage::child(folder, "settings.json")?) {
         Ok(bytes) => serde_json::from_slice(&bytes).map_err(io::Error::other),
         Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(Preferences::default()),
         Err(e) => Err(e),
@@ -57,9 +55,10 @@ fn save_config(p: &Preferences) -> io::Result<()> {
 }
 fn save_to(dir: &Path, p: &Preferences) -> io::Result<()> {
     fs::create_dir_all(dir)?;
-    let temp = dir.join(format!("settings-{}.tmp", std::process::id()));
+    let temp = storage::child(dir, &format!("settings-{}.tmp", std::process::id()))?;
+    let settings = storage::child(dir, "settings.json")?;
     fs::write(&temp, serde_json::to_vec_pretty(p)?)?;
-    atomic_file::replace(&temp, dir.join("settings.json")).inspect_err(|_| {
+    atomic_file::replace(&temp, settings).inspect_err(|_| {
         let _ = fs::remove_file(&temp);
     })
 }
@@ -211,7 +210,9 @@ fn main() -> eframe::Result {
                     rfd::MessageDialog::new()
                         .set_level(rfd::MessageLevel::Error)
                         .set_title("Cannot read the circuit settings")
-                        .set_description(format!("Check the settings file in %LOCALAPPDATA%\\ACCD Bot Client\\independent. {e}"))
+                        .set_description(format!(
+                            "Check data\\independent\\settings.json next to the launcher. {e}"
+                        ))
                         .show();
                     return Err(e.into());
                 }

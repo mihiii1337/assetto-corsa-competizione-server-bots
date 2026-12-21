@@ -28,12 +28,20 @@ pub(super) fn open_map(
     gates: Option<[f64; 3]>,
     measured: bool,
 ) -> Result<ClosedCourse, String> {
+    open_with_sectors(path, gates, measured).map(|(course, _)| course)
+}
+
+pub(super) fn open_with_sectors(
+    path: &Path,
+    gates: Option<[f64; 3]>,
+    measured: bool,
+) -> Result<(ClosedCourse, Option<[f64; 2]>), String> {
     let file = File::open(path).map_err(|_| "Cannot open the track file.")?;
     let Some(prefix) = line_name(path) else {
         if measured {
             return Err("Use a racing line with a position file.".into());
         }
-        return read(file, gates);
+        return read(file, gates).map(|course| (course, None));
     };
     let points = line_points(file)?;
     let timing = read_sectors(&path.with_file_name(format!("{prefix}-segments.json")))?;
@@ -44,13 +52,14 @@ pub(super) fn open_map(
     }
     let course = prepare(Outline { points, timing }, gates)?;
     let positions = path.with_file_name(format!("{prefix}-positions.csv"));
-    match File::open(&positions) {
+    let course = match File::open(&positions) {
         Ok(file) => {
             recorded_heights(course, file).map_err(|e| format!("Check {prefix}-positions.csv. {e}"))
         }
         Err(err) if !measured && err.kind() == ErrorKind::NotFound => Ok(course),
         Err(_) => Err(format!("Cannot open {prefix}-positions.csv.")),
-    }
+    }?;
+    Ok((course, timing))
 }
 
 fn recorded_heights(course: ClosedCourse, file: impl Read) -> Result<ClosedCourse, String> {

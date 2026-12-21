@@ -30,3 +30,5 @@
 *.jsonl.gz
 *.pem
 *.key
+*.bin
+**/data/

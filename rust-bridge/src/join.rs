@@ -142,12 +142,8 @@ fn wide(out: &mut Vec<u8>, value: &str) -> io::Result<()> {
 }
 impl Join {
     fn request(&self) -> io::Result<Vec<u8>> {
-        if self.number > 999
-            || self.tcp == 0
-            || self.udp == 0
-            || !(self.host.is_private() || self.host.is_loopback())
-        {
-            return Err(invalid("Invalid private game endpoint or race number"));
+        if self.number > 999 || !crate::valid_server_endpoint(self.host, self.tcp, self.udp) {
+            return Err(invalid("Invalid game endpoint or race number"));
         }
         let mut out = vec![0, 0, 0x09, 0x00, 0x01];
         for s in [&self.password, &self.first, "", &self.last, "", &self.short] {
@@ -326,6 +322,34 @@ mod tests {
             model: 35,
         };
         (l, u, j)
+    }
+
+    #[test]
+    fn validate_the_destination_without_sending_a_join_request() {
+        let (_listener, _udp, mut join) = local_join();
+        let request = join.request().unwrap();
+        for host in ["10.2.3.4", "192.0.2.5", "203.0.113.17", "223.1.2.3"] {
+            join.host = host.parse().unwrap();
+            assert_eq!(join.request().unwrap(), request);
+        }
+        for host in [
+            "0.0.0.0",
+            "0.1.2.3",
+            "224.0.0.1",
+            "239.1.2.3",
+            "240.1.2.3",
+            "255.255.255.255",
+        ] {
+            join.host = host.parse().unwrap();
+            assert!(join.request().is_err());
+        }
+        join.host = Ipv4Addr::LOCALHOST;
+        for (tcp, udp, number) in [(0, 1, 999), (1, 0, 999), (1, 1, 1000)] {
+            join.tcp = tcp;
+            join.udp = udp;
+            join.number = number;
+            assert!(join.request().is_err());
+        }
     }
 
     #[test]

@@ -47,9 +47,12 @@ pub fn record_sectors(args: &[OsString]) -> io::Result<()> {
 
 #[cfg(windows)]
 pub(super) fn open_log() -> io::Result<File> {
+    // This is the game's read-only input for a manual recording. Do not
+    // store application files or measurement results in the game folder.
     let path = PathBuf::from(
         std::env::var_os("LOCALAPPDATA")
-            .ok_or_else(|| io::Error::other("Cannot find the local data folder."))?,
+            .filter(|path| !path.is_empty())
+            .ok_or_else(|| io::Error::other("Cannot find the game log folder."))?,
     )
     .join("AC2/Saved/Logs/AC2.log");
     File::open(path).map_err(|err| {

@@ -54,17 +54,46 @@ impl PrivateSession {
         stop: &AtomicBool,
         changes: &std::sync::mpsc::Receiver<RosterChange>,
         gearing: Option<server_bots_sim::gearing::Calibration>,
+        report: impl FnMut(Value),
+    ) -> io::Result<()> {
+        self.run_course(None, stop, changes, gearing, report)
+    }
+
+    /// Use a compiled circuit without access to the layout folder.
+    /// The circuit supplies its own timing lines.
+    pub fn run_with_layout(
+        &self,
+        data: &[u8],
+        stop: &AtomicBool,
+        changes: &std::sync::mpsc::Receiver<RosterChange>,
+        gearing: Option<server_bots_sim::gearing::Calibration>,
+        report: impl FnMut(Value),
+    ) -> io::Result<()> {
+        if self.timing.is_some() {
+            return Err(io::Error::other(
+                "Use the timing lines in the compiled circuit.",
+            ));
+        }
+        self.run_course(Some(data), stop, changes, gearing, report)
+    }
+
+    fn run_course(
+        &self,
+        data: Option<&[u8]>,
+        stop: &AtomicBool,
+        changes: &std::sync::mpsc::Receiver<RosterChange>,
+        gearing: Option<server_bots_sim::gearing::Calibration>,
         mut report: impl FnMut(Value),
     ) -> io::Result<()> {
         if !(1..=24).contains(&self.count)
-            || self.tcp == 0
-            || self.udp == 0
-            || !(self.host.is_private() || self.host.is_loopback())
-            || self.folder.as_os_str().is_empty()
+            || !crate::valid_server_endpoint(self.host, self.tcp, self.udp)
         {
             return Err(io::Error::other(
-                "Select a layout folder, a private IPv4 address, both ports and 1 to 24 cars.",
+                "Check the server IPv4 address, both ports and the count of 1 to 24 cars.",
             ));
+        }
+        if data.is_none() && self.folder.as_os_str().is_empty() {
+            return Err(io::Error::other("Select a layout folder."));
         }
         if self
             .timing
@@ -73,12 +102,15 @@ impl PrivateSession {
             return Err(io::Error::other("Check the timing distances."));
         }
         report(json!({"phase":"Loading circuit"}));
-        let road = server_track::load_with_gearing(
-            OsStr::new(&self.track),
-            &self.folder,
-            self.timing,
-            gearing,
-        )?;
+        let road = match data {
+            Some(bytes) => layout_course(&self.track, bytes, gearing)?,
+            None => server_track::load_with_gearing(
+                OsStr::new(&self.track),
+                &self.folder,
+                self.timing,
+                gearing,
+            )?,
+        };
         let group = (SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .unwrap_or_default()
@@ -787,6 +819,21 @@ mod trials {
                 .run(&AtomicBool::new(false), |_| panic!("Unexpected load"))
                 .is_err());
         };
+        // A unicast destination can reach the layout reader. Empty data
+        // stops the session before it can open a connection.
+        let mut loading = false;
+        let error = config
+            .run_with_layout(
+                &[],
+                &AtomicBool::new(false),
+                &std::sync::mpsc::channel().1,
+                None,
+                |_| loading = true,
+            )
+            .unwrap_err();
+        assert!(loading);
+        assert_eq!(error.kind(), io::ErrorKind::UnexpectedEof);
+        config.host = Ipv4Addr::BROADCAST;
         check(&config);
         config.host = Ipv4Addr::LOCALHOST;
         for n in [0, 25] {

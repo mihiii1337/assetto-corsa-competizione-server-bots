@@ -1,6 +1,7 @@
 #[path = "../../atomic_file.rs"]
 mod atomic_file;
 use crate::profile::Track;
+use crate::storage;
 use serde_json::{json, Value};
 use std::{
     env,
@@ -57,13 +58,9 @@ pub struct Settings {
 }
 impl Settings {
     fn validate(&self) -> io::Result<()> {
-        if !(self.host.is_private() || self.host.is_loopback())
-            || self.tcp == 0
-            || self.udp == 0
-            || self.count > 24
-        {
+        if !misano_bridge::valid_server_endpoint(self.host, self.tcp, self.udp) || self.count > 24 {
             return Err(io::Error::other(
-                "Check the private IPv4 address, ports and bot count (0–24)",
+                "Check the IPv4 address, ports and bot count (0–24)",
             ));
         }
         if !self.game.is_file()
@@ -105,9 +102,7 @@ impl Worker {
         s.validate()?;
         s.game = std::path::absolute(&s.game)?;
         s.runtime = std::path::absolute(&s.runtime)?;
-        let local = env::var_os("LOCALAPPDATA")
-            .ok_or_else(|| io::Error::other("Missing Windows app data directory"))?;
-        let runs = PathBuf::from(local).join("ACCD Bot Client/runs");
+        let runs = storage::child(&storage::data_dir()?, "runs")?;
         fs::create_dir_all(&runs)?;
         let now = SystemTime::now()
             .duration_since(UNIX_EPOCH)
@@ -115,7 +110,7 @@ impl Worker {
             .as_nanos();
         let folder = runs.join(format!("rust-{}-{now}", std::process::id()));
         fs::create_dir(&folder)?;
-        let output = File::create(folder.join("worker.log"))?;
+        let output = File::create_new(folder.join("worker.log"))?;
         let input = serde_json::to_vec(&s)?;
         let mut child = Command::new(env::current_exe()?)
             .arg("--worker")
@@ -156,7 +151,7 @@ impl Worker {
                 return Err(io::Error::other("A driver change is pending."));
             }
         }
-        let tmp = self.folder.join("driver-command.tmp");
+        let tmp = storage::child(&self.folder, "driver-command.tmp")?;
         fs::write(
             &tmp,
             serde_json::to_vec(
@@ -166,7 +161,7 @@ impl Worker {
         atomic_file::replace(tmp, path)
     }
     pub fn stop(&self) -> io::Result<()> {
-        File::create(self.folder.join("stop")).map(drop)
+        File::create(storage::child(&self.folder, "stop")?).map(drop)
     }
     pub fn status(&self) -> Option<Value> {
         serde_json::from_slice(&fs::read(self.folder.join("status.json")).ok()?).ok()
@@ -180,7 +175,7 @@ fn report(folder: &Path, phase: &str, extras: Value) -> io::Result<()> {
         .duration_since(UNIX_EPOCH)
         .map_err(io::Error::other)?
         .as_secs_f64());
-    let tmp = folder.join("native-status.tmp");
+    let tmp = storage::child(folder, "native-status.tmp")?;
     fs::write(&tmp, serde_json::to_vec(&snapshot)?)?;
     atomic_file::replace(tmp, folder.join("status.json"))
 }
@@ -205,11 +200,7 @@ fn worker_main(s: Settings, folder: &Path) -> io::Result<i32> {
     // The GP manifest binds its adjacent cache to the other profile files.
     let mut candidates = Vec::new();
     if s.track == Track::Misano {
-        let app_data = folder
-            .parent()
-            .and_then(Path::parent)
-            .ok_or_else(|| io::Error::other("Missing application data directory"))?;
-        candidates.push(app_data.join("scene-cache").join(&name));
+        candidates.push(storage::data_dir()?.join("scene-cache").join(&name));
     }
     candidates.push(local);
     let cache = candidates
@@ -287,6 +278,16 @@ pub fn worker_failure(state: &Value) -> Option<String> {
 
 pub fn run_worker() -> io::Result<i32> {
     let folder = env::current_dir()?;
+    // A direct --worker invocation must not write a status file to the caller's directory.
+    let runs = storage::child(&storage::data_dir()?, "runs")?;
+    let name = folder
+        .file_name()
+        .and_then(|n| n.to_str())
+        .filter(|n| n.starts_with("rust-"))
+        .ok_or_else(|| io::Error::other("Start the worker from the launcher."))?;
+    if storage::child(&runs, name)?.canonicalize()? != folder.canonicalize()? {
+        return Err(io::Error::other("Invalid session folder."));
+    }
     let result = serde_json::from_reader(io::stdin().lock())
         .map_err(io::Error::from)
         .and_then(|s| worker_main(s, &folder));

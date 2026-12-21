@@ -1,6 +1,6 @@
 # Drive on a local track outline
 
-Build the [Windows viewer](../BUILDING.md#build-the-offline-race) or the [standalone driver](../BUILDING.md#build-the-standalone-driver) from this source. Preview 9 cannot open track maps.
+For the 25 built-in layouts in the [Windows release](../README.md#offline-race), select **Circuits** in **Offline race**. To test a local outline, use the same viewer or build the [separate viewer](../BUILDING.md#build-the-offline-race) or [standalone driver](../BUILDING.md#build-the-standalone-driver).
 
 1. Put your JSON outlines or CSV racing lines in a local folder.
 2. In **Offline race**, select **Track map** and **Choose map**.
@@ -33,9 +33,9 @@ Use the standalone driver from this source. Use a timed practice session in sing
 
 4. Select **Drive** within five minutes. You can stay in the garage. Keep the same session open until the command ends. The optional duration is 60 to 1,200 seconds of practice time. The default is 300 seconds. For the 24-hour Nürburgring layout, allow at least 900 seconds.
 5. Check the number of cars in the report. The recorder creates `zolder-segments.json` next to the racing line. It does not replace a file. The output contains only the two sector fractions.
-6. Test the new file with the same racing line, heights and pit lane in a separate local folder. Select **Refresh** in **Circuit sessions**. Check the sector times before you use the file.
+6. Test the new file with the same racing line, heights and pit lane in a separate local folder. Select **Refresh** in **Local circuits**. Check the sector times before you use the file.
 
-The recorder reads positions from the graphics page. It uses the circuit ID and UTC times of sector events in `%LOCALAPPDATA%\AC2\Saved\Logs\AC2.log`. The maximum log size is 64 MiB. A missing event, an incorrect system clock or a gap of more than 100 ms can prevent a measurement. Keep the log and the measurements private.
+The recorder reads positions from the graphics page. It reads the circuit ID and UTC times of sector events from the game log at `%LOCALAPPDATA%\AC2\Saved\Logs\AC2.log`. The maximum log size is 64 MiB. A missing event, an incorrect system clock or a gap of more than 100 ms can prevent a measurement. Keep the log and the measurements private.
 
 The recorder uses one set of three crossings per car. A crossing must be within 7 m of the racing line. The finish must be within 5 m of the first point along the line. At least three cars and more than half of the cars with complete sets must agree within 4 m of the median at each line. The recorder uses the median distances along the filtered line. These positions are estimates. A common time delay can move all the measurements in the same direction.
 

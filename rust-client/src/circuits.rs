@@ -14,24 +14,7 @@ use std::thread;
 pub(super) mod gearing;
 mod walls;
 
-fn label(id: &str) -> String {
-    match id {
-        "nurburgring" => "Nürburgring GP".into(),
-        "nurburgring_24h" => "Nürburgring 24h".into(),
-        "cota" => "Circuit of the Americas".into(),
-        "spa" => "Spa-Francorchamps".into(),
-        _ => id
-            .split('_')
-            .map(|s| {
-                let mut c = s.chars();
-                c.next().map_or_else(String::new, |first| {
-                    format!("{}{}", first.to_uppercase(), c.as_str())
-                })
-            })
-            .collect::<Vec<_>>()
-            .join(" "),
-    }
-}
+pub(super) use offline::layout_name as label;
 
 struct Circuit {
     id: &'static str,
@@ -139,7 +122,9 @@ fn folder(p: &Preferences) -> PathBuf {
     let Ok(root) = data_dir() else {
         return PathBuf::new();
     };
-    let standard = root.join("circuits");
+    let Ok(standard) = storage::child(&root, "circuits") else {
+        return PathBuf::new();
+    };
     let previous = root.join("offline-layouts/server-tracks-93");
     if !standard.is_dir() && previous.is_dir() {
         previous
@@ -218,14 +203,14 @@ impl Task {
 pub(super) struct Panel {
     folder: PathBuf,
     layouts: Vec<Circuit>,
-    track: String,
+    pub(super) track: String,
     seconds: u32,
     gearing: Option<Calibration>,
     walls: Option<walls::Report>,
     task: Option<Task>,
-    state: Value,
-    message: String,
-    error: bool,
+    pub(super) state: Value,
+    pub(super) message: String,
+    pub(super) error: bool,
 }
 impl Drop for Panel {
     fn drop(&mut self) {
@@ -262,6 +247,10 @@ impl Panel {
     }
 
     fn import(&mut self, map: PathBuf, input: PathBuf) -> io::Result<()> {
+        storage::require_data_folder(
+            map.parent()
+                .ok_or_else(|| io::Error::other("Select the circuit folder."))?,
+        )?;
         self.task = Some(Task::spawn(Kind::Import, move |stop, _| {
             misano_bridge::independent::import_measurements(&map, &input, stop)
                 .map(Outcome::Message)
@@ -336,6 +325,16 @@ impl Panel {
             };
         }
     }
+    pub(super) fn select(&mut self, id: String) {
+        if id != self.track {
+            self.track = id;
+            self.walls = None;
+            self.seconds = recording_seconds(&self.track);
+            self.state = Value::Null;
+            self.message.clear();
+            self.error = false;
+        }
+    }
     fn refresh(&mut self) {
         self.walls = None;
         self.layouts = layouts(&self.folder);
@@ -348,16 +347,21 @@ impl Panel {
             .iter()
             .any(|r| r.id == self.track && r.estimated)
     }
-    fn launch(&mut self, p: &mut Preferences, passwords: &mut Passwords) -> io::Result<()> {
+    fn launch(
+        &mut self,
+        p: &mut Preferences,
+        passwords: &mut Passwords,
+        built_in: bool,
+    ) -> io::Result<()> {
         let config = PrivateSession {
             track: self.track.clone(),
             folder: self.folder.clone(),
-            timing: self.estimate_timing().then_some([100., 8392., 16784.]),
+            timing: (!built_in && self.estimate_timing()).then_some([100., 8392., 16784.]),
             host: p
                 .host
                 .trim()
                 .parse()
-                .map_err(|_| io::Error::other("Enter a private IPv4 address."))?,
+                .map_err(|_| io::Error::other("Enter a server IPv4 address."))?,
             tcp: p
                 .tcp
                 .trim()
@@ -373,16 +377,25 @@ impl Panel {
         };
         self.walls = None;
         p.circuit_id = self.track.clone();
-        p.circuit_folder = self
-            .folder
-            .to_str()
-            .ok_or_else(|| io::Error::other("Check the folder name."))?
-            .to_owned();
+        if !built_in && self.folder == data_dir()?.join("circuits") {
+            p.circuit_folder.clear();
+        } else if !built_in {
+            p.circuit_folder = self
+                .folder
+                .to_str()
+                .ok_or_else(|| io::Error::other("Check the folder name."))?
+                .to_owned();
+        }
         save_config(p)?;
         let (send, changes) = mpsc::sync_channel(1);
         let gearing = self.gearing;
         let mut task = Task::spawn(Kind::Session, move |cancel, report| {
-            config.run_with_gearing(cancel, &changes, gearing, report)?;
+            if built_in {
+                let data = assetto_corsa_competizione_server_bots::catalog::layout(&config.track)?;
+                config.run_with_layout(&data, cancel, &changes, gearing, report)?;
+            } else {
+                config.run_with_gearing(cancel, &changes, gearing, report)?;
+            }
             Ok(Outcome::Message(
                 "Race complete. All cars disconnected.".into(),
             ))
@@ -399,7 +412,19 @@ impl Panel {
         blocked: bool,
     ) {
         if self.layouts.is_empty() {
+            let create = data_dir()
+                .and_then(|d| storage::child(&d, "circuits"))
+                .and_then(|default| {
+                    if self.folder == default {
+                        std::fs::create_dir_all(default)?;
+                    }
+                    Ok(())
+                });
             self.refresh();
+            if let Err(e) = create {
+                self.message = format!("Cannot create the local circuits folder. {e}");
+                self.error = true;
+            }
         }
         egui::CentralPanel::default()
             .frame(egui::Frame::new().fill(PAPER).inner_margin(22))
@@ -507,13 +532,7 @@ impl Panel {
             )
             .on_hover_text(self.folder.display().to_string());
         });
-        if selected != self.track {
-            self.walls = None;
-            self.track = selected;
-            self.seconds = recording_seconds(&self.track);
-            self.state = Value::Null;
-            self.message.clear();
-        }
+        self.select(selected);
         let Some(layout) = self.layouts.iter().find(|r| r.id == self.track) else {
             ui.colored_label(ALERT, "Select a circuit.");
             return;
@@ -650,6 +669,10 @@ impl Panel {
     }
     #[cfg(windows)]
     fn record(&mut self, map: PathBuf, create_line: bool) -> io::Result<()> {
+        storage::require_data_folder(
+            map.parent()
+                .ok_or_else(|| io::Error::other("Select the circuit folder."))?,
+        )?;
         if !map.parent().is_some_and(Path::is_dir) {
             return Err(io::Error::other("Select an existing circuit folder."));
         }
@@ -719,7 +742,7 @@ impl Panel {
                 });
                 self.gearing_controls(ui);
                 if !self.loading_gearing() {
-                    self.buttons(ui, p, passwords, busy, ready);
+                    self.buttons(ui, p, passwords, ready, false);
                 }
             });
     }
@@ -750,14 +773,15 @@ impl Panel {
         }
     }
 
-    fn buttons(
+    pub(super) fn buttons(
         &mut self,
         ui: &mut egui::Ui,
         p: &mut Preferences,
         passwords: &mut Passwords,
-        busy: bool,
         ready: bool,
+        built_in: bool,
     ) {
+        let busy = self.running();
         ui.horizontal_wrapped(|ui| {
             if busy {
                 if primary(ui, "Stop bots") {
@@ -790,7 +814,7 @@ impl Panel {
                 self.state = Value::Null;
                 self.message.clear();
                 self.error = false;
-                if let Err(e) = self.launch(p, passwords) {
+                if let Err(e) = self.launch(p, passwords, built_in) {
                     self.message = e.to_string();
                     self.error = true;
                 }
@@ -820,7 +844,7 @@ impl Panel {
             }
         }
     }
-    fn roster(&mut self, ui: &mut egui::Ui) {
+    pub(super) fn roster(&mut self, ui: &mut egui::Ui) {
         let mut remove = None;
         if let Some(cars) = self.state["cars"].as_array() {
             let editable = self.can_change() && cars.len() > 1;
@@ -990,7 +1014,7 @@ mod tests {
     }
 
     pub(super) fn temporary_folder(name: &str) -> PathBuf {
-        let folder = std::env::temp_dir().join(format!(
+        let folder = data_dir().unwrap().join(format!(
             "layout-{name}-{}-{}",
             std::process::id(),
             std::time::SystemTime::now()
@@ -998,7 +1022,7 @@ mod tests {
                 .unwrap()
                 .as_nanos()
         ));
-        std::fs::create_dir(&folder).unwrap();
+        std::fs::create_dir_all(&folder).unwrap();
         folder
     }
 

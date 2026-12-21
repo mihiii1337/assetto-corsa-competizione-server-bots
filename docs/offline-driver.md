@@ -1,6 +1,6 @@
 # Offline pit departure and circuit tests
 
-The [Rust simulator](../simulator/README.md#drive-a-route-without-recorded-speed) runs these tests without a game or a network connection. The Windows preview still uses its existing driver. The simulator has no server connection.
+The [Rust simulator](../simulator/README.md#drive-a-route-without-recorded-speed) runs these tests without a game or a network connection. The Windows launcher uses the same simulator for **Offline race** and **Native Engine**. Only a server session opens a game connection.
 
 ## Assign a route
 

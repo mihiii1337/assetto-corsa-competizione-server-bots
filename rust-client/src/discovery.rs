@@ -1,0 +1,242 @@
+//! Suggest existing local files. Only the worker can verify a game profile.
+use super::{data_dir, game_ready, profile, Preferences, Track};
+use std::{
+    env,
+    fs::File,
+    io::Read,
+    path::{Component, Path, PathBuf, Prefix},
+};
+
+const GAME: &str =
+    "steamapps/common/Assetto Corsa Competizione/AC2/Binaries/Win64/AC2-Win64-Shipping.exe";
+
+fn has_line(exe: &Path, track: Track) -> bool {
+    exe.ancestors().nth(3).is_some_and(|dir| {
+        dir.join("Content/Cache")
+            .join(track.id())
+            .join("fastlane.ai")
+            .is_file()
+    })
+}
+
+// Read only local drive paths from Steam's library index. Do not follow
+// network paths, device names or relative paths from a malformed entry.
+fn library(line: &str) -> Option<PathBuf> {
+    let value = line.trim().strip_prefix("\"path\"")?.trim();
+    let path = value.strip_prefix('"')?.strip_suffix('"')?;
+    if path.contains(['"', '\0']) {
+        return None;
+    }
+    let path = PathBuf::from(path.replace("\\\\", "\\"));
+    let mut components = path.components();
+    match components.next()? {
+        Component::Prefix(p) if matches!(p.kind(), Prefix::Disk(_)) => {}
+        _ => return None,
+    }
+    if components.next()? != Component::RootDir || components.any(|c| c == Component::ParentDir) {
+        return None;
+    }
+    Some(path)
+}
+
+fn find_game(root: &Path, track: Track) -> Option<String> {
+    let check = |library: &Path| {
+        let exe = library.join(GAME);
+        if exe.is_file() && has_line(&exe, track) {
+            return exe.to_str().map(str::to_owned);
+        }
+        None
+    };
+    if let Some(exe) = check(root) {
+        return Some(exe);
+    }
+    let mut index = String::new();
+    File::open(root.join("steamapps/libraryfolders.vdf"))
+        .ok()?
+        .take(1024 * 1024)
+        .read_to_string(&mut index)
+        .ok()?;
+    index
+        .lines()
+        .filter_map(library)
+        .take(64)
+        .find_map(|dir| check(&dir))
+}
+
+fn scene_exists(dir: &Path, track: Track, data: Option<&Path>) -> bool {
+    let cache = track.cache();
+    dir.join(&cache).is_file()
+        || (track == Track::Misano
+            && data.is_some_and(|d| d.join("scene-cache").join(cache).is_file()))
+}
+
+fn suggest_profiles(p: &mut Preferences, root: &Path) {
+    for (track, target) in [
+        (Track::Misano, &mut p.runtime),
+        (Track::Nurburgring, &mut p.nurburgring_runtime),
+    ] {
+        if !target.is_empty() {
+            continue;
+        }
+        for base in ["profiles", "stock-mesh-local/tracks"] {
+            let dir = root.join(base).join(track.id());
+            if dir.join("drivers.private.json").is_file()
+                && dir.join("checkpoint").is_dir()
+                && dir.join("flying/drivers.private.json").is_file()
+                && dir.join("race-start/grid-reference").is_dir()
+                && (track != Track::Nurburgring || dir.join("provenance.private.json").is_file())
+                && scene_exists(&dir, track, Some(root))
+            {
+                if let Some(path) = dir.to_str() {
+                    *target = path.to_owned();
+                    break;
+                }
+            }
+        }
+    }
+}
+
+pub(super) fn detect(p: &mut Preferences) {
+    if p.game.is_empty() {
+        if let Some(game) = ["ProgramFiles(x86)", "ProgramFiles"]
+            .into_iter()
+            .filter_map(env::var_os)
+            .map(PathBuf::from)
+            .filter(|dir| dir.is_absolute())
+            .find_map(|dir| find_game(&dir.join("Steam"), p.track))
+        {
+            p.game = game;
+        }
+    }
+    if let Ok(root) = data_dir() {
+        suggest_profiles(p, &root);
+    }
+}
+
+// Use file markers only. Do not read the game, saves or scene in the UI loop.
+pub(super) fn status(p: &Preferences) -> &'static str {
+    if !game_ready(p) {
+        return "Select game";
+    }
+    if !has_line(Path::new(&p.game), p.track) {
+        return "Check circuit";
+    }
+    if p.folder().is_empty() {
+        return "Select profile";
+    }
+    let dir = profile::directory(Path::new(p.folder()), p.track);
+    if !dir.join("drivers.private.json").is_file()
+        || (p.track == Track::Nurburgring && !dir.join("provenance.private.json").is_file())
+    {
+        return "Select profile";
+    }
+    if !scene_exists(&dir, p.track, data_dir().ok().as_deref()) {
+        return "Check cache";
+    }
+    "Check profile"
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+
+    fn fixture(name: &str) -> PathBuf {
+        let dir = env::temp_dir().join(format!("bot-discovery-{name}-{}", std::process::id()));
+        fs::create_dir(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn use_only_local_drive_paths_from_the_library_index() {
+        assert_eq!(
+            library(r#"  "path"   "D:\\Game files\\Steam" "#),
+            Some(PathBuf::from(r"D:\Game files\Steam"))
+        );
+        for line in [
+            r#""path" "D:relative""#,
+            r#""path" "\\\\server\\library""#,
+            r#""path" "D:\\Steam\\..\\other""#,
+            r#""label" "D:\\other""#,
+        ] {
+            assert_eq!(library(line), None);
+        }
+    }
+
+    #[test]
+    fn find_a_second_library_and_require_the_selected_circuit() {
+        let dir = fixture("game");
+        let library = dir.join("Other games");
+        let exe = library.join(GAME);
+        fs::create_dir_all(exe.parent().unwrap()).unwrap();
+        fs::write(&exe, []).unwrap();
+        fs::create_dir(dir.join("steamapps")).unwrap();
+        fs::write(
+            dir.join("steamapps/libraryfolders.vdf"),
+            format!("\"path\"\t{:?}", library),
+        )
+        .unwrap();
+        assert!(find_game(&dir, Track::Misano).is_none());
+        let lane = exe.ancestors().nth(3).unwrap().join("Content/Cache/misano");
+        fs::create_dir_all(&lane).unwrap();
+        fs::write(lane.join("fastlane.ai"), []).unwrap();
+        assert_eq!(find_game(&dir, Track::Misano).as_deref(), exe.to_str());
+        assert!(find_game(&dir, Track::Nurburgring).is_none());
+        let mut prefs = Preferences {
+            game: String::new(),
+            track: Track::Nurburgring,
+            ..Preferences::default()
+        };
+        assert_eq!(status(&prefs), "Select game");
+        prefs.game = exe.to_str().unwrap().to_owned();
+        assert_eq!(status(&prefs), "Check circuit");
+        prefs.track = Track::Misano;
+        assert_eq!(status(&prefs), "Select profile");
+        prefs.track = Track::Nurburgring;
+        let gp = lane.with_file_name("nurburgring");
+        fs::create_dir(&gp).unwrap();
+        fs::write(gp.join("fastlane.ai"), []).unwrap();
+        let profile = dir.join("gp");
+        fs::create_dir_all(profile.join("checkpoint")).unwrap();
+        fs::write(profile.join("drivers.private.json"), []).unwrap();
+        prefs.nurburgring_runtime = profile.to_str().unwrap().to_owned();
+        assert_eq!(status(&prefs), "Select profile");
+        fs::write(profile.join("provenance.private.json"), []).unwrap();
+        assert_eq!(status(&prefs), "Check cache");
+        fs::write(profile.join(Track::Nurburgring.cache()), []).unwrap();
+        assert_eq!(status(&prefs), "Check profile");
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn keep_manual_paths_and_require_the_gp_cache_next_to_its_manifest() {
+        let dir = fixture("profiles");
+        let mut p = Preferences {
+            runtime: "selected".into(),
+            ..Preferences::default()
+        };
+        fs::create_dir(dir.join("scene-cache")).unwrap();
+        for track in [Track::Misano, Track::Nurburgring] {
+            let folder = dir.join("profiles").join(track.id());
+            for sub in ["checkpoint", "flying", "race-start/grid-reference"] {
+                fs::create_dir_all(folder.join(sub)).unwrap();
+            }
+            for file in ["drivers.private.json", "flying/drivers.private.json"] {
+                fs::write(folder.join(file), []).unwrap();
+            }
+            fs::write(dir.join("scene-cache").join(track.cache()), []).unwrap();
+        }
+        let gp = dir.join("profiles/nurburgring");
+        fs::write(gp.join("provenance.private.json"), []).unwrap();
+        suggest_profiles(&mut p, &dir);
+        assert_eq!(p.runtime, "selected");
+        assert!(p.nurburgring_runtime.is_empty());
+        p.runtime.clear();
+        fs::write(gp.join(Track::Nurburgring.cache()), []).unwrap();
+        suggest_profiles(&mut p, &dir);
+        assert_eq!(Path::new(&p.runtime), dir.join("profiles/misano"));
+        assert_eq!(Path::new(&p.nurburgring_runtime), gp);
+        assert_eq!(p.track, Track::Misano);
+        fs::remove_dir_all(dir).unwrap();
+    }
+}

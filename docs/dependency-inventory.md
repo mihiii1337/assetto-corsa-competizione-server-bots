@@ -1,6 +1,6 @@
-# Windows preview dependency inventory
+# Windows dependency inventory
 
-Scope is `0.1.0-preview.5` on `x86_64-pc-windows-msvc`, using Cargo and Rust 1.99.1. These are third-party declarations. This inventory assigns no license to Server Bots.
+Scope is `0.1.0` on `x86_64-pc-windows-msvc`, using Cargo and Rust 1.99.1. These are third-party declarations. This inventory assigns no license to Server Bots.
 
 ## What the package uses
 
@@ -15,9 +15,9 @@ The two shipping lockfiles are [rust-client/Cargo.lock](../rust-client/Cargo.loc
 | engine/driver.exe | goblin 0.10.7 | `MIT` |
 | engine/driver.exe | windows-sys 0.59.0 | `MIT OR Apache-2.0` |
 
-The separate [simulator/Cargo.lock](../simulator/Cargo.lock) contains only `server-bots-sim 0.1.0`. This experiment uses only the Rust standard library. The installed toolchain's `share/doc/rust/COPYRIGHT-library.html` records `Apache-2.0 OR MIT` for the standard library, with file-specific exceptions and dependency notices. Find that file under the directory printed by `rustc --print sysroot`.
+The separate [simulator/Cargo.lock](../simulator/Cargo.lock) contains only `server-bots-sim 0.1.0`. The simulator uses only the Rust standard library. The installed toolchain's `share/doc/rust/COPYRIGHT-library.html` records `Apache-2.0 OR MIT` for the standard library, with file-specific exceptions and dependency notices. Find that file under the directory printed by `rustc --print sysroot`.
 
-## Native engine and embedded fonts
+## Game Engine library and embedded fonts
 
 - **Unicorn Engine 2.1.4** ships as `engine/unicorn.dll`. The [packager](../Build-Portable.ps1) checks its [SHA-256](../BUILDING.md#toolchain-and-native-library) and includes [engine/UNICORN-COPYING.txt](../rust-bridge/UNICORN-COPYING.txt), the GPL version 2 text. The companion `unicorn-2.1.4.tar.gz` identifies the engine as GPLv2 in `src/README.md`. Its Python package metadata separately says “BSD License”. The archive has additional notices in `src/include/unicorn/unicorn.h` (LGPL2) and `src/qemu/{LICENSE,COPYING,COPYING.LIB}`. The ZIP contains the native DLL without the Python package.
 - **epaint_default_fonts 0.31.1** embeds four fonts. Its manifest declares `(MIT OR Apache-2.0) AND OFL-1.1 AND Ubuntu-font-1.0`. The ZIP's `THIRD-PARTY.txt` includes the following four source notices.
@@ -29,11 +29,11 @@ The separate [simulator/Cargo.lock](../simulator/Cargo.lock) contains only `serv
 | Ubuntu Light | Ubuntu-font-1.0 | `UFL.txt` |
 | Emoji Icon Font | MIT | `emoji-icon-font-mit-license.txt` |
 
-The game executable comes from the user's separate installation. The ZIP contains no game files.
+The game executable comes from the user's separate installation. The ZIP includes the numeric layouts for Native Engine. It contains no game executable, saved game, profile or scene cache.
 
 ## Cargo declarations and notice coverage
 
-The two Windows dependency trees have **181 distinct external package versions** across normal and build edges, including procedural macros. The [notice generator](../rust-client/examples/release_notices.rs) uses the broader target-filtered metadata set. All **192** package names, versions and declarations in the preview's `THIRD-PARTY.txt` index matched that set. These counts include build tools as well as application dependencies.
+The two Windows dependency trees have **181 distinct external package versions** across normal and build edges, including procedural macros. The [notice generator](../rust-client/examples/release_notices.rs) uses the broader target-filtered metadata set. That set contains **192** external package versions. Compare the index in `THIRD-PARTY.txt` with the output of the commands below. These counts include build tools as well as application dependencies.
 
 | Manifest expression (verbatim) | Tree | Notice index |
 | --- | ---: | ---: |

@@ -72,7 +72,7 @@ fn save_one_practice_and_create_only_missing_files_on_retry() {
     {
         use std::os::unix::fs::PermissionsExt;
         let job = Setup::new(&map).unwrap();
-        let retry = Setup::new(&job.path(LINE)).unwrap();
+        let retry = job.trial().unwrap();
         for stage in [&job, &retry] {
             for path in [stage.folder.clone(), stage.path(LINE)] {
                 assert_eq!(fs::metadata(path).unwrap().permissions().mode() & 0o077, 0);
@@ -94,6 +94,7 @@ fn save_one_practice_and_create_only_missing_files_on_retry() {
         assert_eq!(error.kind(), std::io::ErrorKind::Interrupted);
     }
     let mut job = Setup::new(&map).unwrap();
+    assert_eq!(job.folder.parent(), Some(folder.as_path()));
     job.measure(
         &practice,
         Some(&first),
@@ -111,6 +112,7 @@ fn save_one_practice_and_create_only_missing_files_on_retry() {
     assert!(job.publish(&map, &AtomicBool::new(false)).is_err());
     assert_eq!(fs::read(&lane).unwrap(), b"keep");
     assert!(!height.exists() && !sectors.exists());
+    drop(job);
     fs::remove_file(&lane).unwrap();
     let message = save(&map, &practice, Some(&first), Some(&log)).unwrap();
     assert!(!message.is_empty());
@@ -148,6 +150,46 @@ fn save_one_practice_and_create_only_missing_files_on_retry() {
         fs::remove_file(path).unwrap();
     }
     fs::remove_dir(folder).unwrap();
+}
+
+#[test]
+fn a_compiled_layout_needs_no_source_after_setup() {
+    use super::super::super::{compile_layout, layout_course, layout_outline, validate_layout};
+
+    let folder = std::env::temp_dir().join(format!("compiled-layout-{}", std::process::id()));
+    fs::create_dir(&folder).unwrap();
+    let map = folder.join("catalunya-raceline.csv");
+    let points = mixed_loop();
+    let (practice, first, log) = drive(&CircuitLine::new(&points).unwrap());
+    let mut csv = String::from("x,z\n");
+    for [x, z] in points {
+        writeln!(csv, "{x},{z}").unwrap();
+    }
+    fs::write(&map, csv).unwrap();
+    save(&map, &practice, Some(&first), Some(&log)).unwrap();
+    let id = "barcelona";
+    let course = server_track::load(OsStr::new(id), &folder, None).unwrap();
+    let mut data = compile_layout(id, &folder).unwrap();
+    for tail in [LINE, SECTORS, HEIGHT, LANE] {
+        fs::remove_file(folder.join(format!("catalunya{tail}"))).unwrap();
+    }
+    fs::remove_dir(folder).unwrap();
+    assert_eq!(layout_outline(id, &data).unwrap(), course.outline());
+    let loaded = layout_course(id, &data, None).unwrap();
+    assert_eq!(loaded.relative_heights(), course.relative_heights());
+    assert_eq!(loaded.green_y_m(), course.green_y_m());
+    assert!(validate_layout("misano", &data).is_err());
+    assert!(validate_layout(id, &data[..3]).is_err());
+    assert!(validate_layout(id, &data[..data.len() - 1]).is_err());
+    data.push(0);
+    assert!(validate_layout(id, &data).is_err());
+    data.pop();
+    data[3] += 1;
+    assert!(validate_layout(id, &data).is_err());
+    data[3] -= 1;
+    let end = data.len();
+    data[end - 8..].copy_from_slice(&f64::NAN.to_le_bytes());
+    assert!(validate_layout(id, &data).is_err());
 }
 
 #[test]
@@ -222,6 +264,7 @@ fn check_the_next_batch_without_reusing_files_from_a_failed_lap() {
     let csv = fs::read(setup.path(LINE)).unwrap();
     assert!(lines[sectors::LINE_BATCH..].contains(&csv));
     server_track::load(OsStr::new("barcelona"), &setup.folder, None).unwrap();
+    drop(setup);
     assert_eq!(fs::read_dir(&folder).unwrap().count(), 0);
     fs::remove_dir(folder).unwrap();
 }
@@ -255,6 +298,8 @@ fn retain_only_the_first_fallback_and_prefer_a_measured_merge() {
         );
         assert_eq!(fs::read(best.path(suffix)).unwrap(), [3]);
     }
+    drop(best);
+    drop(fallback);
     fs::remove_dir(folder).unwrap();
 }
 

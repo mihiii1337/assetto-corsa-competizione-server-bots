@@ -1,5 +1,6 @@
 //! Resolve a checked server ID to one local set of measured files.
 use super::{pits, positions, track_outline, ClosedCourse};
+use server_bots_sim::{gearing::Calibration, race::PitLane};
 use std::{ffi::OsStr, fs::File, io, path::Path};
 
 // Use only constant file names. Never interpret a server string as a path.
@@ -42,17 +43,34 @@ pub(super) fn load_with_gearing(
     gates: Option<[f64; 3]>,
     gearing: Option<server_bots_sim::gearing::Calibration>,
 ) -> io::Result<ClosedCourse> {
+    let (course, _, lane) = components(id, folder, gates)?;
+    with_lane(course, lane, gearing)
+}
+
+pub(super) fn with_lane(
+    course: ClosedCourse,
+    lane: PitLane,
+    gearing: Option<Calibration>,
+) -> io::Result<ClosedCourse> {
+    let course = match gearing {
+        Some(calibration) => course.with_gearing(calibration).map_err(io::Error::other)?,
+        None => course,
+    };
+    course.with_pit_lane(lane).map_err(io::Error::other)
+}
+
+pub(super) fn components(
+    id: &OsStr,
+    folder: &Path,
+    gates: Option<[f64; 3]>,
+) -> io::Result<(ClosedCourse, Option<[f64; 2]>, PitLane)> {
     let (_, stem) = CIRCUITS
         .iter()
         .find(|(track, _)| id == *track)
         .ok_or_else(|| io::Error::other("Unknown track ID. Use the exact server ID."))?;
     let path = |suffix: &str| folder.join(format!("{stem}{suffix}"));
-    let course = track_outline::open_map(&path("-raceline.csv"), gates, true)
+    let (course, timing) = track_outline::open_with_sectors(&path("-raceline.csv"), gates, true)
         .map_err(|error| io::Error::other(format!("Check {stem}-raceline.csv. {error}")))?;
-    let course = match gearing {
-        Some(calibration) => course.with_gearing(calibration).map_err(io::Error::other)?,
-        None => course,
-    };
     let lane = path(".private.lane.json");
     let drive = path("-drive.csv");
     let markers = path("-markers.json");
@@ -63,7 +81,7 @@ pub(super) fn load_with_gearing(
             "Supply only {stem}.private.lane.json or the pair {stem}-drive.csv and {stem}-markers.json."
         ))),
     };
-    course.with_pit_lane(layout).map_err(io::Error::other)
+    Ok((course, timing, layout))
 }
 
 #[test]

@@ -2,6 +2,8 @@
 //! several ticks per message without losing lap events inside the batch.
 mod clearance;
 pub use clearance::{check_pit_walls, measure_pit_walls};
+mod compiled;
+pub use compiled::{compile_layout, layout_course, layout_outline, validate_layout};
 mod drive;
 #[cfg(test)]
 mod loopback;
