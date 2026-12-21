@@ -35,9 +35,9 @@ pub(crate) fn load(path: &Path, stop: &AtomicBool) -> io::Result<Calibration> {
     if stop.load(Ordering::Relaxed) {
         return Err(io::ErrorKind::Interrupted.into());
     }
-    let recording = server_bots_sim::recording::read(&bytes).map_err(io::Error::other)?;
-    drop(bytes);
-    Calibration::from_recording(&recording).map_err(io::Error::other)
+    Calibration::read_ld(&bytes)
+        .map(|(_, fit)| fit)
+        .map_err(io::Error::other)
 }
 
 impl Panel {
@@ -105,6 +105,7 @@ impl Panel {
                         } else {
                             ui.label(format!("Estimated ratios for gears 1–6   {ratios:.3?}"));
                         }
+                        ui.label(gearing.wheel_summary());
                         match gearing.braking_reduction() {
                             Some(fraction) => ui.label(format!(
                                 "Estimated engine speed reduction under braking   {:.1}%",

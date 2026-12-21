@@ -175,11 +175,11 @@ fn motion(b: &mut [u8; 68], c: &MotionCar, course: &ClosedCourse) {
     for (dst, value) in b[10..46].as_chunks_mut::<4>().0.iter_mut().zip(vectors) {
         dst.copy_from_slice(&(value as f32).to_le_bytes());
     }
-    // Estimate the four speed codes from free rolling. The first wheel
+    // Apply the front and rear factors to the free wheel speeds. The first wheel
     // on each axle is on the right in the simulator's coordinate system.
     let rates = wheel_rates(o.yaw_rad, [o.vx_mps, o.vz_mps], o.yaw_rate_rps);
     for (dst, i) in b[46..50].iter_mut().zip([1, 0, 3, 2]) {
-        let rate = rates[i].clamp(-300., 300.);
+        let rate = (rates[i] * c.wheel_factors[i / 2]).clamp(-300., 300.);
         let code = 127. * rate.signum() * rate.abs().ln_1p() / 301_f64.ln();
         *dst = (127. + code.round()) as u8;
     }
@@ -237,6 +237,16 @@ mod tests {
         assert_eq!(value(57), 1_f32.next_down());
         assert!(b[46] > b[47] && b[48] > b[49]);
         assert!(b[50] > 127 && b[51] > 127);
+        // Only the wheel codes must change when the tyre response changes.
+        let original = b;
+        car.wheel_factors = [0.9, 1.08];
+        motion(&mut b, &car, &course);
+        assert_eq!(&b[..46], &original[..46]);
+        assert_eq!(&b[50..], &original[50..]);
+        for i in 46..48 {
+            assert!(b[i] < original[i] && b[i + 2] > original[i + 2]);
+        }
+        car.wheel_factors = [1.; 2];
         car.station_m = course.finish_m();
         car.observation.yaw_rate_rps = -1.;
         car.steer = -0.4;

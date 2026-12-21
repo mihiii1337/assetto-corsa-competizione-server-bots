@@ -28,6 +28,9 @@ pub struct MotionCar {
     pub speed_kmh: f64,
     /// Cumulative rotations, front left, front right, rear left, rear right.
     pub wheel_rad: [f64; 4],
+    /// Use the same tyre response for the speed codes and the angles.
+    #[serde(skip)]
+    pub wheel_factors: [f64; 2],
     pub gear: u8,
     pub rpm: f64,
     pub throttle: f64,
@@ -46,6 +49,7 @@ impl MotionCar {
             station_m: car.station_m,
             speed_kmh: car.motion.speed_mps * 3.6,
             wheel_rad: car.motion.wheel_rad,
+            wheel_factors: car.wheel_factors,
             gear: car.state.gear,
             rpm: car.state.rpm,
             throttle: car.controls.throttle,

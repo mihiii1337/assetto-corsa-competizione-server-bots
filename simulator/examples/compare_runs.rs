@@ -170,8 +170,8 @@ fn run() -> Result<(), String> {
         .and_then(|s| s.parse::<f64>().ok())
         .filter(|v| (1.0..=60.0).contains(&v.abs()))
         .ok_or("Specify a signed steering ratio with magnitude 1 to 60")?;
-    let source = load(source)?;
-    let calibration = Calibration::from_recording(&source)?;
+    let (source, calibration) =
+        Calibration::read_ld(&fs::read(source).map_err(|_| "Cannot read recording")?)?;
     let mut comparison = Comparison::default();
     for test in tests {
         comparison.add_run(&load(test)?, ratio, calibration, &source.speed_mps)?;

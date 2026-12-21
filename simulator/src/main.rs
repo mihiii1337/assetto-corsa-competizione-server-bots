@@ -266,7 +266,7 @@ fn run(args: &[OsString]) -> Result<(), Box<dyn std::error::Error>> {
                 .ok_or("expected a signed steering ratio")?;
             let run = recording::read(&fs::read(file)?)?;
             let fit = if let [source] = calibration {
-                let other = recording::read(&fs::read(source)?)?;
+                let (other, calibration) = gearing::Calibration::read_ld(&fs::read(source)?)?;
                 let sample = run
                     .speed_mps
                     .get(first..=last)
@@ -277,7 +277,7 @@ fn run(args: &[OsString]) -> Result<(), Box<dyn std::error::Error>> {
                         "the calibration includes the test interval. Select a separate run".into(),
                     );
                 }
-                Some(gearing::Calibration::from_recording(&other)?)
+                Some(calibration)
             } else {
                 None
             };

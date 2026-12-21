@@ -114,9 +114,11 @@ The app requires valid measurements for gears 1–5. If you selected sixth gear,
 2. Use a recording with at least five separate intervals of 200 ms of straight acceleration in each required gear. Keep the clutch released. Avoid the pit limiter. If the shift data are insufficient, the app uses the model threshold of 7,900 rpm.
 3. Check the gearing label and the shift speed. **Calibrated gearing** indicates six measured ratios. **Gears 1–5 measured / Model 6th** indicates a calculated sixth gear ratio. Move the pointer over the label to see the ratios and the engine speed adjustment under braking. If the load fails, the previous selection stays active.
 4. Select **Offline race** to test the setting without a server. Check speed, gear and engine speed. Return to **Circuit sessions** to start a private test. The app applies the same calibration to the pit checks, all drivers, later arrivals and the race grid.
-5. Select **Use model default** to clear the calibration. The app keeps the ratios, the source of the sixth gear ratio and any shift and braking estimates in memory across circuit changes. It does not save the recording, its path or the calibration. When you close the app, the setting expires. Session garage uses its own driver.
+5. Select **Use model default** to clear the calibration. The app keeps the ratios, the source of the sixth gear ratio and any shift, brake and wheel estimates in memory across circuit changes. It does not save the recording, its path or the calibration. When you close the app, the setting expires. Session garage uses its own driver.
 
 The app estimates the reduction in engine speed during sustained hard braking from the same `.ld` file. It does not measure wheel slip. The model limits the reduction to 6% and smooths the engine speed for 80 ms during a downshift under braking. If too few samples agree, the model makes no braking adjustment.
+
+If the recording has [four wheel speed channels](recorded-inputs.md#check-the-wheel-speeds), the app also estimates how the wheels turn under load. Move the pointer over the gearing label to check the response for each axle. If the check fails, the app shows **Wheel speed from free rolling**. These estimates change the wheel angles and the four speed codes that the driver sends. They do not change the motion of the car.
 
 For a separate offline check, use the independent Windows app. Give a recording and an optional map. Without a map, the check uses Oval and Mixed. The exit code is 0 for success, 1 for a failed check or 2 for an incorrect argument list.
 

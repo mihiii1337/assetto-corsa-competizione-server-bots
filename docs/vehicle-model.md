@@ -64,6 +64,19 @@ For the 150 s Misano #76 trace, sorted index `floor(0.99 × (n − 1))` gave 1.6
 
 The model omits suspension, individual wheel dynamics, banking and vertical motion. The [path controller](../simulator/src/guidance.rs) uses known geometry and observed pace. Following a line cannot establish equal responses to identical driver inputs. Use the [recording procedure](recorded-inputs.md) to test measured inputs.
 
+## Wheel rotation under load
+
+Without a wheel calibration, the driver uses the distance that each wheel centre travels and a rolling radius of 0.33 m. The wheel centres on each axle are 1.6 m apart. The wheels can turn at different speeds in a bend.
+
+A [local drive](recorded-inputs.md#check-the-wheel-speeds) can supply three estimates. Use one reduction for the front axle and one for the rear axle during braking. Use one increase for the rear axle during acceleration.
+
+1. Divide the longitudinal force at each axle by its normal load. Use the force in the wheel frame after the tyre limits. Call the result `f`.
+2. For a negative value of `f`, multiply the brake estimate for the axle by `min(1, −f / 1.38)`. For a positive value at the rear, multiply the drive estimate by `f`. Limit this increase to 10%.
+3. Multiply the change by the coupling factor `c` from step 1 of the vehicle model. This reduces the change below 10 m/s. It gives free rolling at rest and in reverse.
+4. Apply the same percentage to both wheels on the axle. Use it for the angle increment of each wheel and for the speed codes in the motion update.
+
+The estimates affect the wheel output only. The model does not use them for grip, braking distance, engine speed or gear selection. It cannot simulate an individual wheel lock, a spinning tyre at rest or the response of an anti-lock brake system.
+
 ## Engine stop and restart
 
 The caller can stop the engine with `Vehicle::stall`. The car keeps its position and velocity. A stopped engine supplies no drive force or engine braking. The wheel brakes, air drag and rolling resistance still act on the car.

@@ -60,6 +60,19 @@ The reader takes the median fractional reduction in each group. It needs at leas
 
 The command shows the [maximum reduction](vehicle-model.md#engine-speed-under-braking) that the model uses. If the check fails, the model keeps the estimated ratios and uses no reduction. A recording with no braking data can still supply the ratios.
 
+## Check the wheel speeds
+
+The calibration can also use `WHEEL_SPEED_LF`, `WHEEL_SPEED_RF`, `WHEEL_SPEED_LR` and `WHEEL_SPEED_RR`. All four channels must give speed in m/s at 200 Hz. The four sample counts must agree. The duration must agree with the gear channel within 50 ms.
+
+The reader uses separate 150 ms intervals with a constant gear for 100 ms before and after each interval. Keep the speed between 20 and 100 m/s. The speed difference between two successive vehicle samples must not exceed 0.6 m/s. Keep the clutch released and the steering wheel within 12° of the centre. The reader compares 27 wheel samples with the vehicle speed. It uses linear interpolation between the nine samples at 60 Hz. It rejects the interval if a wheel speed differs from the interpolated speed by more than 35%. It takes the median of the relative differences for each wheel. The two wheels on each axle must agree within five percentage points.
+
+- For the front and rear brake estimates, use at least 85% brake travel and a deceleration of 5 to 25 m/s². The median reduction for each axle must be from 1% to 12%.
+- For the rear drive estimate, use at least 95% throttle, at most 2% brake travel and an acceleration of 0.8 to 11 m/s². Each front wheel speed must agree with vehicle speed within 2%. The reader estimates the drive force and rear load for a level road. It divides the relative increase in rear wheel speed by the ratio of drive force to rear load. The median result must be from 1% to 8%.
+
+Each estimate needs at least ten intervals. At least 75% must agree with the median within four percentage points for braking or two for acceleration. At least two gears must each supply three intervals that agree. A missing channel or a failed estimate gives free rolling on both axles. A valid gear calibration stays available.
+
+The output shows the [wheel response](vehicle-model.md#wheel-rotation-under-load) or the free rolling message. The comparison table still gives errors for the vehicle and engine. It does not compare the four wheel speeds.
+
 ## Compare several runs
 
 Use one calibration run and one or more independent test runs. Replace the file names and signed steering ratio with your values.

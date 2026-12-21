@@ -84,6 +84,17 @@ pub struct Vehicle {
     shift_start_rpm: f64,
     braking_reduction: f64,
     shaft_reduction: f64,
+    wheels: Option<crate::gearing::WheelResponse>,
+    wheel_factors: [f64; 2],
+}
+
+// Estimate the rear force per unit of rear load during straight acceleration.
+// Use the same level road, load transfer and resistance as the vehicle.
+pub(crate) fn drive_load(speed: f64, accel: f64) -> f64 {
+    let pressure = 0.5 * 1.225 * speed * speed;
+    let rear = (WEIGHT * FRONT_ARM + MASS * accel * CG_HEIGHT) / WHEELBASE
+        + 0.55 * pressure * DOWNFORCE_AREA;
+    (MASS * accel + pressure * DRAG_AREA + 0.014 * WEIGHT) / rear
 }
 
 impl Default for Vehicle {
@@ -105,6 +116,8 @@ impl Default for Vehicle {
             shift_start_rpm: 0.,
             braking_reduction: 0.,
             shaft_reduction: 0.,
+            wheels: None,
+            wheel_factors: [1.; 2],
         }
     }
 }
@@ -200,6 +213,12 @@ impl Vehicle {
     fn set_response(&mut self, calibration: crate::gearing::Calibration) {
         self.upshift_rpm = calibration.upshift_rpm().unwrap_or(UPSHIFT_RPM);
         self.braking_reduction = calibration.braking_reduction().unwrap_or(0.);
+        self.wheels = calibration.wheel_response();
+    }
+
+    /// Front and rear wheel rotation relative to free rolling for this step.
+    pub fn wheel_factors(&self) -> [f64; 2] {
+        self.wheel_factors
     }
 
     pub fn state(&self) -> State {
@@ -443,6 +462,11 @@ impl Vehicle {
             165_000.0,
             GRIP,
         );
+
+        if let Some(response) = self.wheels {
+            self.wheel_factors =
+                response.factors(coupled, fx / front_load, rear_x / (normal - front_load));
+        }
 
         // Scale the measured reduction with the rear braking force.
         // Use the force after tire limits and opposing pedal requests.

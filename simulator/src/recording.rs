@@ -49,7 +49,18 @@ fn label(bytes: &[u8]) -> &[u8] {
     &bytes[..end]
 }
 
-fn directory(bytes: &[u8]) -> Result<BTreeMap<&'static str, &[u8]>, String> {
+const WHEELS: [&[u8]; 4] = [
+    b"WHEEL_SPEED_LF",
+    b"WHEEL_SPEED_RF",
+    b"WHEEL_SPEED_LR",
+    b"WHEEL_SPEED_RR",
+];
+pub(crate) type WheelChannels<'a> = [&'a [[u8; 4]]; 4];
+type Channels<'a> = BTreeMap<&'static str, &'a [u8]>;
+
+fn directory(bytes: &[u8]) -> Result<(Channels<'_>, Option<WheelChannels<'_>>), String> {
+    let mut wheels: WheelChannels<'_> = [&[]; 4];
+    let mut valid = true;
     let header = bytes
         .get(..DATA)
         .ok_or("truncated LD header or channel directory")?;
@@ -86,6 +97,14 @@ fn directory(bytes: &[u8]) -> Result<BTreeMap<&'static str, &[u8]>, String> {
         let samples = &bytes[offset..offset + 4 * count];
         offset += samples.len();
         let key = label(&row[32..64]);
+        if let Some(index) = WHEELS.iter().position(|&name| name == key) {
+            // A missing or invalid optional set must not change the gear fit.
+            valid &= wheels[index].is_empty()
+                && !samples.is_empty()
+                && label(&row[72..84]) == b"m/s"
+                && u16::from_le_bytes([row[22], row[23]]) == 200;
+            wheels[index] = samples.as_chunks::<4>().0;
+        }
         if let Some(&(name, unit, hz)) = REQUIRED.iter().find(|(n, _, _)| key == n.as_bytes()) {
             if label(&row[72..84]) != unit.as_bytes()
                 || u16::from_le_bytes([row[22], row[23]]) != hz
@@ -120,12 +139,21 @@ fn directory(bytes: &[u8]) -> Result<BTreeMap<&'static str, &[u8]>, String> {
     if fast.abs_diff(3 * slow) > 3 {
         return Err("60 Hz and 20 Hz channel durations differ by more than 50 ms".into());
     }
-    Ok(selected)
+    let count = wheels[0].len();
+    valid &=
+        count > 0 && count.abs_diff(slow * 10) <= 10 && wheels.iter().all(|w| w.len() == count);
+    Ok((selected, valid.then_some(wheels)))
 }
 
 /// Decode only the supported telemetry channels, without resampling.
 pub fn read(bytes: &[u8]) -> Result<Recording, String> {
-    let data = directory(bytes)?;
+    read_with_wheels(bytes).map(|(run, _)| run)
+}
+
+pub(crate) fn read_with_wheels(
+    bytes: &[u8],
+) -> Result<(Recording, Option<WheelChannels<'_>>), String> {
+    let (data, wheels) = directory(bytes)?;
     let decode = |name: &str| -> Result<Vec<f64>, String> {
         let (samples, _) = data[name].as_chunks::<4>();
         samples
@@ -150,18 +178,21 @@ pub fn read(bytes: &[u8]) -> Result<Recording, String> {
             })
             .collect()
     };
-    Ok(Recording {
-        throttle: decode("THROTTLE")?,
-        brake: decode("BRAKE")?,
-        clutch: decode("CLUTCH")?,
-        steer_deg: decode("STEERANGLE")?,
-        speed_mps: decode("SPEED")?,
-        rpm: decode("RPMS")?,
-        gear: decode("GEAR")?.into_iter().map(|x| x as i8).collect(),
-        lateral_raw: decode("G_LAT")?,
-        longitudinal_raw: decode("G_LON")?,
-        yaw_rate_rps: decode("ROTY")?,
-    })
+    Ok((
+        Recording {
+            throttle: decode("THROTTLE")?,
+            brake: decode("BRAKE")?,
+            clutch: decode("CLUTCH")?,
+            steer_deg: decode("STEERANGLE")?,
+            speed_mps: decode("SPEED")?,
+            rpm: decode("RPMS")?,
+            gear: decode("GEAR")?.into_iter().map(|x| x as i8).collect(),
+            lateral_raw: decode("G_LAT")?,
+            longitudinal_raw: decode("G_LON")?,
+            yaw_rate_rps: decode("ROTY")?,
+        },
+        wheels,
+    ))
 }
 
 #[cfg(test)]
@@ -265,6 +296,183 @@ mod tests {
             let error = read(&bytes).unwrap_err();
             assert!(error.to_uppercase().contains(REQUIRED[i].0));
             assert!(error.contains("sample 1"));
+        }
+    }
+
+    // Each gear has two seconds of acceleration and two seconds of braking.
+    // The four optional channels have a different rate from the speed channel.
+    fn calibrated_drive() -> Vec<u8> {
+        drive_with_counts([24 * 200; 4])
+    }
+
+    fn drive_with_counts(counts: [u32; 4]) -> Vec<u8> {
+        let mut bytes = fixture();
+        bytes.truncate(DATA);
+        for i in 0..COUNT {
+            let start = DIRECTORY + i * ENTRY;
+            let offset = bytes.len() as u32;
+            put(&mut bytes, start + 8, offset);
+            if i >= REQUIRED.len() + WHEELS.len() {
+                continue;
+            }
+            let hz = if i < REQUIRED.len() {
+                REQUIRED[i].2
+            } else {
+                let name = WHEELS[i - REQUIRED.len()];
+                bytes[start + 32..start + 32 + name.len()].copy_from_slice(name);
+                bytes[start + 72..start + 75].copy_from_slice(b"m/s");
+                bytes[start + 22..start + 24].copy_from_slice(&200_u16.to_le_bytes());
+                200
+            };
+            let count = if i < REQUIRED.len() {
+                u32::from(hz) * 24
+            } else {
+                counts[i - REQUIRED.len()]
+            };
+            put(&mut bytes, start + 12, count);
+            for j in 0..count {
+                // Hold the last value if a wheel channel ends later.
+                let time = f64::from(j.min(u32::from(hz) * 24 - 1)) / f64::from(hz);
+                let t = time % 4.;
+                let gear = (time / 4.) as usize;
+                let ratio = [9., 7., 5.5, 4.6, 3.9, 3.3][gear];
+                let braking = t >= 2.;
+                let speed = 23. + gear as f64 * 5. + 3. * t.min(2.) - 9. * (t - 2.).max(0.);
+                let value = match i {
+                    0 if !braking => 100.,
+                    1 if braking => 100.,
+                    4 => speed,
+                    5 => speed * ratio * 60. / (std::f64::consts::TAU * 0.33),
+                    6 => gear as f64 + 1.,
+                    10 | 11 if braking => speed * 0.93,
+                    10 | 11 => speed,
+                    12 | 13 if braking => speed * 0.95,
+                    12 | 13 => speed * (1. + 0.04 * crate::dynamics::drive_load(speed, 3.)),
+                    _ => 0.,
+                };
+                bytes.extend_from_slice(&(value as f32).to_le_bytes());
+            }
+        }
+        bytes
+    }
+
+    #[test]
+    fn all_wheel_counts_must_agree_and_end_within_one_gear_sample() {
+        use crate::gearing::Calibration;
+        let n = 24 * 200;
+        for (counts, accepted) in [
+            ([n - 10; 4], true),
+            ([n + 10; 4], true),
+            ([n - 11; 4], false),
+            ([n + 11; 4], false),
+            ([n, n, n, n - 1], false),
+        ] {
+            let bytes = drive_with_counts(counts);
+            let (run, fit) = Calibration::read_ld(&bytes).unwrap();
+            assert_eq!(fit.wheel_response().is_some(), accepted, "{counts:?}");
+            assert_eq!(
+                fit.ratios(),
+                Calibration::from_recording(&run).unwrap().ratios()
+            );
+        }
+    }
+
+    #[test]
+    fn optional_wheels_require_four_consistent_channels() {
+        use crate::gearing::Calibration;
+        let data = calibrated_drive();
+        let (run, fit) = Calibration::read_ld(&data).unwrap();
+        let response = fit.wheel_response().unwrap();
+        assert!((response.drive() - 0.04).abs() < 0.0001);
+        assert!((response.braking()[0] - 0.07).abs() < 1e-6);
+        assert!((response.braking()[1] - 0.05).abs() < 1e-6);
+        let original = Calibration::from_recording(&run).unwrap();
+        assert_eq!(original.wheel_response(), None);
+        for case in 0..6 {
+            let mut bad = data.clone();
+            let h = DIRECTORY + 13 * ENTRY;
+            let start = word(&bad, h + 8) as usize;
+            match case {
+                0 => bad[h + 22] = 60,
+                1 => bad[h + 72] = b'k',
+                2 => bad[h + 32] = 0,
+                3 => bad[h + 32..h + 32 + WHEELS[0].len()].copy_from_slice(WHEELS[0]),
+                4 => put(&mut bad, start, f32::NAN.to_bits()),
+                _ => bad[start..].fill(0),
+            }
+            assert_eq!(
+                Calibration::read_ld(&bad).unwrap().1,
+                original,
+                "case {case}"
+            );
+        }
+    }
+
+    #[test]
+    fn use_the_response_for_a_late_arrival_and_on_the_grid() {
+        use crate::{
+            gearing::Calibration,
+            race::{AssignedField, ClosedCourse, PracticeField},
+            rolling::Phase,
+        };
+        let (_, fit) = Calibration::read_ld(&calibrated_drive()).unwrap();
+        let course = ClosedCourse::mixed().unwrap().with_gearing(fit).unwrap();
+        let mut practice = PracticeField::new_at(&course, &[1], 0).unwrap();
+        for _ in 0..800 {
+            practice.step(true).unwrap();
+        }
+        practice.join(24).unwrap();
+        assert_eq!(practice.cars()[1].wheel_factors, [1.; 2]);
+        assert!((0..8000).any(|_| practice.step(true).unwrap()[1].wheel_factors[1] > 1.01));
+
+        let mut grid = AssignedField::short_at(&course, &[1], 0, 150.).unwrap();
+        let still = grid.step(Phase::Hold).unwrap()[0];
+        assert_eq!(still.wheel_factors, [1.; 2]);
+        assert_eq!(still.motion.wheel_rad, [0.; 4]);
+        assert!((0..1600).any(|_| grid.step(Phase::Formation).unwrap()[0].wheel_factors[1] > 1.01));
+    }
+
+    #[test]
+    fn apply_the_wheel_response_without_changing_the_motion_of_the_body() {
+        use crate::{
+            dynamics::{Controls, Vehicle, WHEEL_RADIUS},
+            gearing::Calibration,
+            motion::MotionSink,
+        };
+        let (run, fit) = Calibration::read_ld(&calibrated_drive()).unwrap();
+        let mut car = Vehicle::with_calibration(40., 4, fit).unwrap();
+        let plain = Calibration::from_recording(&run).unwrap();
+        let mut reference = Vehicle::with_calibration(40., 4, plain).unwrap();
+        let mut sink = MotionSink::new(&[1], std::slice::from_ref(&car)).unwrap();
+        for tick in 1..=400 {
+            let input = if tick <= 200 {
+                Controls {
+                    throttle: 1.,
+                    ..Default::default()
+                }
+            } else {
+                Controls {
+                    brake: 1.,
+                    ..Default::default()
+                }
+            };
+            let last = sink.current()[0];
+            car.step(input);
+            reference.step(input);
+            assert_eq!(car.state(), reference.state());
+            assert_eq!(reference.wheel_factors(), [1.; 2]);
+            let now = sink.record(tick, std::slice::from_ref(&car)).unwrap()[0];
+            let free = (now.center[0] - last.center[0]) / WHEEL_RADIUS;
+            let [front, rear] = car.wheel_factors();
+            if tick == 1 {
+                assert_eq!(front, 1.);
+                assert!(rear > 1.);
+            } else if tick == 201 {
+                assert!(front < 1. && rear < 1.);
+            }
+            for (i, factor) in [front, front, rear, rear].into_iter().enumerate() {
+                assert!((now.wheel_rad[i] - last.wheel_rad[i] - free * factor).abs() < 1e-10);
+            }
         }
     }
 }
