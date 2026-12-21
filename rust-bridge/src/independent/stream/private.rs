@@ -275,16 +275,19 @@ fn wait_for_traffic(field: &mut Option<Active<'_>>) {
 }
 
 fn transmit(peers: &mut [Peer], reply: &Reply<'_>) -> io::Result<()> {
+    // The last batch can end the run without another poll. Only
+    // defer failures in a phase that permits a connection loss.
+    let phase = reply.fields["phase"].as_str().unwrap_or_default();
     for key in ["locationFrames", "updates", "timingFrames"] {
         if key == "updates" {
             for packet in reply.updates.iter().flatten() {
-                destination(peers, packet.number)?.send(true, &packet.bytes)?;
+                destination(peers, packet.number)?.send(true, &packet.bytes, phase)?;
             }
         } else {
             for f in reply.fields[key].as_array().into_iter().flatten() {
                 let n = serde_json::from_value(f["number"].clone())?;
                 let bytes: Vec<u8> = serde_json::from_value(f["bytes"].clone())?;
-                destination(peers, n)?.send(false, &bytes)?;
+                destination(peers, n)?.send(false, &bytes, phase)?;
             }
         }
     }

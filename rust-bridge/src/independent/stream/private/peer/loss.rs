@@ -206,8 +206,8 @@ fn stop_if_the_last_car_or_a_car_on_hold_loses_tcp() {
 fn defer_a_failed_write_until_the_next_poll() {
     let (mut peer, _server) = car(1, 0);
     peer.tcp.shutdown(Shutdown::Write).unwrap();
-    peer.send(false, &[1, 0, 1]).unwrap();
-    peer.send(true, &[42]).unwrap();
+    peer.send(false, &[1, 0, 1], "open").unwrap();
+    peer.send(true, &[42], "open").unwrap();
     assert_eq!(peer.sequence, 0);
     assert!(connection_lost(
         &peer.poll(false, Instant::now(), None).unwrap_err()
@@ -277,7 +277,9 @@ fn keep_the_group_stop_when_a_grid_arrives_before_the_disconnect() {
 fn a_race_write_error_without_a_grid_is_immediate() {
     let (mut peer, _server) = car(1, 10);
     peer.tcp.shutdown(Shutdown::Write).unwrap();
-    assert!(connection_lost(&peer.send(false, &[1, 0, 1]).unwrap_err()));
+    assert!(connection_lost(
+        &peer.send(false, &[1, 0, 1], "green").unwrap_err()
+    ));
 }
 
 #[test]
@@ -438,6 +440,33 @@ fn start_race(servers: &mut [Server]) {
     for server in servers {
         send_frame(server, &grid);
         send_frame(server, &race_clock(2));
+    }
+}
+
+#[test]
+fn report_a_failed_write_on_the_last_race_batch() {
+    use super::super::{transmit, Reply};
+    for phase in ["formation", "green", "flag", "ended"] {
+        let (mut peer, _server) = car(2, 10);
+        peer.grid = Some(vec![63, 1, 172, 0, 1, 0, 0, 0, 0, 2]);
+        let frame = race_clock(6);
+        peer.schedule = Some((Schedule::decode(&frame).unwrap(), frame));
+        peer.tcp.shutdown(Shutdown::Write).unwrap();
+        let batch = Reply {
+            fields: serde_json::json!({"phase":phase,"timingFrames":[{"number":72,"bytes":[1,0,1]}]}),
+            motion: None,
+            updates: None,
+        };
+        let result = transmit(std::slice::from_mut(&mut peer), &batch);
+        if phase == "green" {
+            result.unwrap();
+            assert!(peer.send_error.as_ref().is_some_and(connection_lost));
+        } else {
+            assert!(
+                result.as_ref().is_err_and(connection_lost),
+                "{phase} {result:?}"
+            );
+        }
     }
 }
 

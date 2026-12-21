@@ -341,7 +341,7 @@ impl Peer {
             .ready(Instant::now())
             .map_err(|e| io::Error::new(e.kind(), format!("Car #{}: {e}", self.car.number)))
     }
-    pub fn send(&mut self, motion: bool, bytes: &[u8]) -> io::Result<()> {
+    pub fn send(&mut self, motion: bool, bytes: &[u8], phase: &str) -> io::Result<()> {
         // A reply borrows the field. Finish the batch for the other cars
         // and process a lost connection at the next poll boundary.
         if self.send_error.is_some() {
@@ -358,8 +358,8 @@ impl Peer {
             Err(e)
                 if connection_lost(&e)
                     && self.schedule.as_ref().is_some_and(|(s, _)| match s.kind {
-                        0 | 4 => self.grid.is_none(),
-                        10 => self.grid.is_some() && s.present == 63,
+                        0 | 4 => phase == "open" && self.grid.is_none(),
+                        10 => phase == "green" && self.grid.is_some() && s.present == 63,
                         _ => false,
                     }) =>
             {
