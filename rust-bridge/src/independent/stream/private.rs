@@ -153,13 +153,13 @@ impl PrivateSession {
             } else {
                 let peer::Poll {
                     ready: connected,
-                    mut lost,
+                    lost,
                     order,
                 } = peer::poll_group(&mut peers, heartbeat, origin, &mut outside)?;
                 ready = connected;
                 if !lost.is_empty() {
                     if !ready || field.is_none() || lost.len() == peers.len() {
-                        return Err(lost.remove(0).1);
+                        return Err(peer::stop_error(lost));
                     }
                     let active = field.as_mut().unwrap();
                     roster.disconnect(&state, active, &mut peers, &mut outside, lost)?;

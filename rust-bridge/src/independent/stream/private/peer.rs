@@ -429,6 +429,21 @@ pub(super) fn poll_group(
     Ok(group)
 }
 
+// Preserve the first failure if the group must stop. A TCP failure on
+// an earlier connection must not hide a heartbeat timeout in the same poll.
+pub(super) fn stop_error(lost: Vec<(usize, io::Error)>) -> io::Error {
+    let mut errors = lost.into_iter().map(|(_, e)| e);
+    let first = errors.next().expect("at least one lost connection");
+    if timeout_report(&first).is_none() {
+        for other in errors {
+            if let Some(report) = timeout_report(&other) {
+                return io::Error::new(first.kind(), format!("{first} {report}"));
+            }
+        }
+    }
+    first
+}
+
 pub(super) fn connection_lost(error: &io::Error) -> bool {
     use io::ErrorKind::*;
     matches!(

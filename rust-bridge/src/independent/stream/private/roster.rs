@@ -78,7 +78,7 @@ impl<'a, 'env> Roster<'a, 'env> {
         lost: Vec<(usize, io::Error)>,
     ) -> io::Result<()> {
         if !can_change(state, active, peers) && !can_retire(state, active, peers) {
-            return Err(lost.into_iter().next().unwrap().1);
+            return Err(super::peer::stop_error(lost));
         }
         // Keep the list readable for a group loss. Show one sample with its car number.
         let detail = lost

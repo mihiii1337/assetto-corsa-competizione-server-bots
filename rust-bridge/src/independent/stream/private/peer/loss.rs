@@ -660,3 +660,30 @@ fn stop_all_eight_drivers_if_only_motion_packets_arrive() {
     assert!(message.contains("Last motion packet"));
     assert!(message.contains("Largest batch"));
 }
+
+#[test]
+fn report_a_simultaneous_heartbeat_timeout_after_a_tcp_failure() {
+    let (mut first, _a) = car(1, 4);
+    let (mut second, _b) = car(2, 4);
+    let (mut third, _c) = car(3, 4);
+    first.send_error = Some(io::Error::new(
+        io::ErrorKind::BrokenPipe,
+        "TCP write failed.",
+    ));
+    let origin = Instant::now();
+    second.heartbeat.last = Some(origin - Duration::from_secs(11));
+    third.heartbeat.last = second.heartbeat.last;
+    let result = poll_group(
+        &mut [first, second, third],
+        false,
+        origin,
+        &mut Outside::default(),
+    )
+    .unwrap();
+    assert_eq!(result.lost.len(), 3);
+    let err = stop_error(result.lost);
+    assert_eq!(err.kind(), io::ErrorKind::BrokenPipe);
+    let msg = err.to_string();
+    assert!(msg.starts_with("TCP write failed. Car #72"));
+    assert_eq!(msg.matches("UDP heartbeat").count(), 1);
+}

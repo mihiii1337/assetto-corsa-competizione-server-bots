@@ -174,7 +174,7 @@ If a TCP connection closes or a driver receives no UDP heartbeat for 10 seconds,
 
 **Last disconnect** shows the simulation step, race numbers and reason for the most recent loss. The app does not reconnect the drivers. Check the server before you use **Add bot**. A disconnect message does not confirm a request to add or remove a driver.
 
-If a UDP heartbeat timeout occurs, check the car number in the error message. If other cars continue, **Last disconnect** includes one sample for the affected group.
+If a UDP heartbeat timeout occurs, check the car number in the error message. If other cars continue, **Last disconnect** includes one sample for the affected group. If the group stops, the first error can also include a timeout report for another car from the same check.
 
 - **Last motion packet** gives the time since the app last read a complete motion packet on that connection. A motion packet cannot replace a heartbeat.
 - **Maximum poll gap** gives the longest time between local UDP checks since the last heartbeat. **Largest batch** gives the largest number of packets read in one check, including the check that received the heartbeat. The limit is 256. This number does not tell you how many packets are still in the socket.
