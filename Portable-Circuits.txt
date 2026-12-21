@@ -1,5 +1,5 @@
 Server Bots | Circuit Sessions
-v0.1.0 | Windows x64 | Independent Rust driver
+v0.1.1 | Windows x64 | Independent Rust driver
 
 Extract the ZIP into a writable folder. Start Circuit Sessions.exe.
 Use Windows x64 with DirectX 12 and the Visual C++ v14 x64 runtime.

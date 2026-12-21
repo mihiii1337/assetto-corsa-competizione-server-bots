@@ -1,21 +1,21 @@
 # Check a Nürburgring GP profile
 
-This experimental **Game Engine** profile requires a prepared scene cache. The built-in **Native Engine** layout and an offline track map cannot replace the profile.
+Nürburgring GP is experimental in **Game Engine**. The v0.1.1 Windows ZIP includes a minimized reference cache in `Server Bots.exe`. You do not need a separate profile folder. Use a compatible game installation (tested with 1.10.4).
 
 ## Select the profile
 
 1. Stop the bot session. On **Session**, select **Game Engine**.
-2. Select **Change circuit** and **Nürburgring GP**. If necessary, open **Game setup** and select the game folder. A build with embedded data starts the offline test without a reference folder.
-3. Wait for the offline test with 24 cars. For builds without embedded data, open **Advanced** and select **Choose folder**. Select the folder with `drivers.private.json` for this circuit. To repeat the test, select **Run setup**.
+2. Select **Change circuit** and **Nürburgring GP**. If necessary, open **Game setup**. Use **Select game folder** to open the folder that contains `AC2`.
+3. Wait for the offline test with 24 cars. To repeat the test, select **Run setup**.
 4. Before a private test, check that the server uses `nurburgring`. The `nurburgring_24h` layout needs different data. Check that public lobby registration is off.
 
 The app stores the last selection and the two folder paths separately. The circuit selector is locked while the session runs. Changing the circuit in the app does not change the track on the server.
 
-If you have no saved GP folder, the app looks for the manifest and scene cache in `data/profiles/nurburgring/` next to `Server Bots.exe`. A build with embedded data always uses its internal records.
-
 ## Required local data
 
-Use an existing set of measurements from the same installation. The source files and the public v0.1.0 package contain no profiles. The launcher does not record these measurements or build the scene cache.
+The source repository contains no profiles or cache. For a source build, supply your own records from the same installation. The launcher does not record these measurements or build the scene cache.
+
+For a build without embedded data, open **Advanced** and select **Choose folder**. Select the folder with `drivers.private.json` for this circuit. If you have no saved GP folder, the app looks for the manifest and scene cache in `data/profiles/nurburgring/` next to `Server Bots.exe`. A build with embedded data always uses its internal records.
 
 | Input | Purpose |
 | --- | --- |

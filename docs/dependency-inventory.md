@@ -1,6 +1,6 @@
 # Windows dependency inventory
 
-Scope is `0.1.0` on `x86_64-pc-windows-msvc`, using Cargo and Rust 1.99.1. These are third-party declarations. This inventory assigns no license to Server Bots.
+Scope is `0.1.1` on `x86_64-pc-windows-msvc`, using Cargo and Rust 1.99.1. These are third-party declarations. This inventory assigns no license to Server Bots.
 
 ## What the package uses
 
@@ -15,7 +15,7 @@ The two shipping lockfiles are [rust-client/Cargo.lock](../rust-client/Cargo.loc
 | engine/driver.exe | goblin 0.10.7 | `MIT` |
 | engine/driver.exe | windows-sys 0.59.0 | `MIT OR Apache-2.0` |
 
-The separate [simulator/Cargo.lock](../simulator/Cargo.lock) contains only `server-bots-sim 0.1.0`. The simulator uses only the Rust standard library. The installed toolchain's `share/doc/rust/COPYRIGHT-library.html` records `Apache-2.0 OR MIT` for the standard library, with file-specific exceptions and dependency notices. Find that file under the directory printed by `rustc --print sysroot`.
+The separate [simulator/Cargo.lock](../simulator/Cargo.lock) contains only `server-bots-sim 0.1.1`. The simulator uses only the Rust standard library. The installed toolchain's `share/doc/rust/COPYRIGHT-library.html` records `Apache-2.0 OR MIT` for the standard library, with file-specific exceptions and dependency notices. Find that file under the directory printed by `rustc --print sysroot`.
 
 ## Game Engine library and embedded fonts
 
@@ -29,7 +29,7 @@ The separate [simulator/Cargo.lock](../simulator/Cargo.lock) contains only `serv
 | Ubuntu Light | Ubuntu-font-1.0 | `UFL.txt` |
 | Emoji Icon Font | MIT | `emoji-icon-font-mit-license.txt` |
 
-The game executable comes from the user's separate installation. The ZIP includes the numeric layouts for Native Engine. It contains no game executable, saved game, profile or scene cache.
+The game executable and racing line come from the user's separate installation. In the Windows ZIP, `Server Bots.exe` includes 25 numeric layouts for Native Engine and a minimized Game Engine reference cache for Misano and experimental Nürburgring GP. The source repository contains no private measurements or reference cache.
 
 ## Cargo declarations and notice coverage
 
