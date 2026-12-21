@@ -8,7 +8,7 @@ use crate::{
 };
 use serde_json::Value;
 fn read(path: PathBuf) -> Result<Value> {
-    game_json(&fs::read(path).map_err(|_| INVALID)?).map_err(|_| INVALID)
+    game_json(&crate::reference_files::read(path).map_err(|_| INVALID)?).map_err(|_| INVALID)
 }
 pub(super) fn gates(file: &Path, track: &str) -> Result<[f64; 3]> {
     let sequence = file

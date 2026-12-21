@@ -1,10 +1,13 @@
 //! Opt-in cold start with the prepared Nürburgring GP profile.
 //! The test runs the numerical world locally. It creates no peers or sockets.
 use super::{dist, verify_fixture, Circuit, Crossing, Simulator, OFFLINE_WORLD};
-use crate::schedule::{Schedule, Session};
+use crate::{
+    reference_files,
+    schedule::{Schedule, Session},
+};
 use serde_json::Value;
 use std::{
-    env, fs,
+    env,
     path::{Path, PathBuf},
     time::Instant,
 };
@@ -13,11 +16,11 @@ const FIELD: usize = 24;
 type Position = [f64; 3];
 
 fn checkpoint(folder: &Path) -> PathBuf {
-    let mut files = fs::read_dir(folder.join("checkpoint"))
+    let mut files = reference_files::list(folder.join("checkpoint"))
         .expect("Read the checkpoint folder")
-        .map(|entry| entry.expect("Read the checkpoint entry").path())
+        .into_iter()
         .filter(|p| {
-            p.is_file()
+            reference_files::is_file(p)
                 && p.file_name()
                     .and_then(|name| name.to_str())
                     .and_then(|name| name.strip_suffix("P.json"))
@@ -161,8 +164,10 @@ fn cold_start_practice_qualifying_and_grid() {
     let mut world = cold_world(&root);
     let ids: Vec<_> = world.drivers.keys().copied().collect();
     assert_eq!(ids.len(), FIELD);
-    let index: Value =
-        serde_json::from_slice(&fs::read(root.join("pit-starts.private.json")).unwrap()).unwrap();
+    let index: Value = serde_json::from_slice(
+        &reference_files::read(root.join("pit-starts.private.json")).unwrap(),
+    )
+    .unwrap();
     let boxes: Vec<Position> = index["pitSlots"]
         .as_array()
         .unwrap()

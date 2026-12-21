@@ -1,3 +1,4 @@
+use crate::reference_files;
 use flate2::read::MultiGzDecoder;
 use serde::de::{IgnoredAny, MapAccess, SeqAccess, Visitor};
 use serde::{Deserialize, Deserializer, Serialize};
@@ -47,15 +48,21 @@ impl Track {
 fn bad(msg: impl Into<String>) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, msg.into())
 }
+fn path_error(path: &Path, e: io::Error) -> io::Error {
+    io::Error::new(e.kind(), format!("{}: {e}", path.display()))
+}
 fn data(path: &Path) -> io::Result<Vec<u8>> {
-    fs::read(path).map_err(|e| io::Error::new(e.kind(), format!("{}: {e}", path.display())))
+    reference_files::read(path).map_err(|e| path_error(path, e))
 }
 fn hash(bytes: &[u8]) -> String {
     format!("{:x}", Sha256::digest(bytes))
 }
 fn file_hash(path: &Path) -> io::Result<String> {
+    reader_hash(reference_files::open(path)?)
+}
+fn reader_hash(mut reader: impl io::Read) -> io::Result<String> {
     let mut digest = Sha256::new();
-    io::copy(&mut File::open(path)?, &mut digest)?;
+    io::copy(&mut reader, &mut digest)?;
     Ok(format!("{:x}", digest.finalize()))
 }
 #[path = "../../checkpoint_json.rs"]
@@ -79,9 +86,8 @@ fn time(v: &Value, k: &str) -> io::Result<f64> {
 }
 fn physics_file(dir: &Path) -> io::Result<PathBuf> {
     let mut hits = vec![];
-    for entry in fs::read_dir(dir)? {
-        let path = entry?.path();
-        if path.is_file()
+    for path in reference_files::list(dir)? {
+        if reference_files::is_file(&path)
             && path
                 .file_name()
                 .and_then(|s| s.to_str())
@@ -146,8 +152,7 @@ fn check_header(path: &Path, track: Track, session: &str) -> io::Result<()> {
 // The grid reader selects the only H file, then takes its matching P and R files.
 fn grid_reference(dir: &Path, track: Track) -> io::Result<PathBuf> {
     let mut grid = None;
-    for entry in fs::read_dir(dir.join("race-start/grid-reference"))? {
-        let path = entry?.path();
+    for path in reference_files::list(dir.join("race-start/grid-reference"))? {
         if let Some(prefix) = path
             .file_name()
             .and_then(|n| n.to_str())
@@ -163,7 +168,7 @@ fn grid_reference(dir: &Path, track: Track) -> io::Result<PathBuf> {
     }
     let grid = grid.ok_or_else(|| bad("Missing race grid header."))?;
     check_header(&grid, track, "Race")?;
-    if !grid.is_file() || !sibling(&grid, 'R').is_file() {
+    if !reference_files::is_file(&grid) || !reference_files::is_file(sibling(&grid, 'R')) {
         return Err(bad("Missing race grid checkpoint files."));
     }
     Ok(grid)
@@ -318,7 +323,8 @@ fn identity(game: &Path, track: Track, hashes: Vec<String>) -> io::Result<(Ident
         .nth(3)
         .ok_or_else(|| bad("Invalid game path"))?
         .join("Content");
-    let line = data(&content.join("Cache").join(track.id()).join("fastlane.ai"))?;
+    let line_path = content.join("Cache").join(track.id()).join("fastlane.ai");
+    let line = fs::read(&line_path).map_err(|e| path_error(&line_path, e))?;
     if line.len() < 16 {
         return Err(bad("Incomplete installed racing line"));
     }
@@ -353,7 +359,7 @@ fn identity(game: &Path, track: Track, hashes: Vec<String>) -> io::Result<(Ident
         version: 1,
         track,
         install: fs::canonicalize(game)?,
-        build: file_hash(game)?,
+        build: reader_hash(File::open(game)?)?,
         line: hash(&line),
         packages,
         checkpoints: hashes,
@@ -650,7 +656,7 @@ struct Cache {
 }
 impl Cache {
     fn read(path: &Path) -> io::Result<Self> {
-        let reader = MultiGzDecoder::new(BufReader::new(File::open(path)?));
+        let reader = MultiGzDecoder::new(BufReader::new(reference_files::open(path)?));
         Ok(serde_json::from_reader(BufReader::new(reader))?)
     }
 }
@@ -672,7 +678,7 @@ fn roster(departures: &[(u64, u64, f64)]) -> io::Result<BTreeMap<u16, u8>> {
     Ok(drivers)
 }
 pub fn directory(runtime: &Path, track: Track) -> PathBuf {
-    if runtime.join("checkpoint").is_dir() {
+    if reference_files::is_dir(runtime.join("checkpoint")) {
         runtime.to_owned()
     } else {
         runtime.join("stock-mesh-local/tracks").join(track.id())
@@ -690,7 +696,24 @@ impl SceneKey {
     }
     fn check(&self, path: &Path) -> io::Result<bool> {
         let mut cached = Cache::read(path)?;
-        cached.identity.install = fs::canonicalize(&cached.identity.install)?;
+        if reference_files::embedded(path) {
+            cached.identity.install = self.identity.install.clone();
+            if cached.identity.packages != self.identity.packages {
+                let dir = self
+                    .identity
+                    .install
+                    .ancestors()
+                    .nth(3)
+                    .ok_or_else(|| bad("Invalid game directory."))?
+                    .join("Content/Paks");
+                if !reference_files::package_match(&dir, self.identity.track.id())? {
+                    return Ok(false);
+                }
+                cached.identity.packages.clone_from(&self.identity.packages);
+            }
+        } else {
+            cached.identity.install = fs::canonicalize(&cached.identity.install)?;
+        }
         Ok(self.matches_data(cached))
     }
     fn matches_data(&self, cached: Cache) -> bool {
@@ -716,7 +739,11 @@ impl SceneKey {
     }
 }
 fn references(runtime: &Path, track: Track) -> io::Result<(Profile, Vec<String>)> {
-    let dir = directory(&std::path::absolute(runtime)?, track);
+    let dir = if reference_files::embedded(runtime) {
+        directory(runtime, track)
+    } else {
+        directory(&std::path::absolute(runtime)?, track)
+    };
     let base = checkpoint(&dir, track)?;
     let flying = checkpoint(&dir.join("flying"), track)?;
     if base.entrants != flying.entrants || base.departures != flying.departures {

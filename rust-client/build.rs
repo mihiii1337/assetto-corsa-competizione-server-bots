@@ -17,6 +17,21 @@ fn main() {
     } else {
         std::fs::write(out, []).unwrap();
     }
+    println!("cargo:rerun-if-env-changed=SERVER_BOTS_LOCAL_PACK");
+    if let Some(path) = std::env::var_os("SERVER_BOTS_LOCAL_PACK") {
+        let path = std::path::PathBuf::from(path);
+        assert!(
+            path.is_absolute() && path.is_file(),
+            "Use an absolute path to a local reference pack."
+        );
+        println!("cargo:rerun-if-changed={}", path.display());
+        println!("cargo:rustc-env=LOCAL_REFERENCE_FILE={}", path.display());
+    } else {
+        let empty =
+            std::path::PathBuf::from(std::env::var_os("OUT_DIR").unwrap()).join("empty.bin");
+        std::fs::write(&empty, []).unwrap();
+        println!("cargo:rustc-env=LOCAL_REFERENCE_FILE={}", empty.display());
+    }
     println!("cargo:rerun-if-changed=assets/app.ico");
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
         winresource::WindowsResource::new()

@@ -3,6 +3,7 @@ use super::{Circuit, Simulator};
 use crate::{
     clock::Crossing,
     join::{Join, Rejection},
+    reference_files,
     world::starter::{Car, Starters},
 };
 use serde::Deserialize;
@@ -10,7 +11,8 @@ use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::{
     collections::{BTreeMap, VecDeque},
-    fs, io,
+    fs,
+    io::{self, BufRead},
     net::Ipv4Addr,
     path::{Path, PathBuf},
     thread,
@@ -24,20 +26,88 @@ mod recovery;
 mod release;
 use peer::Peer;
 #[derive(Deserialize)]
-struct Config {
+struct LiveSession {
     host: Ipv4Addr,
     tcp: u16,
     udp: u16,
     password: String,
+    count: usize,
+}
+#[derive(Deserialize)]
+struct Config {
+    #[serde(default, rename = "checkProfileOnly")]
+    check_profile_only: bool,
+    #[serde(flatten)]
+    session: Option<LiveSession>,
     game: PathBuf,
     scene: PathBuf,
-    count: usize,
     track: Circuit,
     #[serde(rename = "preparedProfile")]
     profile: Profile,
     #[serde(default, rename = "traceMisanoBMW")]
     trace: bool,
 }
+impl Config {
+    // The launcher omits all connection settings for a profile check. Never
+    // infer a check from missing settings or supply defaults for a live run.
+    fn live_session(&self) -> io::Result<Option<&LiveSession>> {
+        if self.check_profile_only {
+            return Ok(None);
+        }
+        let session = self
+            .session
+            .as_ref()
+            .ok_or_else(|| err("Missing or invalid server settings"))?;
+        if !crate::valid_server_endpoint(session.host, session.tcp, session.udp)
+            || session.count > 24
+        {
+            return Err(err("Check the server address, ports and driver count"));
+        }
+        Ok(Some(session))
+    }
+}
+
+#[test]
+fn only_an_explicit_profile_check_can_run_without_server_settings() {
+    let mut input = json!({
+        "game":"fixture", "scene":"fixture", "track":"misano",
+        "preparedProfile": {
+            "track":"misano", "early":"fixture", "baseline":"fixture",
+            "rolling":"fixture", "directory":"fixture", "departures":[]
+        },
+        "host":"127.0.0.1", "tcp":9232, "udp":9231, "password":"", "count":1
+    });
+    let live = |input: &Value| -> io::Result<bool> {
+        let cfg: Config = serde_json::from_value(input.clone())?;
+        Ok(cfg.live_session()?.is_some())
+    };
+    assert!(live(&input).unwrap());
+    input["checkProfileOnly"] = json!(false);
+    assert!(live(&input).unwrap());
+    for field in ["host", "tcp", "udp", "password", "count"] {
+        let mut missing = input.clone();
+        missing.as_object_mut().unwrap().remove(field);
+        assert!(live(&missing).is_err(), "Missing {field}");
+    }
+    for (field, value) in [
+        ("host", json!("0.0.0.0")),
+        ("tcp", json!(0)),
+        ("count", json!(25)),
+    ] {
+        let mut invalid = input.clone();
+        invalid[field] = value;
+        assert!(live(&invalid).is_err(), "Invalid {field}");
+    }
+    input["checkProfileOnly"] = json!(true);
+    assert!(!live(&input).unwrap());
+    for field in ["host", "tcp", "udp", "password", "count"] {
+        input.as_object_mut().unwrap().remove(field);
+    }
+    assert!(!live(&input).unwrap());
+    input.as_object_mut().unwrap().remove("checkProfileOnly");
+    assert!(live(&input).is_err());
+}
+
 #[derive(Deserialize)]
 struct Profile {
     track: Circuit,
@@ -64,7 +134,7 @@ impl Profile {
         }
         let hash = |p: &Path| -> io::Result<String> {
             let mut digest = Sha256::new();
-            io::copy(&mut fs::File::open(p)?, &mut digest)?;
+            io::copy(&mut reference_files::open(p)?, &mut digest)?;
             Ok(format!("{:x}", digest.finalize()))
         };
         let save = |path: &Path| -> io::Result<[String; 2]> {
@@ -82,8 +152,9 @@ impl Profile {
         let [bp, br] = save(&self.baseline)?;
         let [fp, fr] = save(&self.rolling)?;
         if circuit == Circuit::Nurburgring {
-            let proof: Value =
-                serde_json::from_slice(&fs::read(root.join("provenance.private.json"))?)?;
+            let proof: Value = serde_json::from_slice(&reference_files::read(
+                root.join("provenance.private.json"),
+            )?)?;
             let files = &proof["profileSha256"];
             if proof["version"] != 1
                 || proof["track"] != circuit.name()
@@ -168,13 +239,22 @@ fn portable_driver_requires_the_launcher_session_directory() {
     }
 }
 
+fn read_config(input: impl io::Read) -> io::Result<Config> {
+    let mut reader = io::BufReader::new(input);
+    if reader.fill_buf()?.first() == Some(&0xF1) {
+        reader.consume(1);
+        reference_files::receive(&mut reader)?;
+    }
+    serde_json::from_reader(reader)
+        .map_err(|_| err("Invalid driver settings or unsupported circuit"))
+}
+
 pub fn drive() -> io::Result<()> {
     let data = session_data(
         &std::env::current_exe()?.canonicalize()?,
         &std::env::current_dir()?.canonicalize()?,
     )?;
-    let input: io::Result<Config> = serde_json::from_reader(io::stdin().lock())
-        .map_err(|_| err("Invalid driver settings or unsupported circuit"));
+    let input = read_config(io::stdin().lock());
     let circuit = input.as_ref().ok().map(|c| c.track);
     let result = input.and_then(|config| run(config, &data));
     if let Err(e) = &result {
@@ -221,7 +301,7 @@ impl Control {
             json!({"worker":std::process::id(),"done":self.done,"active":peers.keys().collect::<Vec<_>>(),"message":self.last_message,"pending":self.pending.as_ref().map(|j|j.num)}),
         )
     }
-    fn poll(&mut self, c: &Config, w: &mut Simulator, peers: &mut Peers) -> io::Result<()> {
+    fn poll(&mut self, c: &LiveSession, w: &mut Simulator, peers: &mut Peers) -> io::Result<()> {
         if self
             .pending
             .as_ref()
@@ -320,7 +400,7 @@ impl Control {
             last: format!("Driver {n}"),
             short: "BOT".into(),
         };
-        let circuit = c.track;
+        let circuit = w.circuit;
         self.pending = Some(Job {
             num: n,
             seq,
@@ -330,9 +410,7 @@ impl Control {
     }
 }
 fn run(c: Config, data: &Path) -> io::Result<()> {
-    if !crate::valid_server_endpoint(c.host, c.tcp, c.udp) || c.count > 24 {
-        return Err(err("Check the server address, ports and driver count"));
-    }
+    let session = c.live_session()?;
     let expected = c.profile.verify(c.track, &c.scene)?;
     status(Some(c.track), json!({"phase":"loading-world"}))?;
     let mut w = Simulator::for_circuit(&c.game, c.track).at("installed game")?;
@@ -385,12 +463,25 @@ fn run(c: Config, data: &Path) -> io::Result<()> {
     }
     let hz = 800. / start.elapsed().as_secs_f64();
     eprintln!("24-car preflight {hz:.1} Hz");
+    if stop() {
+        return finish(c.track);
+    }
     if hz < 400. {
         return status(
             Some(c.track),
             json!({"phase":"insufficient-physics-rate","measuredHz":hz,"requiredHz":400}),
         );
     }
+    // Finish before creating the session command queue or opening a socket.
+    let Some(session) = session else {
+        return status(
+            Some(c.track),
+            json!({
+                "phase":"profile-ready", "profileBackend":"rust", "sceneSource":if reference_files::embedded(&c.scene) {"embedded"} else {"cache"},
+                "drivers":ids.len(), "measuredHz":hz, "requiredHz":400
+            }),
+        );
+    };
     for &(id, _) in ids.values() {
         w.set_member(id, false).at("suspend driver")?
     }
@@ -401,7 +492,7 @@ fn run(c: Config, data: &Path) -> io::Result<()> {
         ids,
         done: 0,
         pending: None,
-        requested: order.into_iter().take(c.count).map(|d| d.0).collect(),
+        requested: order.into_iter().take(session.count).map(|d| d.0).collect(),
         next_release: 0,
         next_join: Instant::now(),
         last_message: String::new(),
@@ -441,8 +532,8 @@ fn run(c: Config, data: &Path) -> io::Result<()> {
                 control.disk.close()?;
                 return finish(c.track);
             }
-            control.poll(&c, &mut w, &mut peers)?;
-            if c.count > 0
+            control.poll(session, &mut w, &mut peers)?;
+            if session.count > 0
                 && peers.is_empty()
                 && control.pending.is_none()
                 && control.requested.is_empty()

@@ -23,7 +23,7 @@ The app requires DirectX 12 and the Visual C++ v14 x64 runtime. You do not need 
 | Engine | Circuits | Requirements |
 | --- | --- | --- |
 | **Native Engine** | 25 measured layouts in the Windows release | The independent Rust simulation runs in the app. No game installation or setup is necessary. |
-| **Game Engine** | Misano and experimental Nürburgring GP | A compatible, licensed local game installation, Windows Hypervisor Platform and a prepared profile with a matching scene cache for each circuit. |
+| **Game Engine** | Misano and experimental Nürburgring GP | A compatible, licensed local game installation, Windows Hypervisor Platform and compatible circuit data. A local build can include this data in the launcher. |
 
 The Windows release contains compressed measurements for **Native Engine**. The source repository has no private measurements. [Build with your own measurements](BUILDING.md#build-and-test-the-full-launcher) or use **Local circuits** to load your files. The **Session** page uses the built-in layouts. Changes to local files do not replace them.
 
@@ -46,12 +46,15 @@ Stop the bots before you change the engine or circuit. See [session settings, dr
 
 ### Game setup
 
-1. Select **Game Engine** and the circuit on **Session**. Open **Game setup**.
-2. Use **Select game folder** to open the folder that contains `AC2`. You can also use **Browse…** to select `AC2/Binaries/Win64/AC2-Win64-Shipping.exe`. Tests used game version 1.10.4.
-3. Select **Choose folder**. Open the folder that contains `drivers.private.json` and the matching cache. See [Misano](BUILDING.md#existing-misano-profiles) or [Nürburgring GP](docs/gp-profile.md).
-4. Select **Check profile**. The app checks the local files without joining a server. After a successful check, return to **Session**.
+The Game Engine needs the initial vehicle states, pit positions, starting grid and scene for each circuit. Your game installation supplies the executable and racing line. The [local build option](BUILDING.md#build-with-local-game-engine-data) can include the other inputs in `Server Bots.exe`.
 
-On a new PC, the app cannot generate a profile and scene cache from a game installation alone. The ZIP and the repository contain no game executable, saved game, profile or scene cache. If you have no compatible profile, select **Native Engine**. See [issue #5](https://github.com/mihiii1337/assetto-corsa-competizione-server-bots/issues/5).
+For a build with the data included, use these steps.
+
+1. On **Session**, select **Game Engine** and the circuit. If the app finds your installation, it starts the check automatically.
+2. If necessary, open **Game setup**. Select **Select game folder** and open the folder that contains `AC2`. Tests used game version 1.10.4.
+3. Wait for the offline check. The app loads 24 cars and measures the physics rate. It reads the built-in data in memory. It does not create a profile folder or connect to a server. After the check, open **Session**.
+
+The public v0.1.0 ZIP has no Game Engine reference data. For that version, select **Choose folder** and **Check profile**. For later builds without embedded data, select a prepared folder under **Advanced**. See [Misano](BUILDING.md#existing-misano-profiles) and [Nürburgring GP](docs/gp-profile.md). If you have no data, select **Native Engine**.
 
 ## Supported tracks
 

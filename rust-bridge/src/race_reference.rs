@@ -1,6 +1,6 @@
 //! Reconstruct the standing field from the qualifying order, stopped
 //! race checkpoint, and two independent observations of the original start.
-use crate::{checkpoint_json::game_json, Result, INVALID};
+use crate::{checkpoint_json::game_json, reference_files, Result, INVALID};
 mod placement;
 use flate2::read::MultiGzDecoder;
 use serde::Serialize;
@@ -9,7 +9,6 @@ use sha2::{Digest, Sha256};
 use std::{
     collections::{BTreeMap, BTreeSet},
     ffi::OsString,
-    fs,
     io::{BufRead, BufReader, Read},
     os::windows::ffi::OsStringExt,
     path::{Path, PathBuf},
@@ -220,12 +219,9 @@ fn phase_sequence(blob: &[u8], track: &str) -> Result<(Value, Vec<Value>, Vec<Va
 impl Reference {
     pub(crate) fn open(dir: &Path, track: &str) -> Result<Self> {
         let base = dir.join("grid-reference");
-        let mut headers = fs::read_dir(&base)
-            .map_err(|_| INVALID)?
-            .collect::<std::io::Result<Vec<_>>>()
+        let mut headers = reference_files::list(&base)
             .map_err(|_| INVALID)?
             .into_iter()
-            .map(|e| e.path())
             .filter(|p| {
                 p.file_name()
                     .and_then(|s| s.to_str())
@@ -235,7 +231,8 @@ impl Reference {
         if headers.next().is_some() {
             return Err(INVALID);
         }
-        let head = game_json(&fs::read(&h).map_err(|_| INVALID)?).map_err(|_| INVALID)?;
+        let head =
+            game_json(&reference_files::read(&h).map_err(|_| INVALID)?).map_err(|_| INVALID)?;
         if head["trackName"] != track || head["sessionType"] != "Race" {
             return Err(INVALID);
         }
@@ -248,7 +245,7 @@ impl Reference {
         let race_path = base.join(format!("{prefix}R.json"));
         let mut hashes = BTreeMap::new();
         let mut read = |p: &Path| -> Result<Vec<u8>> {
-            let bytes = fs::read(p).map_err(|_| INVALID)?;
+            let bytes = reference_files::read(p).map_err(|_| INVALID)?;
             hashes.insert(
                 p.file_name()
                     .and_then(|n| n.to_str())

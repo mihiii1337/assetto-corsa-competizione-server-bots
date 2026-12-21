@@ -59,20 +59,20 @@ https://github.com/mihiii1337/assetto-corsa-competizione-server-bots/blob/main/d
 
 GAME ENGINE
 
-Game Engine requires a compatible local installation of Assetto Corsa
-Competizione, Windows Hypervisor Platform and a prepared profile with a
-matching scene cache. The ZIP contains no game executable, saved game,
-profile or scene cache. The app cannot generate these files on a new PC.
-If you have no compatible profile, select Native Engine.
+Game Engine requires a licensed local installation of Assetto Corsa
+Competizione and Windows Hypervisor Platform. Tests used version 1.10.4.
+If Game setup shows that the circuit data is built in, the app reads the
+data from Server Bots.exe in memory. No reference folder is necessary.
+A build without that data requires compatible local profiles and scenes.
+Use Native Engine if you have neither.
 
 1. Select Session and Game Engine. Select Misano or Nürburgring GP.
-   Nürburgring GP is experimental. Keep one profile per circuit.
-2. Open Game setup. Use Select game folder to open the installation folder
-   that contains AC2. You can also use Browse to select the executable
-   AC2/Binaries/Win64/AC2-Win64-Shipping.exe. Tests used version 1.10.4.
-3. Use Choose folder to select the folder that contains drivers.private.json
-   and the matching scene cache. Select Check profile. This check does not
-   connect to the server. If the check fails, inspect worker.log.
+   Nürburgring GP is experimental. If the app finds your game, wait
+   for the automatic check.
+2. If necessary, open Game setup. Select the folder that contains AC2.
+   For builds without the data, select your folder under Advanced.
+3. Wait for the offline test with 24 cars. The app does not connect
+   to a server during this test. To repeat the test, select Run setup.
 4. Open Session. Check the circuit, server IPv4 address, ports, driver
    password and bot count. Select Start bots.
 5. Use Add driver or Remove driver and select a race number. Select Stop

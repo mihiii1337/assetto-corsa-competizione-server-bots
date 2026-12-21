@@ -13,7 +13,7 @@ const WHITE: Color32 = Color32::WHITE;
 
 #[derive(Default)]
 pub(super) struct Desk {
-    game: bool,
+    pub(super) game: bool,
     map: Option<(String, io::Result<Route>)>,
 }
 
@@ -509,7 +509,8 @@ impl Garage {
     }
 
     fn desk_body(&mut self, ui: &mut Ui) {
-        let busy = self.circuits.running() || self.worker.is_some() || self.quitting;
+        let mut busy = self.circuits.running() || self.worker.is_some() || self.quitting;
+        let mut setup = false;
         if ui.ctx().screen_rect().height() >= 640. {
             ui.horizontal(|ui| {
                 ui.label(RichText::new("Session setup").size(26.).strong());
@@ -534,7 +535,7 @@ impl Garage {
                     &mut cells[1],
                     true,
                     game,
-                    "Installed game   /   Requires a local profile",
+                    "Installed game   /   Offline setup",
                 ) {
                     game = true;
                 }
@@ -544,6 +545,7 @@ impl Garage {
                     self.passwords = Passwords::default();
                     self.feedback("", false);
                     if game {
+                        setup = true;
                         if let Some(track) = [Track::Misano, Track::Nurburgring]
                             .into_iter()
                             .find(|t| t.id() == self.circuits.track)
@@ -567,6 +569,7 @@ impl Garage {
         };
         if let Some(id) = self.circuit_banner(ui, &id, busy) {
             if game {
+                setup = true;
                 self.prefs.track = if id == "misano" {
                     Track::Misano
                 } else {
@@ -580,6 +583,10 @@ impl Garage {
             }
         }
         ui.add_space(5.);
+        if setup && !busy && self.state["phase"] != "profile-ready" {
+            self.check_installation();
+            busy = self.worker.is_some();
+        }
         frame(WHITE, 17)
             .stroke(Stroke::new(1_f32, LINE))
             .show(ui, |ui| {
@@ -588,7 +595,13 @@ impl Garage {
                     ui.label(RichText::new("Server connection").size(19.).strong());
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         let status = if game {
-                            discovery::status(&self.prefs)
+                            if self.checking {
+                                "Testing offline"
+                            } else if self.state["phase"] == "profile-ready" {
+                                "Ready"
+                            } else {
+                                discovery::status(&self.prefs)
+                            }
                         } else if catalog::included() {
                             "Built-in circuit"
                         } else {
@@ -641,7 +654,9 @@ impl Garage {
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                             if game {
                                 let action = discovery::status(&self.prefs);
-                                if action != "Check profile" {
+                                if action != "Local files found"
+                                    || self.state["setupFailed"] == true
+                                {
                                     if primary(ui, "Set up game") {
                                         self.page = Page::Setup;
                                     }
@@ -673,7 +688,14 @@ impl Garage {
                         });
                     });
                 } else if game {
-                    if primary(ui, "Stop session") {
+                    if primary(
+                        ui,
+                        if self.checking {
+                            "Cancel setup"
+                        } else {
+                            "Stop session"
+                        },
+                    ) {
                         self.stop();
                     }
                 } else {

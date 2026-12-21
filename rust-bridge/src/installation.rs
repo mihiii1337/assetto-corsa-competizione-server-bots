@@ -362,7 +362,8 @@ mod tests {
         let file = PathBuf::from(
             std::env::var_os("ACC_BOT_TEST_GARAGE").expect("Stationary Misano qualifying save"),
         );
-        let save = crate::checkpoint_json::game_json(&fs::read(&file).unwrap()).unwrap();
+        let save = crate::checkpoint_json::game_json(&crate::reference_files::read(&file).unwrap())
+            .unwrap();
         let mut world = Simulator::open(&game).unwrap();
         world.scene(&cache).unwrap();
         for id in [1, 2] {
