@@ -69,6 +69,7 @@ pub(crate) struct FormationPass {
     pub side: f64,
     // Only for a straight pass with the row partner behind us.
     pub parallel_side: f64,
+    pub close_pass: bool,
     // The row partner approaches from the opposite side.
     pub outward_side: f64,
     pub parallel_partner: Option<ParallelPartner>,
@@ -480,6 +481,29 @@ impl Route {
                     // steering checks and limits from all other cars.
                     if let TrafficSource::ObservedFormation { pass, .. } = source {
                         let space = offset.abs() - body.half_width - width;
+                        // Coast until the outside tail passes the front
+                        // half of our car. Check its heading and velocity
+                        // again in the frame of the road at that car.
+                        if pass.close_pass
+                            && pass.parallel_side == side
+                            && pass.rear_guard == RearGuard::Lane
+                            && close_in_formation
+                            && partner.is_none()
+                            && along > TARGET_KMH / 3.6 + 2.
+                            && other.yaw_rate == 0.
+                            && side * a >= -1e-6
+                            && b > 0.
+                            && closing <= 1e-6
+                            && gap > other.half_length
+                        {
+                            target =
+                                target.min(if gap < 0.5 * body.half_length + other.half_length {
+                                    state.speed_mps
+                                } else {
+                                    LANE_SPEED
+                                });
+                            continue;
+                        }
                         let close_limit = if pass.outward_side == side {
                             pass.close_limit(other, along, space)
                         } else {

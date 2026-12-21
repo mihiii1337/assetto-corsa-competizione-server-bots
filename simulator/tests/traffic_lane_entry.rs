@@ -3123,6 +3123,37 @@ fn keep_room_for_the_outside_car_when_a_turn_report_arrives_late() {
 }
 
 #[test]
+fn leave_room_for_the_outside_tail_as_the_partner_closes_the_rear_gap() {
+    let course = ClosedCourse::mixed().unwrap();
+    // The partner straightens behind us. The outside car turns away
+    // just before its tail clears our nose. A hard stop closes the rear gap.
+    let change = (0.475917, 0.967579, 15.104410, 0.822678);
+    for slot in [1, 2] {
+        for clearance in [0.001, 0.017161, 0.049, 0.099] {
+            let mut field = AssignedField::new(&course, &[slot, 3, 4]).unwrap();
+            let run = simulate_reports(
+                &mut field,
+                slot,
+                153.389855,
+                change,
+                false,
+                Reports {
+                    relay_age_steps: Some(12),
+                    steps: 14 * HZ,
+                    cancel_after_s: Some(1.851777 - change.1),
+                    outside_turn: Some((1121, 0.212)),
+                    ..Reports::new(12, Some(4))
+                },
+                Some((25.186949, 2. + clearance, 28.920116)),
+            );
+            let case = format!("slot {slot}, clearance {clearance}");
+            assert_eq!(run.contact_ticks, 0, "{case}");
+            assert!(run.min_follow_m > 8.5, "{case}");
+        }
+    }
+}
+
+#[test]
 fn keep_the_rear_gap_when_the_partner_enters_before_a_slower_pass() {
     let course = ClosedCourse::mixed().unwrap();
     // The outside car gains less than 10 m/s at the formation limit.
