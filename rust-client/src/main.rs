@@ -152,14 +152,6 @@ fn load_from(folder: &Path) -> io::Result<Preferences> {
     {
         prefs.circuit_id = "misano".into();
     }
-    if prefs.nurburgring_runtime.is_empty() {
-        let gp = folder.join("profiles").join(Track::Nurburgring.id());
-        if gp.join("provenance.private.json").is_file()
-            && gp.join(Track::Nurburgring.cache()).is_file()
-        {
-            prefs.nurburgring_runtime = gp.to_string_lossy().into_owned();
-        }
-    }
     Ok(prefs)
 }
 // Let discovery resolve default profile locations again after the app moves.
@@ -969,7 +961,7 @@ mod tests {
     }
 
     #[test]
-    fn suggest_a_local_profile_only_if_the_user_has_no_gp_directory() {
+    fn do_not_preselect_partial_gp_data_before_discovery() {
         let root = std::env::temp_dir().join(format!("gp-preferences-{}", std::process::id()));
         fs::create_dir(&root).unwrap();
         let gp = root.join("profiles/nurburgring");
@@ -979,7 +971,7 @@ mod tests {
         fs::write(gp.join(Track::Nurburgring.cache()), b"").unwrap();
         let p = load_from(&root).unwrap();
         assert_eq!(p.track, Track::Misano);
-        assert_eq!(Path::new(&p.nurburgring_runtime), gp);
+        assert!(p.nurburgring_runtime.is_empty());
         fs::write(
             root.join("settings.json"),
             br#"{"nurburgring_runtime":"selected"}"#,

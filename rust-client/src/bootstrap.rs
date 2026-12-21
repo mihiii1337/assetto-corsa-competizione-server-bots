@@ -40,6 +40,10 @@ pub fn resolve(root: &Path, track: Track) -> io::Result<PathBuf> {
         check_pack()?;
         return Ok(reference_files::folder(track.id()));
     }
+    disk_folder(root, track)
+}
+
+pub(super) fn disk_folder(root: &Path, track: Track) -> io::Result<PathBuf> {
     for relative in ["profiles", "stock-mesh-local/tracks"] {
         let dir = storage::child(&root.join(relative), track.id())?;
         if storage::child(&dir, "drivers.private.json")?.is_file()
