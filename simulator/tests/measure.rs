@@ -1,7 +1,7 @@
 //! Synthetic signals exercise sparse sampling independently of any file reader.
 use server_bots_sim::{
     dynamics::{Controls, Vehicle, HZ},
-    measure::{run, run_calibrated, Report},
+    measure::{run, run_calibrated, run_pit_exit, Report},
     recording::Recording,
 };
 
@@ -194,5 +194,100 @@ fn rejects_short_misaligned_incomplete_and_invalid_inputs() {
         let mut r = straight();
         change(&mut r);
         assert!(run(&r, FIRST, LAST, RATIO, None).is_err(), "case {case}");
+    }
+}
+
+fn pit_run() -> Recording {
+    let mut r = straight();
+    r.speed_mps.fill(13.75);
+    r.gear.fill(1);
+    r.throttle.fill(1.);
+    r
+}
+
+#[test]
+fn limiter_releases_on_the_first_tick_of_the_absolute_input_frame() {
+    let r = pit_run();
+    let free = measure(&r);
+    assert!(!free.to_string().contains("limiter"));
+    for (frames, ticks) in [(1, 7), (2, 14), (3, 20), (31, 207), (60, 400)] {
+        let end = FIRST + frames;
+        let result = run_pit_exit(&r, FIRST, LAST, RATIO, None, end).unwrap();
+        let mut car = Vehicle::rolling(13.75, 1).unwrap();
+        let full = Controls {
+            throttle: 1.,
+            ..Controls::default()
+        };
+        for _ in 0..ticks {
+            car.step_pit_limited(full);
+        }
+        for _ in ticks..400 {
+            car.step(full);
+        }
+        close(result.simulated_mps, car.state().speed_mps);
+        assert!(result.simulated_mps < free.simulated_mps);
+        assert!(result
+            .to_string()
+            .contains(&format!("excluding frame {end}.")));
+    }
+}
+
+#[test]
+fn limiter_ignores_measured_speed_after_launch_and_rejects_invalid_releases() {
+    let mut r = pit_run();
+    for end in [0, FIRST, LAST + 1, usize::MAX] {
+        assert!(run_pit_exit(&r, FIRST, LAST, RATIO, None, end).is_err());
+    }
+    let limited = run_pit_exit(&r, FIRST, LAST, RATIO, None, LAST).unwrap();
+    assert!(limited.speed_rms() < 0.15);
+    for i in FIRST + 1..=LAST {
+        r.speed_mps[i] += (i - FIRST) as f64 * 0.1;
+    }
+    let changed = run_pit_exit(&r, FIRST, LAST, RATIO, None, LAST).unwrap();
+    close(changed.simulated_mps, limited.simulated_mps);
+    assert!(changed.speed_rms() > 3.);
+}
+
+#[test]
+fn full_throttle_pit_launch_settles_below_the_limit_and_accelerates_after_release() {
+    let mut car = Vehicle::rolling(1., 1).unwrap();
+    let full = Controls {
+        throttle: 1.,
+        ..Controls::default()
+    };
+    for tick in 0..HZ * 8 {
+        car.step_pit_limited(full);
+        assert!(car.state().speed_mps * 3.6 < 50.);
+        if tick > HZ * 4 {
+            assert!(car.state().speed_mps * 3.6 > 49.);
+        }
+    }
+    for _ in 0..HZ {
+        car.step(full);
+    }
+    assert!(car.state().speed_mps * 3.6 > 65.);
+}
+
+#[test]
+fn pit_limiter_cuts_throttle_without_clamping_speed_or_changing_other_controls() {
+    for (speed, pedal, expected) in [
+        (22., 1., 0.),
+        (13.5, 0.1, 0.1),
+        (12., 1., 1.),
+        (13.7, f64::NAN, 0.),
+    ] {
+        let mut car = Vehicle::rolling(speed, 1).unwrap();
+        let mut reference = Vehicle::rolling(speed, 1).unwrap();
+        let inputs = Controls {
+            throttle: pedal,
+            brake: 0.2,
+            steer: -0.06,
+        };
+        car.step_pit_limited(inputs);
+        reference.step(Controls {
+            throttle: expected,
+            ..inputs
+        });
+        assert_eq!(car.state(), reference.state());
     }
 }

@@ -20,6 +20,7 @@ pub struct Report {
     // Only run() can set the interval. RMS needs a nonempty sample set.
     first: usize,
     last: usize,
+    pit_limit_until: Option<usize>,
     pub ratio: f64,
     pub initial_mps: f64,
     pub observed_mps: f64,
@@ -54,6 +55,13 @@ impl Report {
 impl fmt::Display for Report {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let count = self.last - self.first;
+        if let Some(end) = self.pit_limit_until {
+            writeln!(
+                f,
+                "Assumed 50 km/h pit limiter from frame {} up to but excluding frame {end}.",
+                self.first
+            )?;
+        }
         writeln!(
             f,
             "Frames {} to {} at {FAST} Hz. {} model steps at {HZ} Hz.",
@@ -183,7 +191,7 @@ pub fn run(
 ) -> Result<Report, String> {
     match gearing {
         Some(gears) => run_calibrated(r, first, last, ratio, gears, None),
-        None => compare(r, first, last, ratio, Vehicle::rolling),
+        None => compare(r, first, last, ratio, None, Vehicle::rolling),
     }
 }
 
@@ -197,7 +205,7 @@ pub fn run_calibrated(
     gears: [f64; 6],
     upshift_rpm: Option<f64>,
 ) -> Result<Report, String> {
-    compare(r, first, last, ratio, |speed, gear| {
+    compare(r, first, last, ratio, None, |speed, gear| {
         let car = Vehicle::with_ratios(speed, gear, gears)?;
         match upshift_rpm {
             Some(rpm) => car.with_upshift_rpm(rpm),
@@ -214,9 +222,36 @@ pub fn run_with_calibration(
     ratio: f64,
     calibration: Calibration,
 ) -> Result<Report, String> {
-    compare(r, first, last, ratio, |speed, gear| {
+    compare(r, first, last, ratio, None, |speed, gear| {
         Vehicle::with_calibration(speed, gear, calibration)
     })
+}
+
+/// Assume that the pit limiter is active from the first input until
+/// the specified absolute 60 Hz frame (exclusive). Do not infer the
+/// switch position from the recorded speed.
+pub fn run_pit_exit(
+    r: &Recording,
+    first: usize,
+    last: usize,
+    ratio: f64,
+    calibration: Option<Calibration>,
+    release: usize,
+) -> Result<Report, String> {
+    if release <= first || release > last {
+        return Err("the pit limiter release frame must be after the first frame and at or before the last frame".into());
+    }
+    compare(
+        r,
+        first,
+        last,
+        ratio,
+        Some(release),
+        |speed, gear| match calibration {
+            Some(fit) => Vehicle::with_calibration(speed, gear, fit),
+            None => Vehicle::rolling(speed, gear),
+        },
+    )
 }
 
 /// Show the settings that the offline comparison commands apply.
@@ -254,6 +289,7 @@ fn compare(
     first: usize,
     last: usize,
     ratio: f64,
+    pit_limit_until: Option<usize>,
     make_vehicle: impl FnOnce(f64, u8) -> Result<Vehicle, String>,
 ) -> Result<Report, String> {
     validate(r, first, last, ratio)?;
@@ -263,6 +299,7 @@ fn compare(
     let mut report = Report {
         first,
         last,
+        pit_limit_until,
         ratio,
         initial_mps: speed,
         observed_mps: r.speed_mps[last],
@@ -284,11 +321,16 @@ fn compare(
         for tick in 0..STEPS {
             let frame = base + tick * STRIDE / STEPS;
             let before = car.state();
-            car.step(Controls {
+            let controls = Controls {
                 throttle: r.throttle[frame],
                 brake: r.brake[frame],
                 steer: r.steer_deg[frame].to_radians() / ratio / MAX_STEER_RAD,
-            });
+            };
+            if pit_limit_until.is_some_and(|end| frame < end) {
+                car.step_pit_limited(controls);
+            } else {
+                car.step(controls);
+            }
             let after = car.state();
             let next = (tick + 1) * STRIDE;
             if next / STEPS == tick * STRIDE / STEPS {

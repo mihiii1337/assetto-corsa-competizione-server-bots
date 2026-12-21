@@ -419,6 +419,16 @@ impl Vehicle {
         self.step_on_grade(controls, 0.0);
     }
 
+    /// Apply a 50 km/h pit limiter for one level-road step. Reduce the
+    /// throttle request near the limit. Never add throttle or brake.
+    pub fn step_pit_limited(&mut self, mut controls: Controls) {
+        const LIMIT_MPS: f64 = 50.0 / 3.6;
+        const BAND_MPS: f64 = 0.75;
+        let ceiling = ((LIMIT_MPS - self.state.speed_mps) / BAND_MPS).clamp(0.0, 1.0);
+        controls.throttle = input(controls.throttle, 0.0).min(ceiling);
+        self.step(controls);
+    }
+
     /// Grade is rise divided by horizontal run. Positive is uphill in the
     /// forward direction. The caller supplies a finite grade within ±0.20.
     /// Grade changes the forces only. Motion stays planar with no pitch or bank.
