@@ -567,6 +567,13 @@ fn follow_a_tight_bend_after_the_pit_speed_limit() {
 }
 
 #[test]
+fn reduce_the_offset_in_a_short_double_turn_before_the_yield_point() {
+    let (peak, speed) = exit_bend(7., 65.);
+    assert!(speed > 30., "peak speed {speed} m/s");
+    assert!(peak < 0.34, "peak offset {peak} m");
+}
+
+#[test]
 fn follow_fast_exit_bends_in_both_directions() {
     for amplitude in [-1.8, 1.8] {
         let (peak, speed) = exit_bend(amplitude, 110.);

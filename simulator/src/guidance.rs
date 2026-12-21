@@ -88,9 +88,38 @@ pub(crate) fn steering(path: &[Point], state: State, progress: f64, blend: f64) 
     steer_towards(path, state, target, blend, 0.)
 }
 
+// In a tight turn the centre can run wide while the car points at
+// the preview point. Also steer towards the current point on the
+// measured lane. Use the car axes so a change of segment cannot
+// reverse the correction at a vertex.
+fn exit_offset(path: &[Point], i: usize, progress: f64, state: State) -> f64 {
+    let speed = state.speed_mps;
+    let weight = ((speed - 8.) / 6.).clamp(0., 1.) * ((25. - speed) / 5.).clamp(0., 1.);
+    if weight == 0. {
+        return 0.;
+    }
+    let (a, b) = (path[i], path[i + 1]);
+    let t = ((progress - a.s) / (b.s - a.s)).clamp(0., 1.);
+    let x = a.x + t * (b.x - a.x) - state.x_m;
+    let y = a.y + t * (b.y - a.y) - state.y_m;
+    let (sin, cos) = state.yaw_rad.sin_cos();
+    let lateral = y * cos - x * sin;
+    // Reduce corrections for small errors. Limit the displacement
+    // of the steering target to 0.25 m.
+    let relative = (lateral / 0.25).clamp(-1., 1.);
+    weight * 0.25 * relative * relative.abs()
+}
+
 /// A tight exit can slow the car below pit speed again. Use distance
 /// from the limit marker to keep the short preview through the turn.
-pub(crate) fn exit_steering(path: &[Point], car: &Vehicle, progress: f64, limit_end: f64) -> f64 {
+pub(crate) fn exit_steering(
+    path: &[Point],
+    car: &Vehicle,
+    i: usize,
+    progress: f64,
+    limit_end: f64,
+    yield_m: f64,
+) -> f64 {
     let state = car.state();
     let blend = ((progress - limit_end) / 12.).clamp(0., 1.);
     // Increase the preview from 0.25 s to 0.55 s between 40 and 60 m/s.
@@ -99,10 +128,18 @@ pub(crate) fn exit_steering(path: &[Point], car: &Vehicle, progress: f64, limit_
     let target = progress + 3. + preview * state.speed_mps;
     // At speed, the car can move sideways while it turns. Allow for part
     // of that movement. The lateral speed can change during the preview.
-    // Keep the low-speed steering and limit the correction to 0.5 m.
+    // Limit the drift allowance to 0.5 m.
     let weight = ((state.speed_mps - 20.) / 10.).clamp(0., 1.);
     let drift = (0.6 * car.lateral_speed_mps() * preview * weight).clamp(-0.5, 0.5);
-    steer_towards(path, state, target, blend, -blend * drift)
+    // A recorded route can use a constructed merge after the yield
+    // point. Remove the correction before that section.
+    let fade = ((yield_m - progress) / 12.).clamp(0., 1.);
+    let offset = if blend > 0. && fade > 0. {
+        fade * exit_offset(path, i, progress, state)
+    } else {
+        0.
+    };
+    steer_towards(path, state, target, blend, blend * (offset - drift))
 }
 
 /// In formation the next turn can start before the car leaves the
@@ -267,6 +304,76 @@ pub fn simulate_path(points: &[[f64; 3]]) -> Result<(Guidance, Vec<[f64; 2]>), S
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn correct_the_side_error_in_car_axes_only_at_exit_speeds() {
+        let path = [
+            Point {
+                x: 4.,
+                y: 0.,
+                s: 0.,
+            },
+            Point {
+                x: 4.,
+                y: 5.,
+                s: 5.,
+            },
+            Point {
+                x: 7.,
+                y: 9.,
+                s: 10.,
+            },
+        ];
+        let offset = |speed_mps, x_m, i| {
+            let state = State {
+                x_m,
+                y_m: 5.,
+                speed_mps,
+                yaw_rad: std::f64::consts::FRAC_PI_2,
+                ..State::default()
+            };
+            exit_offset(&path, i, 5., state)
+        };
+        for i in [0, 1] {
+            assert_eq!(offset(8., 5., i), 0.);
+            assert_eq!(offset(25., 5., i), 0.);
+            assert_eq!(offset(11., 5., i), 0.125);
+            assert_eq!(offset(22.5, 3., i), -0.125);
+            assert_eq!(offset(14., 5., i), 0.25);
+            assert_eq!(offset(20., 3., i), -0.25);
+            assert_eq!(offset(17., 4., i), 0.);
+            assert_eq!(offset(17., 4.125, i), 0.0625);
+        }
+    }
+
+    #[test]
+    fn keep_the_usual_steering_before_the_limit_and_from_the_yield_point() {
+        let path = [
+            Point::default(),
+            Point {
+                x: 100.,
+                y: 0.,
+                s: 100.,
+            },
+        ];
+        let mut car = Vehicle::default();
+        let mut body = car.body();
+        body.velocity = [16., 0.];
+        car.apply_body(body);
+        for s in [19., 20., 26., 32., 44., 50., 56., 60.] {
+            car.place(s, 0.25, 0.);
+            let command = exit_steering(&path, &car, 0, s, 20., 56.);
+            let blend = ((s - 20.) / 12.).clamp(0., 1.);
+            let target = s + 3. + (0.65 - 0.40 * blend) * 16.;
+            let extra = match s as u32 {
+                26 | 50 => -0.125,
+                32 | 44 => -0.25,
+                _ => 0.,
+            };
+            let expected = steer_towards(&path, car.state(), target, blend, extra);
+            assert!((command - expected).abs() < 1e-12, "at {s} m");
+        }
+    }
 
     fn sample(path: impl Fn(f64) -> [f64; 3]) -> Vec<[f64; 3]> {
         (0..=10 * HZ)
