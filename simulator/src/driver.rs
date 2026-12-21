@@ -120,8 +120,14 @@ fn tail_swing(other: Body, speed: f64) -> f64 {
 // Limit the target so the local tail does not swing too far out.
 pub(crate) fn close_pass_offset(other: Body, speed: f64, space: f64) -> f64 {
     const BASE_M: f64 = 0.08;
-    let extra = (tail_swing(other, speed) - space).max(0.);
-    (BASE_M + extra).min(PARALLEL_CLEARANCE_M)
+    const MAX_EXTRA_M: f64 = PARALLEL_CLEARANCE_M - BASE_M;
+    // At very small gaps the extra steering can keep the local nose
+    // beside the outside tail for longer. Increase the allowance
+    // smoothly from zero to its maximum over the first 20 mm.
+    let t = (space / MAX_EXTRA_M).clamp(0., 1.);
+    let allowance = MAX_EXTRA_M * t * t * (3. - 2. * t);
+    let missing = (tail_swing(other, speed) - space).max(0.);
+    BASE_M + missing.min(allowance)
 }
 
 pub(crate) fn room_for_tail(other: Body, speed: f64, space: f64) -> bool {
@@ -1936,7 +1942,15 @@ mod tests {
         assert_eq!(close_pass_offset(other, 30., 0.049), 0.08);
         let offset = close_pass_offset(other, 30., 0.04);
         assert!((offset - 0.085066667).abs() < 1e-9);
-        assert_eq!(close_pass_offset(other, 30., 0.001), 0.10);
+        assert_eq!(close_pass_offset(other, 30., 0.), 0.08);
+        for (space, target) in [
+            (0.005, 0.083125),
+            (0.010, 0.09),
+            (0.015, 0.096875),
+            (0.020, 0.10),
+        ] {
+            assert!((close_pass_offset(other, 30., space) - target).abs() < 1e-9);
+        }
         // A shorter car needs less room at the same speed.
         let short = Body {
             half_length: 2.,
