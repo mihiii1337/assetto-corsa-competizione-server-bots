@@ -1323,19 +1323,23 @@ impl Driver {
         if self.route.measured_yield_m.is_none()
             || leader.route.measured_yield_m.is_none()
             || offset <= 0.
-            || leader.progress < leader.route.merge_m
-            || leader.progress >= leader.route.pit_end_m
         {
             return BoxClearance::Blocked;
         }
-        let (sin, cos) = leader.route.heading(leader.progress).sin_cos();
+        // The leader can have a later control update in this tick.
+        // Use the same pose for the marker, heading and gap checks.
+        let station = leader.station_after(other);
+        if station < leader.route.merge_m || station >= leader.route.pit_end_m {
+            return BoxClearance::Blocked;
+        }
+        let (sin, cos) = leader.route.heading(station).sin_cos();
         let [vx, vy] = other.body().velocity;
         if vx * cos + vy * sin < BOX_SPEED {
             return BoxClearance::Blocked;
         }
         // Keep the stop gap between centres at the end of the
         // reservation. Check both bodies along the full turn.
-        if offset + leader.progress >= clear_m + STOP_GAP_M
+        if offset + station >= clear_m + STOP_GAP_M
             && self.route.path_clear(car.body(), other.body(), 0., clear_m)
         {
             BoxClearance::Clear
@@ -1495,6 +1499,29 @@ fn crossing_beside(car: Body, other: Body, heading: f64, previous: f64) -> bool 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn check_the_current_position_when_the_leader_crosses_the_marker() {
+        let route = |start: f64| {
+            Route::measured_exit(&[[start, 0.], [140., 0.]], 22. - start, 100. - start).unwrap()
+        };
+        let waiting = Driver::new(route(-6.));
+        let car = waiting.route.vehicle();
+        let mut leader = Driver::new(route(0.));
+        let mut other = Vehicle::rolling(6., 1).unwrap();
+        leader.progress = 21.99;
+        other.place(21.99, 0., 0.);
+        assert_eq!(
+            waiting.box_clearance(&car, 21., &leader, &other),
+            BoxClearance::Clear
+        );
+        // The leader has moved one step. Its controller still has the previous station.
+        other.place(22.005, 0., 0.);
+        assert_eq!(
+            waiting.box_clearance(&car, 21., &leader, &other),
+            BoxClearance::Blocked
+        );
+    }
 
     #[test]
     fn shorten_the_reservation_only_for_a_leader_that_moves_away_on_the_lane() {
