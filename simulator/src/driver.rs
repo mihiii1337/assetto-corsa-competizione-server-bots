@@ -1339,10 +1339,8 @@ impl Driver {
             && self.route.path_clear(car.body(), other.body(), 0., clear_m)
         {
             BoxClearance::Clear
-        } else if leader.progress < clear_m + STOP_GAP_M {
-            BoxClearance::WaitForLeader
         } else {
-            BoxClearance::Blocked
+            BoxClearance::WaitForLeader
         }
     }
 
@@ -1525,6 +1523,10 @@ mod tests {
             Blocked
         );
         assert_eq!(check(route(0.), 21., 21., 6., 0.), WaitForLeader);
+        // Opposite boxes can be only 0.1 m apart along the lane.
+        // The final path sample still overlaps the clearance margin.
+        assert_eq!(check(route(-5.9), 27., 21.1, 6., 0.), WaitForLeader);
+        assert_eq!(check(route(-5.9), 27.5, 21.6, 6., 0.), Clear);
         assert_eq!(check(route(-7.), 28., 21., 6., 0.), Blocked);
         let custom = Route::new(&[[0., 0.], [140., 0.]], 18., 80.).unwrap();
         assert_eq!(check(custom, 22., 22., 6., 0.), Blocked);
