@@ -74,6 +74,7 @@ impl Lane {
         line: &CircuitLine,
         box_pos: Point,
         limit: f64,
+        yield_d: f64,
         power: i32,
     ) -> Result<(Exit, Route), String> {
         let at = self.project(box_pos);
@@ -165,7 +166,7 @@ impl Lane {
             samples.push([length, s]);
             heights.push(course.profile_at(s).0);
         }
-        let route = Route::measured_exit(&ground, end)?;
+        let route = Route::measured_exit(&ground, end, end + (yield_d - limit))?;
         Ok((
             Exit {
                 samples,
@@ -358,7 +359,7 @@ impl ClosedCourse {
                     return Err(format!("Invalid or repeated pit box {slot}."));
                 }
                 let (exit, route) = lane
-                    .route(&self, &line, position, limit, power)
+                    .route(&self, &line, position, limit, yield_d, power)
                     .map_err(|e| format!("Pit box {slot}. {e}"))?;
                 if pits.yield_m - pits.limit_end_m < 30.
                     && pits.yield_m - 30. - exit.samples[0][1] < 18.

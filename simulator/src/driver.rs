@@ -227,7 +227,7 @@ pub struct Route {
     speeds: Vec<f64>,
     merge_m: f64,
     pit_end_m: f64,
-    measured_exit: bool,
+    measured_yield_m: Option<f64>,
 }
 
 /// One lane for a rolling start. Distances increase along the lane.
@@ -859,9 +859,13 @@ impl Route {
     }
 
     // The circuit driver takes over at the end of the measured lane.
-    pub(crate) fn measured_exit(points: &[[f64; 2]], pit_end_m: f64) -> Result<Self, String> {
+    pub(crate) fn measured_exit(
+        points: &[[f64; 2]],
+        pit_end_m: f64,
+        yield_m: f64,
+    ) -> Result<Self, String> {
         let mut route = Self::new(points, 18., pit_end_m)?;
-        route.measured_exit = true;
+        route.measured_yield_m = Some(yield_m);
         Ok(route)
     }
 
@@ -911,7 +915,7 @@ impl Route {
             speeds: vec![0.; n + 1],
             merge_m,
             pit_end_m,
-            measured_exit: false,
+            measured_yield_m: None,
         };
         // Set a corner speed from lateral acceleration.
         for i in 0..=n {
@@ -1303,8 +1307,8 @@ impl Driver {
         }
         let delta = target - state.speed_mps;
         self.launch_requested = delta > 0.;
-        let steer = if self.route.measured_exit {
-            exit_steering(path, car, self.progress, self.route.pit_end_m)
+        let steer = if let Some(yield_m) = self.route.measured_yield_m {
+            exit_steering(path, car, i, self.progress, self.route.pit_end_m, yield_m)
         } else {
             let blend = if self.route.on_circuit(self.progress) {
                 ((state.speed_mps - LANE_SPEED) / 5.).clamp(0., 1.)

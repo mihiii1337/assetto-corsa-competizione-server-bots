@@ -77,6 +77,16 @@ The driver checks external traffic at the first approach and at the final merge.
 
 The checks cannot verify the position of every barrier. Test each box and the merge with traffic before you use a new layout.
 
+## Steering on the measured exit
+
+After the speed limit ends, the driver can correct its lateral distance from the centre of the lane. This helps the car follow a tight turn. The correction moves the steering target. It does not move the car directly.
+
+- Measure the signed distance to the current point on the path along the lateral axis of the car. Limit the distance to ±0.25 m. Multiply the result by its absolute value and divide by 0.25 m. For example, a distance of 0.10 m gives a correction of 0.04 m towards the path.
+- Increase the correction from zero to full between 8 and 14 m/s. Use the full correction up to 20 m/s. Decrease it to zero at 25 m/s.
+- Increase the correction from zero during the first 12 m after the limit. Decrease it to zero during the last 12 m before the yield point. If these distances overlap, multiply the two factors.
+
+The correction ends at the yield point. The driver continues to use the usual steering preview through the merge. A smaller distance to the path does not confirm wall clearance.
+
 ## Check the car body against measured walls
 
 Use the [standalone driver](../BUILDING.md#build-the-standalone-driver) with local [circuit files](assigned-driver.md#select-a-local-layout-by-server-id). This offline check needs no game, server or profile.
