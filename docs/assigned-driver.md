@@ -658,7 +658,8 @@ For a slower outside pass, the driver can also make a short correction near the 
 
 - The outside car must have less than 0.05 m of side clearance from the local car at the lane centre. Its tail must be past the centre of the local car. At the current speeds, the gap between the centres must reach 6 m within 0.2 s.
 - The other car in the row must approach from behind. At the start of the correction, allow 0.1 s and space to match its speed at 6 m/s². The estimated overlap across the road must be at most 0.05 m at the end of the pass.
-- Move the steering target 0.08 m away from the outside car until its tail clears the local car. Hold the speed limit at the current speed until the tail passes the midpoint between the centre and the nose. Then use a limit of 16.5 m/s. Other limits still apply.
+- Move the steering target 0.08 m away from the outside car. If the estimated tail movement exceeds the side clearance at the lane centre, add the difference to the offset. Limit the total offset to 0.10 m. Stop the correction when the outside tail clears the local car.
+- Hold the speed limit at the current speed until the tail passes the midpoint between the centre and the nose. Then use a limit of 16.5 m/s. Other limits still apply.
 - The outside car can turn away during the correction. Its heading and velocity must both point away. A missing car or a change of identity cancels the correction.
 
 An empty list clears the history. A new grid also clears it. These checks do not change the reported vehicle heading or the contact geometry.
