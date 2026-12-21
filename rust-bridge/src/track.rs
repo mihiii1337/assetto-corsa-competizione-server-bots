@@ -8,8 +8,7 @@ mod surface;
 use serde_json::Value as Json;
 use std::{collections::BTreeMap, ffi::c_void, mem::size_of_val, slice};
 
-mod circuit;
-pub(crate) use circuit::Circuit;
+pub(crate) use crate::reference_files::circuit::Circuit;
 
 type Node = (f64, f64, f64, f64, i32);
 type Grid = Vec<Vec<Vec<i32>>>;

@@ -1,138 +1,22 @@
-//! Compile two complete local profiles. Keep the output private.
+//! Compile one or more complete local profiles. Keep the output private.
 #[allow(dead_code)]
 #[path = "../../reference_files.rs"]
 mod reference_files;
+use reference_files::circuit::Circuit;
 
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::BTreeMap,
     env, fs,
     io::{self, Read, Write},
     path::{Path, PathBuf},
 };
 
-fn invalid(message: impl Into<String>) -> io::Error {
-    io::Error::new(io::ErrorKind::InvalidData, message.into())
-}
+#[path = "shared/inventory.rs"]
+mod shared;
+use shared::{check_directory, checked_metadata, invalid};
 
-fn checked_metadata(path: &Path) -> io::Result<fs::Metadata> {
-    let meta = fs::symlink_metadata(path)?;
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::MetadataExt;
-        const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
-        if meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
-            return Err(invalid("Do not use reparse points."));
-        }
-    }
-    if meta.is_symlink() {
-        return Err(invalid("Do not use symbolic links."));
-    }
-    Ok(meta)
-}
-
-fn check_directory(dir: &Path) -> io::Result<()> {
-    for part in dir.ancestors().collect::<Vec<_>>().into_iter().rev() {
-        if !checked_metadata(part)?.is_dir() {
-            return Err(invalid("Expected a directory."));
-        }
-    }
-    Ok(())
-}
-
-fn save_names(files: &BTreeSet<String>, kinds: &str) -> io::Result<BTreeSet<String>> {
-    let number = files
-        .iter()
-        .find_map(|name| name.strip_suffix("P.json"))
-        .filter(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
-        .ok_or_else(|| invalid("Expected a numbered physics checkpoint."))?;
-    Ok(kinds
-        .chars()
-        .map(|kind| format!("{number}{kind}.json"))
-        .collect())
-}
-
-enum Required<'a> {
-    Files(&'a [&'a str]),
-    Save(&'a str),
-}
-
-// Check every directory before opening any profile file. Only visit named folders.
 fn inventory(root: &Path) -> io::Result<Vec<String>> {
-    use Required::{Files, Save};
-    check_directory(root)?;
-    let mut keys = Vec::new();
-    let mut folder = |relative: &str, dirs: &[&str], required: Required| -> io::Result<()> {
-        let mut missing: BTreeSet<_> = dirs.iter().copied().collect();
-        let mut files = BTreeSet::new();
-        for entry in fs::read_dir(root.join(relative))? {
-            let entry = entry?;
-            let name = entry
-                .file_name()
-                .into_string()
-                .map_err(|_| invalid("Invalid file name."))?;
-            let meta = checked_metadata(&entry.path())?;
-            if meta.is_dir() && missing.remove(name.as_str()) {
-                continue;
-            }
-            if !meta.is_file() || meta.len() == 0 || !files.insert(name) {
-                return Err(invalid(format!(
-                    "Unexpected or empty entry in profiles/{relative}."
-                )));
-            }
-        }
-        let expected = match required {
-            Files(names) => names.iter().map(|s| s.to_string()).collect(),
-            Save(kinds) => save_names(&files, kinds)?,
-        };
-        if !missing.is_empty() || files != expected {
-            return Err(invalid(format!(
-                "Missing or extra entries in profiles/{relative}."
-            )));
-        }
-        keys.extend(files.into_iter().map(|name| format!("{relative}/{name}")));
-        Ok(())
-    };
-
-    let tracks = ["misano", "nurburgring"];
-    folder("", &tracks, Files(&[]))?;
-    let drivers = [
-        "drivers.private.json",
-        "driver-checkpoint-hashes.private.json",
-    ];
-    for track in tracks {
-        let scene = format!("{track}.private.json.gz");
-        let mut names = drivers.to_vec();
-        names.push(&scene);
-        let mut dirs = vec!["checkpoint", "flying", "race-start"];
-        if track == "nurburgring" {
-            names.extend([
-                "garage.private.json",
-                "pit-starts.private.json",
-                "provenance.private.json",
-            ]);
-            dirs.push("session-start");
-        }
-        folder(track, &dirs, Files(&names))?;
-        folder(&format!("{track}/checkpoint"), &[], Save("HPRU"))?;
-        folder(&format!("{track}/flying"), &["checkpoint"], Files(&drivers))?;
-        folder(&format!("{track}/flying/checkpoint"), &[], Save("HPRU"))?;
-        folder(
-            &format!("{track}/race-start"),
-            &["grid-reference"],
-            Files(&[
-                "original-grid-physics.private.jsonl.gz",
-                "original-formation-slot-rules.private.jsonl.gz",
-            ]),
-        )?;
-        folder(
-            &format!("{track}/race-start/grid-reference"),
-            &[],
-            Save("HPR"),
-        )?;
-    }
-    folder("nurburgring/session-start", &["checkpoint"], Files(&[]))?;
-    folder("nurburgring/session-start/checkpoint", &[], Save("HPRU"))?;
-    Ok(keys)
+    shared::inventory(root, None)
 }
 
 fn main() -> io::Result<()> {
@@ -154,30 +38,25 @@ fn main() -> io::Result<()> {
     {
         return Err(invalid("Invalid output file name."));
     }
-    let mut files = BTreeMap::new();
-    let mut remaining = reference_files::MAX;
+    let mut sources = BTreeMap::<Circuit, Vec<String>>::new();
     for key in inventory(&input)? {
-        let limit = remaining.min(reference_files::MAX_FILE);
-        let mut bytes = Vec::new();
-        fs::File::open(input.join(&key))?
-            .take(limit as u64 + 1)
-            .read_to_end(&mut bytes)?;
-        if bytes.is_empty() || bytes.len() > limit {
-            return Err(invalid("Empty or oversized reference data."));
-        }
-        remaining -= bytes.len();
-        files.insert(key, bytes);
+        let id = key
+            .split_once('/')
+            .and_then(|(id, _)| Circuit::from_id(id))
+            .ok_or_else(|| invalid("Unknown track."))?;
+        sources.entry(id).or_default().push(key);
     }
     let packages = std::path::absolute(game)?.join("AC2/Content/Paks");
     check_directory(&packages)?;
     let hashes = reference_files::package_hashes(&packages)?;
-    // Bind the new fingerprints only to the package set used for both captures.
+    // Bind the new fingerprints only to the package set used for each capture.
     #[derive(serde::Deserialize)]
     struct Metadata {
         identity: Recorded,
     }
     #[derive(serde::Deserialize)]
     struct Recorded {
+        track: Circuit,
         packages: Vec<(String, u64, i64)>,
     }
     let mut current = Vec::new();
@@ -202,23 +81,28 @@ fn main() -> io::Result<()> {
         ));
     }
     current.sort_by_cached_key(|p| p.0.to_lowercase());
-    for track in ["misano", "nurburgring"] {
+    let mut bundle = reference_files::INDEX.to_vec();
+    for (circuit, keys) in sources {
+        let track = circuit.id();
+        let mut files = shared::read_files(&input, keys)?;
         let scene = &files[&format!("{track}/{track}.private.json.gz")];
         let reader = flate2::read::MultiGzDecoder::new(&scene[..]).take(512 * 1024 * 1024);
         let metadata: Metadata = serde_json::from_reader(io::BufReader::new(reader))?;
+        if metadata.identity.track != circuit {
+            return Err(invalid(format!("Wrong circuit in the {track} scene.")));
+        }
         if metadata.identity.packages != current {
             return Err(invalid(
                 "The game packages do not match the source recordings.",
             ));
         }
         files.insert(format!("{track}/packages.sha256"), hashes.clone());
+        let pack = reference_files::encode(&files)?;
+        reference_files::append(&mut bundle, circuit, &pack)?;
+        println!("Compiled {} files for {}.", files.len(), circuit.label());
     }
-    let pack = reference_files::encode(&files)?;
-    fs::File::create_new(output)?.write_all(&pack)?;
-    println!(
-        "Compiled {} local files. Keep the package private.",
-        files.len()
-    );
+    fs::File::create_new(output)?.write_all(&bundle)?;
+    println!("Keep the package private.");
     Ok(())
 }
 
@@ -226,13 +110,13 @@ fn main() -> io::Result<()> {
 mod tests {
     use super::*;
 
-    fn fixture(root: &Path) -> io::Result<()> {
+    fn fixture(root: &Path, tracks: &[&str]) -> io::Result<()> {
         let put = |key: &str| -> io::Result<()> {
             let path = root.join(key);
             fs::create_dir_all(path.parent().unwrap())?;
             fs::write(path, b"{}")
         };
-        for track in ["misano", "nurburgring"] {
+        for &track in tracks {
             put(&format!("{track}/{track}.private.json.gz"))?;
             for name in [
                 "drivers.private.json",
@@ -250,22 +134,38 @@ mod tests {
                 if kind != 'U' {
                     put(&format!("{track}/race-start/grid-reference/103{kind}.json"))?;
                 }
-                if track == "nurburgring" {
+                if track != "misano" {
                     put(&format!("{track}/session-start/checkpoint/104{kind}.json"))?;
                 }
             }
-        }
-        for name in ["garage", "pit-starts", "provenance"] {
-            put(&format!("nurburgring/{name}.private.json"))?;
+            if track != "misano" {
+                for name in ["garage", "pit-starts", "provenance"] {
+                    put(&format!("{track}/{name}.private.json"))?;
+                }
+            }
         }
         Ok(())
+    }
+
+    #[test]
+    fn accept_a_single_new_circuit_and_all_25_circuits() -> io::Result<()> {
+        let root = env::temp_dir().join(format!("pack-all-circuits-{}", std::process::id()));
+        fs::create_dir(&root)?;
+        assert!(inventory(&root).is_err());
+        fixture(&root, &["spa"])?;
+        assert_eq!(inventory(&root)?.len(), 25);
+        fixture(&root, &Circuit::ALL.map(Circuit::id))?;
+        assert_eq!(inventory(&root)?.len(), 18 + 24 * 25);
+        fs::remove_file(root.join("nurburgring_24h/session-start/checkpoint/104R.json"))?;
+        assert!(inventory(&root).is_err());
+        fs::remove_dir_all(root)
     }
 
     #[test]
     fn require_complete_profiles_and_reject_extras() -> io::Result<()> {
         let root = env::temp_dir().join(format!("pack-references-{}", std::process::id()));
         fs::create_dir(&root)?;
-        fixture(&root)?;
+        fixture(&root, &["misano", "nurburgring"])?;
         let keys = inventory(&root)?;
         assert_eq!(keys.len(), 43);
         assert!(keys.iter().any(|s| s == "misano/checkpoint/101P.json"));

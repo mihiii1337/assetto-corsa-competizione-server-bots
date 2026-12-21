@@ -10,7 +10,7 @@ use serde_json::Value;
 fn read(path: PathBuf) -> Result<Value> {
     game_json(&crate::reference_files::read(path).map_err(|_| INVALID)?).map_err(|_| INVALID)
 }
-pub(super) fn gates(file: &Path, track: &str) -> Result<[f64; 3]> {
+pub(super) fn gates(file: &Path, expected: Option<Circuit>) -> Result<[f64; 3]> {
     let sequence = file
         .file_name()
         .and_then(|n| n.to_str())
@@ -18,8 +18,8 @@ pub(super) fn gates(file: &Path, track: &str) -> Result<[f64; 3]> {
         .filter(|n| !n.is_empty() && n.as_bytes().iter().all(u8::is_ascii_digit))
         .ok_or(INVALID)?;
     let load = |kind: char| read(file.with_file_name(format!("{sequence}{kind}.json")));
-    let head = load('H')?;
-    if head["trackName"] != track || head["sessionType"] != "Qualifying" {
+    let circuit = checkpoint::qualifying_circuit(&load('H')?)?;
+    if expected.is_some_and(|track| track != circuit) {
         return Err(INVALID);
     }
     let race = load('R')?;
@@ -61,7 +61,7 @@ pub(super) fn gates(file: &Path, track: &str) -> Result<[f64; 3]> {
         }
     }
     match values {
-        [Some(a), Some(b), Some(c)] if 0. < a && a < b && b < c && c == 1. => Ok([a, b, c]),
+        [Some(a), Some(b), Some(c)] if 0. < a && a < b && b < c && c <= 1. => Ok([a, b, c]),
         _ => Err(INVALID),
     }
 }
@@ -79,7 +79,7 @@ impl Timing {
             return Err(INVALID);
         }
         let length = g.read::<f64>(manager + 0xf8 + 0x70)?;
-        let gates = gates(path, s.circuit.name())?;
+        let gates = gates(path, Some(s.circuit))?;
         let [start, end] = g.read::<[u64; 2]>(s.track + 0x10)?;
         let n = end
             .checked_sub(start)
@@ -207,6 +207,7 @@ pub extern "C" fn bridge_simulator_timing_reset(s: &mut Simulator, id: i32) -> i
 }
 /// # Safety
 /// Supply a readable UTF-16 path to a locally owned qualifying checkpoint.
+/// This standalone reader gets the circuit from the checkpoint header.
 #[no_mangle]
 pub unsafe extern "C" fn bridge_timing_lines(
     path: *const u16,
@@ -219,7 +220,7 @@ pub unsafe extern "C" fn bridge_timing_lines(
     status(
         gates(
             &PathBuf::from(OsString::from_wide(slice::from_raw_parts(path, n))),
-            Circuit::Misano.name(),
+            None,
         )
         .map(|v| *out = v),
     )

@@ -9,13 +9,13 @@ Nürburgring GP is experimental in **Game Engine**. The v0.1.1 Windows ZIP inclu
 3. Wait for the offline test with 24 cars. To repeat the test, select **Run setup**.
 4. Before a private test, check that the server uses `nurburgring`. The `nurburgring_24h` layout needs different data. Check that public lobby registration is off.
 
-The app stores the last selection and the two folder paths separately. The circuit selector is locked while the session runs. Changing the circuit in the app does not change the track on the server.
+The app stores the last selection and the folder path for each circuit separately. The circuit selector is locked while the session runs. Changing the circuit in the app does not change the track on the server.
 
 ## Required local data
 
 The source repository contains no profiles or cache. For a source build, supply your own records from the same installation. The launcher does not record these measurements or build the scene cache.
 
-For a build without embedded data, open **Advanced** and select **Choose folder**. Select the folder with `drivers.private.json` for this circuit. If you have no saved GP folder, the app looks for the manifest and scene cache in `data/profiles/nurburgring/` next to `Server Bots.exe`. A build with embedded data always uses its internal records.
+For a build without embedded data, open **Advanced** and select **Choose folder**. Select the folder with `drivers.private.json` for this circuit. If you have no saved GP folder, the app looks for the manifest and scene cache in `data/profiles/nurburgring/` next to `Server Bots.exe`. The launcher uses built-in data for each circuit that has an embedded profile. You can add other circuits in separate local folders.
 
 | Input | Purpose |
 | --- | --- |

@@ -177,10 +177,9 @@ fn location(id: &str) -> &'static str {
     }
 }
 
-fn circuit_list(game: bool) -> Vec<(&'static str, String)> {
+fn circuit_list() -> Vec<(&'static str, String)> {
     let mut ids = circuit_files()
         .iter()
-        .filter(|(id, _)| !game || matches!(*id, "misano" | "nurburgring"))
         .map(|&(id, _)| (id, circuits::label(id)))
         .collect::<Vec<_>>();
     ids.sort_by(|a, b| a.1.cmp(&b.1));
@@ -377,7 +376,7 @@ impl Garage {
             FADE,
         );
         let mut selected = None;
-        let choices = circuit_list(self.desk.game);
+        let choices = circuit_list();
         let i = choices.iter().position(|(key, _)| *key == id).unwrap_or(0);
         let offset = pos2(r.right() - 48., r.center().y);
         text(
@@ -435,7 +434,23 @@ impl Garage {
                     .selected_text(RichText::new("Change circuit").size(14.).strong())
                     .show_ui(ui, |ui| {
                         for (key, name) in choices {
-                            if ui.selectable_label(id == key, name).clicked() {
+                            let entry = if self.desk.game {
+                                if let Some(track) = Track::from_id(key) {
+                                    let source = if bootstrap::embedded(track) {
+                                        "Built in"
+                                    } else if self.prefs.folder_for(track).is_empty() {
+                                        "Profile required"
+                                    } else {
+                                        "Local folder"
+                                    };
+                                    format!("{name}   ·   {source}")
+                                } else {
+                                    name
+                                }
+                            } else {
+                                name
+                            };
+                            if ui.selectable_label(id == key, entry).clicked() {
                                 selected = Some(key.to_string());
                             }
                         }
@@ -546,16 +561,15 @@ impl Garage {
                     self.feedback("", false);
                     if game {
                         setup = true;
-                        if let Some(track) = [Track::Misano, Track::Nurburgring]
-                            .into_iter()
-                            .find(|t| t.id() == self.circuits.track)
-                        {
+                        if let Some(track) = Track::from_id(&self.circuits.track) {
                             if track != self.prefs.track {
                                 self.state = serde_json::Value::Null;
                                 self.last_run = None;
                             }
                             self.prefs.track = track;
                         }
+                    } else {
+                        self.circuits.select(self.prefs.track.id().to_owned());
                     }
                 }
             });
@@ -569,15 +583,13 @@ impl Garage {
         };
         if let Some(id) = self.circuit_banner(ui, &id, busy) {
             if game {
-                setup = true;
-                self.prefs.track = if id == "misano" {
-                    Track::Misano
-                } else {
-                    Track::Nurburgring
-                };
-                self.state = serde_json::Value::Null;
-                self.last_run = None;
-                self.feedback("", false);
+                if let Some(track) = Track::from_id(&id) {
+                    setup = true;
+                    self.prefs.track = track;
+                    self.state = serde_json::Value::Null;
+                    self.last_run = None;
+                    self.feedback("", false);
+                }
             } else {
                 self.circuits.select(id);
             }
@@ -587,6 +599,7 @@ impl Garage {
             self.check_installation();
             busy = self.worker.is_some();
         }
+        let game_status = (game && !busy).then(|| discovery::status(&self.prefs));
         frame(WHITE, 17)
             .stroke(Stroke::new(1_f32, LINE))
             .show(ui, |ui| {
@@ -597,10 +610,14 @@ impl Garage {
                         let status = if game {
                             if self.checking {
                                 "Testing offline"
-                            } else if self.state["phase"] == "profile-ready" {
+                            } else if busy {
+                                "Session in progress"
+                            } else if game_status == Some(discovery::Status::Found)
+                                && self.state["phase"] == "profile-ready"
+                            {
                                 "Ready"
                             } else {
-                                discovery::status(&self.prefs)
+                                game_status.unwrap().label()
                             }
                         } else if catalog::included() {
                             "Built-in circuit"
@@ -653,8 +670,7 @@ impl Garage {
                         });
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                             if game {
-                                let action = discovery::status(&self.prefs);
-                                if action != "Local files found"
+                                if game_status != Some(discovery::Status::Found)
                                     || self.state["setupFailed"] == true
                                 {
                                     if primary(ui, "Set up game") {
@@ -792,10 +808,11 @@ mod tests {
 
     #[test]
     fn each_circuit_has_a_location_and_an_ordered_menu_entry() {
-        let tracks = circuit_list(false);
+        let tracks = circuit_list();
         assert_eq!(tracks.len(), 25);
         assert!(tracks.windows(2).all(|pair| pair[0].1 < pair[1].1));
         for (id, _) in tracks {
+            assert_eq!(Track::from_id(id).unwrap().id(), id);
             assert_ne!(location(id), "Local layout");
             if catalog::included() {
                 let route = Route::load(id).unwrap();
@@ -803,9 +820,5 @@ mod tests {
                 assert!(route.points.iter().all(|p| p.is_finite()));
             }
         }
-        assert_eq!(
-            circuit_list(true).iter().map(|t| t.0).collect::<Vec<_>>(),
-            ["misano", "nurburgring"]
-        );
     }
 }

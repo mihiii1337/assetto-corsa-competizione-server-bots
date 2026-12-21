@@ -100,7 +100,7 @@ impl Clock {
             && 0. < gates[0]
             && gates[0] < gates[1]
             && gates[1] < gates[2]
-            && gates[2] == 1.)
+            && gates[2] <= 1.)
             .then(|| Self {
                 gates,
                 length,
@@ -168,16 +168,30 @@ impl Clock {
             return 0;
         }
         let mut emitted = 0;
-        for index in 0..3 {
+        // A lap can finish before the position returns to zero. In a step
+        // across zero, process the high positions first, then the low ones.
+        let first = if wrapped {
+            self.gates
+                .partition_point(|&g| g < 1. && g <= prev.position)
+        } else {
+            0
+        };
+        for index in (first..3).chain(0..first) {
             let gate = self.gates[index];
-            let fraction = if index == 2 && wrapped {
+            let fraction = if gate == 1. {
+                // Keep the original convention for a sample exactly at 1.
+                if !wrapped {
+                    continue;
+                }
                 if advance == 0. {
                     0.5
                 } else {
                     (1. - prev.position) / advance
                 }
-            } else if index < 2 && prev.position < gate && gate <= prev.position + advance {
+            } else if prev.position < gate && (wrapped || gate <= s.position) {
                 (gate - prev.position) / advance
+            } else if wrapped && gate <= s.position {
+                (1. - prev.position + gate) / advance
             } else {
                 continue;
             };
@@ -260,6 +274,52 @@ pub unsafe extern "C" fn bridge_clock_observe(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn finish_before_the_position_wrap_counts_once_per_lap() {
+        let mut clock = Clock::new([0.33, 0.71, 0.99], 100.).unwrap();
+        let mut out = [Crossing::default(); 3];
+        let mut finishes = Vec::new();
+        for i in 0..=203 {
+            let sample = Sample {
+                time: i as f64 * 10.,
+                position: ((98 + i) % 100) as f64 / 100.,
+                reason: ELIGIBLE,
+                ..Default::default()
+            };
+            let n = clock.observe(sample, &mut out);
+            for event in &out[..n] {
+                if event.sector == 2 {
+                    assert_eq!(event.splits, [340, 380, 280]);
+                    assert_eq!(event.reason, ELIGIBLE);
+                    finishes.push(event.stamp);
+                }
+            }
+        }
+        assert_eq!(finishes, [1010, 2010]);
+        for end in [0.71, 1.01, f64::NAN] {
+            assert!(Clock::new([0.33, 0.71, end], 100.).is_none());
+        }
+    }
+
+    #[test]
+    fn wrap_interpolates_finish_before_the_first_split() {
+        let mut clock = Clock::new([0.002, 0.71, 0.998], 100.).unwrap();
+        let mut out = [Crossing::default(); 3];
+        for (time, position) in [(0., 0.995), (10., 0.005)] {
+            clock.observe(
+                Sample {
+                    time,
+                    position,
+                    reason: ELIGIBLE,
+                    ..Default::default()
+                },
+                &mut out,
+            );
+        }
+        assert_eq!(clock.count, 2);
+        assert_eq!(&clock.stamps[..2], &[3, 7]);
+    }
 
     #[test]
     fn a_finish_keeps_the_first_decisive_sample_and_the_next_lap_clears_it() {

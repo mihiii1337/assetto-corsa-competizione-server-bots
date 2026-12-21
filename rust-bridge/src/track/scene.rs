@@ -111,6 +111,28 @@ impl Cache {
     }
 }
 
+pub(crate) fn create_manager(builder: &mut WorldBuilder, engine: u64, track: u64) -> Result<u64> {
+    let mut splines = [0; 3];
+    for p in &mut splines {
+        *p = builder.allocate(0xe8)?;
+        builder
+            .g
+            .call_limited(builder.g.base + 0x346a480, &[*p], &[], &[], 10_000_000)?;
+    }
+    builder.g.call_limited(
+        builder.g.base + 0x3476380,
+        &[track, splines[0], splines[1], splines[2]],
+        &[],
+        &[],
+        10_000_000,
+    )?;
+    let manager = builder.g.read::<u64>(track + 0x80)?;
+    if manager == 0 || builder.g.read::<u64>(manager + 0x3b0)? != engine {
+        return Err(INVALID);
+    }
+    Ok(manager)
+}
+
 pub(crate) fn restore(
     builder: &mut WorldBuilder,
     game: &Path,
@@ -147,24 +169,7 @@ pub(crate) fn restore(
     if format!("{:x}", Sha256::digest(&blob)) != identity.line {
         return Err(INVALID);
     }
-    let mut splines = [0; 3];
-    for p in &mut splines {
-        *p = builder.allocate(0xe8)?;
-        builder
-            .g
-            .call_limited(builder.g.base + 0x346a480, &[*p], &[], &[], 10_000_000)?;
-    }
-    builder.g.call_limited(
-        builder.g.base + 0x3476380,
-        &[track, splines[0], splines[1], splines[2]],
-        &[],
-        &[],
-        10_000_000,
-    )?;
-    let manager = builder.g.read::<u64>(track + 0x80)?;
-    if manager == 0 || builder.g.read::<u64>(manager + 0x3b0)? != engine {
-        return Err(INVALID);
-    }
+    let manager = create_manager(builder, engine, track)?;
     builder.load_line(manager + 0xf8, &blob, scene.lane)?;
     builder.routes(
         track,
