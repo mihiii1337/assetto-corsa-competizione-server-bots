@@ -79,7 +79,17 @@ A [local drive](recorded-inputs.md#check-the-wheel-speeds) can supply three esti
 1. Divide the longitudinal force at each axle by its normal load. Use the force in the wheel frame after the tyre limits. Call the result `f`.
 2. For a negative value of `f`, multiply the brake estimate for the axle by `min(1, −f / 1.38)`. For a positive value at the rear, multiply the drive estimate by `f`. Limit this increase to 10%.
 3. Multiply the change by the coupling factor `c` from step 1 of the vehicle model. This reduces the change below 10 m/s. It gives free rolling at rest and in reverse.
-4. Apply the same percentage to both wheels on the axle. Use it for the angle increment of each wheel and for the speed codes in the motion update.
+4. Apply the same initial percentage to both wheels on the axle. Use it for the angle increment of each wheel and for the speed codes in the motion update.
+
+### Rear wheels under power in a turn
+
+With a [turn estimate](recorded-inputs.md#estimate-the-rear-speed-difference-in-a-turn), the inner rear wheel can turn faster than the outer wheel. The estimate is a speed difference divided by the yaw rate. It has units of metres. It does not change the wheel positions.
+
+Let `L` and `R` be the left and right rear values for free rolling. Let `f` be the rear drive factor. Start with `fL` and `fR`. Apply the next steps only for positive values of both wheels and a factor above 1 and below 1.10.
+
+1. Calculate `(R − L) × (f − estimate / 1.6 m) / 2`.
+2. Multiply the result by three weights. Each weight increases linearly from zero to one inside its range. The ranges are 40% to 80% throttle, 12 to 20 m/s forward speed and 2 to 5 m/s² for forward speed times the magnitude of the yaw rate. Use zero below each range and one above it.
+3. Add the result to the left wheel and subtract it from the right wheel. Limit the same amount on both sides so that each wheel stays between 100% and 110% of its free rolling value. This keeps the mean rear speed constant for the same axle response.
 
 The estimates affect the wheel output only. The model does not use them for grip, braking distance, engine speed or gear selection. It cannot simulate an individual wheel lock, a spinning tyre at rest or the response of an anti-lock brake system.
 

@@ -18,6 +18,8 @@ pub struct AssignedCar {
     pub velocity_mps: [f64; 2],
     /// Speed of each axle relative to free rolling, front then rear.
     pub wheel_factors: [f64; 2],
+    /// Scale for the rear wheel speed difference under power.
+    pub rear_transfer: f64,
     /// Inputs for this step. All inputs are zero on the initial grid.
     pub controls: Controls,
     /// Distance from the full formation signal along the centre line.
@@ -338,6 +340,7 @@ impl<'a> AssignedField<'a> {
                 state: self.field.state(i),
                 velocity_mps: self.field.velocity_mps(i),
                 wheel_factors: self.field.wheel_factors(i),
+                rear_transfer: self.field.rear_transfer(i),
                 controls: self.field.commands()[i],
                 station_m,
                 elevation_m,

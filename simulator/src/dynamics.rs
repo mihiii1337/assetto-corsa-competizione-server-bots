@@ -86,6 +86,7 @@ pub struct Vehicle {
     shaft_reduction: f64,
     wheels: Option<crate::gearing::WheelResponse>,
     wheel_factors: [f64; 2],
+    rear_transfer: f64,
     pub(crate) front_direction: (f64, f64), // sine and cosine of the applied steering angle
 }
 
@@ -119,6 +120,7 @@ impl Default for Vehicle {
             shaft_reduction: 0.,
             wheels: None,
             wheel_factors: [1.; 2],
+            rear_transfer: 0.,
             front_direction: (0., 1.),
         }
     }
@@ -221,6 +223,11 @@ impl Vehicle {
     /// Front and rear wheel rotation relative to free rolling for this step.
     pub fn wheel_factors(&self) -> [f64; 2] {
         self.wheel_factors
+    }
+
+    /// Scale for the change of the rear wheel speed difference under power.
+    pub fn rear_transfer(&self) -> f64 {
+        self.rear_transfer
     }
 
     pub fn state(&self) -> State {
@@ -488,6 +495,7 @@ impl Vehicle {
         if let Some(response) = self.wheels {
             self.wheel_factors =
                 response.factors(coupled, fx / front_load, rear_x / (normal - front_load));
+            self.rear_transfer = response.transfer(self.wheel_factors[1], u, r, throttle);
         }
 
         // Scale the measured reduction with the rear braking force.

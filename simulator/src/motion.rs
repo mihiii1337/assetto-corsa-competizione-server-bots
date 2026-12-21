@@ -5,7 +5,8 @@ use crate::dynamics::{Vehicle, FRONT_ARM, REAR_ARM, WHEEL_RADIUS};
 use crate::field::MAX_CARS;
 
 // The single-track model has no track width. Assume 1.6 m on both axles.
-const HALF_TRACK: f64 = 0.8;
+pub(crate) const TRACK_WIDTH: f64 = 1.6;
+const HALF_TRACK: f64 = TRACK_WIDTH * 0.5;
 const WHEELS: [[f64; 2]; 4] = [
     [FRONT_ARM, HALF_TRACK],
     [FRONT_ARM, -HALF_TRACK],
@@ -54,6 +55,26 @@ fn wheel_roll(
         };
         roll / WHEEL_RADIUS
     })
+}
+
+/// Apply the same response to wheel angles and angular speeds.
+/// Keep the sum at the rear. Under power, keep each rear wheel
+/// between free rolling and 110 percent of its free rolling speed.
+pub fn loaded_wheels(free: [f64; 4], factors: [f64; 2], rear_transfer: f64) -> [f64; 4] {
+    let [front, rear] = factors;
+    let [fl, fr, rl, rr] = free;
+    let mut result = [fl * front, fr * front, rl * rear, rr * rear];
+    if rear_transfer > 0. && rl > 0. && rr > 0. && (1.0..1.10).contains(&rear) {
+        // Use only the available drive increment and the remaining
+        // increase up to the limit. The inner wheel can turn faster.
+        let change = (rr - rl) * 0.5 * rear_transfer;
+        let left = (rr * (1.10 - rear)).min(rl * (rear - 1.));
+        let right = (rl * (1.10 - rear)).min(rr * (rear - 1.));
+        let transfer = change.clamp(-left, right);
+        result[2] += transfer;
+        result[3] -= transfer;
+    }
+    result
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -105,6 +126,7 @@ impl Sample {
         &mut self,
         previous: &Self,
         factors: [f64; 2],
+        rear_transfer: f64,
         front_direction: (f64, f64),
     ) -> Result<(), String> {
         let dx = self.center[0] - previous.center[0];
@@ -126,8 +148,11 @@ impl Sample {
             sign * 2. * s,
             front_direction,
         );
-        for (i, angle) in roll.into_iter().enumerate() {
-            self.wheel_rad[i] = previous.wheel_rad[i] + angle * factors[i / 2];
+        for (i, angle) in loaded_wheels(roll, factors, rear_transfer)
+            .into_iter()
+            .enumerate()
+        {
+            self.wheel_rad[i] = previous.wheel_rad[i] + angle;
             if !self.wheel_rad[i].is_finite() {
                 return Err(format!("invalid wheel rotation in slot {}", self.slot));
             }
@@ -209,7 +234,12 @@ impl MotionSink {
         self.next.clear();
         for (previous, car) in self.current.iter().zip(cars) {
             let mut sample = Sample::new(previous.slot, tick, car)?;
-            sample.roll_from(previous, car.wheel_factors(), car.front_direction)?;
+            sample.roll_from(
+                previous,
+                car.wheel_factors(),
+                car.rear_transfer(),
+                car.front_direction,
+            )?;
             self.next.push(sample);
         }
         std::mem::swap(&mut self.current, &mut self.next);
@@ -247,7 +277,7 @@ mod tests {
         let rate = 0.4;
         next.yaw_rad += rate * dt;
         next.center = [10. * dt, 8. * dt];
-        next.roll_from(&previous, [1.; 2], (0., 1.)).unwrap();
+        next.roll_from(&previous, [1.; 2], 0., (0., 1.)).unwrap();
         let speeds = wheel_rates(previous.yaw_rad + rate * dt / 2., [10., 8.], rate);
         for (angle, speed) in next.wheel_rad.into_iter().zip(speeds) {
             assert!((angle / dt - speed).abs() < 1e-6);

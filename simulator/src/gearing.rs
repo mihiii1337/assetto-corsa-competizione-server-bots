@@ -40,7 +40,13 @@ impl Calibration {
         match self.wheels {
             Some(response) => {
                 let [front, rear] = response.braking();
-                format!("Wheel speed under full braking   Front −{:.1}%   Rear −{:.1}%\nRear wheel speed at drive force equal to rear load   +{:.1}%",
+                let turn = match response.rear_turn_m() {
+                    Some(value) => format!(
+                        "Rear speed difference per unit of yaw rate under power   {value:.2} m"
+                    ),
+                    None => "Same drive factor on both rear wheels.".into(),
+                };
+                format!("Wheel speed under full braking   Front −{:.1}%   Rear −{:.1}%\nRear wheel speed at drive force equal to rear load   +{:.1}%\n{turn}",
                     100. * front, 100. * rear, 100. * response.drive())
             }
             None => "Wheel speed from free rolling.".into(),
