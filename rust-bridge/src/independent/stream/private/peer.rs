@@ -36,9 +36,9 @@ impl Heartbeat {
             {
                 Err(io::Error::other("No UDP heartbeat. Check the server port."))
             }
-            Some(last) if now.duration_since(last) >= Duration::from_secs(10) => {
-                Err(io::Error::other("Lost the server UDP heartbeat."))
-            }
+            Some(last) if now.duration_since(last) >= Duration::from_secs(10) => Err(
+                io::Error::new(io::ErrorKind::TimedOut, "Lost the server UDP heartbeat."),
+            ),
             _ => Ok(self.last.is_some()),
         }
     }
@@ -64,11 +64,13 @@ impl Heartbeat {
 
 pub(super) struct Peer {
     heartbeat: Heartbeat,
+    send_error: Option<io::Error>,
     pub requested: u16,
     pub car: Assignment,
     pub plan: StartPlan,
     pub grid: Option<Vec<u8>>,
     pub schedule: Option<(Schedule, Vec<u8>)>,
+    pub pit_ended: bool,
     pub sequence: u8,
     pub results: Option<(u8, Vec<crate::roster::RaceRow>)>,
     incoming: Receiver<Vec<u8>>,
@@ -86,13 +88,16 @@ fn wait_for_results(
     while !stop.load(std::sync::atomic::Ordering::Relaxed) {
         let remaining = deadline.checked_duration_since(Instant::now())?;
         match input.recv_timeout(remaining.min(Duration::from_millis(20))) {
+            Ok(frame) if frame.first() == Some(&0x40) => break,
             Ok(frame) if frame.first() == Some(&0x3e) => {
                 if let Ok(rows) = crate::roster::race_results(&frame, index) {
                     return Some(rows);
                 }
             }
             Ok(frame) => {
-                if Schedule::decode(&frame).is_some_and(|c| c.kind != 10 || c.index != index) {
+                if !Schedule::decode(&frame)
+                    .is_some_and(|c| c.kind == 10 && c.index == index && c.present != 0)
+                {
                     break;
                 }
             }
@@ -134,6 +139,31 @@ fn check_assignment(
     Ok(())
 }
 
+fn read_frames(tcp: &TcpStream, number: u16) -> io::Result<Receiver<Vec<u8>>> {
+    let mut input = tcp.try_clone()?;
+    let (tx, incoming) = mpsc::sync_channel(64);
+    thread::Builder::new()
+        .name(format!("field-{number}"))
+        .spawn(move || {
+            let mut length = [0; 2];
+            while input.read_exact(&mut length).is_ok() {
+                let mut packet = vec![0; usize::from(u16::from_le_bytes(length))];
+                if packet.is_empty() {
+                    // Keep a protocol error distinct from a closed socket.
+                    let _ = tx.send(packet);
+                    break;
+                }
+                if input.read_exact(&mut packet).is_err() {
+                    break;
+                }
+                if matches!(packet[0], 40 | 62..=64) && tx.send(packet).is_err() {
+                    break;
+                }
+            }
+        })?;
+    Ok(incoming)
+}
+
 impl Peer {
     pub fn open(
         s: &PrivateSession,
@@ -163,32 +193,19 @@ impl Peer {
         tcp.set_nodelay(true)?;
         tcp.set_write_timeout(Some(Duration::from_secs(1)))?;
         udp.set_nonblocking(true)?;
-        let mut input = tcp.try_clone()?;
-        let (tx, incoming) = mpsc::sync_channel(64);
-        thread::Builder::new()
-            .name(format!("field-{}", car.number))
-            .spawn(move || {
-                let mut length = [0; 2];
-                while input.read_exact(&mut length).is_ok() {
-                    let mut packet = vec![0; usize::from(u16::from_le_bytes(length))];
-                    if packet.is_empty() || input.read_exact(&mut packet).is_err() {
-                        break;
-                    }
-                    if matches!(packet[0], 40 | 62 | 63) && tx.send(packet).is_err() {
-                        break;
-                    }
-                }
-            })?;
+        let incoming = read_frames(&tcp, car.number)?;
         Ok(Self {
             heartbeat: Heartbeat {
                 start: None,
                 last: None,
             },
+            send_error: None,
             requested: number,
             car,
             plan,
             grid: None,
             schedule: None,
+            pit_ended: false,
             sequence: 0,
             results: None,
             tcp,
@@ -224,12 +241,33 @@ impl Peer {
         }
         for _ in 0..64 {
             match self.incoming.try_recv() {
+                Ok(frame) if frame.is_empty() => {
+                    return Err(io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        "Empty server frame.",
+                    ));
+                }
+                Ok(frame) if frame[0] == 0x40 => {
+                    // A weekend reset can change the circuit.
+                    return Err(io::Error::other(
+                        "The server reset the weekend. Check the circuit and start a new group.",
+                    ));
+                }
                 Ok(frame) if frame[0] == 63 => self.grid = Some(frame),
                 Ok(frame) if frame[0] == 0x3e => {
                     // The first connection supplies the group clock and final order.
                     let Some((clock, _)) = &self.schedule else {
                         continue;
                     };
+                    // The result count includes all sessions through the
+                    // current index. An empty table only clears the display.
+                    if matches!(clock.kind, 0 | 4)
+                        && frame
+                            .get(1)
+                            .is_some_and(|&count| count.checked_sub(1) == Some(clock.index))
+                    {
+                        self.pit_ended = true;
+                    }
                     if outside.is_none() || clock.kind != 10 || clock.present & 8 == 0 {
                         continue;
                     }
@@ -242,18 +280,38 @@ impl Peer {
                 Ok(frame) => {
                     let clock = Schedule::decode(&frame)
                         .ok_or_else(|| io::Error::other("Invalid session clock."))?;
-                    if clock.present != 0 {
-                        self.schedule = Some((clock, frame));
+                    // A clock without markers resets the schedule. Do not use
+                    // the previous pit session to authorize a roster change.
+                    if clock.present == 0
+                        && self
+                            .schedule
+                            .as_ref()
+                            .is_some_and(|(s, _)| s.index == clock.index)
+                    {
+                        return Err(io::Error::other(
+                            "The server restarted the session. Start a new group.",
+                        ));
                     }
+                    if self
+                        .schedule
+                        .as_ref()
+                        .is_none_or(|(s, _)| s.index != clock.index)
+                    {
+                        self.pit_ended = false;
+                    }
+                    self.schedule = (clock.present != 0).then_some((clock, frame));
                 }
                 Err(mpsc::TryRecvError::Empty) => break,
                 Err(_) => {
-                    return Err(io::Error::other(format!(
-                        "Car #{} lost the connection.",
-                        self.car.number
-                    )))
+                    return Err(io::Error::new(
+                        io::ErrorKind::ConnectionAborted,
+                        format!("Car #{} lost the connection.", self.car.number),
+                    ))
                 }
             }
+        }
+        if let Some(error) = self.send_error.take() {
+            return Err(error);
         }
         let mut bytes = [0; 2048];
         for _ in 0..256 {
@@ -281,17 +339,49 @@ impl Peer {
         }
         self.heartbeat
             .ready(Instant::now())
-            .map_err(|e| io::Error::other(format!("Car #{}: {e}", self.car.number)))
+            .map_err(|e| io::Error::new(e.kind(), format!("Car #{}: {e}", self.car.number)))
     }
     pub fn send(&mut self, motion: bool, bytes: &[u8]) -> io::Result<()> {
-        if motion {
-            self.udp.send(bytes)?;
-            self.sequence = self.sequence.wrapping_add(1);
-            Ok(())
+        // A reply borrows the field. Finish the batch for the other cars
+        // and process a lost connection at the next poll boundary.
+        if self.send_error.is_some() {
+            return Ok(());
+        }
+        let sent = if motion {
+            self.udp
+                .send(bytes)
+                .map(|_| self.sequence = self.sequence.wrapping_add(1))
         } else {
             self.tcp.write_all(bytes)
+        };
+        match sent {
+            Err(e)
+                if connection_lost(&e)
+                    && self.grid.is_none()
+                    && self
+                        .schedule
+                        .as_ref()
+                        .is_some_and(|(s, _)| matches!(s.kind, 0 | 4)) =>
+            {
+                self.send_error = Some(e);
+                Ok(())
+            }
+            result => result,
         }
     }
+}
+
+pub(super) fn connection_lost(error: &io::Error) -> bool {
+    use io::ErrorKind::*;
+    matches!(
+        error.kind(),
+        ConnectionAborted
+            | ConnectionReset
+            | BrokenPipe
+            | NotConnected
+            | TimedOut
+            | ConnectionRefused
+    )
 }
 
 // Use the relay on the first socket. Do not feed the local field back
@@ -362,6 +452,8 @@ impl Outside {
 }
 #[cfg(test)]
 mod entry;
+#[cfg(test)]
+mod loss;
 
 #[cfg(test)]
 mod tests {
@@ -383,12 +475,20 @@ mod tests {
         next[0] = 0x28;
         next[1] = 1;
         next[27] = 4;
-        tx.send(next).unwrap();
-        tx.send(vec![0x3e, 0]).unwrap();
-        tx.send(result).unwrap();
+        let mut restart = vec![0; 32];
+        restart[0] = 0x28;
+        restart[27] = 10;
         let until = Instant::now() + Duration::from_secs(2);
         let stop = AtomicBool::new(false);
-        assert!(wait_for_results(&rx, 0, &stop, until).is_none());
+        for boundary in [next, restart, vec![0x40]] {
+            let (sender, receiver) = mpsc::channel();
+            sender.send(boundary).unwrap();
+            sender.send(result.clone()).unwrap();
+            assert!(wait_for_results(&receiver, 0, &stop, until).is_none());
+            assert_eq!(receiver.try_recv().unwrap(), result);
+        }
+        tx.send(vec![0x3e, 0]).unwrap();
+        tx.send(result).unwrap();
         assert!(wait_for_results(&rx, 0, &AtomicBool::new(true), until).is_none());
         assert!(
             wait_for_results(&rx, 0, &stop, Instant::now() - Duration::from_millis(1)).is_none()

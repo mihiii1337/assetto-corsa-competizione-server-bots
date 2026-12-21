@@ -29,6 +29,7 @@ pub(super) struct Roster<'a, 'env> {
     origin: Instant,
     revision: u64,
     result: Result<String, String>,
+    last_loss: String,
 }
 
 impl<'a, 'env> Roster<'a, 'env> {
@@ -50,15 +51,54 @@ impl<'a, 'env> Roster<'a, 'env> {
             origin,
             revision: 0,
             result: Ok(String::new()),
+            last_loss: String::new(),
         }
     }
 
     pub fn status(&self, row: &mut Value) {
+        if !self.last_loss.is_empty() {
+            row["lastDisconnect"] = self.last_loss.as_str().into();
+        }
         row["rosterRevision"] = self.revision.into();
         row["rosterError"] = self.result.is_err().into();
         row["rosterMessage"] = match &self.result {
             Ok(s) | Err(s) => s.as_str().into(),
         };
+    }
+
+    /// A lost connection does not acknowledge a pending operator request.
+    /// Remove the affected cars only between batches in an open pit session.
+    pub fn disconnect(
+        &mut self,
+        state: &Run,
+        active: &mut Active<'_>,
+        peers: &mut Vec<Peer>,
+        outside: &mut Outside,
+        lost: Vec<(usize, io::Error)>,
+    ) -> io::Result<()> {
+        if !can_change(state, active, peers) {
+            return Err(lost.into_iter().next().unwrap().1);
+        }
+        let pits = active.pits().map_err(io::Error::other)?;
+        let mut messages = Vec::new();
+        for (i, error) in lost.into_iter().rev() {
+            let number = peers[i].car.number;
+            pits.leave(state.epoch, number).map_err(io::Error::other)?;
+            peers.remove(i);
+            let reason = if error.kind() == io::ErrorKind::TimedOut {
+                "connection timeout"
+            } else {
+                "connection closed"
+            };
+            messages.push(format!("#{number} ({reason})"));
+        }
+        outside.set_local(peers.iter().map(|p| p.car.local_car()).collect());
+        self.last_loss = format!(
+            "Last disconnect at step {}: {}.",
+            state.tick,
+            messages.join(", ")
+        );
+        Ok(())
     }
 
     pub fn poll(
@@ -106,19 +146,10 @@ impl<'a, 'env> Roster<'a, 'env> {
         let epoch = match request {
             RosterChange::Add { epoch } | RosterChange::Remove { epoch, .. } => epoch,
         };
-        let pits = active.pits()?;
-        if epoch != state.epoch
-            || state.finished
-            || pits.phase() != "open"
-            || peers
-                .iter()
-                .any(|p| !same_session(p, state.index, state.kind))
-        {
+        if epoch != state.epoch || !can_change(state, active, peers) {
             return Err("The session changed. Check the driver list.".into());
         }
-        if let Some(limit) = &pits.session.closing {
-            limit.check_roster(state.tick)?;
-        }
+        let pits = active.pits()?;
         if let Some(task) = ready {
             let mut peer = task
                 .map_err(|_| "The connection task stopped.")?
@@ -190,8 +221,26 @@ impl<'a, 'env> Roster<'a, 'env> {
     }
 }
 
+fn can_change(state: &Run, active: &Active<'_>, peers: &[Peer]) -> bool {
+    let Active::Pits(_, pits) = active else {
+        return false;
+    };
+    !state.finished
+        && matches!(state.kind, 0 | 4)
+        && pits.phase() == "open"
+        && pits
+            .session
+            .closing
+            .as_ref()
+            .is_none_or(|limit| limit.check_roster(state.tick).is_ok())
+        && peers
+            .iter()
+            .all(|p| same_session(p, state.index, state.kind))
+}
+
 fn same_session(peer: &Peer, index: u8, kind: u8) -> bool {
-    peer.grid.is_none()
+    !peer.pit_ended
+        && peer.grid.is_none()
         && peer
             .schedule
             .as_ref()
