@@ -3122,6 +3122,55 @@ fn keep_room_for_the_outside_car_when_a_turn_report_arrives_late() {
     }
 }
 
+#[test]
+fn keep_the_rear_gap_when_the_partner_enters_before_a_slower_pass() {
+    let course = ClosedCourse::mixed().unwrap();
+    // The outside car gains less than 10 m/s at the formation limit.
+    // The other car in the row enters the lane as it straightens.
+    for (station, change, outside, cancel, turn, phase) in [
+        (
+            144.694825,
+            (0.593936, 1.047023, 15.089007, 0.803361),
+            (24.233461, 2.059204, 29.179800),
+            1.888016,
+            (1181, 0.157),
+            1,
+        ),
+        (
+            137.718370,
+            (0.459543, 0.903259, 15.329744, 0.835897),
+            (24.187265, 2.078197, 28.310316),
+            1.926362,
+            (1356, 0.013),
+            1,
+        ),
+    ] {
+        for slot in [1, 2] {
+            for age in [4, 28] {
+                let mut field = AssignedField::new(&course, &[slot, 3, 4]).unwrap();
+                let run = simulate_reports(
+                    &mut field,
+                    slot,
+                    station,
+                    change,
+                    false,
+                    Reports {
+                        relay_age_steps: Some(age),
+                        steps: 14 * HZ,
+                        cancel_after_s: Some(cancel - change.1),
+                        outside_turn: Some(turn),
+                        ..Reports::new(8, Some(phase))
+                    },
+                    Some(outside),
+                );
+                let case = format!("slot {slot}, station {station}, age {age}");
+                assert_eq!(run.contact_ticks, 0, "{case}");
+                assert!(run.min_follow_m > 6., "{case}");
+            }
+        }
+    }
+}
+
 struct Reports {
     relay_age_steps: Option<u32>,
     require_previous_report: bool,

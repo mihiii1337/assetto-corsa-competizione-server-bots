@@ -712,8 +712,14 @@ The outside car can draw level before the local driver can get a 9 m lead over t
 
 - The local driver must be off the brake. The other car in the row must be moving towards the local lane. Both observed cars must be in the report.
 - At the current speeds, the local car must have more than 6 m of lead when the other car enters its lane.
-- The outside car must gain at least 12 m/s on the other car in the row. At the formation speed limit, the outside car must go from level to 6 m ahead in 0.6 s or less.
-- The driver checks the estimated 9 m lead at the formation speed limit. If the local car is more than 0.3 m/s below this limit, the driver also checks the lead at its current speed. It must gain on the other car in the row and get at least 9 m ahead without acceleration. The other speed and brake limits still apply. The estimate does not guarantee the actual gap.
+- The outside car must gain at least 12 m/s on the other car in the row.
+- The driver checks the estimated 9 m lead at the formation speed limit. The other speed and brake limits still apply. The estimate does not guarantee the actual gap.
+
+At the formation speed limit, calculate the time for the outside car to go from level to 6 m ahead.
+
+- If the time is 0.6 s or less, check the current speed of the local car. If it is more than 0.3 m/s below the limit, the local car must gain on the other car in the row and get at least 9 m ahead without acceleration.
+- If the time is more than 0.6 s, start the correction only with a new measurement. There must be no indication of a turn by the other car in the row. Keep enough side clearance for the rear of the outside car to move towards the local car if it starts to turn away. The outside car must reach 6 m ahead within 2 s from its current position at the formation speed limit.
+- For this slower pass, subtract 0.3 m/s from the lower of the current forward speed and the formation speed limit. At this speed, the local car must gain on the other car in the row. That car must enter the lane before the outside car draws level. The local car must have a lead of more than 6 m at entry and at least 9 m when the outside car is 6 m ahead.
 
 For a fast outside pass, the driver can prepare to coast before it has the usual 0.30 m of clearance behind the car. To calculate clearance, subtract the sum of the two half-lengths from the distance between the car centres along the road. This clearance must be positive. The calculation does not include the effect of heading on the position of the corners. The driver calculates the lead again at 0.3 m/s below its current speed. It must have more than 0.30 m of clearance when the outside car is 6 m behind. It must have at least 9 m of lead when the outside car is 6 m ahead.
 

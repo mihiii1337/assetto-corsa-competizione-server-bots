@@ -534,19 +534,27 @@ impl OutsideCar {
         if self.can_open_row(lead, forward, 0., PACE) {
             return lead + (PACE - forward) * entry > ROW_M;
         }
-        // A fast outside car can draw level before we open the full
-        // row gap. Allow at most three response intervals to get 6 m
-        // ahead. Require 6 m at lane entry at our actual speed.
-        self.speed - PACE >= FAST_PASS_MPS
-            && unbraked_speed.is_some_and(|speed| {
-                // A missing report can cause a short brake input. When
-                // both cars are visible again, use the actual speed
-                // below the coast margin. Do not assume acceleration.
-                let at_pace = speed >= PACE - COAST_MARGIN_MPS;
-                lead + (speed - forward) * entry > STOP_GAP_M
-                    && (at_pace
-                        || (speed > forward && self.can_open_row(lead, forward, STOP_GAP_M, speed)))
-            })
+        unbraked_speed.is_some_and(|speed| {
+            // If the outside car needs more than 0.6 s to gain 6 m,
+            // require the whole remaining pass within the 2 s preview.
+            // With the coast margin, the partner must enter before the
+            // outside car draws level. Check both leads at this speed.
+            if self.speed - PACE < FAST_PASS_MPS {
+                let coast = speed.min(PACE) - COAST_MARGIN_MPS;
+                return STOP_GAP_M - self.gap <= 2. * (self.speed - PACE)
+                    && coast > forward
+                    && entry * (self.speed - coast) < -self.gap
+                    && lead + (coast - forward) * entry > STOP_GAP_M
+                    && self.can_open_row(lead, forward, STOP_GAP_M, coast);
+            }
+            // A missing report can cause a short brake input. When
+            // both cars are visible again, use the actual speed
+            // below the coast margin. Do not assume acceleration.
+            let at_pace = speed >= PACE - COAST_MARGIN_MPS;
+            lead + (speed - forward) * entry > STOP_GAP_M
+                && (at_pace
+                    || (speed > forward && self.can_open_row(lead, forward, STOP_GAP_M, speed)))
+        })
     }
 
     // Try to get a full row gap when the outside car draws level.
@@ -1868,7 +1876,20 @@ impl RollingField {
                             forward,
                             space,
                             closing,
-                            (moves_across && brake == 0.).then_some(along),
+                            // A slower pass needs a new report without
+                            // a partner turn. Leave room for the outside
+                            // tail if that car turns between reports.
+                            (moves_across
+                                && brake == 0.
+                                && (car.speed - PACE >= FAST_PASS_MPS
+                                    || (report.measured
+                                        && !inferred
+                                        && room_for_tail(
+                                            traffic[1 - report.index],
+                                            car.speed,
+                                            car.margin,
+                                        ))))
+                            .then_some(along),
                         ) {
                             Some(GapMode::EarlyEntry)
                         } else {
@@ -2374,8 +2395,38 @@ mod tests {
         assert!(reserve(GapMode::FullRow, forward).is_none());
         assert!(reserve(GapMode::RelayEntry, forward).is_none());
         assert!(reserve(GapMode::EarlyEntry, PACE - 2.5).is_none());
+        // With a slower pass, entry after the cars draw level is too late.
+        assert!(car.enters_first(5.2, forward, 0.6, 0.8, Some(PACE)));
         car.speed -= 0.01;
-        assert!(!car.enters_first(5.2, forward, 0.4, 0.8, Some(PACE)));
+        assert!(!car.enters_first(5.2, forward, 0.6, 0.8, Some(PACE)));
+        assert!(car.enters_first(5.2, forward, 0.4, 0.8, Some(PACE)));
+    }
+
+    #[test]
+    fn check_both_gaps_before_a_slower_outside_pass() {
+        let car = OutsideCar {
+            number: 20,
+            speed: PACE + 9.5,
+            gap: -13.,
+            margin: 0.03,
+            offset: 2.03,
+        };
+        let forward = PACE - 2.5;
+        // At the formation limit the outside car needs 2 s to get
+        // 6 m ahead. The lead at level is less than 9 m.
+        assert!(!car.can_open_row(5.2, forward, 0., PACE));
+        let entry =
+            |car: &OutsideCar, space, speed| car.enters_first(5.2, forward, space, 0.8, speed);
+        assert!(entry(&car, 0.4, Some(PACE)));
+        assert!(!entry(&car, 0.4, None));
+        assert!(!entry(&OutsideCar { gap: -13.01, ..car }, 0.4, Some(PACE)));
+        // At the lower speed we gain 2.2 m/s. After 0.35 s the
+        // lead is only 5.97 m. At 1.35 s the outside car has passed.
+        assert!(!entry(&car, 0.28, Some(PACE)));
+        assert!(!entry(&car, 1.08, Some(PACE)));
+        // A loss of 0.3 m/s still gives 6.15 m at entry after
+        // 0.5 s, but less than 9 m at the end of the pass.
+        assert!(!entry(&car, 0.4, Some(PACE - 0.3)));
     }
 
     #[test]
@@ -2946,6 +2997,45 @@ mod tests {
                 .rear_reserve
                 .is_some_and(|plan| plan.mode == GapMode::EarlyEntry));
         }
+    }
+
+    #[test]
+    fn require_a_new_straight_approach_for_the_slower_pass() {
+        use crate::rolling::{EntryTurn, TrafficStep};
+        let starts = |step, offset| {
+            let (mut field, mut partner) = straight_with_a_rear_row(320.);
+            let [x, y] = field.samples()[0].center;
+            partner.center = [x - 5.4, y - 2.4];
+            partner.velocity = [15.1, 0.8];
+            partner.yaw = 0.8_f64.atan2(15.1);
+            let outside = Body {
+                center: [x - 6.5, y + offset],
+                velocity: [29., 0.],
+                ..Vehicle::default().body()
+            };
+            field.form_commands(&[0.; 3], &[partner, outside], &[2, 200], step);
+            field.positions[0].rear_reserve.is_some()
+        };
+        let estimates = |rate_rps| {
+            [
+                EntryTurn {
+                    server_id: 12,
+                    rate_rps,
+                    age_s: 0.01,
+                },
+                EntryTurn {
+                    server_id: 17,
+                    ..EntryTurn::default()
+                },
+            ]
+        };
+        let straight = estimates(0.);
+        let turning = estimates(-0.05);
+        // At 29 m/s the outside tail can move about 0.048 m.
+        assert!(starts(TrafficStep::Relay(&[], &straight), 2.05));
+        assert!(!starts(TrafficStep::Relay(&[], &straight), 2.04));
+        assert!(!starts(TrafficStep::Relay(&[], &turning), 2.05));
+        assert!(!starts(TrafficStep::Projected, 2.05));
     }
 
     #[test]
