@@ -370,6 +370,17 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "Requires a local game installation and a complete measured profile"]
+    fn measured_profile_matches_installed_line() {
+        let path = |key| PathBuf::from(std::env::var_os(key).unwrap());
+        let root = path("ACC_BOT_TEST_PROFILE");
+        let game = path("ACC_BOT_TEST_GAME");
+        let track = Track::from_id(root.file_name().unwrap().to_str().unwrap()).unwrap();
+        let (_, key) = prepare(&root, &game, track).unwrap();
+        assert!(key.check(&root.join(track.cache())).unwrap());
+    }
+
+    #[test]
     fn profile_check_requires_the_same_build_as_the_bridge() {
         let bridge = include_str!("../../rust-bridge/src/installation.rs");
         let build = bridge
@@ -437,7 +448,12 @@ mod tests {
                     checkpoints: hashes,
                     ..cached.identity.clone()
                 },
-                nodes: cached.scene.lane.nodes.0,
+                nodes: cached
+                    .scene
+                    .lane
+                    .calibration
+                    .as_ref()
+                    .map_or(cached.scene.lane.nodes.0, |c| c.columns[0].len()),
                 drivers: roster(&p.departures).unwrap(),
             };
             assert!(want.matches_data(cached));
@@ -512,7 +528,7 @@ mod tests {
         let models: BTreeMap<_, _> = (1..=24)
             .map(|i| (i, json!({"carId":i,"carModel":6,"raceNumber":100+i})))
             .collect();
-        let mut record = json!({"identity":identity,"scene":{"lane":{"nodes":vec![0;11],"metadataU32":vec![[0];11],"cacheSHA256":"line","flag78":0},
+        let mut record = json!({"identity":identity,"scene":{"lane":{"length":100.,"nodes":vec![0;11],"metadataU32":vec![[0];11],"cacheSHA256":"line","flag78":0},
             "routes":{"pit":1},"merge":[1],"pit_grid":[1],"surfaces":[1],"environment":{"temp":1},"brakes":[1],
             "models":models}});
         let save = |v: &Value| {
@@ -532,6 +548,16 @@ mod tests {
         want.nodes += 1;
         assert!(!want.matches(&path));
         want.nodes -= 1;
+        let mut invalid = measured.clone();
+        invalid["scene"]["lane"]
+            .as_object_mut()
+            .unwrap()
+            .remove("length");
+        save(&invalid);
+        assert!(!want.matches(&path));
+        invalid["scene"]["lane"]["length"] = json!(0.);
+        save(&invalid);
+        assert!(!want.matches(&path));
         for field in ["nodes", "metadataU32"] {
             let mut mixed = measured.clone();
             mixed["scene"]["lane"][field] = record["scene"]["lane"][field].clone();
@@ -646,6 +672,7 @@ struct Calibration {
 }
 #[derive(Deserialize)]
 struct Lane {
+    length: f64,
     calibration: Option<Calibration>,
     #[serde(default)]
     nodes: Items,
@@ -657,6 +684,9 @@ struct Lane {
 }
 impl Lane {
     fn matches_count(&self, nodes: usize) -> bool {
+        if !(11..=12000).contains(&nodes) || !self.length.is_finite() || self.length <= 0. {
+            return false;
+        }
         match &self.calibration {
             Some(data) => {
                 self.nodes.0 == 0
