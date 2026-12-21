@@ -443,6 +443,47 @@ fn start_race(servers: &mut [Server]) {
     }
 }
 
+fn race_results(numbers: &[u8]) -> Vec<u8> {
+    let mut table = practice_results()[2..].to_vec();
+    table[1] = 9;
+    let mut tail = [0; 23];
+    tail[18] = 10;
+    table.extend(tail);
+    table.extend([0, 0, 0, 0, 0, 1, numbers.len() as u8, 0]);
+    for &n in numbers {
+        table.extend([100 + n, 0, n, 0]);
+        table.extend([0; 30]);
+    }
+    table.extend([1, 0]);
+    table
+}
+
+#[test]
+fn collect_previous_write_errors_even_if_the_first_peer_already_has_the_order() {
+    for failed in [0, 1] {
+        let (mut peers, _servers): (Vec<_>, Vec<_>) = (1..=3).map(|i| car(i, 10)).unzip();
+        let frame = race_clock(6);
+        for p in &mut peers {
+            p.grid = Some(vec![63, 3]);
+            p.schedule = Some((Schedule::decode(&frame).unwrap(), frame.clone()));
+        }
+        peers[failed].tcp.shutdown(Shutdown::Write).unwrap();
+        peers[failed].send(false, &[1, 0, 1], "green").unwrap();
+        // Put the table in the reader queue before the next poll.
+        let (tx, rx) = mpsc::channel();
+        peers[0].incoming = rx;
+        let survivor = if failed == 0 { 72 } else { 71 };
+        tx.send(race_results(&[73, survivor])).unwrap();
+        let poll = poll_group(&mut peers, false, Instant::now(), &mut Outside::default()).unwrap();
+        assert_eq!(poll.lost.len(), 1);
+        assert_eq!(poll.lost[0].0, failed);
+        assert!(connection_lost(&poll.lost[0].1));
+        let (_, order) = poll.order.unwrap();
+        assert_eq!(order.len(), 2);
+        assert_eq!(order[1].number, u16::from(survivor));
+    }
+}
+
 #[test]
 fn report_a_failed_write_on_the_last_race_batch() {
     use super::super::{transmit, Reply};
@@ -573,18 +614,7 @@ fn keep_racing_after_the_first_driver_and_the_leader_disconnect() {
                 assert_eq!(row["rosterError"], true);
                 assert_eq!(row["connected"], 2);
                 // Only the new first connection receives the final order.
-                let mut table = practice_results()[2..].to_vec();
-                table[1] = 9;
-                let mut tail = [0; 23];
-                tail[18] = 10;
-                table.extend(tail);
-                table.extend([0, 0, 0, 0, 0, 1, 2, 0]);
-                for n in [73, 72] {
-                    table.extend([100 + n, 0, n, 0]);
-                    table.extend([0; 30]);
-                }
-                table.extend([1, 0]);
-                send_frame(&mut servers[1], &table);
+                send_frame(&mut servers[1], &race_results(&[73, 72]));
             }
             5 if row["serverResults"] == true => {
                 assert_eq!(row["cars"][0]["number"], 73);
