@@ -1876,13 +1876,20 @@ impl RollingField {
                             forward,
                             space,
                             closing,
-                            // Start a slower pass only on a new report
-                            // without a turn estimate for the partner.
+                            // A slower pass needs a new report without
+                            // a partner turn. Leave room for the outside
+                            // tail if that car turns between reports.
                             (moves_across
                                 && brake == 0.
                                 && (car.speed - PACE >= FAST_PASS_MPS
-                                    || (report.measured && !inferred)))
-                                .then_some(along),
+                                    || (report.measured
+                                        && !inferred
+                                        && room_for_tail(
+                                            traffic[1 - report.index],
+                                            car.speed,
+                                            car.margin,
+                                        ))))
+                            .then_some(along),
                         ) {
                             Some(GapMode::EarlyEntry)
                         } else {
@@ -2995,14 +3002,14 @@ mod tests {
     #[test]
     fn require_a_new_straight_approach_for_the_slower_pass() {
         use crate::rolling::{EntryTurn, TrafficStep};
-        let starts = |step| {
+        let starts = |step, offset| {
             let (mut field, mut partner) = straight_with_a_rear_row(320.);
             let [x, y] = field.samples()[0].center;
             partner.center = [x - 5.4, y - 2.4];
             partner.velocity = [15.1, 0.8];
             partner.yaw = 0.8_f64.atan2(15.1);
             let outside = Body {
-                center: [x - 6.5, y + 2.05],
+                center: [x - 6.5, y + offset],
                 velocity: [29., 0.],
                 ..Vehicle::default().body()
             };
@@ -3024,9 +3031,11 @@ mod tests {
         };
         let straight = estimates(0.);
         let turning = estimates(-0.05);
-        assert!(starts(TrafficStep::Relay(&[], &straight)));
-        assert!(!starts(TrafficStep::Relay(&[], &turning)));
-        assert!(!starts(TrafficStep::Projected));
+        // At 29 m/s the outside tail can move about 0.048 m.
+        assert!(starts(TrafficStep::Relay(&[], &straight), 2.05));
+        assert!(!starts(TrafficStep::Relay(&[], &straight), 2.04));
+        assert!(!starts(TrafficStep::Relay(&[], &turning), 2.05));
+        assert!(!starts(TrafficStep::Projected, 2.05));
     }
 
     #[test]
