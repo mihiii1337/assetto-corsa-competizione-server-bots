@@ -7,6 +7,13 @@ use crate::{
     world::{WorldBuilder, WorldEntry},
 };
 use serde_json::Value as Json;
+pub(super) fn qualifying_circuit(header: &Json) -> Result<Circuit> {
+    if header["sessionType"] != "Qualifying" {
+        return Err(INVALID);
+    }
+    Circuit::from_id(header["trackName"].as_str().ok_or(INVALID)?).ok_or(INVALID)
+}
+
 fn f(v: &Json) -> Result<f64> {
     v.as_f64().filter(|n| n.is_finite()).ok_or(INVALID)
 }
@@ -30,6 +37,7 @@ mod pits;
 #[cfg(test)]
 mod profile_tests;
 pub(super) struct Saved {
+    circuit: Circuit,
     pits: Option<Box<pits::Starts>>,
     entries: BTreeMap<(i32, i32), i32>,
     states: BTreeMap<i32, usize>,
@@ -127,7 +135,7 @@ impl Saved {
         let race = format!("{number}R.json");
         let header = game_json(&read(parent.join(format!("{number}H.json"))).map_err(|_| INVALID)?)
             .map_err(|_| INVALID)?;
-        if header["trackName"] != circuit.name() || header["sessionType"] != "Qualifying" {
+        if qualifying_circuit(&header)? != circuit {
             return Err(INVALID);
         }
         let manifest: BTreeMap<String, String> = serde_json::from_slice(
@@ -149,9 +157,9 @@ impl Saved {
             return Err(INVALID);
         }
         let race = bound(&parent.join(&race), &race)?;
-        Self::from_parts(bound(path, file)?, race, drivers)
+        Self::from_parts(circuit, bound(path, file)?, race, drivers)
     }
-    fn from_parts(physics: Json, race: Json, drivers: Json) -> Result<Self> {
+    fn from_parts(circuit: Circuit, physics: Json, race: Json, drivers: Json) -> Result<Self> {
         let mut entries = BTreeMap::new();
         for e in race["officialTiming"]["entryList"]
             .as_array()
@@ -174,6 +182,7 @@ impl Saved {
             }
         }
         Ok(Self {
+            circuit,
             entries,
             states,
             physics,
@@ -377,9 +386,7 @@ impl Simulator {
         match self.circuit {
             Circuit::Misano if early != file => return Err(INVALID),
             Circuit::Misano => (),
-            Circuit::Nurburgring => {
-                saved.pits = Some(Box::new(pits::Starts::load(&saved, file, early)?))
-            }
+            _ => saved.pits = Some(Box::new(pits::Starts::load(&saved, file, early)?)),
         }
         for id in self.drivers.keys() {
             saved.car(self.models.get(id).ok_or(INVALID)?, Some(1))?;

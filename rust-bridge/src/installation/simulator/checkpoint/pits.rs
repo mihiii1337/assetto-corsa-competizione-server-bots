@@ -1,9 +1,13 @@
-//! Read the prepared Nürburgring GP pit index. Validate every reference
+//! Read the selected circuit's pit index. Validate every reference
 //! against the original observations before permitting a pit assignment.
 use super::*;
 use serde::Deserialize;
 use std::collections::BTreeSet;
 
+#[cfg(test)]
+mod builder;
+
+#[cfg_attr(test, derive(serde::Serialize))]
 #[derive(Deserialize, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 #[serde(rename_all = "lowercase")]
 enum Source {
@@ -18,6 +22,7 @@ impl Source {
         }
     }
 }
+#[cfg_attr(test, derive(serde::Serialize))]
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct Files {
@@ -26,6 +31,7 @@ struct Files {
     physics_sha256: String,
     race_sha256: String,
 }
+#[cfg_attr(test, derive(serde::Serialize))]
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct Driver {
@@ -35,6 +41,7 @@ struct Driver {
     source_set: Source,
     source_car_id: i32,
 }
+#[cfg_attr(test, derive(serde::Serialize))]
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct Slot {
@@ -45,6 +52,7 @@ struct Slot {
     source_set: Source,
     source_car_id: i32,
 }
+#[cfg_attr(test, derive(serde::Serialize))]
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct Index {
@@ -65,12 +73,20 @@ struct Map {
     cars: Vec<Garage>,
 }
 
+const BOX_TOLERANCE_M: f64 = 0.5;
+
 fn distance(a: [f64; 3], b: [f64; 3]) -> f64 {
     (a[0] - b[0]).hypot(a[1] - b[1]).hypot(a[2] - b[2])
 }
 
 impl Files {
-    fn read(&self, root: &Path, path: &Path, folder: &str) -> Result<(Json, Json)> {
+    fn read(
+        &self,
+        root: &Path,
+        path: &Path,
+        folder: &str,
+        circuit: Circuit,
+    ) -> Result<(Json, Json)> {
         let prefix = path
             .file_name()
             .and_then(|f| f.to_str())
@@ -94,9 +110,7 @@ impl Files {
             game_json(&data).map_err(|_| INVALID)
         };
         let header = load('H', None)?;
-        if header["trackName"] != Circuit::Nurburgring.name()
-            || header["sessionType"] != "Qualifying"
-        {
+        if qualifying_circuit(&header)? != circuit {
             return Err(INVALID);
         }
         Ok((
@@ -121,23 +135,32 @@ impl Starts {
     }
     pub(super) fn load(base: &Saved, file: &Path, early: &Path) -> Result<Self> {
         let root = file.parent().and_then(Path::parent).ok_or(INVALID)?;
-        let read = |name: &str| crate::reference_files::read(root.join(name)).map_err(|_| INVALID);
-        let index: Index =
-            serde_json::from_slice(&read("pit-starts.private.json")?).map_err(|_| INVALID)?;
+        let bytes = read(root.join("pit-starts.private.json")).map_err(|_| INVALID)?;
+        Self::from_index(base, file, early, &bytes)
+    }
+    fn from_index(base: &Saved, file: &Path, early: &Path, bytes: &[u8]) -> Result<Self> {
+        let root = file.parent().and_then(Path::parent).ok_or(INVALID)?;
+        let index: Index = serde_json::from_slice(bytes).map_err(|_| INVALID)?;
+        if index.version != 1 || index.track != base.circuit {
+            return Err(INVALID);
+        }
         let map: Map =
-            serde_json::from_slice(&read("garage.private.json")?).map_err(|_| INVALID)?;
-        let (p, r) = index.baseline.read(root, file, "checkpoint")?;
+            serde_json::from_slice(&read(root.join("garage.private.json")).map_err(|_| INVALID)?)
+                .map_err(|_| INVALID)?;
+        let (p, r) = index
+            .baseline
+            .read(root, file, "checkpoint", base.circuit)?;
         if p != base.physics || r != base.race {
             return Err(INVALID);
         }
-        let (p, r) = index.early.read(root, early, "session-start/checkpoint")?;
-        let early = Saved::from_parts(p, r, Json::Null)?;
+        let (p, r) = index
+            .early
+            .read(root, early, "session-start/checkpoint", base.circuit)?;
+        let early = Saved::from_parts(base.circuit, p, r, Json::Null)?;
         Self::validate(base, early, index, map)
     }
     fn validate(base: &Saved, early: Saved, index: Index, map: Map) -> Result<Self> {
-        if index.version != 1
-            || index.track != Circuit::Nurburgring
-            || index.drivers.len() != 24
+        if index.drivers.len() != 24
             || index.pit_slots.len() != 25
             || map.cars.len() != 25
             || base.drivers["cars"]
@@ -194,7 +217,7 @@ impl Starts {
             let expected = *boxes
                 .get(&usize::try_from(id).map_err(|_| INVALID)?)
                 .ok_or(INVALID)?;
-            if distance(measured, expected) > 0.5 {
+            if distance(measured, expected) > BOX_TOLERANCE_M {
                 return Err(INVALID);
             }
         }
@@ -208,7 +231,7 @@ impl Starts {
             if slot.slot != i + 1
                 || slot.garage_car_id != i
                 || boxes.get(&i) != Some(&slot.position)
-                || distance(p, slot.position) > 0.5
+                || distance(p, slot.position) > BOX_TOLERANCE_M
                 || !(0. ..=1.).contains(&slot.progress)
                 || source.progress(slot.source_car_id)? != slot.progress
                 || !positions.insert(slot.progress.to_bits())

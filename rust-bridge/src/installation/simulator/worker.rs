@@ -120,13 +120,16 @@ struct Profile {
 impl Profile {
     fn verify(&self, circuit: Circuit, scene: &Path) -> io::Result<[String; 4]> {
         let root = &self.directory;
+        let cache = circuit.cache();
         if self.track != circuit
             || self.baseline.parent() != Some(root.join("checkpoint").as_path())
             || self.rolling.parent() != Some(root.join("flying/checkpoint").as_path())
             || match circuit {
                 Circuit::Misano => self.early != self.baseline,
-                Circuit::Nurburgring => {
-                    self.early.parent() != Some(root.join("session-start/checkpoint").as_path())
+                _ => {
+                    scene != root.join(&cache)
+                        || self.early.parent()
+                            != Some(root.join("session-start/checkpoint").as_path())
                 }
             }
         {
@@ -151,18 +154,16 @@ impl Profile {
         };
         let [bp, br] = save(&self.baseline)?;
         let [fp, fr] = save(&self.rolling)?;
-        if circuit == Circuit::Nurburgring {
+        if circuit != Circuit::Misano {
             let proof: Value = serde_json::from_slice(&reference_files::read(
                 root.join("provenance.private.json"),
             )?)?;
             let files = &proof["profileSha256"];
             if proof["version"] != 1
                 || proof["track"] != circuit.name()
-                || files["nurburgring.private.json.gz"] != hash(scene)?
+                || files[&cache] != hash(scene)?
             {
-                return Err(err(
-                    "The scene does not match the prepared Nürburgring GP profile",
-                ));
+                return Err(err("The scene does not match the selected circuit profile"));
             }
             // Use only fixed names and paths selected by the launcher. No reads from manifest paths.
             for file in [

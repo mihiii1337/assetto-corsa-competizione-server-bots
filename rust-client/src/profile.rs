@@ -17,33 +17,7 @@ use std::{
 const SUPPORTED_GAME_HASH: &str =
     "2b2679c269ad710f61ac5c0fe84439799f770c79535378bc98983268c1f937e0";
 
-#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(rename_all = "lowercase")]
-pub enum Track {
-    #[default]
-    Misano,
-    Nurburgring,
-}
-
-impl Track {
-    pub fn id(self) -> &'static str {
-        match self {
-            Self::Misano => "misano",
-            Self::Nurburgring => "nurburgring",
-        }
-    }
-
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Misano => "Misano",
-            Self::Nurburgring => "Nürburgring GP",
-        }
-    }
-
-    pub fn cache(self) -> String {
-        format!("{}.private.json.gz", self.id())
-    }
-}
+pub use reference_files::circuit::Circuit as Track;
 
 fn bad(msg: impl Into<String>) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, msg.into())
@@ -376,6 +350,24 @@ mod tests {
     use flate2::{write::GzEncoder, Compression};
     use serde_json::json;
     use std::{io::Write, time::SystemTime};
+
+    #[test]
+    #[ignore = "Requires an offline qualifying pair under ACC_BOT_TEST_QUALIFYING"]
+    fn measured_qualifying_pair_matches_the_selected_circuit() {
+        let root = PathBuf::from(std::env::var_os("ACC_BOT_TEST_QUALIFYING").unwrap());
+        let track = Track::from_id(&std::env::var("ACC_BOT_TEST_CIRCUIT").unwrap()).unwrap();
+        let base = checkpoint(&root, track).expect("Stationary qualifying field");
+        let flying = checkpoint(&root.join("flying"), track).expect("Moving qualifying field");
+        assert_eq!(base.entrants, flying.entrants);
+        assert_eq!(base.departures, flying.departures);
+        assert_eq!(base.departures.len(), 24);
+        assert_ne!(base.hashes, flying.hashes);
+        for other in Track::ALL {
+            if other != track {
+                assert!(checkpoint(&root, other).is_err());
+            }
+        }
+    }
 
     #[test]
     fn profile_check_requires_the_same_build_as_the_bridge() {
@@ -761,7 +753,7 @@ fn references(runtime: &Path, track: Track) -> io::Result<(Profile, Vec<String>)
     let grid = grid_reference(&dir, track)?;
     let early = match track {
         Track::Misano => base.path.clone(),
-        Track::Nurburgring => gp::verify(&dir, &base.path, &flying.path, &grid)?,
+        _ => gp::verify(track, &dir, &base.path, &flying.path, &grid)?,
     };
     Ok((
         Profile {

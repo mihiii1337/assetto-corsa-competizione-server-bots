@@ -1,4 +1,4 @@
-//! Verify the prepared Nürburgring GP folder before using its pit references.
+//! Verify a measured circuit folder before using its pit references.
 use super::{bad, check_header, file_hash, json, physics_file, rows, sibling, Track};
 use crate::reference_files;
 use serde::Deserialize;
@@ -7,8 +7,6 @@ use std::{
     io,
     path::{Path, PathBuf},
 };
-
-const TRACK: Track = Track::Nurburgring;
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -33,24 +31,30 @@ impl Manifest {
             || (copied && self.input_sha256.get(&name) != Some(&digest))
         {
             return Err(bad(format!(
-                "The Nürburgring GP file {name} does not match the profile."
+                "The reference file {name} does not match the profile."
             )));
         }
         Ok(())
     }
 }
 
-pub(super) fn verify(dir: &Path, base: &Path, flying: &Path, grid: &Path) -> io::Result<PathBuf> {
+pub(super) fn verify(
+    track: Track,
+    dir: &Path,
+    base: &Path,
+    flying: &Path,
+    grid: &Path,
+) -> io::Result<PathBuf> {
     let mut manifest: Manifest =
         serde_json::from_reader(reference_files::open(dir.join("provenance.private.json"))?)?;
-    if manifest.version != 1 || manifest.track != TRACK {
-        return Err(bad("Invalid Nürburgring GP profile manifest."));
+    if manifest.version != 1 || manifest.track != track {
+        return Err(bad("Invalid circuit profile manifest."));
     }
     let early = physics_file(&dir.join("session-start/checkpoint"))?;
     if physics_file(&dir.join("race-start/grid-reference"))? != grid {
         return Err(bad("The race grid does not match its header."));
     }
-    check_header(&early, TRACK, "Qualifying")?;
+    check_header(&early, track, "Qualifying")?;
     for path in [base, flying, &early, grid] {
         for kind in ['H', 'P', 'R'] {
             manifest.check(dir, &sibling(path, kind), true)?;
@@ -72,16 +76,16 @@ pub(super) fn verify(dir: &Path, base: &Path, flying: &Path, grid: &Path) -> io:
     }
     let pits = dir.join("pit-starts.private.json");
     manifest.check(dir, &pits, false)?;
-    manifest.check(dir, &dir.join(TRACK.cache()), false)?;
+    manifest.check(dir, &dir.join(track.cache()), false)?;
     let pits = json(&pits)?;
     if !manifest.profile_sha256.is_empty()
         || pits["version"] != 1
-        || pits["track"] != TRACK.id()
+        || pits["track"] != track.id()
         || rows(&pits, "drivers")?.len() != 24
         || rows(&pits, "pitSlots")?.len() != 25
         || rows(&json(&dir.join("garage.private.json"))?, "cars")?.len() != 25
     {
-        return Err(bad("Invalid Nürburgring GP profile or pit references."));
+        return Err(bad("Invalid circuit profile or pit references."));
     }
     Ok(early)
 }

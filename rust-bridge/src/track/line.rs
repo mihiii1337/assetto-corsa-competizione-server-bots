@@ -64,25 +64,23 @@ struct Change {
     game_example: Option<f32>,
 }
 
+struct LoadedLine {
+    a: u64,
+    m: u64,
+    length: f64,
+    original_closed: u8,
+    reads: usize,
+    pos: usize,
+    count: usize,
+}
+
 impl WorldBuilder {
-    pub(super) fn load_line(
-        &mut self,
-        spline: u64,
-        blob: &[u8],
-        reference: Reference,
-    ) -> Result<Json> {
-        let hash = digest(blob);
+    fn read_installed_line(&mut self, spline: u64, blob: &[u8]) -> Result<LoadedLine> {
         let count = blob
             .get(4..8)
             .map(|s| u32::from_le_bytes(s.try_into().unwrap()) as usize)
             .ok_or(INVALID)?;
-        if blob.get(..4) != Some(&8u32.to_le_bytes())
-            || !(11..=16384).contains(&count)
-            || hash != reference.hash
-            || reference.nodes.len() != count
-            || reference.metadata.len() != count
-            || reference.flag78 > 1
-        {
+        if blob.get(..4) != Some(&8u32.to_le_bytes()) || !(11..=16384).contains(&count) {
             return Err(INVALID);
         }
         let stream = self.allocate(0x150)?;
@@ -136,8 +134,67 @@ impl WorldBuilder {
         if b.checked_sub(a) != Some((40 * count) as u64)
             || end.checked_sub(m) != Some((108 * count) as u64)
             || !length.is_finite()
-            || (reference.length - length).abs() >= 1e-7
+            || length <= 0.
         {
+            return Err(INVALID);
+        }
+        Ok(LoadedLine {
+            a,
+            m,
+            length,
+            original_closed,
+            reads: input.reads,
+            pos: input.pos,
+            count,
+        })
+    }
+
+    #[cfg(test)]
+    pub(crate) fn check_installed_line(
+        &mut self,
+        spline: u64,
+        blob: &[u8],
+    ) -> Result<(usize, f64)> {
+        let line = self.read_installed_line(spline, blob)?;
+        for i in 0..line.count {
+            let values = self.g.read::<[f64; 4]>(line.a + (40 * i) as u64)?;
+            if !values.into_iter().all(f64::is_finite) {
+                return Err(INVALID);
+            }
+        }
+        Ok((line.count, line.length))
+    }
+
+    pub(super) fn load_line(
+        &mut self,
+        spline: u64,
+        blob: &[u8],
+        reference: Reference,
+    ) -> Result<Json> {
+        let hash = digest(blob);
+        let count = blob
+            .get(4..8)
+            .map(|s| u32::from_le_bytes(s.try_into().unwrap()) as usize)
+            .ok_or(INVALID)?;
+        if blob.get(..4) != Some(&8u32.to_le_bytes())
+            || !(11..=16384).contains(&count)
+            || hash != reference.hash
+            || reference.nodes.len() != count
+            || reference.metadata.len() != count
+            || reference.flag78 > 1
+        {
+            return Err(INVALID);
+        }
+        let LoadedLine {
+            a,
+            m,
+            length,
+            original_closed,
+            reads,
+            pos,
+            count: loaded_count,
+        } = self.read_installed_line(spline, blob)?;
+        if loaded_count != count || (reference.length - length).abs() >= 1e-7 {
             return Err(INVALID);
         }
         let mut original = vec![[0u32; 27]; count];
@@ -199,7 +256,7 @@ impl WorldBuilder {
         }
         Ok(
             json!({"stockNodes":count,"cacheSHA256":hash,"lengthMeters":length,"closed":reference.flag78,
-            "stockReader":"0x346e310","fileBytes":blob.len(),"consumed":input.pos,"streamReads":input.reads,
+            "stockReader":"0x346e310","fileBytes":blob.len(),"consumed":pos,"streamReads":reads,
             "metadataSHA256":before,"metadataFirst":first,"optionalPitRoutesLoaded":0,"sceneMetadataRestored":true,
             "referenceSHA256":hash,"loaderClosedFlag":original_closed,"largestSceneHeightAdjustmentMeters":max_height,
             "raceMetadataSHA256":mounted,"fieldsComputedOrChangedByRaceStartup":changes}),

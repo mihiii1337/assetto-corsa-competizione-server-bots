@@ -5,20 +5,37 @@ use std::{
     path::{Path, PathBuf},
 };
 
-pub static PACK: &[u8] = include_bytes!(env!("LOCAL_REFERENCE_FILE"));
+static PACK: &[u8] = include_bytes!(env!("LOCAL_REFERENCE_FILE"));
+type Entries = std::collections::BTreeMap<Track, &'static [u8]>;
+static INDEX: std::sync::OnceLock<io::Result<Entries>> = std::sync::OnceLock::new();
+
 pub fn included() -> bool {
     !PACK.is_empty()
 }
 
+fn entries() -> io::Result<&'static Entries> {
+    INDEX
+        .get_or_init(|| reference_files::index(PACK))
+        .as_ref()
+        .map_err(|_| io::Error::other("Invalid Game Engine reference index."))
+}
+
+pub fn embedded(track: Track) -> bool {
+    included() && entries().is_ok_and(|data| data.contains_key(&track))
+}
+
+pub fn pack_for(track: Track) -> io::Result<&'static [u8]> {
+    entries()?.get(&track).copied().ok_or_else(|| {
+        io::Error::other(format!(
+            "No built-in Game Engine profile for {}.",
+            track.label()
+        ))
+    })
+}
+
 pub fn check_pack() -> io::Result<()> {
-    reference_files::mount(PACK)?;
-    for track in [Track::Misano, Track::Nurburgring] {
-        let dir = reference_files::folder(track.id());
-        if !reference_files::is_file(dir.join(track.cache()))
-            || !reference_files::is_file(dir.join("drivers.private.json"))
-        {
-            return Err(io::Error::other("Incomplete local Game Engine pack."));
-        }
+    for (&track, pack) in entries()? {
+        reference_files::check_entry(track, pack)?;
     }
     Ok(())
 }
@@ -36,8 +53,8 @@ pub fn executable(dir: &Path) -> PathBuf {
 }
 
 pub fn resolve(root: &Path, track: Track) -> io::Result<PathBuf> {
-    if included() {
-        check_pack()?;
+    if included() && entries()?.contains_key(&track) {
+        reference_files::mount(pack_for(track)?)?;
         return Ok(reference_files::folder(track.id()));
     }
     disk_folder(root, track)
@@ -58,6 +75,22 @@ pub(super) fn disk_folder(root: &Path, track: Track) -> io::Result<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn game_ids_match_the_server_catalog() {
+        let ids = misano_bridge::independent::circuit_files();
+        assert_eq!(ids.len(), Track::ALL.len());
+        for &(id, _) in ids {
+            let t = Track::from_id(id).unwrap();
+            assert_eq!(t.id(), id);
+            assert_eq!(t.label(), crate::circuits::label(id));
+            assert_eq!(serde_json::to_value(t).unwrap(), id);
+            assert_eq!(
+                serde_json::from_value::<Track>(serde_json::json!(id)).unwrap(),
+                t
+            );
+        }
+    }
 
     #[test]
     fn accept_the_installation_root_and_the_ac2_folder() {

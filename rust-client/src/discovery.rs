@@ -71,6 +71,10 @@ fn scene_exists(dir: &Path, track: Track, data: Option<&Path>) -> bool {
 }
 
 pub(super) fn has_inputs(dir: &Path, track: Track, root: &Path) -> bool {
+    scene_exists(dir, track, Some(root)) && profile_inputs(dir, track)
+}
+
+fn profile_inputs(dir: &Path, track: Track) -> bool {
     let save = |folder: &str, kinds: &str| {
         let Ok(files) = std::fs::read_dir(dir.join(folder)) else {
             return false;
@@ -89,7 +93,6 @@ pub(super) fn has_inputs(dir: &Path, track: Track, root: &Path) -> bool {
                 .chars()
                 .all(|kind| dir.join(folder).join(format!("{id}{kind}.json")).is_file())
     };
-    let gp = track == Track::Nurburgring;
     dir.join("drivers.private.json").is_file()
         && dir.join("driver-checkpoint-hashes.private.json").is_file()
         && dir.join("flying/drivers.private.json").is_file()
@@ -105,29 +108,21 @@ pub(super) fn has_inputs(dir: &Path, track: Track, root: &Path) -> bool {
         && save("checkpoint", "HPRU")
         && save("flying/checkpoint", "HPRU")
         && save("race-start/grid-reference", "HPR")
-        && (!gp
+        && (track == Track::Misano
             || (dir.join("provenance.private.json").is_file()
                 && dir.join("garage.private.json").is_file()
                 && dir.join("pit-starts.private.json").is_file()
                 && save("session-start/checkpoint", "HPRU")))
-        && scene_exists(dir, track, Some(root))
 }
 
 fn suggest_profiles(p: &mut Preferences, root: &Path) {
-    for (track, target) in [
-        (Track::Misano, &mut p.runtime),
-        (Track::Nurburgring, &mut p.nurburgring_runtime),
-    ] {
-        if !target.is_empty() {
+    for track in Track::ALL {
+        if !p.folder_for(track).is_empty() {
             continue;
         }
-        for base in ["profiles", "stock-mesh-local/tracks"] {
-            let dir = root.join(base).join(track.id());
-            if has_inputs(&dir, track, root) {
-                if let Some(path) = dir.to_str() {
-                    *target = path.to_owned();
-                    break;
-                }
+        if let Ok(dir) = super::bootstrap::disk_folder(root, track) {
+            if let Some(path) = dir.to_str() {
+                *p.folder_for_mut(track) = path.to_owned();
             }
         }
     }
@@ -145,42 +140,74 @@ pub(super) fn detect(p: &mut Preferences) {
             p.game = game;
         }
     }
-    if super::bootstrap::included() {
-        return;
-    }
     if let Ok(root) = data_dir() {
         suggest_profiles(p, &root);
     }
 }
 
-// Use file markers only. Do not read the game, saves or scene in the UI loop.
-pub(super) fn status(p: &Preferences) -> &'static str {
-    status_for(p, super::bootstrap::included())
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Status {
+    SelectGame,
+    MissingCircuit,
+    MissingProfile,
+    IncompleteProfile,
+    MissingCache,
+    Found,
 }
 
-fn status_for(p: &Preferences, included: bool) -> &'static str {
+impl Status {
+    pub(super) fn label(self) -> &'static str {
+        match self {
+            Self::SelectGame => "Select game",
+            Self::MissingCircuit => "Circuit not installed",
+            Self::MissingProfile => "Profile required",
+            Self::IncompleteProfile => "Incomplete profile",
+            Self::MissingCache => "Cache required",
+            Self::Found => "Local files found",
+        }
+    }
+
+    pub(super) fn problem(self, track: Track) -> Option<String> {
+        let name = track.label();
+        Some(match self {
+            Self::SelectGame => "Select the installed game.".into(),
+            Self::MissingCircuit => format!("Check that the game installation includes {name}."),
+            Self::MissingProfile | Self::IncompleteProfile => format!(
+                "Select a complete {name} profile in Advanced or put it in data/profiles/{}/.",
+                track.id()
+            ),
+            Self::MissingCache => format!("Put {} in the {name} profile folder.", track.cache()),
+            Self::Found => return None,
+        })
+    }
+}
+
+// Check file names only. The worker verifies the file contents.
+pub(super) fn status(p: &Preferences) -> Status {
+    status_for(p, super::bootstrap::embedded(p.track))
+}
+
+fn status_for(p: &Preferences, embedded: bool) -> Status {
     if !game_ready(p) {
-        return "Select game";
+        return Status::SelectGame;
     }
     if !has_line(Path::new(&p.game), p.track) {
-        return "Check circuit";
+        return Status::MissingCircuit;
     }
-    if included {
-        return "Local files found";
+    if embedded {
+        return Status::Found;
     }
     if p.folder().is_empty() {
-        return "Setup required";
+        return Status::MissingProfile;
     }
     let dir = profile::directory(Path::new(p.folder()), p.track);
-    if !dir.join("drivers.private.json").is_file()
-        || (p.track == Track::Nurburgring && !dir.join("provenance.private.json").is_file())
-    {
-        return "Setup required";
+    if !profile_inputs(&dir, p.track) {
+        return Status::IncompleteProfile;
     }
     if !scene_exists(&dir, p.track, data_dir().ok().as_deref()) {
-        return "Check cache";
+        return Status::MissingCache;
     }
-    "Local files found"
+    Status::Found
 }
 
 #[cfg(test)]
@@ -234,12 +261,12 @@ mod tests {
             track: Track::Nurburgring,
             ..Preferences::default()
         };
-        assert_eq!(status_for(&prefs, false), "Select game");
+        assert_eq!(status_for(&prefs, false), Status::SelectGame);
         prefs.game = exe.to_str().unwrap().to_owned();
-        assert_eq!(status_for(&prefs, false), "Check circuit");
+        assert_eq!(status_for(&prefs, false), Status::MissingCircuit);
         prefs.track = Track::Misano;
-        assert_eq!(status_for(&prefs, true), "Local files found");
-        assert_eq!(status_for(&prefs, false), "Setup required");
+        assert_eq!(status_for(&prefs, true), Status::Found);
+        assert_eq!(status_for(&prefs, false), Status::MissingProfile);
         prefs.track = Track::Nurburgring;
         let gp = lane.with_file_name("nurburgring");
         fs::create_dir(&gp).unwrap();
@@ -248,11 +275,77 @@ mod tests {
         fs::create_dir_all(profile.join("checkpoint")).unwrap();
         fs::write(profile.join("drivers.private.json"), []).unwrap();
         prefs.nurburgring_runtime = profile.to_str().unwrap().to_owned();
-        assert_eq!(status_for(&prefs, false), "Setup required");
+        assert_eq!(status_for(&prefs, false), Status::IncompleteProfile);
         fs::write(profile.join("provenance.private.json"), []).unwrap();
-        assert_eq!(status_for(&prefs, false), "Check cache");
+        assert_eq!(status_for(&prefs, false), Status::IncompleteProfile);
+        write_profile_files(&profile);
+        assert_eq!(status_for(&prefs, false), Status::MissingCache);
         fs::write(profile.join(Track::Nurburgring.cache()), []).unwrap();
-        assert_eq!(status_for(&prefs, false), "Local files found");
+        assert_eq!(status_for(&prefs, false), Status::Found);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    fn write_profile_files(folder: &Path) {
+        for sub in [
+            "checkpoint",
+            "flying/checkpoint",
+            "race-start/grid-reference",
+            "session-start/checkpoint",
+        ] {
+            fs::create_dir_all(folder.join(sub)).unwrap();
+            for kind in "HPRU".chars() {
+                fs::write(folder.join(sub).join(format!("1{kind}.json")), []).unwrap();
+            }
+        }
+        for file in [
+            "drivers.private.json",
+            "flying/drivers.private.json",
+            "driver-checkpoint-hashes.private.json",
+            "flying/driver-checkpoint-hashes.private.json",
+            "race-start/original-grid-physics.private.jsonl.gz",
+            "race-start/original-formation-slot-rules.private.jsonl.gz",
+            "garage.private.json",
+            "pit-starts.private.json",
+        ] {
+            fs::write(folder.join(file), []).unwrap();
+        }
+    }
+
+    #[test]
+    fn local_profile_must_match_the_selected_layout_and_have_all_inputs() {
+        let dir = fixture("local");
+        let exe = dir.join(GAME);
+        fs::create_dir_all(exe.parent().unwrap()).unwrap();
+        fs::write(&exe, []).unwrap();
+        let track = Track::Nurburgring24h;
+        let lane = exe
+            .ancestors()
+            .nth(3)
+            .unwrap()
+            .join("Content/Cache")
+            .join(track.id());
+        fs::create_dir_all(&lane).unwrap();
+        fs::write(lane.join("fastlane.ai"), []).unwrap();
+        let mut prefs = Preferences {
+            game: exe.display().to_string(),
+            track,
+            nurburgring_runtime: "gp".into(),
+            ..Default::default()
+        };
+        let profile = dir.join("profiles").join(track.id());
+        write_profile_files(&profile);
+        fs::write(profile.join("provenance.private.json"), []).unwrap();
+        fs::write(profile.join(Track::Nurburgring.cache()), []).unwrap();
+        suggest_profiles(&mut prefs, &dir);
+        assert_eq!(status_for(&prefs, false), Status::MissingProfile);
+        assert_eq!(status_for(&prefs, true), Status::Found);
+        fs::write(profile.join(track.cache()), []).unwrap();
+        suggest_profiles(&mut prefs, &dir);
+        assert_eq!(Path::new(prefs.folder()), profile);
+        assert_eq!(prefs.nurburgring_runtime, "gp");
+        assert_eq!(status_for(&prefs, false), Status::Found);
+        fs::remove_file(profile.join("session-start/checkpoint/1R.json")).unwrap();
+        assert_eq!(status_for(&prefs, false), Status::IncompleteProfile);
         fs::remove_dir_all(dir).unwrap();
     }
 
@@ -266,29 +359,7 @@ mod tests {
         fs::create_dir(dir.join("scene-cache")).unwrap();
         for track in [Track::Misano, Track::Nurburgring] {
             let folder = dir.join("profiles").join(track.id());
-            for sub in [
-                "checkpoint",
-                "flying/checkpoint",
-                "race-start/grid-reference",
-                "session-start/checkpoint",
-            ] {
-                fs::create_dir_all(folder.join(sub)).unwrap();
-                for kind in "HPRU".chars() {
-                    fs::write(folder.join(sub).join(format!("1{kind}.json")), []).unwrap();
-                }
-            }
-            for file in [
-                "drivers.private.json",
-                "flying/drivers.private.json",
-                "driver-checkpoint-hashes.private.json",
-                "flying/driver-checkpoint-hashes.private.json",
-                "race-start/original-grid-physics.private.jsonl.gz",
-                "race-start/original-formation-slot-rules.private.jsonl.gz",
-                "garage.private.json",
-                "pit-starts.private.json",
-            ] {
-                fs::write(folder.join(file), []).unwrap();
-            }
+            write_profile_files(&folder);
             fs::write(dir.join("scene-cache").join(track.cache()), []).unwrap();
         }
         let primary = dir.join("profiles/misano");

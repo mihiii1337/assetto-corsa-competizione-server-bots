@@ -125,17 +125,50 @@ Extract the ZIP to a separate writable directory. Keep the `engine` folder next 
 
 ## Build with local Game Engine data
 
-Use `-LocalReferenceFolder` only for a private copy. You must have both complete reference sets and the matching game installation on the build computer. The packer checks the file list and package metadata. It records SHA-256 values for the installed packages. It does not copy the game executable or game packages.
+Use `-LocalReferenceFolder` only for a private copy. Supply one or more complete reference sets and the matching game installation on the build computer. The packer checks the file list and package metadata. It records SHA-256 values for the installed packages. It does not copy the game executable or game packages.
 
 ```powershell
 .\Build-Portable.ps1 -OutputPath .\dist\local.zip -UnicornDll 'D:\Tools\unicorn.dll' -LocalReferenceFolder 'D:\Local\profiles' -GameFolder 'D:\Games\Assetto Corsa Competizione' -CircuitFolder 'D:\Local\circuits'
 ```
 
-The reference folder must contain only `misano` and `nurburgring`. Each folder must contain its own scene. See the [file list](rust-client/examples/pack_references.rs). Do not put unrelated files in either folder. The option for the 25 Native Engine layouts is independent of the Game Engine data.
+Use one folder per [circuit ID](docs/assigned-driver.md#select-a-local-layout-by-server-id). Use the exact server ID as the folder name. Include only complete folders. Each folder must contain its own scene. Use the [Misano file list](#existing-misano-profiles) for Misano. All other circuits require the [additional records](docs/gp-profile.md#required-local-data) and a scene named `<id>.private.json.gz`. The [compiler](rust-client/examples/pack_references.rs) rejects an incorrect scene ID or extra files. The Native Engine layouts do not supply Game Engine profiles.
+
+The source supports the 25 circuit IDs. Only Misano and Nürburgring GP have completed the offline test with 24 cars. The circuit menu shows the data source for each layout. For a circuit without a built-in profile, add your own complete folder under `data/profiles/<id>/`. The launcher checks each circuit separately.
 
 Keep the local ZIP, EXE and build cache private. Compression does not prevent extraction. Do not commit the inputs, the binary pack or build products. Omit `-LocalReferenceFolder` and `-GameFolder` for a build without private game data. The script checks the output mode before it creates the ZIP.
 
-The launcher reads the pack in memory. The driver receives it through a local pipe. Both check the game version and circuit data. If the package timestamps change, the app can verify the package contents. This can take longer.
+The launcher reads the index in memory. It sends only the selected profile to the driver through a local pipe. Both check the game version and circuit data. If the package timestamps change, the app can verify the package contents. This can take longer.
+
+### Prepare a local profile
+
+Use the [measurement checklist](docs/game-measurements.md). Keep all inputs outside Git. The following tools check existing data. They do not create the road surface or record a session.
+
+For a circuit other than Misano, put the qualifying saves, driver records and garage measurements in the profile folder. Use the same field in each save. Set the test process search path as described below. Then create the pit index. Use a new file for the output.
+
+```powershell
+$env:ACC_BOT_PIT_PROFILE = 'D:\Local\profiles\spa'
+$env:ACC_BOT_PIT_OUTPUT = Join-Path $env:ACC_BOT_PIT_PROFILE 'pit-starts.private.json'
+cargo test --locked --manifest-path .\rust-bridge\Cargo.toml --lib build_measured_pit_index -- --ignored
+$env:ACC_BOT_TEST_QUALIFYING = $env:ACC_BOT_PIT_PROFILE
+$env:ACC_BOT_TEST_CIRCUIT = 'spa'
+cargo test --locked --manifest-path .\rust-bridge\Cargo.toml --lib measured_sector_gates -- --ignored --nocapture
+```
+
+After you add the scene and race records, create the file list. This command checks the circuit and the checkpoint hashes. It does not replace an existing manifest.
+
+```powershell
+cargo run --locked --release --manifest-path .\rust-client\Cargo.toml --example build_manifest -- $env:ACC_BOT_PIT_PROFILE
+```
+
+### Check the installed circuits
+
+Set `ACC_BOT_TEST_GAME` to the full path of the supported game executable. Add the folder with `unicorn.dll` to the test process search path. Run this test to load all 25 racing lines with the installed game reader.
+
+```powershell
+cargo test --locked --manifest-path .\rust-bridge\Cargo.toml --lib installed_lines_on_all_circuits -- --ignored --nocapture
+```
+
+A racing line does not supply the pit lane, the surface, the cars or the grid. To check all assignments, set `ACC_BOT_TEST_PROFILES` to a folder with all 25 full profiles. Run `all_circuits_support_all_pit_and_race_placements` with the same test command. For each available profile, run the launcher with `--setup-game "<game folder>" <id>`. Wait for exit code 0 and check the `profile-ready` result before a private driving test.
 
 ## Existing Misano profiles
 

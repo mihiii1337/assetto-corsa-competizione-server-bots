@@ -107,7 +107,8 @@ impl Settings {
         if self.track != Track::Misano && self.trace_misano_bmw {
             return Err(io::Error::other("BMW #28 diagnostics require Misano."));
         }
-        if bootstrap::included() || (self.runtime.as_os_str().is_empty() && self.check_profile_only)
+        if bootstrap::embedded(self.track)
+            || (self.runtime.as_os_str().is_empty() && self.check_profile_only)
         {
             return Ok(());
         }
@@ -130,13 +131,15 @@ pub struct Worker {
 }
 impl Worker {
     pub fn launch(mut s: Settings) -> io::Result<Self> {
-        s.validate()?;
-        s.game = std::path::absolute(&s.game)?;
-        if bootstrap::included() {
+        if bootstrap::embedded(s.track) {
             s.runtime.clear();
+        } else if s.runtime.as_os_str().is_empty() && !s.check_profile_only {
+            s.runtime = bootstrap::disk_folder(&storage::data_dir()?, s.track)?;
         } else if !s.runtime.as_os_str().is_empty() {
             s.runtime = std::path::absolute(&s.runtime)?;
         }
+        s.validate()?;
+        s.game = std::path::absolute(&s.game)?;
         if s.check_profile_only {
             s.password.clear();
         }
@@ -220,7 +223,8 @@ fn report(folder: &Path, phase: &str, extras: Value) -> io::Result<()> {
 
 fn worker_main(mut s: Settings, folder: &Path) -> io::Result<i32> {
     s.validate()?;
-    if bootstrap::included() || s.runtime.as_os_str().is_empty() {
+    let embedded = bootstrap::embedded(s.track);
+    if embedded || s.runtime.as_os_str().is_empty() {
         report(folder, "preparing-game", json!({"track":s.track}))?;
         s.runtime = bootstrap::resolve(&storage::data_dir()?, s.track)?;
     }
@@ -239,9 +243,9 @@ fn worker_main(mut s: Settings, folder: &Path) -> io::Result<i32> {
     }
     let name = s.track.cache();
     let local = profile.directory.join(&name);
-    // The GP manifest binds its adjacent cache to the other profile files.
+    // Only legacy Misano profiles can use a separate cache.
     let mut candidates = Vec::new();
-    if !bootstrap::included() && s.track == Track::Misano {
+    if !embedded && s.track == Track::Misano {
         candidates.push(storage::data_dir()?.join("scene-cache").join(&name));
     }
     candidates.push(local);
@@ -249,7 +253,9 @@ fn worker_main(mut s: Settings, folder: &Path) -> io::Result<i32> {
         .into_iter()
         .find(|f| scene_key.matches(f))
         .ok_or_else(|| {
-            if bootstrap::included() {return io::Error::other("The installed game does not match the built-in circuit data. Check the game version and installation folder.");}
+            if embedded {
+                return io::Error::other("The installed game does not match the built-in circuit data. Check the game version and installation folder.");
+            }
             io::Error::other(format!(
                 "Missing or outdated scene. Put the matching {name} in the {} profile folder.",
                 s.track.label()
@@ -275,8 +281,8 @@ fn worker_main(mut s: Settings, folder: &Path) -> io::Result<i32> {
         .spawn()?;
     let mut send_input = || -> io::Result<()> {
         let mut pipe = child.stdin.take().unwrap();
-        if bootstrap::included() {
-            reference_files::send(&mut pipe, bootstrap::PACK)?;
+        if embedded {
+            reference_files::send(&mut pipe, bootstrap::pack_for(s.track)?)?;
         }
         serde_json::to_writer(pipe, &input)?;
         Ok(())
@@ -377,13 +383,13 @@ mod tests {
     fn only_known_profile_ids_round_trip_on_the_wire() {
         let mut settings = json!({"host":"127.0.0.1","tcp":9232,"udp":9231,"count":1,
             "password":"","runtime":"fixture","game":"fixture","checkProfileOnly":true});
-        for track in [Track::Misano, Track::Nurburgring] {
+        for track in Track::ALL {
             settings["track"] = json!(track.id());
             let read: Settings = serde_json::from_value(settings.clone()).unwrap();
             assert_eq!(read.track, track);
             assert_eq!(serde_json::to_value(read).unwrap()["track"], track.id());
         }
-        for invalid in ["", "nurburgring_24h", "../misano", "unknown"] {
+        for invalid in ["", "nurburgring24h", "../misano", "unknown"] {
             settings["track"] = json!(invalid);
             assert!(serde_json::from_value::<Settings>(settings.clone()).is_err());
         }

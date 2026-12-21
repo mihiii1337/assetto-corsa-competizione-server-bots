@@ -17,6 +17,7 @@ use profile::Track;
 use serde::{Deserialize, Serialize};
 use session::{Settings, Worker};
 use std::{
+    collections::BTreeMap,
     env, fs, io,
     path::{Path, PathBuf},
     process::Command,
@@ -94,9 +95,11 @@ struct Preferences {
     game: String,
     game_engine: bool,
     track: Track,
-    // Keep the original settings key for existing Misano installations.
+    // Keep both original settings keys for existing installations.
     runtime: String,
     nurburgring_runtime: String,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    profile_folders: BTreeMap<Track, String>,
     trace_bmw: bool,
     circuit_id: String,
     circuit_folder: String,
@@ -116,6 +119,7 @@ impl Default for Preferences {
             track: Track::default(),
             runtime: String::new(),
             nurburgring_runtime: String::new(),
+            profile_folders: BTreeMap::new(),
             trace_bmw: false,
             circuit_id: "misano".into(),
             circuit_folder: String::new(),
@@ -124,15 +128,23 @@ impl Default for Preferences {
 }
 impl Preferences {
     fn folder(&self) -> &str {
-        match self.track {
+        self.folder_for(self.track)
+    }
+    fn folder_for(&self, track: Track) -> &str {
+        match track {
             Track::Misano => &self.runtime,
             Track::Nurburgring => &self.nurburgring_runtime,
+            _ => self.profile_folders.get(&track).map_or("", String::as_str),
         }
     }
     fn folder_mut(&mut self) -> &mut String {
-        match self.track {
+        self.folder_for_mut(self.track)
+    }
+    fn folder_for_mut(&mut self, track: Track) -> &mut String {
+        match track {
             Track::Misano => &mut self.runtime,
             Track::Nurburgring => &mut self.nurburgring_runtime,
+            _ => self.profile_folders.entry(track).or_default(),
         }
     }
 }
@@ -157,17 +169,17 @@ fn load_from(folder: &Path) -> io::Result<Preferences> {
 // Let discovery resolve default profile locations again after the app moves.
 fn portable_preferences(dir: &Path, original: &Preferences) -> Preferences {
     let mut p = original.clone();
-    for (track, value) in [
-        (Track::Misano, &mut p.runtime),
-        (Track::Nurburgring, &mut p.nurburgring_runtime),
-    ] {
-        if ["profiles", "stock-mesh-local/tracks"]
-            .iter()
-            .any(|base| Path::new(value) == dir.join(base).join(track.id()))
+    for track in Track::ALL {
+        let value = p.folder_for(track);
+        if !value.is_empty()
+            && ["profiles", "stock-mesh-local/tracks"]
+                .iter()
+                .any(|base| Path::new(value) == dir.join(base).join(track.id()))
         {
-            value.clear();
+            p.folder_for_mut(track).clear();
         }
     }
+    p.profile_folders.retain(|_, path| !path.is_empty());
     p
 }
 fn save_config(p: &Preferences) -> io::Result<()> {
@@ -204,24 +216,20 @@ fn game_ready(p: &Preferences) -> bool {
             .file_name()
             .is_some_and(|n| n.eq_ignore_ascii_case("AC2-Win64-Shipping.exe"))
 }
-fn runtime_ready(p: &Preferences) -> bool {
-    bootstrap::included()
-        || !p.folder().is_empty()
-            && profile::directory(Path::new(p.folder()), p.track)
-                .join("drivers.private.json")
-                .is_file()
-}
 fn profile_selector(ui: &mut egui::Ui, heading: &str, track: &mut Track, idle: bool) {
     ui.horizontal(|ui| {
         title(ui, heading);
-        ui.add_space((ui.available_width() - 230.).max(0.));
+        ui.add_space((ui.available_width() - 290.).max(0.));
         caption(ui, "Circuit");
         ui.add_enabled_ui(idle, |ui| {
             egui::ComboBox::from_id_salt("garage-track")
-                .width(170.)
+                .width(210.)
+                .height(310.)
                 .selected_text(track.label())
                 .show_ui(ui, |ui| {
-                    for choice in [Track::Misano, Track::Nurburgring] {
+                    let mut choices = Track::ALL;
+                    choices.sort_by_key(|t| t.label());
+                    for choice in choices {
                         ui.selectable_value(track, choice, choice.label());
                     }
                 });
@@ -317,15 +325,10 @@ impl Garage {
         if self.worker.is_some() || self.page == Page::Offline {
             return;
         }
-        if !game_ready(&self.prefs) || (!check && !runtime_ready(&self.prefs)) {
+        let status = discovery::status(&self.prefs);
+        if let Some(message) = status.problem(self.prefs.track) {
             self.page = Page::Setup;
-            self.feedback(
-                format!(
-                    "Select the installed game to set up {}.",
-                    self.prefs.track.label()
-                ),
-                true,
-            );
+            self.feedback(message, true);
             return;
         }
         let p = &self.prefs;
@@ -613,10 +616,10 @@ impl Garage {
         ui.add_space(8.);
         caption(
             ui,
-            if bootstrap::included() {
-                "Circuit data is built in. No profile folder is required."
+            if bootstrap::embedded(self.prefs.track) {
+                "This circuit has built-in reference data."
             } else {
-                "This build needs compatible local reference files. Your game files stay unchanged."
+                "This circuit needs a local profile. Select its folder in Advanced."
             },
         );
         ui.add_enabled_ui(!busy, |ui| {
@@ -627,8 +630,8 @@ impl Garage {
         }
     }
     fn advanced_setup(&mut self, ui: &mut egui::Ui, check: &mut bool) {
-        if !bootstrap::included() {
-            caption(ui, "Leave this empty for automatic setup. To use another recording, select its folder with drivers.private.json.");
+        if !bootstrap::embedded(self.prefs.track) {
+            caption(ui, &format!("Put the profile in data/profiles/{}/ for automatic setup or select the folder that contains drivers.private.json.", self.prefs.track.id()));
             ui.horizontal(|ui| {
                 let w = (ui.available_width() - 202.).max(100.);
                 if ui
@@ -676,7 +679,7 @@ impl Garage {
                 ("circuits/", "Your local measurements for the Native Engine"),
                 ("scene-cache/", "Optional Misano cache"),
             ] {
-                if bootstrap::included() && matches!(file, "profiles/" | "scene-cache/") {
+                if file == "scene-cache/" && bootstrap::embedded(Track::Misano) {
                     continue;
                 }
                 ui.monospace(file);
@@ -795,10 +798,8 @@ fn main() -> eframe::Result<()> {
             let [dir, track] = args.as_slice() else {
                 std::process::exit(2)
             };
-            let track = match track.to_str() {
-                Some("misano") => Track::Misano,
-                Some("nurburgring") => Track::Nurburgring,
-                _ => std::process::exit(2),
+            let Some(track) = track.to_str().and_then(Track::from_id) else {
+                std::process::exit(2)
             };
             let Ok(dir) = std::path::absolute(Path::new(dir)) else {
                 std::process::exit(2)
@@ -948,11 +949,12 @@ mod tests {
         };
         let mut track = Track::default();
         click(&mut track, false, "Misano");
-        assert!(find(&draw(&mut track, false, vec![]), "Nürburgring GP").is_none());
+        assert!(find(&draw(&mut track, false, vec![]), "Barcelona").is_none());
         click(&mut track, true, "Misano");
         draw(&mut track, true, vec![]);
-        click(&mut track, true, "Nürburgring GP");
-        assert_eq!(track, Track::Nurburgring);
+        click(&mut track, true, "Barcelona");
+        assert_eq!(track.id(), "barcelona");
+        track = Track::Nurburgring;
         let output = draw(&mut track, true, vec![]);
         let label = find(&output, "Circuit").unwrap();
         assert!(find(&output, "Server connection").unwrap().right() < label.left());
@@ -998,6 +1000,32 @@ mod tests {
     }
 
     #[test]
+    fn preserve_separate_profile_paths_for_every_circuit() {
+        let mut p = Preferences::default();
+        for track in Track::ALL {
+            p.track = track;
+            assert!(p.folder().is_empty());
+            *p.folder_mut() = format!("external/{}", track.id());
+        }
+        p.track = Track::Nurburgring24h;
+        let saved = serde_json::to_value(portable_preferences(Path::new("data"), &p)).unwrap();
+        assert_eq!(saved["runtime"], "external/misano");
+        assert_eq!(saved["nurburgring_runtime"], "external/nurburgring");
+        assert_eq!(
+            saved["profile_folders"]["nurburgring_24h"],
+            "external/nurburgring_24h"
+        );
+        let restored: Preferences = serde_json::from_value(saved).unwrap();
+        assert_eq!(restored.track, Track::Nurburgring24h);
+        for track in Track::ALL {
+            assert_eq!(
+                restored.folder_for(track),
+                format!("external/{}", track.id())
+            );
+        }
+    }
+
+    #[test]
     fn preserve_damaged_settings_when_a_session_uses_defaults() {
         let dir = data_dir()
             .unwrap()
@@ -1022,11 +1050,16 @@ mod tests {
             let mut p = Preferences {
                 runtime: root.join(base).join("misano").display().to_string(),
                 nurburgring_runtime: root.join(base).join("nurburgring").display().to_string(),
+                profile_folders: BTreeMap::from([(
+                    Track::Spa,
+                    root.join(base).join("spa").display().to_string(),
+                )]),
                 ..Default::default()
             };
             let stored = portable_preferences(root, &p);
             assert!(stored.runtime.is_empty());
             assert!(stored.nurburgring_runtime.is_empty());
+            assert!(stored.profile_folders.is_empty());
             assert!(!p.runtime.is_empty());
             p.nurburgring_runtime = "external/selected".into();
             let stored = portable_preferences(root, &p);

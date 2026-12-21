@@ -10,6 +10,10 @@ use std::{
     sync::OnceLock,
 };
 
+#[path = "rust-bridge/src/track/circuit.rs"]
+pub mod circuit;
+use circuit::Circuit;
+
 const MAGIC: &[u8] = b"SBRF\x01\0\0\0";
 pub(crate) const MAX: usize = 128 * 1024 * 1024;
 pub(crate) const MAX_FILE: usize = 64 * 1024 * 1024;
@@ -26,7 +30,7 @@ fn invalid() -> io::Error {
 
 fn key(name: &str) -> io::Result<PathBuf> {
     if name.len() > 240
-        || !matches!(name.split('/').next(), Some("misano" | "nurburgring"))
+        || name.split('/').next().and_then(Circuit::from_id).is_none()
         || !name.contains('/')
         || name.split('/').any(|s| {
             s.is_empty()
@@ -108,6 +112,54 @@ fn decode(mut pack: &[u8]) -> io::Result<Files> {
         }
     }
     Ok(files)
+}
+
+// A session needs one circuit. Store each compressed profile separately so that
+// the worker and the driver do not expand or pass the other 24 profiles.
+pub const INDEX: &[u8; 8] = b"SBRI\x01\0\0\0";
+
+pub fn append(out: &mut Vec<u8>, track: Circuit, pack: &[u8]) -> io::Result<()> {
+    if !pack.starts_with(MAGIC) || pack.len() > MAX {
+        return Err(invalid());
+    }
+    out.extend(Sha256::digest(track.id().as_bytes()));
+    out.extend((pack.len() as u32).to_le_bytes());
+    out.extend(pack);
+    Ok(())
+}
+
+pub fn index(data: &[u8]) -> io::Result<BTreeMap<Circuit, &[u8]>> {
+    let mut rest = data.strip_prefix(INDEX).ok_or_else(invalid)?;
+    let mut entries = BTreeMap::new();
+    let keys: BTreeMap<_, _> = Circuit::ALL
+        .into_iter()
+        .map(|c| (<[u8; 32]>::from(Sha256::digest(c.id().as_bytes())), c))
+        .collect();
+    while !rest.is_empty() {
+        let id = *keys.get(take(&mut rest, 32)?).ok_or_else(invalid)?;
+        let len = u32::from_le_bytes(take(&mut rest, 4)?.try_into().unwrap()) as usize;
+        let pack = take(&mut rest, len)?;
+        if len > MAX || !pack.starts_with(MAGIC) || entries.insert(id, pack).is_some() {
+            return Err(invalid());
+        }
+    }
+    if entries.is_empty() {
+        return Err(invalid());
+    }
+    Ok(entries)
+}
+
+pub fn check_entry(track: Circuit, pack: &[u8]) -> io::Result<()> {
+    let data = decode(pack)?;
+    let dir = folder(track.id());
+    if !data.keys().all(|p| p.starts_with(&dir))
+        || !data.contains_key(&dir.join(track.cache()))
+        || !data.contains_key(&dir.join("drivers.private.json"))
+        || !data.contains_key(&dir.join("packages.sha256"))
+    {
+        return Err(invalid());
+    }
+    Ok(())
 }
 
 pub fn mount(pack: &[u8]) -> io::Result<()> {
@@ -291,6 +343,32 @@ mod tests {
         fs::remove_dir(dir).unwrap();
     }
 
+    #[test]
+    fn independent_circuits_round_trip_and_detect_mismatched_entries() {
+        let mut bundle = INDEX.to_vec();
+        for t in Circuit::ALL {
+            let id = t.id();
+            let files = [
+                t.cache(),
+                "drivers.private.json".into(),
+                "packages.sha256".into(),
+            ]
+            .map(|key| (format!("{id}/{key}"), id.as_bytes().to_vec()));
+            append(&mut bundle, t, &encode(&files.into()).unwrap()).unwrap();
+        }
+        let entries = index(&bundle).unwrap();
+        assert_eq!(entries.len(), 25);
+        for (t, pack) in &entries {
+            check_entry(*t, pack).unwrap();
+        }
+        assert!(check_entry(Circuit::Nurburgring, entries[&Circuit::Nurburgring24h]).is_err());
+        assert!(index(&bundle[..bundle.len() - 1]).is_err());
+        let mut duplicate = bundle.clone();
+        append(&mut duplicate, Circuit::Spa, entries[&Circuit::Spa]).unwrap();
+        assert!(index(&duplicate).is_err());
+        duplicate[INDEX.len()] ^= 1;
+        assert!(index(&duplicate).is_err());
+    }
     #[test]
     fn invalid_names_and_corrupt_packs_fail() {
         for name in [

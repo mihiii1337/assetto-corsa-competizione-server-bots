@@ -211,3 +211,24 @@ fn local_stalled_pair() {
     }
     assert_eq!(monitor.errors, 0);
 }
+
+/// Test the installed spline reader independently from the garage and race recordings.
+#[test]
+#[ignore = "requires the supported game installation and all 25 local racing lines"]
+fn installed_lines_on_all_circuits() {
+    let _world = OFFLINE_WORLD.lock().unwrap();
+    let game = PathBuf::from(std::env::var_os("ACC_BOT_TEST_GAME").unwrap());
+    let lines = game.ancestors().nth(3).unwrap().join("Content/Cache");
+    for track in Circuit::ALL {
+        let s = Simulator::for_circuit(&game, track).expect("Open the offline world");
+        let mut builder =
+            crate::world::WorldBuilder::new(s.g.vm, crate::installation::GAME, s.heap).unwrap();
+        let manager = crate::track::scene::create_manager(&mut builder, s.engine, s.track).unwrap();
+        let blob = std::fs::read(lines.join(track.name()).join("fastlane.ai")).unwrap();
+        let (count, length) = builder
+            .check_installed_line(manager + 0xf8, &blob)
+            .unwrap_or_else(|_| panic!("Cannot load the racing line for {}", track.name()));
+        println!("{}: {count} points, {length:.1} m", track.name());
+        assert!((1000.0..30000.0).contains(&length));
+    }
+}

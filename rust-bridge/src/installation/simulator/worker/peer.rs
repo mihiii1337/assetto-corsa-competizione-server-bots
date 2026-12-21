@@ -41,14 +41,15 @@ fn matches_server(circuit: Circuit, track: &str, welcome_port: u16, selected_por
 }
 #[test]
 fn circuit_and_port_must_both_match() {
-    for (selected, other) in [
-        (Circuit::Misano, Circuit::Nurburgring),
-        (Circuit::Nurburgring, Circuit::Misano),
-    ] {
-        assert!(matches_server(selected, selected.name(), 9231, 9231));
-        assert!(!matches_server(selected, other.name(), 9231, 9231));
+    for selected in Circuit::ALL {
+        for server in Circuit::ALL {
+            assert_eq!(
+                matches_server(selected, server.name(), 9231, 9231),
+                selected == server
+            );
+        }
         assert!(!matches_server(selected, selected.name(), 9232, 9231));
-        assert!(!matches_server(selected, "nurburgring_24h", 9231, 9231));
+        assert!(!matches_server(selected, "unknown", 9231, 9231));
     }
 }
 impl Peer {
