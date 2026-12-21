@@ -17,6 +17,7 @@ struct Remote {
 }
 #[derive(Default)]
 pub(super) struct Traffic {
+    model_dir: PathBuf,
     shapes: BTreeMap<u8, Shape>,
     live: BTreeMap<u16, Remote>,
     contact_epoch: u64,
@@ -34,7 +35,12 @@ fn field(v: &Value) -> Result<f32> {
         .ok_or(INVALID)
 }
 impl Shape {
-    fn load(b: &mut WorldBuilder, w: &Simulator, model: u8) -> Result<Option<Self>> {
+    fn load(
+        b: &mut WorldBuilder,
+        w: &Simulator,
+        model: u8,
+        model_dir: &Path,
+    ) -> Result<Option<Self>> {
         let g = &w.g;
         let (params, radius, geometry) = if let Some((&id, m)) = w
             .models
@@ -47,13 +53,7 @@ impl Shape {
                 m["geometry"].clone(),
             )
         } else {
-            let Some(user) = std::env::var_os("LOCALAPPDATA") else {
-                return Ok(None);
-            };
-            let path = PathBuf::from(user)
-                .join("ACCD Bot Client/opponent-models")
-                .join(GAME_HASH)
-                .join(format!("{model}.json.gz"));
+            let path = model_dir.join(format!("{model}.json.gz"));
             let Ok(f) = fs::File::open(path) else {
                 return Ok(None);
             };
@@ -192,6 +192,13 @@ fn valid(raw: &Record, now: f64) -> bool {
             .all(|v| f32::from_le_bytes(*v).abs() < 20000.)
 }
 impl Traffic {
+    pub fn new(data: &Path) -> Self {
+        Self {
+            model_dir: data.join("opponent-models").join(GAME_HASH),
+            ..Self::default()
+        }
+    }
+
     pub fn poll(
         &mut self,
         w: &mut Simulator,
@@ -231,7 +238,7 @@ impl Traffic {
             }
             if !self.live.contains_key(&slot) && owned.len() + self.live.len() < 64 {
                 if let std::collections::btree_map::Entry::Vacant(v) = self.shapes.entry(model) {
-                    let Some(s) = Shape::load(&mut builder, w, model)? else {
+                    let Some(s) = Shape::load(&mut builder, w, model, &self.model_dir)? else {
                         self.unknown += 1;
                         continue;
                     };
@@ -329,6 +336,14 @@ impl Traffic {
 mod tests {
     use super::*;
     #[test]
+    fn optional_models_use_the_portable_data_tree() {
+        let data = Path::new("portable/data");
+        assert_eq!(
+            Traffic::new(data).model_dir,
+            data.join("opponent-models").join(GAME_HASH)
+        );
+    }
+    #[test]
     fn timing_wrap_and_finite_position() {
         let mut raw = [0; 63];
         raw[3..7].copy_from_slice(&u32::MAX.to_le_bytes());
@@ -359,7 +374,7 @@ mod integration {
         }
         let stamp = w.epoch.unwrap() + w.tick as f64 * 2.5;
         let record = w.motion(2, 1, 23, 0, stamp.round() as u32).unwrap();
-        let mut traffic = Traffic::default();
+        let mut traffic = Traffic::new(&get("ACC_BOT_TEST_DATA"));
         w.set_member(2, false).unwrap();
         w.set_member(8, false).unwrap();
         let model = w.models[&2]["carModel"].as_u64().unwrap() as u8;

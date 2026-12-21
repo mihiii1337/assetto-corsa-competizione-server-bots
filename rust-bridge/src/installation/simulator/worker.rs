@@ -134,11 +134,49 @@ fn status(circuit: Option<Circuit>, mut v: Value) -> io::Result<()> {
     v["track"] = json!(circuit);
     write("status.json", v)
 }
+/// The launcher places the driver next to its executable or in engine/.
+/// Check the resolved paths before any relative status or trace write.
+fn session_data(exe: &Path, session: &Path) -> io::Result<PathBuf> {
+    let invalid = || err("Start the driver from the launcher in a portable session folder.");
+    let data = session.ancestors().nth(2).ok_or_else(invalid)?;
+    let root = data.parent().ok_or_else(invalid)?;
+    let bin = exe.parent().ok_or_else(invalid)?;
+    if (bin != root && bin != root.join("engine"))
+        || data.file_name().is_none_or(|n| n != "data")
+        || session.parent() != Some(data.join("runs").as_path())
+        || !session
+            .file_name()
+            .and_then(|n| n.to_str())
+            .is_some_and(|n| n.starts_with("rust-"))
+    {
+        return Err(invalid());
+    }
+    Ok(data.to_owned())
+}
+
+#[test]
+fn portable_driver_requires_the_launcher_session_directory() {
+    let root = Path::new("portable");
+    let run = root.join("data/runs/rust-123-456");
+    for path in ["driver.exe", "engine/driver.exe"] {
+        let exe = root.join(path);
+        assert_eq!(session_data(&exe, &run).unwrap(), root.join("data"));
+        assert!(session_data(&exe, root).is_err());
+        assert!(session_data(&exe, Path::new("other/data/runs/rust-123-456")).is_err());
+        assert!(session_data(&exe, &root.join("data/profiles/rust-123-456")).is_err());
+        assert!(session_data(&exe, &root.join("data/runs/profile")).is_err());
+    }
+}
+
 pub fn drive() -> io::Result<()> {
+    let data = session_data(
+        &std::env::current_exe()?.canonicalize()?,
+        &std::env::current_dir()?.canonicalize()?,
+    )?;
     let input: io::Result<Config> = serde_json::from_reader(io::stdin().lock())
         .map_err(|_| err("Invalid driver settings or unsupported circuit"));
     let circuit = input.as_ref().ok().map(|c| c.track);
-    let result = input.and_then(run);
+    let result = input.and_then(|config| run(config, &data));
     if let Err(e) = &result {
         let mut failure = json!({"phase":"failed","error":e.to_string()});
         if let Some(reason) = Rejection::from_error(e) {
@@ -291,9 +329,9 @@ impl Control {
         Ok(())
     }
 }
-fn run(c: Config) -> io::Result<()> {
-    if !(c.host.is_loopback() || c.host.is_private()) || c.count > 24 || c.tcp == 0 || c.udp == 0 {
-        return Err(err("Check the LAN endpoint and driver count"));
+fn run(c: Config, data: &Path) -> io::Result<()> {
+    if !crate::valid_server_endpoint(c.host, c.tcp, c.udp) || c.count > 24 {
+        return Err(err("Check the server address, ports and driver count"));
     }
     let expected = c.profile.verify(c.track, &c.scene)?;
     status(Some(c.track), json!({"phase":"loading-world"}))?;
@@ -375,7 +413,7 @@ fn run(c: Config) -> io::Result<()> {
     let mut buf = vec![0; 65536];
     let mut race = false;
     let mut departures = release::Queue::default();
-    let mut traffic = super::traffic::Traffic::default();
+    let mut traffic = super::traffic::Traffic::new(data);
     let mut first = w.tick;
     let mut t0 = Instant::now();
     let mut last_poll = t0 - Duration::from_secs(1);

@@ -78,7 +78,17 @@ impl Setup {
             .find(|(_, name)| track_outline::line_name(map) == Some(*name))
             .ok_or_else(|| io::Error::other("Select the racing line for a known circuit."))?;
         static NEXT: AtomicU64 = AtomicU64::new(0);
-        let folder = std::env::temp_dir().join(format!(
+        // Trials can outlive the input they replace. Give each one a sibling
+        // directory in the portable data tree, outside the published layout.
+        let exe = std::env::current_exe()?.canonicalize()?;
+        let data = exe.with_file_name("data");
+        fs::create_dir_all(&data)?;
+        if data.canonicalize()? != data {
+            return Err(io::Error::other(
+                "Use a local data folder next to the launcher.",
+            ));
+        }
+        let folder = data.join(format!(
             "circuit-{}-{}-{}",
             std::process::id(),
             NEXT.fetch_add(1, Ordering::Relaxed),
@@ -87,8 +97,7 @@ impl Setup {
                 .map_err(io::Error::other)?
                 .as_nanos()
         ));
-        // Create the directory with restricted access before we copy
-        // any measurements. The system can share the temporary path.
+        // Create the directory with restricted access before we copy any measurements.
         #[cfg(unix)]
         {
             use std::os::unix::fs::DirBuilderExt;

@@ -4,6 +4,7 @@ use super::*;
 fn at_grid(view: &mut Dashboard) {
     let start = Instant::now();
     loop {
+        view.poll_course();
         view.player.poll(start);
         assert_eq!(view.setup_error, None);
         assert_eq!(view.player.error(), None);
@@ -132,6 +133,66 @@ impl Screen {
                 ],
             );
         }
+    }
+}
+
+#[test]
+fn launch_each_built_in_grid_and_restart_the_same_layout() {
+    let mut view = Dashboard::default();
+    let layouts = &*circuits::LAYOUTS;
+    assert!(layouts.windows(2).all(|pair| pair[0].1 < pair[1].1));
+    assert_eq!(
+        layouts.len(),
+        misano_bridge::independent::circuit_files().len()
+    );
+    assert_eq!(layout_name("cota"), "Circuit of the Americas");
+    if !crate::catalog::included() {
+        view.enter_layout("misano", None);
+        assert!(view.setup_error.is_some());
+        assert!(!view.player.active() && !view.local.busy());
+        return;
+    }
+    for (id, name) in layouts {
+        view.enter_layout(id, None);
+        assert_eq!(view.circuit.title(), name);
+        at_grid(&mut view);
+        assert!(!view.local.busy() && view.route.is_some(), "{id}");
+        assert_eq!(view.player.current().unwrap().cars.len(), 24);
+    }
+    view.stop();
+    view.enter_layout(layouts.last().unwrap().0, None);
+    at_grid(&mut view);
+    view.enter_layout("misano", None);
+    assert!(view.local.busy());
+    view.enter_layout("unknown", None);
+    assert!(view.setup_error.is_some());
+    assert!(view.route.is_none() && !view.player.active() && !view.local.busy());
+}
+
+#[test]
+fn choose_a_built_in_circuit_in_both_windows() {
+    for embedded in [false, true] {
+        let screen = Screen::new(embedded);
+        let mut view = Dashboard::default();
+        view.start();
+        at_grid(&mut view);
+        if !crate::catalog::included() {
+            assert!(screen.label(&mut view, "Circuits").is_none());
+            continue;
+        }
+        screen.click(&mut view, "Circuits");
+        screen.draw(&mut view, vec![]);
+        screen.click(&mut view, "Barcelona");
+        assert!(view.circuit == Circuit::Layout("barcelona"));
+        at_grid(&mut view);
+        assert!(screen.label(&mut view, "Barcelona").is_some());
+        screen.click(&mut view, "Stop");
+        assert!(!view.player.active());
+        screen.click(&mut view, "Start race");
+        at_grid(&mut view);
+        screen.click(&mut view, "Mixed");
+        at_grid(&mut view);
+        assert!(view.circuit == Circuit::Mixed);
     }
 }
 

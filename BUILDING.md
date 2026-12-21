@@ -1,6 +1,14 @@
-# Building the Windows preview
+# Build Server Bots v0.1.0 for Windows
 
-You can build the desktop application, run the offline race and run the ordinary unit tests without a game profile. Session garage requires the game and private reference files. The independent app can use existing circuit measurements on a computer without the game.
+The [Windows release](README.md#first-start) contains 25 measured layouts for **Native Engine**. The source repository contains no private circuit files, game files, profiles or caches. Choose a build before you start.
+
+| Build | Data for server sessions |
+| --- | --- |
+| [Full launcher](#build-and-test-the-full-launcher) | The default script builds both engines without circuit measurements. Use **Local circuits** with your own files. Add `-CircuitFolder` at build time to include 25 layouts. **Game Engine** always requires the installed game and a compatible profile and cache. |
+| [Independent Windows app](#build-the-independent-windows-app) | Supply your own measurements. This package has no game worker. |
+| [Offline viewer](#build-the-offline-race) or [standalone driver](#build-the-standalone-driver) | Use the test circuits or your own data. These builds do not require a game or a server for offline tests. |
+
+You can run the standard unit tests without a game profile.
 
 ## Source layout
 
@@ -15,7 +23,7 @@ You can build the desktop application, run the offline race and run the ordinary
 
 ## Toolchain and native library
 
-Use Windows x64, PowerShell 7, the Microsoft C++ build tools with the Windows SDK, and stable Rust for `x86_64-pc-windows-msvc`. The preview was built with Rust 1.99.1. Run the commands below in the repository root.
+Use Windows x64, PowerShell 7, the C++ build tools for MSVC with the Windows SDK, and stable Rust for `x86_64-pc-windows-msvc`. Run the commands below in the repository root.
 
 ### Build the independent Windows app
 
@@ -27,7 +35,7 @@ Use this command to build the circuit controller and the offline viewer in one e
 
 The build uses the client manifest. It disables the game feature of the bridge. It does not build the game worker. The script tests the circuit page and the Rust driver with a limited search path. It then checks the four files in the package.
 
-Extract the ZIP. Start `Circuit Sessions.exe`. Use **Offline race** to check the built-in circuits. For a private server, follow the [circuit instructions](docs/circuit-sessions.md). You need no game installation for existing measurements. The recorder needs the game.
+Extract the ZIP. Start `Circuit Sessions.exe`. Use **Offline race** to check **Oval** and **Mixed**. For a server session, follow the [circuit instructions](docs/circuit-sessions.md). You need no game installation for existing measurements. The recorder needs the game.
 
 ### Build the offline race
 
@@ -42,11 +50,9 @@ if ($test.ExitCode) { throw "Offline race test failed" }
 & $exe
 ```
 
-The self-test checks both built-in circuits without opening a window. It checks the grid, the speed of all 24 cars at green and both timed laps for each car. The last command starts the [viewer](README.md#offline-race).
+The self-test checks **Oval** and **Mixed** without opening a window. It checks the grid, the speed of all 24 cars at green and both timed laps for each car. The last command starts the [viewer](README.md#offline-race).
 
-The launcher built from this source also includes **Offline race**. Stop any live session in **Session garage** before you select **Offline race**. You can also start `Server Bots.exe` with `--offline`.
-
-The portable ZIP includes the **Offline race** page in `Server Bots.exe` from `v0.1.0-preview.6` onwards. Version `v0.1.0-preview.7` adds the mixed circuit and local CSV files with road grades. Use the steps above to build `offline-race.exe` separately.
+The launcher built from this source also includes **Offline race**. Stop any live session on **Session** before you select **Offline race**. You can also start `Server Bots.exe` with `--offline`.
 
 Run the viewer tests from the repository root. The tests use temporary CSV and JSON files and simulated clicks. They also run both Windows entry points with empty profiles. To test one local circuit, use [the map check](docs/local-outlines.md#command-line).
 
@@ -72,11 +78,11 @@ cargo test --manifest-path .\rust-bridge\Cargo.toml --no-default-features --lock
 
 The self-test returns exit code 0 on success. Use the [two-car example](docs/assigned-driver.md#drive-two-cars) to check the output. The `release-test` profile uses the same panic behavior for the test program and the driver.
 
-Preview 9 includes separate offline drivers for Windows and Linux x64. The Windows standalone release links the C runtime into the executable. To build that version in a new PowerShell session, set `$env:RUSTFLAGS = '-C target-feature=+crt-static'` and add `--target x86_64-pc-windows-msvc` to the build command. The executable is then in `target/field/x86_64-pc-windows-msvc/release/`. See the [Linux build steps](docs/assigned-driver.md#run-on-linux) for the Linux version.
+To link the C runtime into the standalone driver, open a new PowerShell session. Then set `$env:RUSTFLAGS = '-C target-feature=+crt-static'` and add `--target x86_64-pc-windows-msvc` to the build command. The executable is then in `target/field/x86_64-pc-windows-msvc/release/`. See the [Linux build steps](docs/assigned-driver.md#run-on-linux) for the Linux version.
 
-Keep the default features and compiler flags for the full launcher. Its Session garage driver needs the native library. The desktop driver also accepts `--field`. Keep it in the `engine` folder.
+Keep the default features and compiler flags for the full launcher. Its Game Engine worker needs the native library. The desktop driver also accepts `--field`. Keep it in the `engine` folder.
 
-### Native library for Session garage
+### Native library for Game Engine
 
 Only the full launcher package needs the Windows x64 `unicorn.dll` from Unicorn Engine 2.1.4. You can use the copy in the extracted release under `engine`. To obtain it independently, extract `unicorn/lib/unicorn.dll` from the [Windows x64 wheel on PyPI](https://pypi.org/project/unicorn/2.1.4/#files) with a ZIP reader. The wheel is a download container. The app loads the DLL directly.
 
@@ -85,11 +91,11 @@ Only the full launcher package needs the Windows x64 `unicorn.dll` from Unicorn 
 | `unicorn-2.1.4-cp37-abi3-win_amd64.whl` | `d7107500c64ce5c168fbff6bef9485b5db1350050036f4cea568650cf8bdbdf5` |
 | `unicorn.dll` | `010d85dce84b8f6ffaec3d5420f1b5f7768f859eb831be574c7da23e656ee8f1` |
 
-The release includes the [upstream source distribution](https://pypi.org/project/unicorn/2.1.4/#files) as a separate download. See `rust-bridge/UNICORN-COPYING.txt` for the library's license. The Windows ZIP also includes `THIRD-PARTY.txt` with Rust dependency notices.
+The [upstream source distribution](https://pypi.org/project/unicorn/2.1.4/#files) is available separately. See `rust-bridge/UNICORN-COPYING.txt` for the library's license. The Windows ZIP also includes `THIRD-PARTY.txt` with Rust dependency notices.
 
 ## Build and test the full launcher
 
-Put the verified DLL in `dist/engine/`. The script refuses to overwrite an existing ZIP. Use a new output path for a subsequent build.
+Put the [verified DLL](#native-library-for-game-engine) in `dist/engine/`. The script refuses to overwrite an existing ZIP. Use a new output path for a subsequent build.
 
 ```powershell
 $dll = (Resolve-Path .\dist\engine\unicorn.dll).Path
@@ -99,11 +105,25 @@ cargo test --release --locked --manifest-path .\rust-client\Cargo.toml
 .\Build-Portable.ps1 -UnicornDll $dll -OutputPath "$PWD\dist\Server-Bots-windows-x64.zip" -BuildCache "$PWD\target\portable"
 ```
 
-Extract the ZIP into a separate directory and start `Server Bots.exe`. The launcher starts `engine/driver.exe` as a child process. Keep the whole directory together.
+This command builds the full launcher without the optional circuit data. The **Session** page shows **Use local files** for **Native Engine**. Supply your own [circuit files](docs/circuit-sessions.md#prepare-the-files). **Oval**, **Mixed**, **Track map** and **Local CSV** work without the circuit package.
+
+### Compile all 25 circuits into the launcher
+
+1. Prepare [a complete set of measurements](docs/circuit-sessions.md#prepare-the-files) for each of the [25 circuit IDs](docs/assigned-driver.md#select-a-local-layout-by-server-id). Put all sets in one folder outside the checkout. Use only measurements you have permission to distribute.
+2. Use the same DLL as above. Replace the example path with the folder that contains your measurements. Choose a new ZIP name.
+
+```powershell
+$layouts = (Resolve-Path -LiteralPath 'D:\Measurements\circuits').Path
+.\Build-Portable.ps1 -UnicornDll $dll -CircuitFolder $layouts -OutputPath "$PWD\dist\Server-Bots-0.1.0-windows-x64.zip" -BuildCache "$PWD\target\portable"
+```
+
+The [compiler](rust-client/examples/pack_layouts.rs) validates each set, then compresses the numeric layouts. The build includes this binary data in `Server Bots.exe`. It does not copy the input files to the ZIP. Compression does not make the measurements confidential. The script stops if a required layout is missing or invalid. It runs the executable with `--check-circuits` before it creates the ZIP. The `-Independent` build does not accept `-CircuitFolder`.
+
+Extract the ZIP to a separate writable directory. Keep the `engine` folder next to `Server Bots.exe`. Open the launcher, select **Native Engine**, select a circuit and open **Offline race**. The app saves settings and run files in `data/` next to the executable. Keep the build cache, ZIP, measurements and `data/` folder out of Git.
 
 ## Existing Misano profiles
 
-Select the circuit and the profile root in **Setup & files**. The following layout describes an existing Misano reference set. See [Nürburgring GP](docs/gp-profile.md) for the extra inputs and checks for that layout. Profile generation is tracked in [issue #5](https://github.com/mihiii1337/assetto-corsa-competizione-server-bots/issues/5).
+Select **Game Engine** and **Misano** on **Session**. Open **Game setup** and select the profile folder. The following layout describes an existing Misano reference set. See [Nürburgring GP](docs/gp-profile.md) for the extra inputs and checks for that layout. Profile generation is tracked in [issue #5](https://github.com/mihiii1337/assetto-corsa-competizione-server-bots/issues/5).
 
 ```text
 misano/
@@ -118,7 +138,7 @@ misano/
     grid-reference/             race save
     original-grid-physics.private.jsonl.gz
     original-formation-slot-rules.private.jsonl.gz
-  misano.private.json.gz        or in the local scene-cache folder
+  misano.private.json.gz        or in data/scene-cache/ next to the app
 ```
 
 Each save uses a matching set of header, physics and race JSON files. The launcher checks the profile against the executable, the racing line, package metadata and checkpoint hashes. Run **Check profile** after changing your installation.
@@ -145,7 +165,7 @@ The separate `local_pit_trajectory` test uses those same four inputs and the lic
 | `misano-93.private.csv` | 93 | 3 | 150 s |
 
 ```powershell
-$private = Join-Path $env:LOCALAPPDATA ("ACCD Bot Client/runs/" + [guid]::NewGuid().ToString('N'))
+$private = Join-Path ([IO.Path]::GetTempPath()) ([guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $private | Out-Null
 $env:ACC_BOT_REFERENCE_OUT = Join-Path $private 'misano-6.private.csv'
 cargo test --release --locked --manifest-path .\rust-bridge\Cargo.toml --lib local_pit_trajectory -- --ignored --test-threads 1 --nocapture
@@ -153,7 +173,7 @@ if ($LASTEXITCODE) { throw "Reference run failed" }
 cargo test --release --locked --offline --manifest-path .\simulator\Cargo.toml --test private_trace misano_pit_exit -- --ignored --nocapture
 ```
 
-Only the first test runs the preview driver. The second reads the positions with the [independent simulator](simulator/README.md). No reference data is included in the source tree or the release archive.
+Only the first test runs the Game Engine worker. The second reads the positions with the [independent simulator](simulator/README.md). Keep the results outside the source tree and release archive.
 
 For a longer run, set `ACC_BOT_REFERENCE_OUT` to a new path ending in one of the 150 s filenames above. Repeat the `local_pit_trajectory` command, then run the longer regression on that recording.
 
@@ -164,4 +184,4 @@ cargo test --release --locked --offline --manifest-path .\simulator\Cargo.toml -
 
 ### Disposable server tests
 
-The packaged tests in `rust-bridge/tests/portable_session.rs` use `MISANO_TEST_LAUNCHER` and `MISANO_TEST_DATA` for the extracted launcher and a data-only Misano profile. The password rejection test starts its own loopback listener. The driving tests require a disposable Misano server with ports in the 36000–65535 range. A local harness supplies `MISANO_DISPOSABLE_FIXTURE` as a JSON array containing the private IPv4 address, TCP port, UDP port and temporary join password. For non-loopback fixtures also set `MISANO_TEST_SERVER_IP` to that same address. Never point these tests at a production session.
+The packaged tests in `rust-bridge/tests/portable_session.rs` use `MISANO_TEST_LAUNCHER` and `MISANO_TEST_DATA` for the extracted launcher and a data-only Misano profile. The password rejection test starts its own loopback listener. The driving tests require a disposable Misano server with ports in the 36000–65535 range. A local harness supplies `MISANO_DISPOSABLE_FIXTURE` as a JSON array containing the test server IPv4 address, TCP port, UDP port and temporary join password. For non-loopback fixtures also set `MISANO_TEST_SERVER_IP` to that same address. Never point these tests at a production session.

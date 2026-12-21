@@ -2,6 +2,8 @@
 use assetto_corsa_competizione_server_bots::{icon, native_options, offline, ICON};
 mod appearance;
 mod circuits;
+mod cockpit;
+mod discovery;
 mod profile;
 mod session;
 use appearance::*;
@@ -18,7 +20,7 @@ use std::{
 };
 
 const TITLE: &str = "Assetto Corsa Competizione Server Bots";
-const VERSION: &str = "0.1.0-dev";
+const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 fn lap_detail(car: &serde_json::Value) -> Option<String> {
     let issue = &car["lastMeasuredLap"]["issue"];
@@ -76,12 +78,9 @@ fn roster(ui: &mut egui::Ui, state: &serde_json::Value, nums: &[serde_json::Valu
         });
 }
 
-fn data_dir() -> io::Result<PathBuf> {
-    env::var_os("LOCALAPPDATA")
-        .map(|p| PathBuf::from(p).join("ACCD Bot Client"))
-        .ok_or_else(|| io::Error::other("Windows app data is unavailable."))
-}
-#[derive(Serialize, Deserialize)]
+mod storage;
+use storage::data_dir;
+#[derive(Serialize, Deserialize, Clone)]
 #[serde(default)]
 struct Preferences {
     host: String,
@@ -89,6 +88,7 @@ struct Preferences {
     udp: String,
     count: u8,
     game: String,
+    game_engine: bool,
     track: Track,
     // Keep the original settings key for existing Misano installations.
     runtime: String,
@@ -108,6 +108,7 @@ impl Default for Preferences {
             udp: "9231".into(),
             count: 1,
             game: game.to_string_lossy().into(),
+            game_engine: false,
             track: Track::default(),
             runtime: String::new(),
             nurburgring_runtime: String::new(),
@@ -136,11 +137,17 @@ fn load_config() -> io::Result<Preferences> {
 }
 
 fn load_from(folder: &Path) -> io::Result<Preferences> {
-    let mut prefs: Preferences = match fs::read(folder.join("settings.json")) {
+    let mut prefs: Preferences = match fs::read(storage::child(folder, "settings.json")?) {
         Ok(bytes) => serde_json::from_slice(&bytes).map_err(io::Error::other)?,
         Err(e) if e.kind() == io::ErrorKind::NotFound => Preferences::default(),
         Err(e) => return Err(e),
     };
+    if !misano_bridge::independent::circuit_files()
+        .iter()
+        .any(|(id, _)| *id == prefs.circuit_id)
+    {
+        prefs.circuit_id = "misano".into();
+    }
     if prefs.nurburgring_runtime.is_empty() {
         let gp = folder.join("profiles").join(Track::Nurburgring.id());
         if gp.join("provenance.private.json").is_file()
@@ -151,12 +158,32 @@ fn load_from(folder: &Path) -> io::Result<Preferences> {
     }
     Ok(prefs)
 }
+// Let discovery resolve default profile locations again after the app moves.
+fn portable_preferences(dir: &Path, original: &Preferences) -> Preferences {
+    let mut p = original.clone();
+    for (track, value) in [
+        (Track::Misano, &mut p.runtime),
+        (Track::Nurburgring, &mut p.nurburgring_runtime),
+    ] {
+        if ["profiles", "stock-mesh-local/tracks"]
+            .iter()
+            .any(|base| Path::new(value) == dir.join(base).join(track.id()))
+        {
+            value.clear();
+        }
+    }
+    p
+}
 fn save_config(p: &Preferences) -> io::Result<()> {
     let dir = data_dir()?;
     fs::create_dir_all(&dir)?;
-    let temp = dir.join(format!("settings-{}.tmp", std::process::id()));
-    fs::write(&temp, serde_json::to_vec_pretty(p)?)?;
-    if let Err(e) = fs::rename(&temp, dir.join("settings.json")) {
+    let temp = storage::child(&dir, &format!("settings-{}.tmp", std::process::id()))?;
+    let dest = storage::child(&dir, "settings.json")?;
+    fs::write(
+        &temp,
+        serde_json::to_vec_pretty(&portable_preferences(&dir, p))?,
+    )?;
+    if let Err(e) = fs::rename(&temp, dest) {
         let _ = fs::remove_file(temp);
         return Err(e);
     }
@@ -228,6 +255,7 @@ struct Garage {
     note: String,
     issue: bool,
     logo: egui::TextureHandle,
+    desk: cockpit::Desk,
 }
 impl Garage {
     fn new(cc: &eframe::CreationContext<'_>) -> Self {
@@ -238,7 +266,7 @@ impl Garage {
             egui::ColorImage::from_rgba_unmultiplied([64, 64], ICON),
             egui::TextureOptions::LINEAR,
         );
-        let (prefs, note, issue) = match load_config() {
+        let (mut prefs, note, issue) = match load_config() {
             Ok(p) => (p, String::new(), false),
             Err(e) => (
                 Preferences::default(),
@@ -246,7 +274,9 @@ impl Garage {
                 true,
             ),
         };
+        discovery::detect(&mut prefs);
         Self {
+            desk: cockpit::Desk::new(prefs.game_engine),
             page: if env::args_os().nth(1).is_some_and(|arg| arg == "--circuits") {
                 Page::Circuits
             } else {
@@ -298,7 +328,7 @@ impl Garage {
                     .host
                     .trim()
                     .parse()
-                    .map_err(|_| io::Error::other("Enter a private IPv4 address."))?,
+                    .map_err(|_| io::Error::other("Enter a server IPv4 address."))?,
                 tcp: p
                     .tcp
                     .trim()
@@ -401,145 +431,6 @@ impl Garage {
             self.feedback(e.to_string(), true)
         }
     }
-    fn nav(&mut self, ctx: &egui::Context) {
-        egui::SidePanel::left("navigation")
-            .exact_width(182.)
-            .resizable(false)
-            .frame(egui::Frame::new().fill(INK).inner_margin(16))
-            .show(ctx, |ui| {
-                ui.add_space(15.);
-                ui.horizontal(|ui| {
-                    ui.image((self.logo.id(), Vec2::splat(36.)));
-                    ui.label(
-                        RichText::new("Server Bots")
-                            .size(20.)
-                            .strong()
-                            .color(Color32::WHITE),
-                    );
-                });
-                ui.add_space(38.);
-                for (page, name) in [
-                    (Page::Session, "Session garage"),
-                    (Page::Circuits, "Circuit sessions"),
-                    (Page::Offline, "Offline race"),
-                    (Page::Setup, "Setup & files"),
-                ] {
-                    let active = self.page == page;
-                    if self.circuits.running() && !active {
-                        ui.add_enabled(
-                            false,
-                            egui::Button::new(
-                                RichText::new(name).size(15.).color(Color32::LIGHT_GRAY),
-                            )
-                            .fill(INK)
-                            .stroke(Stroke::NONE)
-                            .min_size(Vec2::new(ui.available_width(), 39.)),
-                        );
-                        continue;
-                    }
-                    if ui
-                        .add_sized(
-                            [ui.available_width(), 39.],
-                            egui::Button::new(RichText::new(name).size(15.).color(if active {
-                                MINT
-                            } else {
-                                Color32::from_rgb(201, 215, 211)
-                            }))
-                            .fill(if active {
-                                Color32::from_rgb(40, 63, 65)
-                            } else {
-                                INK
-                            })
-                            .stroke(Stroke::NONE)
-                            .corner_radius(6),
-                        )
-                        .clicked()
-                        && page != self.page
-                    {
-                        self.page = page;
-                        if page == Page::Offline {
-                            self.race
-                                .enter_with_gearing(self.circuits.gearing(), self.worker.is_none());
-                        } else {
-                            self.race.stop();
-                        }
-                    }
-                }
-                ui.with_layout(Layout::bottom_up(Align::LEFT), |ui| {
-                    ui.add_space(5.);
-                    ui.label(
-                        RichText::new(format!("v{VERSION}"))
-                            .size(12.)
-                            .color(Color32::from_rgb(158, 180, 176)),
-                    );
-                    ui.label(
-                        RichText::new("Windows · Rust")
-                            .size(13.)
-                            .color(Color32::WHITE),
-                    );
-                });
-            });
-    }
-    fn hero(&self, ui: &mut egui::Ui) {
-        let (r, _) =
-            ui.allocate_exact_size(Vec2::new(ui.available_width(), 109.), egui::Sense::hover());
-        let p = ui.painter_at(r);
-        p.rect_filled(r, 12, Color32::from_rgb(26, 53, 55));
-        let origin = r.left_top();
-        let right = r.right();
-        let top = r.top();
-        // Painted start boxes echo the double-file grid.
-        for i in 0..6 {
-            let x = right - 20. - i as f32 * 24.;
-            p.line_segment(
-                [Pos2::new(x + 30., top), Pos2::new(x - 45., r.bottom())],
-                Stroke::new(1.0_f32, Color32::from_rgb(47, 79, 77)),
-            );
-        }
-        for row in 0..2 {
-            for col in 0..4 {
-                let x = right - 160. + col as f32 * 33. + row as f32 * 8.;
-                let y = top + 31. + row as f32 * 30. - col as f32 * 3.;
-                let c = if row == 0 && col == 3 {
-                    MINT
-                } else {
-                    Color32::from_rgb(104, 144, 133)
-                };
-                p.line(
-                    vec![
-                        Pos2::new(x, y),
-                        Pos2::new(x + 17., y),
-                        Pos2::new(x + 10., y + 12.),
-                    ],
-                    Stroke::new(2.0_f32, c),
-                );
-            }
-        }
-        p.text(
-            origin + Vec2::new(22., 17.),
-            egui::Align2::LEFT_TOP,
-            "CURRENT CIRCUIT",
-            FontId::proportional(12.),
-            MINT,
-        );
-        p.text(
-            origin + Vec2::new(21., 36.),
-            egui::Align2::LEFT_TOP,
-            self.prefs.track.label(),
-            FontId::proportional(31.),
-            Color32::WHITE,
-        );
-        p.text(
-            origin + Vec2::new(22., 80.),
-            egui::Align2::LEFT_TOP,
-            match self.prefs.track {
-                Track::Misano => "World Circuit Marco Simoncelli   /   Italy",
-                Track::Nurburgring => "Grand Prix circuit   /   Germany",
-            },
-            FontId::proportional(14.),
-            Color32::from_rgb(203, 219, 212),
-        );
-    }
     fn profile_heading(&mut self, ui: &mut egui::Ui, heading: &str) {
         let previous = self.prefs.track;
         profile_selector(ui, heading, &mut self.prefs.track, self.worker.is_none());
@@ -549,84 +440,8 @@ impl Garage {
             self.feedback("", false);
         }
     }
-    fn session(&mut self, ui: &mut egui::Ui) {
-        self.hero(ui);
-        ui.add_space(9.);
+    fn garage_drivers(&mut self, ui: &mut egui::Ui) {
         let busy = self.worker.is_some();
-        frame(Color32::WHITE, 16)
-            .stroke(Stroke::new(1.0_f32, LINE))
-            .show(ui, |ui| {
-                ui.set_min_width(ui.available_width());
-                self.profile_heading(ui, "Server connection");
-                ui.label(
-                    RichText::new("Do not run bots on servers registered with the public lobby.")
-                        .size(14.)
-                        .strong()
-                        .color(ALERT),
-                );
-                caption(
-                    ui,
-                    "Valid bot laps can be reported even over LAN. Check that lobby registration is off.",
-                );
-                ui.add_space(5.);
-                ui.add_enabled_ui(!busy, |ui| {
-                    ui.columns(2, |c| {
-                        let w = c[0].available_width() - 20.;
-                        let host_changed = self.passwords.endpoint_edit(edit(&mut c[0], "Server IPv4", &mut self.prefs.host, w));
-                        let rejected = self.state["joinRejectCode"] == 6 && self.issue;
-                        caption(&mut c[1], "Driver join password");
-                        let input = c[1].add(
-                            egui::TextEdit::singleline(&mut self.passwords.garage)
-                                .password(true)
-                                .hint_text("Leave blank for open servers")
-                                .desired_width(w)
-                                .margin(egui::Margin::symmetric(9, 6)),
-                        );
-                        if rejected && (input.changed() || host_changed) {
-                            self.state = serde_json::Value::Null;
-                            self.feedback("", false);
-                        } else if rejected {
-                            c[1].colored_label(ALERT, &self.note);
-                        }
-                    });
-                    ui.horizontal(|ui| {
-                        ui.vertical(|ui| self.passwords.endpoint_edit(edit(ui, "TCP port", &mut self.prefs.tcp, 77.)));
-                        ui.vertical(|ui| self.passwords.endpoint_edit(edit(ui, "UDP port", &mut self.prefs.udp, 77.)));
-                        ui.add_space(10.);
-                        ui.vertical(|ui| {
-                            caption(ui, "Bots");
-                            ui.add_sized(
-                                [65., 31.],
-                                egui::DragValue::new(&mut self.prefs.count).range(1..=24),
-                            );
-                        });
-                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                            let ready = game_ready(&self.prefs) && runtime_ready(&self.prefs);
-                            if !busy
-                                && primary(
-                                    ui,
-                                    if ready {
-                                        "Start bots"
-                                    } else {
-                                        "Set up to drive"
-                                    },
-                                )
-                            {
-                                if ready {
-                                    self.launch(false)
-                                } else {
-                                    self.page = Page::Setup
-                                }
-                            }
-                        });
-                    });
-                });
-                if busy && smallbtn(ui, "Stop session") {
-                    self.stop()
-                }
-            });
-        ui.add_space(9.);
-        title(ui, "Driver roster");
         if busy && self.state["phase"] == "driving" {
             let mut change = None;
             ui.horizontal_wrapped(|ui| {
@@ -685,7 +500,18 @@ impl Garage {
                 ui.set_min_width(ui.available_width());
                 self.profile_heading(ui, "Game & track data");
                 ui.add_enabled_ui(!busy, |ui| {
-                    caption(ui, "Licensed game installation · AC2-Win64-Shipping.exe");
+                    ui.horizontal(|ui| {
+                        caption(ui, "Licensed game installation · AC2-Win64-Shipping.exe");
+                        if smallbtn(ui, "Select game folder") {
+                            if let Some(dir) = rfd::FileDialog::new().pick_folder() {
+                                self.prefs.game = dir
+                                    .join("AC2/Binaries/Win64/AC2-Win64-Shipping.exe")
+                                    .display()
+                                    .to_string();
+                                discovery::detect(&mut self.prefs);
+                            }
+                        }
+                    });
                     ui.horizontal(|ui| {
                         let w = (ui.available_width() - 110.).max(100.);
                         ui.add(egui::TextEdit::singleline(&mut self.prefs.game).desired_width(w));
@@ -695,6 +521,7 @@ impl Garage {
                                 .pick_file()
                             {
                                 self.prefs.game = p.display().to_string();
+                                discovery::detect(&mut self.prefs);
                             }
                         }
                     });
@@ -739,12 +566,14 @@ impl Garage {
             });
         ui.add_space(12.);
         title(ui, "Local files");
-        caption(ui, "%LOCALAPPDATA%\\ACCD Bot Client\\");
+        caption(ui, "data/ next to Server Bots.exe");
         egui::Grid::new("paths").spacing([22., 8.]).show(ui, |ui| {
             for (file, desc) in [
                 ("settings.json", "Connection, paths and bot count"),
                 ("runs/", "One folder per run with status and logs"),
-                ("scene-cache/", "Reusable circuit data from the local game"),
+                ("profiles/", "Local game profiles and circuit caches"),
+                ("circuits/", "Your local measurements for the Native Engine"),
+                ("scene-cache/", "Optional Misano cache"),
             ] {
                 ui.monospace(file);
                 ui.label(desc);
@@ -778,6 +607,13 @@ impl eframe::App for Garage {
             ctx.send_viewport_cmd(egui::ViewportCommand::Close)
         }
         self.nav(ctx);
+        if self.page == Page::Session {
+            self.desk_page(ctx);
+            if self.worker.is_some() || self.circuits.running() {
+                ctx.request_repaint_after(Duration::from_millis(150));
+            }
+            return;
+        }
         if self.page == Page::Circuits {
             self.circuits.show(
                 ctx,
@@ -796,7 +632,7 @@ impl eframe::App for Garage {
                     title(ui, "Offline race");
                     caption(
                         ui,
-                        "Wait for the live worker to stop. You can stop it in Session garage.",
+                        "Go to Session and stop the bots first.",
                     );
                 });
                 ctx.request_repaint_after(Duration::from_millis(400));
@@ -811,49 +647,16 @@ impl eframe::App for Garage {
                 egui::ScrollArea::vertical()
                     .auto_shrink([false, false])
                     .show(ui, |ui| {
-                        caption(ui, "Assetto Corsa Competizione");
-                        ui.horizontal(|ui| {
-                            ui.label(
-                                RichText::new(if self.page == Page::Session {
-                                    "Session garage"
-                                } else {
-                                    "Setup & files"
-                                })
-                                .size(32.)
-                                .strong(),
-                            );
-                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                let s = if self.worker.is_some() {
-                                    self.state["phase"].as_str().unwrap_or("Starting")
-                                } else {
-                                    "Offline"
-                                };
-                                ui.label(RichText::new(s).color(if self.worker.is_some() {
-                                    GREEN
-                                } else {
-                                    MUTED
-                                }));
-                            });
-                        });
-                        ui.add_space(8.);
-                        match self.page {
-                            Page::Session => self.session(ui),
-                            Page::Setup => self.setup(ui),
-                            Page::Offline | Page::Circuits => unreachable!(),
-                        }
-                        let inline = self.page == Page::Session
-                            && self.issue
-                            && self.state["joinRejectCode"] == 6;
-                        if !self.note.is_empty() && !inline {
+                        title(ui,"Game setup");
+                        caption(ui,"Use the installed game and a matching local profile. The Native Engine needs neither.");
+                        ui.add_space(6.);
+                        self.setup(ui);
+                        if !self.note.is_empty() {
                             ui.add_space(8.);
                             ui.colored_label(if self.issue { ALERT } else { GREEN }, &self.note);
                         }
-                        if self.page == Page::Session {
-                            if let Some(p) = self.last_run.clone() {
-                                if smallbtn(ui, "Open session folder") {
-                                    self.open_dir(Ok(p))
-                                }
-                            }
+                        if let Some(p) = self.last_run.clone() {
+                            if smallbtn(ui, "Open session folder") { self.open_dir(Ok(p)) }
                         }
                     });
             });
@@ -867,6 +670,13 @@ fn main() -> eframe::Result<()> {
     match mode.as_deref() {
         Some("--offline") => return offline::run_cli(false, env::args_os().skip(2)),
         Some("--offline-self-test") => return offline::run_cli(true, env::args_os().skip(2)),
+        Some("--check-circuits") => {
+            use assetto_corsa_competizione_server_bots::catalog;
+            if !catalog::included() || catalog::check().is_err() {
+                std::process::exit(1)
+            }
+            return Ok(());
+        }
         Some("--worker") => std::process::exit(session::run_worker().unwrap_or_else(|e| {
             eprintln!("Worker failed: {e}");
             1
@@ -876,14 +686,17 @@ fn main() -> eframe::Result<()> {
             1
         })),
         Some("--self-test") => {
-            if icon().rgba.len() != 64 * 64 * 4 || session::app_folder().is_err() {
+            if icon().rgba.len() != 64 * 64 * 4
+                || session::app_folder().is_err()
+                || assetto_corsa_competizione_server_bots::catalog::check().is_err()
+            {
                 std::process::exit(1)
             }
             return Ok(());
         }
         _ => {}
     }
-    let options = native_options([990., 666.]);
+    let options = native_options([1110., 782.]);
     eframe::run_native(TITLE, options, Box::new(|cc| Ok(Box::new(Garage::new(cc)))))
 }
 
@@ -1043,6 +856,20 @@ mod tests {
         assert_eq!(restored.folder(), "gp");
         restored.track = Track::Misano;
         assert_eq!(restored.folder(), "existing");
+    }
+
+    #[test]
+    fn default_profiles_follow_the_executable_after_a_move() {
+        let root = Path::new("portable/data");
+        let p = Preferences {
+            runtime: "portable/data/profiles/misano".into(),
+            nurburgring_runtime: "external/selected".into(),
+            ..Default::default()
+        };
+        let stored = portable_preferences(root, &p);
+        assert!(stored.runtime.is_empty());
+        assert_eq!(stored.nurburgring_runtime, p.nurburgring_runtime);
+        assert!(!p.runtime.is_empty());
     }
 
     #[test]

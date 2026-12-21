@@ -1,22 +1,21 @@
-# Circuit sessions on a private server
+# Circuit sessions with Native Engine
 
-Use this experimental mode to test the independent Rust driver. The app uses local road measurements. It does not start the game. A human driver needs a separate game client to see the cars on the server.
+The Windows release includes 25 layouts. Select **Session**, **Native Engine** and **Change circuit**. Choose the circuit that runs on the server. You can go directly to [Prepare the server](#prepare-the-server) and [Start and stop the bots](#start-and-stop-the-bots). You do not need a separate circuit folder.
+
+The Rust driver runs without the installed game. A human driver needs a game client to see the cars on the server. To use your own measurements, open **Local circuits**. In the separate **Circuit Sessions.exe** build, this page is called **Circuit sessions**.
 
 ## Prepare the server
 
-1. Use a test server that you control. Set `registerToLobby` to `0` in the active ACCD configuration. Check this setting before you start the bots. The server can send valid lap times to the public lobby. A private IP address does not prevent this.
+1. Use a server that you have permission to operate. This can be a rented server. Set `registerToLobby` to `0` in the active ACCD configuration. Check this setting before you start the bots. The server can send valid lap times to the public lobby. A private IP address does not prevent this.
 2. Select practice or qualifying before the race. Set `shortFormationLap` to `1` and `formationLapType` to `3` in the server settings. The tests used a 30-second countdown.
 3. The app requests race numbers 101 to 124. If the server assigns a different number, use that number to find the car in the results. The driver name still shows the requested number. Permit car model 35. Allow one connection and one free pit box for each bot. The grid can have a maximum of 24 slots. Include human drivers and empty slots in this count.
 
 ## Prepare the files
 
-1. [Build the independent Windows app](../BUILDING.md#build-the-independent-windows-app). Extract the ZIP and start **Circuit Sessions.exe**. You can also open the same page in the full launcher. For the full launcher, run this command from the project folder.
+These steps apply to local files only. The app writes imports and recordings under `data/` next to the executable. Create the destination folder there before you start. Do not use a junction or a symbolic link.
 
-   ```powershell
-   cargo run --locked --release --manifest-path rust-client/Cargo.toml --bin assetto-corsa-competizione-server-bots -- --circuits
-   ```
-
-2. Find the [file name for the circuit](assigned-driver.md#select-a-local-layout-by-server-id). Put the files in one local folder. For **Circuit Sessions.exe**, the default folder is `%LOCALAPPDATA%\ACCD Bot Client\independent\circuits`. Its settings file is `%LOCALAPPDATA%\ACCD Bot Client\independent\settings.json`. Use **Folder** to select existing measurements. The app saves the selection when you start the bots. It does not save the password or modify the settings of Session garage. For the full launcher, the default folder is `%LOCALAPPDATA%\ACCD Bot Client\circuits`. If you have an earlier test folder under `offline-layouts\server-tracks-93`, the app can use it when the default folder is absent.
+1. Open **Local circuits** in **Server Bots.exe**. You can also [build the independent Windows app](../BUILDING.md#build-the-independent-windows-app) and start **Circuit Sessions.exe**.
+2. Find the [file name for the circuit](assigned-driver.md#select-a-local-layout-by-server-id). Put all files in one folder. The default is `data/circuits/` for **Server Bots.exe** and `data/independent/circuits/` for **Circuit Sessions.exe**. Select **Folder** to choose it. The app saves the path when you start the bots with local files.
 3. Supply the racing line, recorded heights, sector positions and one source for the pit lane. For example, use these files for the Red Bull Ring.
 
    | File | Function |
@@ -32,7 +31,7 @@ Use this experimental mode to test the independent Rust driver. The app uses loc
 
 You can supply your own measured positions and sector crossings. The command needs no game, replay, log or server. Keep the source file and all measurements outside Git.
 
-In **Circuit sessions**, select the circuit and the destination folder. Select **Import practice…** to open a JSONL file. Use **Stop import** to cancel the import before the app saves the files. The app checks the folder again when the import ends.
+In **Local circuits**, select the circuit and the destination folder. Select **Import practice…** to open a JSONL file. Use **Stop import** to cancel the import before the app saves the files. The app checks the folder again when the import ends.
 
 To use the command line, [build the standalone driver](../BUILDING.md#build-the-standalone-driver) from this source.
 
@@ -44,7 +43,7 @@ To use the command line, [build the standalone driver](../BUILDING.md#build-the-
    ```
 
 3. Check the report. The driver tests the complete set in a temporary folder. It adds only the missing files. If a check fails, the driver adds no files. If a disk error interrupts a write, check the folder before you try again.
-4. Select the folder in **Circuit sessions** and select **Refresh**. Verify the pit box order, exit, walls and timing lines against your measurements. The driver cannot verify the circuit ID against real geometry.
+4. Select the folder in **Local circuits** and select **Refresh**. Verify the pit box order, exit, walls and timing lines against your measurements. The driver cannot verify the circuit ID against real geometry.
 
 ### Practice file format
 
@@ -67,12 +66,12 @@ To measure sectors, supply crossings of all three lines for at least three cars.
 
 ## Record missing files on Windows
 
-Use one timed single-player practice. The recorder does not connect to a server. It does not create a Session garage profile.
+Use one timed single-player practice. The recorder does not connect to a server. It does not create a Game Engine profile.
 
 1. Select an existing local folder. Choose one method.
    - **Estimate a racing line (experimental).** Use a folder with no files for the selected circuit. You can keep the files for other circuits in this folder.
    - **Use your own [racing line](local-outlines.md#use-a-racing-line-without-conversion).** Copy it to the folder. Use the exact [file name for the circuit](assigned-driver.md#select-a-local-layout-by-server-id), for example `misano-raceline.csv`. Start the line at the finish.
-2. In **Circuit sessions**, select the circuit and the folder. Select **Refresh** if you changed the files. If measurements exist without a racing line, supply the matching line or select an empty folder.
+2. In **Local circuits**, select the circuit and the folder. Select **Refresh** if you changed the files. If measurements exist without a racing line, supply the matching line or select an empty folder.
 3. In Assetto Corsa Competizione, start a timed single-player practice on that circuit. Use a custom race weekend. Use 24 opponents to estimate a line. With your own line, use 3 to 24 opponents. Use at least 5 if the log has no car IDs. Use 24 for a full field. Use a pit speed limit of 50 km/h.
 4. In the garage, select **Record** in the app. Wait two seconds with all cars in their boxes. Select **Drive** in the game. Stay in your pit box. Keep the practice session open.
 5. Allow time for the out lap, a full lap and at least 30 m more. The app shows the practice time and car count. The default duration is 300 seconds or 900 seconds on the 24-hour circuit. You can set 60 to 1,200 seconds before you start.
@@ -92,7 +91,7 @@ The recorder first checks up to six lines. If all checks fail, it can test up to
 
 If these lines fail the checks, the recorder can try a straight section near the boxes. It uses two points on the same lap. It moves the estimated line away from the boxes by a maximum of 1.75 m. It makes the change gradually at each end. It keeps the measured box positions. It checks the sectors, heights and pit lane again. It does not change a line that you supply.
 
-If the report says that the app straightened the line, check both sides of the straight. Check the full width of each car near the pit wall. If all attempts fail, read the last error for each method. If the message identifies a box, check its position and the pit path. Allow more time for practice or supply a racing line. Check the line in **Offline race** before you use a private server. Check the walls, track limits and pit exit in the game.
+If the report says that the app straightened the line, check both sides of the straight. Check the full width of each car near the pit wall. If all attempts fail, read the last error for each method. If the message identifies a box, check its position and the pit path. Allow more time for practice or supply a racing line. Check the line in **Offline race** with **Track map** before you connect to a server. Check the walls, track limits and pit exit in the game.
 
 ### Recording test limits
 
@@ -110,11 +109,11 @@ This step is optional. The app starts with the model transmission. A recording s
 
 The app requires valid measurements for gears 1–5. If you selected sixth gear, the same checks apply to that gear. The app rejects the recording if any required gear has insufficient or unstable data. If you never selected sixth gear, the app [calculates its ratio](vehicle-model.md#measured-gearing-for-a-field) from the measured fifth gear ratio. It keeps the default model's spacing between fifth and sixth gear.
 
-1. Stop the bots. Select **Load gearing…** in **Circuit sessions**. Select a [55-channel MoTeC recording](recorded-inputs.md) with the extension `.ld`. The file size limit is 128 MiB. Use the same car and setup that you want to simulate. The reader does not check the model name.
+1. Stop the bots. Select **Load gearing…** in **Local circuits**. Select a [55-channel MoTeC recording](recorded-inputs.md) with the extension `.ld`. The file size limit is 128 MiB. Use the same car and setup that you want to simulate. The reader does not check the model name.
 2. Use a recording with at least five separate intervals of 200 ms of straight acceleration in each required gear. Keep the clutch released. Avoid the pit limiter. If the shift data are insufficient, the app uses the model threshold of 7,900 rpm.
 3. Check the gearing label and the shift speed. **Calibrated gearing** indicates six measured ratios. **Gears 1–5 measured / Model 6th** indicates a calculated sixth gear ratio. Move the pointer over the label to see the ratios and the engine speed adjustment under braking. If the load fails, the previous selection stays active.
-4. Select **Offline race** to test the setting without a server. Check speed, gear and engine speed. Return to **Circuit sessions** to start a private test. The app applies the same calibration to the pit checks, all drivers, later arrivals and the race grid.
-5. Select **Use model default** to clear the calibration. The app keeps the ratios, the source of the sixth gear ratio and any shift, brake and wheel estimates in memory across circuit changes. It does not save the recording, its path or the calibration. When you close the app, the setting expires. Session garage uses its own driver.
+4. Select **Offline race** to test the setting without a server. Check speed, gear and engine speed. Return to **Local circuits** to test your files. To use built-in measurements, select **Native Engine** on **Session**. The app applies the same calibration to the pit checks, all drivers, later arrivals and the race grid.
+5. Select **Use model default** to clear the calibration. The app keeps the ratios, the source of the sixth gear ratio and any shift, brake and wheel estimates in memory across circuit changes. It does not save the recording, its path or the calibration. When you close the app, the setting expires. Game Engine uses its own driver.
 
 The app estimates the reduction in engine speed during sustained hard braking from the same `.ld` file. It does not measure wheel slip. The model limits the reduction to 6% and smooths the engine speed for 80 ms during a downshift under braking. If too few samples agree, the model makes no braking adjustment.
 
@@ -146,12 +145,12 @@ Select **Dismiss** to close the report. After you change a file, select **Refres
 
 ## Start and stop the bots
 
-1. Select **Circuit sessions**. Select **Folder** to change the folder. Use **Refresh** after you add a file.
-2. Select the circuit on the server. The count shows how many sets of files the app found. The app checks the contents of the selected set at start.
-3. Enter the private IPv4 address or loopback address. Enter the TCP and UDP ports. Select 1 to 24 bots. Enter the driver password only if the server requires it.
-4. Select **Start bots**. Both applications save the circuit ID, folder, address, ports and group size. They do not save passwords. A change to the address or a port clears the password.
-   - **Circuit Sessions.exe** uses `%LOCALAPPDATA%\ACCD Bot Client\independent\settings.json`.
-   - **Server Bots.exe** uses `%LOCALAPPDATA%\ACCD Bot Client\settings.json`. Only this launcher shares the address, ports and group size with Session garage. An address or port change also clears the garage password.
+1. Select **Native Engine** on **Session** for a built-in circuit. For your own files, open **Local circuits**, select **Folder** and use **Refresh** after each change.
+2. Select the circuit that runs on the server. For local files, the count shows how many sets the app found. The app checks the selected set at start.
+3. Enter the server IPv4 address and the TCP and UDP ports. Select 1 to 24 bots. Enter the driver password only if the server requires it.
+4. Select **Start bots**. The app saves the circuit ID, address, ports and group size. For local files it also saves the selected folder. It keeps the password in memory only. A change to the address or a port clears the password.
+   - **Server Bots.exe** saves settings in `data/settings.json`. The two engines share the address, ports and group size.
+   - **Circuit Sessions.exe** saves settings in `data/independent/settings.json`.
 5. Check the pit boxes and speeds. In the race, check the grid positions. The first crossing after green starts the clock for each car. A car that passed the line before green must cross it again to start its first timed lap. Allow time for two full laps. The table shows the times from the driver. Use the server results to confirm the times.
 6. Select **Stop bots** to disconnect all drivers before you change the circuit.
 
@@ -206,10 +205,10 @@ Use the start zone and the green signal from the server to check the start. The 
 
 Use a local test server. Select Misano, one minute of qualifying and a three-minute race. Allow 24 drivers. Set the TCP port to 49632 and the UDP port to 49631. Use no driver password. Disable lobby registration and LAN discovery. Keep the server on an isolated network.
 
-Run this test from the project folder. To test two groups, run the same command in two terminals during qualifying. Use one terminal per group.
+Run this test from the project folder. Replace the example path with the folder that contains your local measurements. To test two groups, run the same command in two terminals during qualifying. Use one terminal per group.
 
 ```powershell
-$env:BOT_TEST_LAYOUTS = "$env:LOCALAPPDATA\ACCD Bot Client\independent\circuits"
+$env:BOT_TEST_LAYOUTS = (Resolve-Path -LiteralPath 'D:\Measurements\circuits').Path
 $env:BOT_TEST_TRACK = 'misano'
 $env:BOT_TEST_CARS = '12'
 $env:BOT_TEST_FINISH = '1'
@@ -229,7 +228,7 @@ Use the [sector recorder](local-outlines.md#measure-sector-positions-on-windows)
 Run these commands from the project folder. If necessary, change the path to the folder that contains your circuit files.
 
 ```powershell
-$env:BOT_TEST_LAYOUTS = Join-Path $env:LOCALAPPDATA 'ACCD Bot Client\circuits'
+$env:BOT_TEST_LAYOUTS = (Resolve-Path -LiteralPath 'D:\Measurements\circuits').Path
 cargo test --locked --profile release-test --manifest-path rust-bridge/Cargo.toml --no-default-features --lib -- --ignored --exact independent::stream::server_track::drive_from_24_pits_on_each_circuit --nocapture
 ```
 
@@ -248,6 +247,6 @@ This comparison checks the transfer and storage of times. It cannot show if a li
 ## Test limits
 
 - Tests use isolated ACCD servers. They check the network messages and saved times. They do not verify each pit box, track limit, collision or car position in a game client.
-- For the 24-hour Nürburgring layout, the app reads the sectors from `nordschleife-segments.json`. If the file or the `sectors` key is absent, the app shows a warning and uses 100, 8392 and 16784 metres. Correct invalid data before you start. Check the timing lines and pit order before you use a layout.
+- For local files on the 24-hour Nürburgring layout, the app reads the sectors from `nordschleife-segments.json`. If the file or the `sectors` key is absent, the app shows a warning and uses 100, 8392 and 16784 metres. Correct invalid data before you start. Check the timing lines and pit order before you use a layout.
 - The driver uses a short formation. Join before the race. Stop the group after the race if it is still connected. Start a new group for the next event.
 - The source includes no private layouts. The simulator does not reproduce the original vehicle physics.

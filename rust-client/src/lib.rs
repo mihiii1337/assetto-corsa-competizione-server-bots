@@ -1,4 +1,5 @@
 //! Display code shared by the launcher and the standalone offline viewer.
+pub mod catalog;
 pub mod offline;
 pub const ICON: &[u8] = include_bytes!("../assets/app.rgba");
 

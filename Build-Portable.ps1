@@ -3,6 +3,7 @@ param(
     [Parameter(Mandatory)][string]$OutputPath,
     [Parameter(Mandatory, ParameterSetName='Garage')][string]$UnicornDll,
     [Parameter(Mandatory, ParameterSetName='Independent')][switch]$Independent,
+    [Parameter(ParameterSetName='Garage')][string]$CircuitFolder,
     [string]$BuildCache
 )
 $ErrorActionPreference = 'Stop'
@@ -18,7 +19,9 @@ $stage = Join-Path $env:TEMP ('accd-portable-' + [guid]::NewGuid().ToString('N')
 [IO.Directory]::CreateDirectory($stage) | Out-Null
 $flags = $env:CARGO_ENCODED_RUSTFLAGS
 $oldPath = $env:PATH
+$oldPack = $env:SERVER_BOTS_LAYOUT_PACK
 try {
+    $env:SERVER_BOTS_LAYOUT_PACK = $null
     $package = Join-Path $stage 'package'
     $engine = Join-Path $package 'engine'
     [IO.Directory]::CreateDirectory($package) | Out-Null
@@ -44,6 +47,13 @@ try {
         Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'rust-bridge/UNICORN-COPYING.txt') -Destination $engine
         $allowed += @('engine/unicorn.dll','engine/UNICORN-COPYING.txt')
     }
+    if ($CircuitFolder) {
+        $measurements = (Resolve-Path -LiteralPath $CircuitFolder).Path
+        $pack = Join-Path $stage 'layouts.bin'
+        & cargo run --quiet --locked --release --manifest-path (Join-Path $PSScriptRoot 'rust-client/Cargo.toml') --target-dir $clientTarget --example pack_layouts -- $measurements $pack
+        if ($LASTEXITCODE) { throw 'Circuit data compilation failed.' }
+        $env:SERVER_BOTS_LAYOUT_PACK = $pack
+    }
     foreach ($item in $items) {
         $allowed += $item.dest
         $crateTarget = Join-Path $buildTarget $item.crate
@@ -60,12 +70,17 @@ try {
         $launch = Start-Process -FilePath (Join-Path $package $program) -WorkingDirectory $package -ArgumentList '--self-test' -WindowStyle Hidden -Wait -PassThru
         if ($launch.ExitCode -ne 0) { throw "Self-test failed for $program." }
     }
+    if ($CircuitFolder) {
+        $check = Start-Process -FilePath (Join-Path $package 'Server Bots.exe') -WorkingDirectory $package -ArgumentList '--check-circuits' -WindowStyle Hidden -Wait -PassThru
+        if ($check.ExitCode -ne 0) { throw 'The executable failed the circuit check.' }
+    }
     $paths = Get-ChildItem -LiteralPath $package -File -Recurse -Force | ForEach-Object { $_.FullName.Substring($package.Length+1).Replace('\','/') }
     if (Compare-Object $allowed $paths) { throw 'Unexpected package contents.' }
     [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($output)) | Out-Null
     [IO.Compression.ZipFile]::CreateFromDirectory($package,$output)
     Get-FileHash -LiteralPath $output -Algorithm SHA256
 } finally {
+    $env:SERVER_BOTS_LAYOUT_PACK = $oldPack
     $env:PATH = $oldPath
     $env:CARGO_ENCODED_RUSTFLAGS = $flags
     $parent = [IO.Path]::GetFullPath($env:TEMP).TrimEnd('\')

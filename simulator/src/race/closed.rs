@@ -211,6 +211,21 @@ impl ClosedCourse {
         Ok(self)
     }
 
+    /// Return the filtered height at each point of the outline, relative to green.
+    pub fn relative_heights(&self) -> Option<Vec<f64>> {
+        self.elevation.as_ref().map(Elevation::relative_heights)
+    }
+
+    /// Rebuild a measured circuit from a filtered profile. The first and
+    /// last heights must be zero at the green signal.
+    pub fn with_height_profile(mut self, green_y_m: f64, heights: &[f64]) -> Result<Self, String> {
+        if self.pits.is_some() {
+            return Err("Set the circuit height before you install the pit layout.".into());
+        }
+        self.elevation = Some(Elevation::filtered(green_y_m, heights, self.outline())?);
+        Ok(self)
+    }
+
     /// Return the range of input samples that supplied a complete pass.
     /// Keep this section to reproduce the height without the rest of the drive.
     pub fn recorded_height_span(

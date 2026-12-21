@@ -11,7 +11,7 @@ use std::{
     path::{Path, PathBuf},
     sync::{
         atomic::{AtomicBool, Ordering},
-        Arc,
+        Arc, LazyLock,
     },
     thread::{self, JoinHandle},
 };
@@ -22,7 +22,37 @@ pub(super) enum Circuit {
     Mixed,
     Local,
     Map,
+    Layout(&'static str),
 }
+
+/// Use the same display names in the launcher and the offline viewer.
+pub fn layout_name(id: &str) -> String {
+    match id {
+        "nurburgring" => "Nürburgring GP".into(),
+        "nurburgring_24h" => "Nürburgring 24h".into(),
+        "cota" => "Circuit of the Americas".into(),
+        "spa" => "Spa-Francorchamps".into(),
+        _ => id
+            .split('_')
+            .map(|s| {
+                let mut c = s.chars();
+                c.next().map_or_else(String::new, |first| {
+                    format!("{}{}", first.to_uppercase(), c.as_str())
+                })
+            })
+            .collect::<Vec<_>>()
+            .join(" "),
+    }
+}
+
+pub(super) static LAYOUTS: LazyLock<Vec<(&'static str, String)>> = LazyLock::new(|| {
+    let mut layouts: Vec<_> = misano_bridge::independent::circuit_files()
+        .iter()
+        .map(|&(id, _)| (id, layout_name(id)))
+        .collect();
+    layouts.sort_by(|a, b| a.1.cmp(&b.1));
+    layouts
+});
 
 pub(super) fn is_racing_line(path: &Path) -> bool {
     track_outline::line_name(path).is_some()
@@ -35,6 +65,10 @@ impl Circuit {
             Self::Mixed => "Mixed",
             Self::Local => "Local CSV",
             Self::Map => "Track map",
+            Self::Layout(id) => LAYOUTS
+                .iter()
+                .find(|e| e.0 == id)
+                .map_or("Circuits", |e| e.1.as_str()),
         }
     }
 
@@ -44,7 +78,44 @@ impl Circuit {
             Self::Mixed => "Mixed circuit",
             Self::Local => "Use a local circuit",
             Self::Map => "Use a track outline",
+            Self::Layout(_) => self.label(),
         }
+    }
+
+    pub(super) fn layout_menu(self, ui: &mut Ui, area: Rect) -> Option<&'static str> {
+        let mut child = ui.new_child(egui::UiBuilder::new().max_rect(area));
+        *child.visuals_mut() = egui::Visuals::dark();
+        let active = matches!(self, Self::Layout(_));
+        child.visuals_mut().override_text_color = Some(if active { MINT } else { TEXT });
+        child.visuals_mut().widgets.inactive.weak_bg_fill = PANEL;
+        child.visuals_mut().widgets.inactive.bg_stroke =
+            egui::Stroke::new(1_f32, if active { MINT } else { RAIL });
+        child.spacing_mut().interact_size.y = area.height();
+        child.spacing_mut().button_padding = vec2(9., 6.);
+        let label = if active { self.label() } else { "Circuits" };
+        let mut next = None;
+        egui::ComboBox::from_id_salt("built-in-circuits")
+            .selected_text(label)
+            .width(area.width())
+            .height(300.)
+            .truncate()
+            .show_ui(&mut child, |ui| {
+                *ui.visuals_mut() = egui::Visuals::dark();
+                ui.set_width(205.);
+                for (id, name) in LAYOUTS.iter() {
+                    let selected = Self::Layout(id) == self;
+                    if ui.selectable_label(selected, name).clicked() {
+                        next = Some(*id);
+                    }
+                }
+            })
+            .response
+            .on_hover_text(if active {
+                label
+            } else {
+                "Select a built-in circuit"
+            });
+        next
     }
 }
 
@@ -193,12 +264,36 @@ impl LocalFile {
             ),
             _ => return Err("Select a local circuit.".into()),
         };
+        self.spawn(move |flag| read_course(&path, crossing, flag))
+    }
+
+    pub(super) fn load_layout(
+        &mut self,
+        id: &'static str,
+        gearing: Option<super::Calibration>,
+    ) -> Result<(), String> {
+        if !crate::catalog::included() {
+            return Err("This build has no built-in circuits.".into());
+        }
+        self.spawn(move |flag| {
+            check(flag)?;
+            let bytes = crate::catalog::layout(id).map_err(|e| e.to_string())?;
+            check(flag)?;
+            misano_bridge::independent::layout_course(id, &bytes, gearing)
+                .map_err(|e| e.to_string())
+        })
+    }
+
+    fn spawn(
+        &mut self,
+        read: impl FnOnce(&AtomicBool) -> Result<ClosedCourse, String> + Send + 'static,
+    ) -> Result<(), String> {
         self.cancel();
         let cancel = Arc::new(AtomicBool::new(false));
         let flag = Arc::clone(&cancel);
         let worker = thread::Builder::new()
             .name("offline-circuit".into())
-            .spawn(move || read_course(&path, crossing, &flag))
+            .spawn(move || read(&flag))
             .map_err(|_| "Cannot start the circuit reader.")?;
         self.job = Some(Import { cancel, worker });
         Ok(())

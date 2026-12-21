@@ -8,6 +8,12 @@ mod roster;
 mod schedule;
 mod submission;
 
+/// Check the caller's IPv4 destination before either driver opens a socket.
+/// Exclude network zero, multicast and reserved addresses (including broadcast).
+pub fn valid_server_endpoint(host: std::net::Ipv4Addr, tcp: u16, udp: u16) -> bool {
+    (1..=223).contains(&host.octets()[0]) && tcp != 0 && udp != 0
+}
+
 const INVALID: i32 = -1;
 
 // The Windows bridge and its modules use crate-relative paths.

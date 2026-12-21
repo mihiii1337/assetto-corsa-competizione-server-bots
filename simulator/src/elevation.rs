@@ -18,6 +18,7 @@ enum Profile {
     Recording,
     Map,
     WideMap,
+    Filtered,
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -124,12 +125,37 @@ impl Elevation {
         Self::from_lap(&lap, outline, Profile::Recording)
     }
 
+    pub(crate) fn relative_heights(&self) -> Vec<f64> {
+        self.stations.iter().map(|s| s.height_m).collect()
+    }
+
+    pub(crate) fn filtered(
+        green_y_m: f64,
+        heights: &[f64],
+        outline: &[[f64; 2]],
+    ) -> Result<Self, String> {
+        if heights.len() < 4
+            || heights.len() != outline.len()
+            || heights.first() != Some(&0.)
+            || heights.last() != Some(&0.)
+            || !(-1e7..=1e7).contains(&green_y_m)
+            || heights.iter().any(|h| !h.is_finite())
+        {
+            return Err("Invalid circuit height profile.".into());
+        }
+        // The input already contains the filtered height at each vertex.
+        // Rebuild distances and slopes and check the maximum grade.
+        let mut result = Self::from_lap(&heights[..heights.len() - 1], outline, Profile::Filtered)?;
+        result.green_y_m = green_y_m;
+        Ok(result)
+    }
+
     fn from_lap(lap: &[f64], outline: &[[f64; 2]], profile: Profile) -> Result<Self, String> {
         let n = lap.len();
-        let radius = if profile == Profile::WideMap {
-            WIDE_RADIUS
-        } else {
-            RADIUS
+        let radius = match profile {
+            Profile::Filtered => 0,
+            Profile::WideMap => WIDE_RADIUS,
+            _ => RADIUS,
         };
         let green_y_m = smooth(lap, 0, radius);
         let mut excess_m = 0.;

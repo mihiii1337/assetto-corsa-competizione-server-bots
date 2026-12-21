@@ -151,6 +151,46 @@ fn save_one_practice_and_create_only_missing_files_on_retry() {
 }
 
 #[test]
+fn a_compiled_layout_needs_no_source_after_setup() {
+    use super::super::super::{compile_layout, layout_course, layout_outline, validate_layout};
+
+    let folder = std::env::temp_dir().join(format!("compiled-layout-{}", std::process::id()));
+    fs::create_dir(&folder).unwrap();
+    let map = folder.join("catalunya-raceline.csv");
+    let points = mixed_loop();
+    let (practice, first, log) = drive(&CircuitLine::new(&points).unwrap());
+    let mut csv = String::from("x,z\n");
+    for [x, z] in points {
+        writeln!(csv, "{x},{z}").unwrap();
+    }
+    fs::write(&map, csv).unwrap();
+    save(&map, &practice, Some(&first), Some(&log)).unwrap();
+    let id = "barcelona";
+    let course = server_track::load(OsStr::new(id), &folder, None).unwrap();
+    let mut data = compile_layout(id, &folder).unwrap();
+    for tail in [LINE, SECTORS, HEIGHT, LANE] {
+        fs::remove_file(folder.join(format!("catalunya{tail}"))).unwrap();
+    }
+    fs::remove_dir(folder).unwrap();
+    assert_eq!(layout_outline(id, &data).unwrap(), course.outline());
+    let loaded = layout_course(id, &data, None).unwrap();
+    assert_eq!(loaded.relative_heights(), course.relative_heights());
+    assert_eq!(loaded.green_y_m(), course.green_y_m());
+    assert!(validate_layout("misano", &data).is_err());
+    assert!(validate_layout(id, &data[..3]).is_err());
+    assert!(validate_layout(id, &data[..data.len() - 1]).is_err());
+    data.push(0);
+    assert!(validate_layout(id, &data).is_err());
+    data.pop();
+    data[3] += 1;
+    assert!(validate_layout(id, &data).is_err());
+    data[3] -= 1;
+    let end = data.len();
+    data[end - 8..].copy_from_slice(&f64::NAN.to_le_bytes());
+    assert!(validate_layout(id, &data).is_err());
+}
+
+#[test]
 fn record_all_four_files_in_an_empty_circuit_folder() {
     let folder = std::env::temp_dir().join(format!("empty-layout-test-{}", std::process::id()));
     fs::create_dir(&folder).unwrap();

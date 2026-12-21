@@ -7,6 +7,7 @@ mod playback;
 mod tests;
 mod track;
 
+pub use circuits::layout_name;
 use circuits::{Circuit, LocalFile};
 use eframe::egui::{
     self, pos2, vec2, Align2, Color32, FontId, Painter, Pos2, Rect, Sense, Stroke, Ui,
@@ -134,12 +135,28 @@ impl Dashboard {
         }
     }
 
+    /// Start a new race on the selected built-in circuit, even on re-entry.
+    pub fn enter_layout(&mut self, id: &str, gearing: Option<Calibration>) {
+        self.gearing = gearing;
+        let Some(&(id, _)) = circuits::LAYOUTS.iter().find(|e| e.0 == id) else {
+            self.stop();
+            self.setup_error = Some("Select a known circuit.".into());
+            return;
+        };
+        self.focus = 1;
+        self.circuit = Circuit::Layout(id);
+        self.start();
+    }
+
     pub fn start(&mut self) {
         self.stop();
         // On re-entry, wait for an explicit request before reading a file.
         match self.circuit {
             Circuit::Oval => self.prepare(Ok(None)),
             Circuit::Mixed => self.prepare(ClosedCourse::mixed().map(Some)),
+            Circuit::Layout(id) => {
+                self.setup_error = self.local.load_layout(id, self.gearing).err();
+            }
             Circuit::Local | Circuit::Map => (),
         }
     }
@@ -151,7 +168,12 @@ impl Dashboard {
                 .map_or_else(race::outline, |c| c.outline().to_vec());
             let finish_m = course.as_ref().map_or(100., |c| c.finish_m());
             self.route = Some(track::Map::new(points, course.is_none(), finish_m)?);
-            self.player.start(course, self.gearing);
+            // layout_course applies the calibration before it adds the pit lane.
+            let gearing = match self.circuit {
+                Circuit::Layout(_) => None,
+                _ => self.gearing,
+            };
+            self.player.start(course, gearing);
             self.scroll_to_car = true;
             Ok(())
         });
@@ -165,10 +187,14 @@ impl Dashboard {
         self.setup_error = None;
     }
 
-    pub fn show(&mut self, ctx: &egui::Context) {
+    fn poll_course(&mut self) {
         if let Some(result) = self.local.poll() {
             self.prepare(result.map(Some));
         }
+    }
+
+    pub fn show(&mut self, ctx: &egui::Context) {
+        self.poll_course();
         self.player.poll(Instant::now());
         egui::CentralPanel::default()
             .frame(egui::Frame::new().fill(BG))
@@ -310,6 +336,16 @@ impl Dashboard {
             }
             left += width + 6.;
         }
+        if crate::catalog::included() {
+            let width = (r.right() - left - 76.).min(206.);
+            let rect = Rect::from_min_size(pos2(left, y - 16.), vec2(width, 32.));
+            if let Some(id) = self.circuit.layout_menu(ui, rect) {
+                self.enter_layout(id, self.gearing);
+                ui.ctx().request_repaint();
+            }
+            left += width + 6.;
+        }
+        let p = ui.painter();
         if let Some(f) = self.player.current() {
             let (label, c) = if f.finished {
                 ("FINISH", MINT)
@@ -326,14 +362,16 @@ impl Dashboard {
                 p.circle_filled(pos2(right - 153., y), 3.5, c);
                 text(p, pos2(right - 143., y), Align2::LEFT_CENTER, label, 12., c);
             }
-            text(
-                p,
-                pos2(right - 4., y),
-                Align2::RIGHT_CENTER,
-                stamp(f.tick),
-                18.,
-                TEXT,
-            );
+            if right - left >= 60. {
+                text(
+                    p,
+                    pos2(right - 4., y),
+                    Align2::RIGHT_CENTER,
+                    stamp(f.tick),
+                    18.,
+                    TEXT,
+                );
+            }
         }
         if (self.player.active() || self.local.busy())
             && button(
