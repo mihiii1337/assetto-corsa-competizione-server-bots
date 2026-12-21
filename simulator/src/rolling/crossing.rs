@@ -58,11 +58,22 @@ struct PassingPair {
 // extend the interval.
 #[derive(Clone, Copy)]
 pub(super) struct PassRecord {
+    sources: Option<(u16, u16)>,
+    close: bool,
     pair: PassingPair,
     tick: u64,
 }
 
 impl PassRecord {
+    // Do not use a previous steering decision after a missing report
+    // or if a different car now uses the same number.
+    fn consecutive(self, pair: PassingPair, sources: Option<(u16, u16)>, tick: u64) -> bool {
+        self.pair == pair
+            && sources.is_some()
+            && self.sources == sources
+            && tick.checked_sub(self.tick) == Some(1)
+    }
+
     fn keep(self, numbers: &[u16], tick: u64) -> bool {
         matches!(numbers, [n] if *n == self.pair.partner || *n == self.pair.outside)
             && tick
@@ -278,6 +289,11 @@ struct OutsideCar {
 }
 
 impl OutsideCar {
+    // Signed distance from the local centre to the outside tail.
+    fn tail_gap(&self, outside: &Body, heading: f64) -> f64 {
+        self.gap - outside.extent_along(heading)
+    }
+
     fn parallel(
         body: &Body,
         other: &Body,
@@ -1531,9 +1547,21 @@ impl RollingField {
                 // has more than 0.5 m of side clearance. Track the pair
                 // over the same distance that the driver checks.
                 let outside = outside_cars().find(OutsideCar::can_cause_braking);
-                let pair_for = |car: &OutsideCar| PassingPair {
+                let index = 1 - report.index;
+                let pair = PassingPair {
                     partner: numbers[report.index],
-                    outside: car.number,
+                    outside: numbers[index],
+                };
+                let sources = source(pair.partner).zip(source(pair.outside));
+                let previous = pos
+                    .passing_pair
+                    .filter(|r| r.consecutive(pair, sources, tick));
+                let continuing = previous.is_some_and(|r| r.close);
+                let record = PassRecord {
+                    pair,
+                    tick,
+                    sources,
+                    close: false,
                 };
                 // The gap can change during the pass. Track the same pair
                 // up to half a car length beyond the normal stop gap.
@@ -1542,20 +1570,35 @@ impl RollingField {
                 // Remember the pair before the outside car draws level.
                 // The partner can still cross at a steady heading, turn
                 // away or travel parallel to our car.
-                if let Some(car) = outside
+                if outside
                     .as_ref()
-                    .filter(|v| (-STOP_GAP_M..0.).contains(&v.gap))
+                    .is_some_and(|v| (-STOP_GAP_M..0.).contains(&v.gap))
+                    && nearby
+                    && (parallel || (closing > 0. && side * other.yaw_rate >= 0.))
                 {
-                    if nearby && (parallel || (closing > 0. && side * other.yaw_rate >= 0.)) {
-                        crossings[i].passing_pair = Some(PassRecord {
-                            pair: pair_for(car),
-                            tick,
-                        });
-                    }
+                    crossings[i].passing_pair = Some(record);
                 }
+                // Only a continuous close pass can follow an outside
+                // car that starts to turn away in a relay report.
+                let parallel_pass = outside.is_some();
+                let outside = outside.or_else(|| {
+                    if !continuing || traffic[index].yaw_rate != 0. {
+                        return None;
+                    }
+                    OutsideCar::turning_away(
+                        GapMode::RelayEntry,
+                        &body,
+                        &traffic[index],
+                        pair.outside,
+                        side,
+                        heading,
+                        (sin, cos),
+                    )
+                    .filter(|v| v.can_cause_braking() && v.margin < 0.5)
+                });
                 if let Some(car) = outside.filter(|v| (0.0..STOP_GAP_M).contains(&v.gap)) {
                     let duration = |limit| (STOP_GAP_M - car.gap) / (car.speed - limit);
-                    let pair = pair_for(&car);
+
                     let crossing = closing > 0.3 && other.yaw_rate == 0.;
                     let lane_time = duration(LANE_SPEED);
                     // Check for entry before the cars overlap. Use the lower
@@ -1643,10 +1686,39 @@ impl RollingField {
                         && lead + rear_time * gain > length + 0.30
                         && straight
                     {
-                        crossings[i].pass.parallel_side = -side;
-                        crossings[i].pass.rear_guard = guard;
-                        if guard == RearGuard::Lane {
-                            crossings[i].passing_pair = Some(PassRecord { pair, tick });
+                        // When the outside tail reaches our centre, avoid
+                        // braking into the partner. Check both sides from
+                        // the lane centre. Allow for one report and the
+                        // distance to match the speed of the partner.
+                        const EDGE_M: f64 = PARALLEL_CLEARANCE_M * 0.5;
+                        let centre = centre_gaps().1;
+                        let margin = car.margin + lateral - centre;
+                        let tail = car.tail_gap(&traffic[index], heading);
+                        let close = same_pair
+                            && previous.is_some()
+                            && centre <= width
+                            && centre - closing.max(0.) * duration(speed) >= width - EDGE_M
+                            && margin > 0.
+                            && gain < 0.
+                            && (continuing
+                                || (margin < EDGE_M
+                                    && lead + gain * REPORT_S > length + match_distance))
+                            && duration(speed) <= RESPONSE_S
+                            && tail > 0.
+                            && car.speed - PACE < FAST_PASS_MPS
+                            && lane.line.straight_for_close_pass(progress, &traffic[index]);
+                        if parallel_pass || close {
+                            crossings[i].pass.parallel_side = -side;
+                            crossings[i].pass.rear_guard = guard;
+                            crossings[i].pass.close_pass = close;
+                            if guard == RearGuard::Lane {
+                                crossings[i].passing_pair = Some(PassRecord { close, ..record });
+                            }
+                            // Aim 8 cm away from the outside car only
+                            // while its tail is still beside our nose.
+                            if close && tail < body.extent_along(heading) {
+                                crossings[i].shift = side * 0.08;
+                            }
                         }
                     }
                 }
@@ -2182,8 +2254,66 @@ mod tests {
     }
 
     #[test]
+    fn stop_steering_when_the_shorter_outside_car_clears_the_local_nose() {
+        let local = Vehicle::default().body();
+        let outside = Body {
+            center: [local.center[0] + 4.2, local.center[1] - 2.017],
+            half_length: 2.,
+            ..local
+        };
+        let mut car = OutsideCar::relative(&local, &outside, 32, 1., (0., 1.)).unwrap();
+        assert!(car.tail_gap(&outside, 0.) > 0.);
+        assert!(car.tail_gap(&outside, 0.) < local.half_length);
+        car.gap = 4.5;
+        assert!(car.tail_gap(&outside, 0.) > local.half_length);
+        car.gap = 1.9;
+        assert!(car.tail_gap(&outside, 0.) < 0.);
+    }
+
+    #[test]
+    fn close_pass_needs_the_same_two_sources_on_consecutive_steps() {
+        let pair = PassingPair {
+            partner: 21,
+            outside: 32,
+        };
+        let sources = Some((92, 73));
+        let pass = PassRecord {
+            pair,
+            tick: 100,
+            sources,
+            close: true,
+        };
+        assert!(pass.consecutive(pair, sources, 101));
+        for tick in [99, 100, 102, 180] {
+            assert!(!pass.consecutive(pair, sources, tick));
+        }
+        for ids in [None, Some((92, 74)), Some((91, 73)), Some((73, 92))] {
+            assert!(!pass.consecutive(pair, ids, 101));
+        }
+        for changed in [
+            PassingPair {
+                partner: 20,
+                ..pair
+            },
+            PassingPair {
+                outside: 33,
+                ..pair
+            },
+        ] {
+            assert!(!pass.consecutive(changed, sources, 101));
+        }
+        let unverified = PassRecord {
+            sources: None,
+            ..pass
+        };
+        assert!(!unverified.consecutive(pair, None, 101));
+    }
+
+    #[test]
     fn one_report_cannot_extend_the_pass_or_change_the_pair() {
         let pass = PassRecord {
+            sources: None,
+            close: false,
             pair: PassingPair {
                 partner: 21,
                 outside: 32,

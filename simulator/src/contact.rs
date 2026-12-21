@@ -48,6 +48,12 @@ struct Rect {
 }
 
 impl Body {
+    // Distance from the centre to the farthest corner along the road.
+    pub(crate) fn extent_along(&self, heading: f64) -> f64 {
+        let (sin, cos) = (self.yaw - heading).sin_cos();
+        self.half_length * cos.abs() + self.half_width * sin.abs()
+    }
+
     pub(crate) fn valid(&self) -> bool {
         self.center
             .into_iter()
