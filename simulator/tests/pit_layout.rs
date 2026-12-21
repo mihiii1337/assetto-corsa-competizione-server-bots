@@ -717,6 +717,29 @@ fn keep_the_next_box_ahead_of_the_rest_of_the_queue() {
 }
 
 #[test]
+fn bypass_a_waiting_box_when_traffic_will_cross_its_merge() {
+    let course = five_boxes();
+    let mut field = PracticeField::new_at(&course, &[1, 2, 5], 0).unwrap();
+    let start = field.cars()[0].station_m;
+    let mut crossing = straight(&course, -159., 2., 0.);
+    crossing.yaw += std::f64::consts::FRAC_PI_2;
+    crossing.velocity = [5. * crossing.yaw.cos(), 5. * crossing.yaw.sin()];
+    for _ in 0..6 * HZ {
+        let cars = if field.cars()[0].station_m > start + 20. {
+            field.step_with_traffic(true, &[crossing]).unwrap()
+        } else {
+            field.step(true).unwrap()
+        };
+        if cars[0].station_m >= start + 21.5 {
+            assert_eq!(cars[1].state.speed_mps, 0.);
+            assert!(cars[2].state.speed_mps > 0.);
+            return;
+        }
+    }
+    panic!("the first car did not clear the turn");
+}
+
+#[test]
 fn let_a_free_box_start_when_observed_traffic_blocks_the_first_box() {
     let course = five_boxes();
     for speed in [0., 8.] {

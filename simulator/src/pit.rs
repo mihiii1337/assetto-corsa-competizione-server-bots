@@ -253,7 +253,7 @@ impl PitField {
         {
             return BoxClearance::Blocked;
         }
-        let mut result = BoxClearance::Clear;
+        let mut leaders = [false; MAX_CARS];
         for (j, other) in cars.iter().enumerate() {
             if j == index {
                 continue;
@@ -263,11 +263,26 @@ impl PitField {
                 .box_clearance(car, entry.clear_m, &self.entries[j].driver, other)
             {
                 BoxClearance::Blocked => return BoxClearance::Blocked,
-                BoxClearance::WaitForLeader => result = BoxClearance::WaitForLeader,
+                BoxClearance::WaitForLeader => leaders[j] = true,
                 BoxClearance::Clear => (),
             }
         }
-        result
+        if !leaders.contains(&true) {
+            return BoxClearance::Clear;
+        }
+        // Ignore only the leaders that we must wait for. A separate
+        // conflict at the merge must not reserve this box.
+        let others = cars
+            .iter()
+            .enumerate()
+            .filter(|(j, _)| *j != index && !leaders[*j])
+            .map(|(_, other)| other.body())
+            .chain(traffic.iter().copied());
+        if entry.driver.merge_clear(car, others) {
+            BoxClearance::WaitForLeader
+        } else {
+            BoxClearance::Blocked
+        }
     }
 
     /// Advance one tick and return the number of contacts. If permission

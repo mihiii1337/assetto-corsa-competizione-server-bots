@@ -1307,6 +1307,22 @@ impl Driver {
                 .path_clear(car.body(), incoming, self.progress, end)
     }
 
+    pub(crate) fn merge_clear(
+        &self,
+        car: &Vehicle,
+        traffic: impl Iterator<Item = Body> + Clone,
+    ) -> bool {
+        let s = self.route.merge_m;
+        let body = car.body();
+        let mut ahead = traffic.filter(|other| !self.route.parked_behind(body, *other, s));
+        clear_to_merge(
+            self.route.point(s),
+            self.route.heading(s),
+            5.,
+            ahead.clone(),
+        ) && ahead.all(|other| self.route.exit_clear(body, other))
+    }
+
     // Only measured exits share a lane and a limiter marker after
     // the departure turn. Use the marker to compare lane positions.
     pub(crate) fn box_clearance(
@@ -1389,17 +1405,7 @@ impl Driver {
             {
                 return Err("car does not match assigned pit box".into());
             }
-            let s = self.route.merge_m;
-            let body = car.body();
-            let ahead = || {
-                traffic()
-                    .chain(observed.iter().copied())
-                    .filter(|other| !self.route.parked_behind(body, *other, s))
-            };
-            if !release
-                || !clear_to_merge(self.route.point(s), self.route.heading(s), 5., ahead())
-                || !ahead().all(|other| self.route.exit_clear(body, other))
-            {
+            if !release || !self.merge_clear(car, traffic().chain(observed.iter().copied())) {
                 self.launch_requested = false;
                 return Ok(HOLD);
             }
