@@ -67,6 +67,8 @@ The driver first checks the standard turn for all boxes. If the clearance check 
 
 A layout can pass this check if the cars leave in a specified sequence. If a parked neighbour can block that sequence, the driver tries a third turn. This turn moves the car towards the lane sooner. The driver uses it only if all cars can leave with all other boxes occupied and the layout and driving checks pass. Otherwise, the driver keeps the previous layout. If a car blocks the path, wait until the path is clear.
 
+On a measured lane, the next box keeps priority while a local car moves away at 5.5 m/s or faster. The car in front must pass the end of its turn by at least 3 m. The app uses the distance to the speed limit marker to compare the two positions. It checks the full turn and keeps at least 6 m between car centres at the end of the reserved path. If a slow car or a car from the server blocks a box, the app checks the next box.
+
 In a private server session, the app sends position updates while the cars wait in the pits. It waits at least 250 ms before the first departure. A later release time from the server takes priority. The server can send traffic reports late. This delay cannot guarantee that the app has a current position for each car.
 
 ### A lane that comes near the circuit twice

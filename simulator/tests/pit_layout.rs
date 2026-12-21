@@ -678,8 +678,7 @@ fn keep_the_original_turn_if_the_opposite_box_blocks_the_new_merge() {
     assert!(field.cars()[0].station_m > start + 21.);
 }
 
-#[test]
-fn leave_a_close_box_beside_a_parked_player() {
+fn five_boxes() -> ClosedCourse {
     let mut lane = parallel_lane(12.);
     let (sn, cs) = 0.37_f64.sin_cos();
     let [x, y, z] = lane.boxes[0].1;
@@ -687,7 +686,57 @@ fn leave_a_close_box_beside_a_parked_player() {
         let d = 5.0 * f64::from(slot - 1);
         lane.boxes.push((slot, [x - cs * d, y, z - sn * d]));
     }
-    let course = ClosedCourse::mixed().unwrap().with_pit_lane(lane).unwrap();
+    ClosedCourse::mixed().unwrap().with_pit_lane(lane).unwrap()
+}
+
+#[test]
+fn keep_the_next_box_ahead_of_the_rest_of_the_queue() {
+    let course = five_boxes();
+    for slots in [[1, 2, 3, 4, 5], [4, 2, 5, 3, 1]] {
+        let mut field = PracticeField::new_at(&course, &slots, 0).unwrap();
+        let initial = field.cars().to_vec();
+        let mut launched = Vec::new();
+        for tick in 1..=30 * HZ {
+            let cars = field.step(true).unwrap();
+            for (i, car) in cars.iter().enumerate() {
+                let slot = slots[i];
+                if car.state.speed_mps > 0. && !launched.contains(&slot) {
+                    for (j, other) in cars.iter().enumerate() {
+                        if launched.contains(&slots[j]) {
+                            assert!(other.station_m - initial[j].station_m >= 21.);
+                            assert!(other.station_m - initial[i].station_m >= 27.);
+                        }
+                    }
+                    launched.push(slot);
+                    assert!(tick < 18 * HZ, "late release of slot {slot} at tick {tick}");
+                }
+            }
+        }
+        assert_eq!(launched, [1, 2, 3, 4, 5]);
+    }
+}
+
+#[test]
+fn let_a_free_box_start_when_observed_traffic_blocks_the_first_box() {
+    let course = five_boxes();
+    for speed in [0., 8.] {
+        let mut field = PracticeField::new_at(&course, &[1, 5], 0).unwrap();
+        let other = straight(&course, -144., 12., speed);
+        for _ in 0..HZ {
+            let cars = field.step_with_traffic(true, &[other]).unwrap();
+            assert_eq!(cars[0].state.speed_mps, 0.);
+        }
+        assert!(field.cars()[1].state.speed_mps > 0.);
+        for _ in 0..10 * HZ {
+            field.step(true).unwrap();
+        }
+        assert!(field.cars()[0].state.speed_mps > 0.);
+    }
+}
+
+#[test]
+fn leave_a_close_box_beside_a_parked_player() {
+    let course = five_boxes();
     let mut player = straight(&course, -170., 18., 0.);
     player.yaw -= 0.84;
     player.velocity = [0.001 * player.yaw.cos(), 0.001 * player.yaw.sin()];

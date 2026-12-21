@@ -1173,6 +1173,13 @@ pub struct Driver {
     departed: bool,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum BoxClearance {
+    Blocked,
+    WaitForLeader,
+    Clear,
+}
+
 impl Driver {
     pub fn new(route: Route) -> Self {
         Self {
@@ -1298,6 +1305,45 @@ impl Driver {
             || self
                 .route
                 .path_clear(car.body(), incoming, self.progress, end)
+    }
+
+    // Only measured exits share a lane and a limiter marker after
+    // the departure turn. Use the marker to compare lane positions.
+    pub(crate) fn box_clearance(
+        &self,
+        car: &Vehicle,
+        clear_m: f64,
+        leader: &Self,
+        other: &Vehicle,
+    ) -> BoxClearance {
+        if self.clear_of_box(car, other.body()) {
+            return BoxClearance::Clear;
+        }
+        let offset = self.route.pit_end_m - leader.route.pit_end_m;
+        if self.route.measured_yield_m.is_none()
+            || leader.route.measured_yield_m.is_none()
+            || offset <= 0.
+            || leader.progress < leader.route.merge_m
+            || leader.progress >= leader.route.pit_end_m
+        {
+            return BoxClearance::Blocked;
+        }
+        let (sin, cos) = leader.route.heading(leader.progress).sin_cos();
+        let [vx, vy] = other.body().velocity;
+        if vx * cos + vy * sin < BOX_SPEED {
+            return BoxClearance::Blocked;
+        }
+        // Keep the stop gap between centres at the end of the
+        // reservation. Check both bodies along the full turn.
+        if offset + leader.progress >= clear_m + STOP_GAP_M
+            && self.route.path_clear(car.body(), other.body(), 0., clear_m)
+        {
+            BoxClearance::Clear
+        } else if leader.progress < clear_m + STOP_GAP_M {
+            BoxClearance::WaitForLeader
+        } else {
+            BoxClearance::Blocked
+        }
     }
 
     /// Only one waiting car may receive a release in a shared lane at a
@@ -1451,6 +1497,38 @@ fn crossing_beside(car: Body, other: Body, heading: f64, previous: f64) -> bool 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn shorten_the_reservation_only_for_a_leader_that_moves_away_on_the_lane() {
+        use BoxClearance::{Blocked, Clear, WaitForLeader};
+
+        let route = |start: f64| {
+            Route::measured_exit(&[[start, 0.], [140., 0.]], 80. - start, 100. - start).unwrap()
+        };
+        let waiting = Driver::new(route(-6.));
+        let car = waiting.route.vehicle();
+        let check = |path: Route, progress, x, speed, yaw| {
+            let mut leader = Driver::new(path);
+            leader.progress = progress;
+            let mut other = Vehicle::rolling(speed, 1).unwrap();
+            other.place(x, 0., yaw);
+            assert!(!waiting.clear_of_box(&car, other.body()));
+            waiting.box_clearance(&car, 21., &leader, &other)
+        };
+
+        assert_eq!(check(route(0.), 20.9, 20.9, 6., 0.), WaitForLeader);
+        assert_eq!(check(route(0.), 22., 22., 6., 0.), Clear);
+        assert_eq!(check(route(0.), 22., 22., 0., 0.), Blocked);
+        assert_eq!(check(route(0.), 22., 22., 5., 0.), Blocked);
+        assert_eq!(
+            check(route(0.), 22., 22., 6., std::f64::consts::PI),
+            Blocked
+        );
+        assert_eq!(check(route(0.), 21., 21., 6., 0.), WaitForLeader);
+        assert_eq!(check(route(-7.), 28., 21., 6., 0.), Blocked);
+        let custom = Route::new(&[[0., 0.], [140., 0.]], 18., 80.).unwrap();
+        assert_eq!(check(custom, 22., 22., 6., 0.), Blocked);
+    }
 
     const PARTNER: Option<RowPartner> = Some(RowPartner {
         index: 0,
