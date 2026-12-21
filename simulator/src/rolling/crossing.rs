@@ -382,10 +382,15 @@ impl OutsideCar {
     }
 
     // Estimate the time to a stop gap ahead if the driver matches
-    // the partner speed. A car that cannot cause braking needs no
-    // additional prediction beyond the transmission delay.
-    fn pass_time(&self, forward: f64) -> f64 {
-        if self.can_cause_braking() && self.gap < -STOP_GAP_M && self.speed > forward {
+    // the partner speed. Only extend the check if we can open the
+    // full row at level. Otherwise a relay plan that cannot start
+    // could replace the later deadline for an early lane entry.
+    fn pass_time(&self, lead: f64, forward: f64) -> f64 {
+        if self.can_cause_braking()
+            && self.gap < -STOP_GAP_M
+            && self.speed > forward
+            && self.can_open_row(lead, forward, 0., PACE)
+        {
             (STOP_GAP_M - self.gap) / (self.speed - forward)
         } else {
             0.
@@ -1809,7 +1814,7 @@ impl RollingField {
                                             closing,
                                             rate,
                                             report.entry_turn.age_s,
-                                            car.pass_time(forward),
+                                            car.pass_time(lead, forward),
                                         )))
                         };
                         let half_length = traffic[1 - report.index].half_length;
@@ -2906,38 +2911,41 @@ mod tests {
     #[test]
     fn keep_the_early_entry_plan_if_the_full_row_opens_after_the_cars_draw_level() {
         use crate::rolling::{EntryTurn, TrafficStep};
-        let (mut field, mut partner) = straight_with_a_rear_row(320.);
-        let [x, y] = field.samples()[0].center;
-        partner.center = [x - 5.9, y - 2.15];
-        partner.velocity = [15.5, 0.8];
-        partner.yaw = 0.8_f64.atan2(15.5);
-        let outside = Body {
-            center: [x - 8.8, y + 2.05],
-            velocity: [31.5, 0.],
-            ..Vehicle::default().body()
-        };
-        let reports = [
-            EntryTurn {
-                server_id: 12,
-                rate_rps: -0.05,
-                age_s: 0.,
-            },
-            EntryTurn {
-                server_id: 17,
-                ..EntryTurn::default()
-            },
-        ];
-        field.form_commands(
-            &[0.; 3],
-            &[partner, outside],
-            &[2, 200],
-            TrafficStep::Relay(&[], &reports),
-        );
-        // At the speed limit, the lead is 8.78 m at level and
-        // 10.74 m when the outside car is 6 m ahead.
-        assert!(field.positions[0]
-            .rear_reserve
-            .is_some_and(|plan| plan.mode == GapMode::EarlyEntry));
+        // At the speed limit the lead increases by 2.88 m at level
+        // and 4.84 m when the outside car is 6 m ahead. The second
+        // turn gives only 0.159 m of travel across a 0.15 m gap.
+        for (lead, rate) in [(5.9, -0.05), (6.05, -0.13)] {
+            let (mut field, mut partner) = straight_with_a_rear_row(320.);
+            let [x, y] = field.samples()[0].center;
+            partner.center = [x - lead, y - 2.15];
+            partner.velocity = [15.5, 0.8];
+            partner.yaw = 0.8_f64.atan2(15.5);
+            let outside = Body {
+                center: [x - 8.8, y + 2.05],
+                velocity: [31.5, 0.],
+                ..Vehicle::default().body()
+            };
+            let reports = [
+                EntryTurn {
+                    server_id: 12,
+                    rate_rps: rate,
+                    age_s: 0.,
+                },
+                EntryTurn {
+                    server_id: 17,
+                    ..EntryTurn::default()
+                },
+            ];
+            field.form_commands(
+                &[0.; 3],
+                &[partner, outside],
+                &[2, 200],
+                TrafficStep::Relay(&[], &reports),
+            );
+            assert!(field.positions[0]
+                .rear_reserve
+                .is_some_and(|plan| plan.mode == GapMode::EarlyEntry));
+        }
     }
 
     #[test]
@@ -3130,13 +3138,13 @@ mod tests {
             offset: 2.04,
         };
         // The outside car must gain 14 m at 14 m/s.
-        assert_eq!(outside.pass_time(14.), 1.);
-        assert_eq!(outside.pass_time(28.), 0.);
+        assert_eq!(outside.pass_time(6., 14.), 1.);
+        assert_eq!(outside.pass_time(6., 28.), 0.);
         outside.gap = -STOP_GAP_M;
-        assert_eq!(outside.pass_time(14.), 0.);
+        assert_eq!(outside.pass_time(6., 14.), 0.);
         outside.gap = -8.;
         outside.speed = PACE + 2.;
-        assert_eq!(outside.pass_time(14.), 0.);
+        assert_eq!(outside.pass_time(6., 14.), 0.);
     }
 
     #[test]
