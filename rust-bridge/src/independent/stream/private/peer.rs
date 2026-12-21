@@ -87,6 +87,7 @@ fn wait_for_results(
     while !stop.load(std::sync::atomic::Ordering::Relaxed) {
         let remaining = deadline.checked_duration_since(Instant::now())?;
         match input.recv_timeout(remaining.min(Duration::from_millis(20))) {
+            Ok(frame) if frame.first() == Some(&0x40) => break,
             Ok(frame) if frame.first() == Some(&0x3e) => {
                 if let Ok(rows) = crate::roster::race_results(&frame, index) {
                     return Some(rows);
@@ -152,7 +153,7 @@ fn read_frames(tcp: &TcpStream, number: u16) -> io::Result<Receiver<Vec<u8>>> {
                 if input.read_exact(&mut packet).is_err() {
                     break;
                 }
-                if matches!(packet[0], 40 | 62 | 63) && tx.send(packet).is_err() {
+                if matches!(packet[0], 40 | 62..=64) && tx.send(packet).is_err() {
                     break;
                 }
             }
@@ -242,6 +243,12 @@ impl Peer {
                         "Empty server frame.",
                     ));
                 }
+                Ok(frame) if frame[0] == 0x40 => {
+                    // A weekend reset can change the circuit.
+                    return Err(io::Error::other(
+                        "The server reset the weekend. Check the circuit and start a new group.",
+                    ));
+                }
                 Ok(frame) if frame[0] == 63 => self.grid = Some(frame),
                 Ok(frame) if frame[0] == 0x3e => {
                     // The first connection supplies the group clock and final order.
@@ -262,6 +269,16 @@ impl Peer {
                         .ok_or_else(|| io::Error::other("Invalid session clock."))?;
                     // A clock without markers resets the schedule. Do not use
                     // the previous pit session to authorize a roster change.
+                    if clock.present == 0
+                        && self
+                            .schedule
+                            .as_ref()
+                            .is_some_and(|(s, _)| s.index == clock.index)
+                    {
+                        return Err(io::Error::other(
+                            "The server restarted the session. Start a new group.",
+                        ));
+                    }
                     self.schedule = (clock.present != 0).then_some((clock, frame));
                 }
                 Err(mpsc::TryRecvError::Empty) => break,

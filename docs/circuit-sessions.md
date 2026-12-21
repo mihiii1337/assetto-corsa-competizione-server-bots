@@ -173,6 +173,8 @@ When the pit lane is open in practice or qualifying, the app can remove one or m
 
 The group stops if all connections fail. It also stops if an active driver loses the connection before the pit lane opens, at a session change, from the flag or during a race. An invalid session clock still stops the group.
 
+If the server restarts the same session or resets the weekend, check the circuit and start a new group. The app stops the previous group even if the session index stays the same.
+
 ### Read the race results
 
 Use one group for one race. Start a new group in practice or qualifying for the next event.

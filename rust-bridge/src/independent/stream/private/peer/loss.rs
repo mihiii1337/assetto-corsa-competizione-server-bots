@@ -22,15 +22,7 @@ fn car(slot: u8, kind: u8) -> (Peer, Server) {
     udp.set_nonblocking(true).unwrap();
     socket.set_nonblocking(true).unwrap();
     let number = 70 + u16::from(slot);
-    let mut frame = vec![40, 7];
-    for value in [0_f32, 0., 0., 0., 60000., 70000.] {
-        frame.push(1);
-        frame.extend(value.to_le_bytes());
-    }
-    frame.push(0);
-    let mut tail = [0; 23];
-    tail[18] = kind;
-    frame.extend(tail);
+    let frame = clock_frame(kind);
     let peer = Peer {
         requested: 100 + u16::from(slot),
         car: Assignment {
@@ -304,4 +296,50 @@ fn do_not_continue_with_the_previous_clock_after_a_reset() {
         sent && result.as_ref().is_err_and(connection_lost),
         "{result:?}"
     );
+}
+
+#[test]
+fn stop_at_a_weekend_reset_even_with_the_same_next_session() {
+    check_restart(vec![1, 0, 0x40], "weekend");
+}
+
+#[test]
+fn stop_when_the_server_restarts_the_same_session() {
+    let mut reset = vec![0; 34];
+    reset[..4].copy_from_slice(&[32, 0, 40, 7]);
+    check_restart(reset, "restarted");
+}
+
+fn check_restart(mut reset: Vec<u8>, expected: &str) {
+    let mut sent = false;
+    let result = run(0, 2, |servers, row, _| {
+        if !sent && row["phase"] == "open" {
+            let next = clock_frame(0);
+            reset.extend((next.len() as u16).to_le_bytes());
+            reset.extend(next);
+            servers[1].tcp.write_all(&reset).unwrap();
+            servers[1].tcp.shutdown(Shutdown::Write).unwrap();
+            sent = true;
+        }
+        row["lastDisconnect"].is_string()
+    });
+    assert!(
+        sent && result
+            .as_ref()
+            .is_err_and(|e| e.to_string().contains(expected)),
+        "{result:?}"
+    );
+}
+
+fn clock_frame(kind: u8) -> Vec<u8> {
+    let mut frame = vec![40, 7];
+    for value in [0_f32, 0., 0., 0., 60000., 70000.] {
+        frame.push(1);
+        frame.extend(value.to_le_bytes());
+    }
+    frame.push(0);
+    let mut tail = [0; 23];
+    tail[18] = kind;
+    frame.extend(tail);
+    frame
 }
