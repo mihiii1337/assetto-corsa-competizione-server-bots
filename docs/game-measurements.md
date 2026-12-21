@@ -14,6 +14,37 @@ Use this checklist for one layout at a time. **Native Engine** has measurements 
 - [ ] Record separate passes near both edges and through the centre. Include kerbs, pit entry, the lane, each box and the exit. Use metres and one coordinate system. Record ground contact positions where available. A car's body height alone cannot give the road height.
 - [ ] Measure the slope across the road, surface boundaries, braking points, speed limit lines and merge point. Build a mesh from the survey points. Check heights and slopes against a separate drive.
 
+## Measure road height from tyre contacts
+
+Use `measure_surface` to find gaps before you build a scene. Use separate drives on the same circuit. Keep the files in a local folder outside Git. For each drive, prepare a gzip file with a CSV header. Use a comma as the field separator. Use a point for decimals.
+
+```text
+t,id,u,lat,left,right,corner,x,y,z,load,category,course,pit
+```
+
+- Use one row per tyre and sample. Use finite numbers. Use an unsigned integer for the car ID, corner (0 to 3) and category. Use 0 or 1 for each flag.
+- Supply the tyre contact point in metres. The second coordinate is the height. Use the same reference system for all drives.
+- The tool selects contacts with a load above 0 N and below 100 000 N. The category must be 1. Select the course and pit flags with one of the modes below.
+- The tool checks the other columns for valid numbers. It does not use them for the height estimate.
+
+| Mode | Course flag | Pit flag |
+| --- | --- | --- |
+| `road` | 1 | 0 |
+| `pit` | 1 | 1 |
+| `outside` | 0 | 0 |
+
+Keep these areas separate. For example, a car can leave the pit speed limit area before it joins the circuit. The flags alone do not identify the pit route or the track limits.
+
+The first input after the output path is the check drive. The other inputs supply the points for the calculation. The tool checks the file paths. You must check that the recordings are independent.
+
+```powershell
+cargo run --locked --release --manifest-path .\rust-bridge\Cargo.toml --example measure_surface -- road D:\Local\road.private.json.gz D:\Local\check.csv.gz D:\Local\race.csv.gz D:\Local\practice.csv.gz
+```
+
+The tool fits a plane at each metre. It uses points within 1.5 to 4 m. The nearest point must be within 1.5 m. It omits areas with too few points, excessive slope or large differences in height. Each complete square has two triangles. The check uses the same diagonal as the output.
+
+The tool writes a new gzip file with a JSON report and a list of tiles. Each tile has vertices and zero-based indices. `checked` and `missing` count contacts on the check drive. The height errors in millimetres apply only to the checked contacts. The report cannot establish coverage at unmeasured locations. Inspect gaps and large errors before you use the measurements. The output has no surface properties, walls or vehicle records. Do not use it as a scene cache.
+
 ## Record the field and timing
 
 - [ ] Make three qualifying saves. Record the session start, the cars in their boxes and the field on track. Keep matching H, P, R and U files for each save. Match each car to its driver and box.

@@ -9,6 +9,10 @@ publish = false
 path = "src/native.rs"
 crate-type = ["cdylib", "rlib"]
 
+[[example]]
+name = "measure_surface"
+required-features = ["game"]
+
 [[test]]
 name = "portable_session"
 required-features = ["game"]
