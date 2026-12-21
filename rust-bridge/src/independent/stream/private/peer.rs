@@ -341,7 +341,7 @@ impl Peer {
             .ready(Instant::now())
             .map_err(|e| io::Error::new(e.kind(), format!("Car #{}: {e}", self.car.number)))
     }
-    pub fn send(&mut self, motion: bool, bytes: &[u8]) -> io::Result<()> {
+    pub fn send(&mut self, motion: bool, bytes: &[u8], phase: &str) -> io::Result<()> {
         // A reply borrows the field. Finish the batch for the other cars
         // and process a lost connection at the next poll boundary.
         if self.send_error.is_some() {
@@ -357,11 +357,11 @@ impl Peer {
         match sent {
             Err(e)
                 if connection_lost(&e)
-                    && self.grid.is_none()
-                    && self
-                        .schedule
-                        .as_ref()
-                        .is_some_and(|(s, _)| matches!(s.kind, 0 | 4)) =>
+                    && self.schedule.as_ref().is_some_and(|(s, _)| match s.kind {
+                        0 | 4 => phase == "open" && self.grid.is_none(),
+                        10 => phase == "green" && self.grid.is_some() && s.present == 63,
+                        _ => false,
+                    }) =>
             {
                 self.send_error = Some(e);
                 Ok(())
@@ -369,6 +369,45 @@ impl Peer {
             result => result,
         }
     }
+}
+
+pub(super) struct Poll {
+    pub ready: bool,
+    pub lost: Vec<(usize, io::Error)>,
+    pub order: Option<(u8, Vec<crate::roster::RaceRow>)>,
+}
+
+pub(super) fn poll_group(
+    peers: &mut [Peer],
+    heartbeat: bool,
+    origin: Instant,
+    outside: &mut Outside,
+) -> io::Result<Poll> {
+    let mut group = Poll {
+        ready: true,
+        lost: Vec::new(),
+        order: None,
+    };
+    for (i, peer) in peers.iter_mut().enumerate() {
+        if group.order.is_none() {
+            // The first survivor supplies traffic and the final order.
+            // Keep the old local ID filter until the end of the batch.
+            let traffic = (i == group.lost.len()).then_some(&mut *outside);
+            match peer.poll(heartbeat, origin, traffic) {
+                Err(e) if connection_lost(&e) => group.lost.push((i, e)),
+                result => group.ready &= result?,
+            }
+            group.order = peer.results.take();
+        }
+        // A result ends input for the entire group. It can arrive before
+        // this peer or a later peer reports a failed write from green.
+        if group.order.is_some() {
+            if let Some(error) = peer.send_error.take() {
+                group.lost.push((i, error));
+            }
+        }
+    }
+    Ok(group)
 }
 
 pub(super) fn connection_lost(error: &io::Error) -> bool {

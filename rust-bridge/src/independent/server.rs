@@ -252,6 +252,32 @@ impl<'a> Worker<'a> {
         Ok(worker)
     }
 
+    /// A network loss can retire a car between green and the flag.
+    /// Never use its pit box to identify the race slot.
+    pub(super) fn retire(&mut self, epoch: u64, number: u16) -> Result<(), String> {
+        self.session.check(epoch)?;
+        let tick = self.tick();
+        let closing = self
+            .session
+            .closing
+            .as_mut()
+            .ok_or("Missing race finish window.")?;
+        closing.check_roster(tick)?;
+        let race = self.server.as_mut().ok_or("Start a server race first.")?;
+        let entries = &mut self.session.entries;
+        let i = entries
+            .iter()
+            .position(|e| e.number == number)
+            .ok_or("Unknown race number.")?;
+        let slot = entries[i].slot;
+        self.field.retire(slot)?;
+        closing.remove(slot);
+        entries.remove(i);
+        race.local.retain(|car| car.number != number);
+        self.session.clear_reports();
+        Ok(())
+    }
+
     /// Keep the same local cars in the new order. Only valid before release.
     pub fn regrid(&mut self, epoch: u64, grid: &[u8]) -> Result<(), String> {
         let race = self.server.as_ref().ok_or("Start a server race first.")?;
@@ -287,5 +313,86 @@ impl<'a> Worker<'a> {
         race.intervals = intervals;
         self.session.clear_reports();
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    #[ignore = "24 cars on Mixed through the end of a timed race"]
+    fn keep_timing_for_all_other_slots_after_three_retirements() {
+        let course = ClosedCourse::mixed().unwrap();
+        let mut grid = vec![63, 24];
+        let mut local = Vec::new();
+        for i in 1..=24_u16 {
+            let car_id = 170 + i;
+            grid.extend(car_id.to_le_bytes());
+            grid.extend([1, 0, 0, 0, 0, 2]);
+            local.push(LocalCar {
+                car_id,
+                number: 70 + i,
+            });
+        }
+        local.reverse();
+        let mut clock = vec![40, 8];
+        for time in [0_f32, 3000., 3000., 11765., 200000., 240000.] {
+            clock.push(1);
+            clock.extend(time.to_le_bytes());
+        }
+        clock.push(0);
+        let mut tail = [0; 23];
+        tail[18] = 10;
+        clock.extend(tail);
+        let mut race =
+            Worker::from_server(&course, local, 2, 0, &grid, &clock, Some(150.)).unwrap();
+        assert!(race.retire(2, 71).is_err());
+        for _ in 0..120 {
+            race.advance(2, 400).unwrap();
+            if race.cars().all(|(_, car)| car.best.is_some()) {
+                break;
+            }
+        }
+        let previous: Vec<_> = race.cars().map(|(n, c)| (n, *c)).collect();
+        let tick = race.tick();
+        assert!(previous.iter().all(|(_, c)| c.best.is_some()));
+        assert!(race.retire(1, 71).is_err());
+        for number in [71, 82, 94] {
+            race.retire(2, number).unwrap();
+            assert!(race.retire(2, number).is_err());
+        }
+        assert_eq!(race.tick(), tick);
+        assert_eq!(race.cars().len(), 21);
+        assert_eq!(race.server.as_ref().unwrap().local.len(), 21);
+        for (number, car) in race.cars() {
+            assert!(![71, 82, 94].contains(&number));
+            assert!(previous.contains(&(number, *car)));
+        }
+        while race.tick() < 200 * 400 {
+            race.advance(2, 400).unwrap();
+            assert!(race
+                .timing()
+                .unwrap()
+                .frames()
+                .iter()
+                .all(|f| race.session.entries.contains(&f.entry)));
+        }
+        assert!(race.retire(2, 72).is_err());
+        for _ in 0..40 {
+            race.advance(2, 400).unwrap();
+        }
+        let closing = race.session.closing.as_ref().unwrap();
+        for &entry in &race.session.entries {
+            let score = closing.score(entry.slot);
+            let stats = race.timing().unwrap().stats(entry).unwrap();
+            assert!(
+                score.completed >= 2 && score.finish_ms.is_some(),
+                "car {}",
+                entry.number
+            );
+            assert_eq!(u64::from(stats.laps), score.completed);
+            assert!(score.best_ms.is_some());
+        }
     }
 }

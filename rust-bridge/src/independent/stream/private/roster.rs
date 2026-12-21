@@ -67,7 +67,8 @@ impl<'a, 'env> Roster<'a, 'env> {
     }
 
     /// A lost connection does not acknowledge a pending operator request.
-    /// Remove the affected cars only between batches in an open pit session.
+    /// Retire a racing car only between green and the flag. A manual
+    /// request cannot change the race grid.
     pub fn disconnect(
         &mut self,
         state: &Run,
@@ -76,14 +77,17 @@ impl<'a, 'env> Roster<'a, 'env> {
         outside: &mut Outside,
         lost: Vec<(usize, io::Error)>,
     ) -> io::Result<()> {
-        if !can_change(state, active, peers) {
+        if !can_change(state, active, peers) && !can_retire(state, active, peers) {
             return Err(lost.into_iter().next().unwrap().1);
         }
-        let pits = active.pits().map_err(io::Error::other)?;
         let mut messages = Vec::new();
         for (i, error) in lost.into_iter().rev() {
             let number = peers[i].car.number;
-            pits.leave(state.epoch, number).map_err(io::Error::other)?;
+            match active {
+                Active::Pits(_, pits) => pits.leave(state.epoch, number),
+                Active::Race(race) => race.retire(state.epoch, number),
+            }
+            .map_err(io::Error::other)?;
             peers.remove(i);
             let reason = if error.kind() == io::ErrorKind::TimedOut {
                 "connection timeout"
@@ -219,6 +223,29 @@ impl<'a, 'env> Roster<'a, 'env> {
         self.pending = Some((epoch, task));
         Ok(None)
     }
+}
+
+fn can_retire(state: &Run, active: &Active<'_>, peers: &[Peer]) -> bool {
+    let Active::Race(race) = active else {
+        return false;
+    };
+    !state.finished
+        && state.kind == 10
+        && state.seen == 63
+        && state.grid.is_some()
+        && race.phase() == super::Phase::Green
+        && race
+            .session
+            .closing
+            .as_ref()
+            .is_some_and(|limit| limit.check_roster(state.tick).is_ok())
+        && peers.iter().all(|peer| {
+            !peer.pit_ended
+                && peer.grid == state.grid
+                && peer.schedule.as_ref().is_some_and(|(c, _)| {
+                    c.index == state.index && c.kind == state.kind && c.present == state.seen
+                })
+        })
 }
 
 fn can_change(state: &Run, active: &Active<'_>, peers: &[Peer]) -> bool {

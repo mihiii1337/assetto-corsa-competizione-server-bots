@@ -37,7 +37,7 @@ pub struct AssignedCar {
     pub completed: u64,
 }
 
-/// A fixed set of drivers on a repeating circuit. Formation and racing
+/// A set of drivers on a repeating circuit. Formation and racing
 /// use the same vehicles and routes. Only green laps count for timing.
 pub struct AssignedField<'a> {
     course: &'a ClosedCourse,
@@ -163,6 +163,26 @@ impl<'a> AssignedField<'a> {
 
     pub fn tick(&self) -> u64 {
         self.cars[0].motion.tick
+    }
+
+    /// Retire a driver after green. Keep the original slots, wheel states
+    /// and lap clocks of all other drivers. At least one car must remain.
+    pub fn retire(&mut self, slot: u8) -> Result<(), String> {
+        if !self.green || self.stopped || self.cars.len() <= 1 {
+            return Err("Retire a car only in a running race with another car.".into());
+        }
+        let i = self
+            .cars
+            .iter()
+            .position(|c| c.motion.slot == slot)
+            .ok_or("Unknown race slot.")?;
+        self.field.retire(i)?;
+        self.clocks.remove(i);
+        self.cars.remove(i);
+        self.next.clear();
+        // The front row reference is only used before green. The
+        // field cannot return to formation after a retirement.
+        Ok(())
     }
 
     /// Start in hold. Advance to formation, then to green. A phase can
@@ -364,6 +384,37 @@ mod tests {
 
     fn oval() -> ClosedCourse {
         ClosedCourse::new(&crate::race::outline(), [100., 600., 1100.]).unwrap()
+    }
+
+    #[test]
+    fn keep_the_surviving_driver_on_the_same_clock_after_retirement() {
+        let course = oval();
+        let mut field = AssignedField::new(&course, &[1, 24]).unwrap();
+        assert!(field.retire(1).is_err());
+        field.step(Phase::Formation).unwrap();
+        assert!(field.retire(1).is_err());
+        field.step(Phase::Green).unwrap();
+        assert!(field.retire(3).is_err());
+        for _ in 0..180 * HZ {
+            let car = field.step(Phase::Green).unwrap()[1];
+            if car.completed == 1 && car.crossing.is_some() && car.lap.is_none() {
+                field.retire(1).unwrap();
+                assert_eq!(field.cars(), &[car]);
+                assert!(field.retire(24).is_err());
+                let best = car.best.unwrap();
+                for _ in 0..90 * HZ {
+                    let next = field.step(Phase::Green).unwrap()[0];
+                    if let Some(lap) = next.lap {
+                        assert_eq!(lap.slot, 24);
+                        assert_eq!(next.completed, 2);
+                        assert!(next.best.unwrap().elapsed_ms() <= best.elapsed_ms());
+                        return;
+                    }
+                }
+                panic!("The remaining car did not complete the next lap.");
+            }
+        }
+        panic!("No crossing after the first lap.");
     }
 
     #[test]

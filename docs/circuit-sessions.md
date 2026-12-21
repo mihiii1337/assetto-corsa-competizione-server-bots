@@ -167,11 +167,14 @@ If the server refuses the new connection, the other drivers continue. The app do
 
 ### If a driver loses the connection
 
-When the pit lane is open in practice or qualifying, the app can remove one or more drivers that lose the connection. This applies to a closed TCP connection or a loss of the UDP heartbeat for 10 seconds. The other drivers keep their pit boxes, lap times and session clock. If the first driver leaves, the next connected driver supplies the traffic data.
+If a TCP connection closes or a driver receives no UDP heartbeat for 10 seconds, the app can remove that driver. The other drivers keep the session clock and their lap times. If the first driver leaves, the next connected driver supplies the traffic data and the final order.
+
+- **Practice and qualifying**. The pit lane must be open. The other drivers keep their pit boxes.
+- **Race**. The cars must be under green before the flag. All connections must have the same grid and the full set of race markers for this session. The other cars keep their positions and original grid slots. The app shows the results for the remaining cars. You cannot add or remove drivers manually during a race.
 
 **Last disconnect** shows the simulation step, race numbers and reason for the most recent loss. The app does not reconnect the drivers. Check the server before you use **Add bot**. A disconnect message does not confirm a request to add or remove a driver.
 
-The group stops if all connections fail. It also stops if an active driver loses the connection before the pit lane opens, at a session change, from the flag or during a race. The app waits for the next session clock after it receives the results for practice or qualifying. An invalid session clock still stops the group.
+The group stops if all connections fail. It also stops if an active driver loses the connection before the pit lane opens, at a session change, on the grid, during formation or from the flag. The app waits for the next session clock after it receives the results for practice or qualifying. An invalid session clock still stops the group.
 
 If the server restarts the same session or resets the weekend, check the circuit and start a new group. The app stops the previous group even if the session index stays the same.
 

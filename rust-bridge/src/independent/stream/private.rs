@@ -151,19 +151,12 @@ impl PrivateSession {
                     .final_order(state.index, stop)
                     .map(|rows| (state.index, rows))
             } else {
-                let mut lost = Vec::new();
-                for (i, p) in peers.iter_mut().enumerate() {
-                    // If the first socket closed, take traffic from the first
-                    // survivor in this batch. Keep the old local ID filter.
-                    let traffic = (i == lost.len()).then_some(&mut outside);
-                    match p.poll(heartbeat, origin, traffic) {
-                        Err(e) if peer::connection_lost(&e) => lost.push((i, e)),
-                        result => ready &= result?,
-                    }
-                    if p.results.is_some() {
-                        break;
-                    }
-                }
+                let peer::Poll {
+                    ready: connected,
+                    mut lost,
+                    order,
+                } = peer::poll_group(&mut peers, heartbeat, origin, &mut outside)?;
+                ready = connected;
                 if !lost.is_empty() {
                     if !ready || field.is_none() || lost.len() == peers.len() {
                         return Err(lost.remove(0).1);
@@ -173,7 +166,7 @@ impl PrivateSession {
                     locations.retain(active);
                     publish = Instant::now();
                 }
-                peers[0].results.take()
+                order
             };
             if let (Some(active), Some((index, rows))) = (field.as_ref(), results) {
                 if let Some(mut row) = state.server_finish(
@@ -275,16 +268,19 @@ fn wait_for_traffic(field: &mut Option<Active<'_>>) {
 }
 
 fn transmit(peers: &mut [Peer], reply: &Reply<'_>) -> io::Result<()> {
+    // The last batch can end the run without another poll. Only
+    // defer failures in a phase that permits a connection loss.
+    let phase = reply.fields["phase"].as_str().unwrap_or_default();
     for key in ["locationFrames", "updates", "timingFrames"] {
         if key == "updates" {
             for packet in reply.updates.iter().flatten() {
-                destination(peers, packet.number)?.send(true, &packet.bytes)?;
+                destination(peers, packet.number)?.send(true, &packet.bytes, phase)?;
             }
         } else {
             for f in reply.fields[key].as_array().into_iter().flatten() {
                 let n = serde_json::from_value(f["number"].clone())?;
                 let bytes: Vec<u8> = serde_json::from_value(f["bytes"].clone())?;
-                destination(peers, n)?.send(false, &bytes)?;
+                destination(peers, n)?.send(false, &bytes, phase)?;
             }
         }
     }
