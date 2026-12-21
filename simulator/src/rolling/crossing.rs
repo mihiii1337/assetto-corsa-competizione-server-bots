@@ -18,15 +18,21 @@ const PARALLEL_MPS: f64 = 1e-6;
 const MAX_TURN_AGE_S: f64 = 0.07;
 const REPORT_S: f64 = 0.1;
 
-// The relay projects position along a tangent. For a partner that
-// starts to straighten, integrate lateral speed along the arc instead.
-// Stop at the first parallel heading. Compare with the original gap
-// before division by the turn rate.
-fn entered_during_delay(initial: f64, forward: f64, closing: f64, rate: f64, age: f64) -> bool {
-    if closing <= 0. || rate <= 0. || age <= 0. || age > MAX_TURN_AGE_S {
+// The relay projects position along a tangent. Integrate lateral speed
+// from measurement through the outside pass. Stop at the first parallel
+// heading. Compare with the original gap before division by the turn rate.
+fn enters_during_pass(
+    initial: f64,
+    forward: f64,
+    closing: f64,
+    rate: f64,
+    age: f64,
+    pass_time: f64,
+) -> bool {
+    if closing <= 0. || rate <= 0. || !(0.0..=MAX_TURN_AGE_S).contains(&age) {
         return false;
     }
-    let angle = (rate * age).min(closing.atan2(forward));
+    let angle = (rate * (age + pass_time)).min(closing.atan2(forward));
     let travel = closing * angle.sin() - 2. * forward * (0.5 * angle).sin().powi(2);
     travel > rate * initial
 }
@@ -373,6 +379,17 @@ impl OutsideCar {
         // speed if a return to full speed would delay the pass.
         straight(speed * self.clear_time())
             && !straight(PACE * (STOP_GAP_M - self.gap) / (self.speed - PACE))
+    }
+
+    // Estimate the time to a stop gap ahead if the driver matches
+    // the partner speed. A car that cannot cause braking needs no
+    // additional prediction beyond the transmission delay.
+    fn pass_time(&self, forward: f64) -> f64 {
+        if self.can_cause_braking() && self.gap < -STOP_GAP_M && self.speed > forward {
+            (STOP_GAP_M - self.gap) / (self.speed - forward)
+        } else {
+            0.
+        }
     }
 
     fn clear_time(&self) -> f64 {
@@ -1786,12 +1803,13 @@ impl RollingField {
                                 && (initial < 0.
                                     || forward.hypot(closing) - forward > rate * (initial + buffer)
                                     || (inferred
-                                        && entered_during_delay(
+                                        && enters_during_pass(
                                             initial,
                                             forward,
                                             closing,
                                             rate,
                                             report.entry_turn.age_s,
+                                            car.pass_time(forward),
                                         )))
                         };
                         let half_length = traffic[1 - report.index].half_length;
@@ -3103,17 +3121,43 @@ mod tests {
     }
 
     #[test]
+    fn extend_the_check_only_for_a_fast_car_more_than_one_stop_gap_behind() {
+        let mut outside = OutsideCar {
+            number: 20,
+            speed: 28.,
+            gap: -8.,
+            margin: 0.04,
+            offset: 2.04,
+        };
+        // The outside car must gain 14 m at 14 m/s.
+        assert_eq!(outside.pass_time(14.), 1.);
+        assert_eq!(outside.pass_time(28.), 0.);
+        outside.gap = -STOP_GAP_M;
+        assert_eq!(outside.pass_time(14.), 0.);
+        outside.gap = -8.;
+        outside.speed = PACE + 2.;
+        assert_eq!(outside.pass_time(14.), 0.);
+    }
+
+    #[test]
     fn stop_the_delayed_entry_check_at_the_parallel_heading() {
         // At 20 m/s with a turn rate of 0.1 rad/s, the initial
         // 0.1 m/s of side speed falls to zero after about 50 ms.
-        let entered = |gap, age| entered_during_delay(gap, 20., 0.1, 0.1, age);
+        let entered = |gap, age| enters_during_pass(gap, 20., 0.1, 0.1, age, 0.);
         assert!(!entered(0.002, 0.02));
         // Continued rotation would reduce the displacement to 2.1 mm.
         assert!(entered(0.0023, 0.07));
         assert!(!entered(0.003, 0.07));
         assert!(!entered(0.002, 0.071));
-        assert!(!entered_during_delay(0., 20., 0.1, -0.1, 0.05));
-        assert!(!entered_during_delay(0., 20., -0.1, 0.1, 0.05));
+        // The crossing can occur after receipt but before the pass ends.
+        let during = |gap, age, time| enters_during_pass(gap, 20., 0.1, 0.1, age, time);
+        assert!(!during(0.0023, 0.01, 0.01));
+        assert!(during(0.0023, 0.01, 0.03));
+        assert!(during(0.0023, 0., 0.05));
+        assert!(!during(0.003, 0., 0.5));
+        assert!(!during(0.002, 0.071, 0.5));
+        assert!(!enters_during_pass(0., 20., 0.1, -0.1, 0.05, 0.5));
+        assert!(!enters_during_pass(0., 20., -0.1, 0.1, 0.05, 0.5));
     }
 
     #[test]

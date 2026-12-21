@@ -3060,6 +3060,32 @@ fn keep_room_for_the_outside_car_when_a_turn_report_arrives_late() {
             (1337, 0.366),
             3,
         ),
+        // The other car can cross the edge of our lane after receipt.
+        // It then moves parallel to us while the outside car passes.
+        (
+            157.727420,
+            (0.584545, 0.932666, 15.013910, 0.793785),
+            (30.713049, 2.020280, 27.787326),
+            1.901486,
+            (1305, 0.358),
+            11,
+        ),
+        (
+            156.984338,
+            (0.590461, 1.082753, 14.687132, 0.799825),
+            (30.224299, 2.005761, 27.422658),
+            1.876648,
+            (1444, 0.219),
+            8,
+        ),
+        (
+            152.638090,
+            (0.564103, 0.987495, 15.644427, 0.798757),
+            (28.336948, 2.009116, 27.233993),
+            1.886778,
+            (1351, 0.187),
+            11,
+        ),
         // A lower fixed speed can make the partner catch up too soon.
         (
             156.243081,
