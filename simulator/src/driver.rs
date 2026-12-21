@@ -115,10 +115,9 @@ fn tail_swing(other: Body, speed: f64) -> f64 {
     CIRCUIT_LATERAL_MPS2 * radius_sq / (2. * speed.powi(2))
 }
 
-// The outside car can turn away before the next report. Add only
-// the part of its estimated tail movement that exceeds the side gap.
-// Limit the target so the local tail does not swing too far out.
-pub(crate) fn close_pass_offset(other: Body, speed: f64, space: f64) -> f64 {
+// The outside car can turn away before the next report. Its tail
+// moves from the local centre (fraction 0) to the local nose (1).
+pub(crate) fn close_pass_offset(other: Body, speed: f64, space: f64, tail_fraction: f64) -> f64 {
     const BASE_M: f64 = 0.08;
     const MAX_EXTRA_M: f64 = PARALLEL_CLEARANCE_M - BASE_M;
     // At very small gaps the extra steering can keep the local nose
@@ -127,7 +126,15 @@ pub(crate) fn close_pass_offset(other: Body, speed: f64, space: f64) -> f64 {
     let t = (space / MAX_EXTRA_M).clamp(0., 1.);
     let allowance = MAX_EXTRA_M * t * t * (3. - 2. * t);
     let missing = (tail_swing(other, speed) - space).max(0.);
-    BASE_M + missing.min(allowance)
+    // The steering target is several metres ahead. The nose can
+    // move only part of the requested distance during a short pass.
+    // Increase the target while we coast. Remove the increase by the
+    // point where the driver can accelerate. Keep the original target
+    // for gaps up to 5 mm to limit the swing of our own tail.
+    let coast = (1. - 2. * tail_fraction).clamp(0., 1.);
+    let room = ((space - 0.005) / 0.005).clamp(0., 1.);
+    let correction = missing.min(allowance);
+    BASE_M + correction * (1. + 6. * coast * room)
 }
 
 pub(crate) fn room_for_tail(other: Body, speed: f64, space: f64) -> bool {
@@ -1939,24 +1946,37 @@ mod tests {
     fn limit_the_extra_steering_target_to_the_missing_tail_clearance() {
         let other = Vehicle::default().body();
         // At 30 m/s the rear corner can move about 45.07 mm.
-        assert_eq!(close_pass_offset(other, 30., 0.049), 0.08);
-        let offset = close_pass_offset(other, 30., 0.04);
+        assert_eq!(close_pass_offset(other, 30., 0.049, 0.5), 0.08);
+        let offset = close_pass_offset(other, 30., 0.04, 0.5);
         assert!((offset - 0.085066667).abs() < 1e-9);
-        assert_eq!(close_pass_offset(other, 30., 0.), 0.08);
+        assert_eq!(close_pass_offset(other, 30., 0., 0.5), 0.08);
         for (space, target) in [
             (0.005, 0.083125),
             (0.010, 0.09),
             (0.015, 0.096875),
             (0.020, 0.10),
         ] {
-            assert!((close_pass_offset(other, 30., space) - target).abs() < 1e-9);
+            assert!((close_pass_offset(other, 30., space, 0.5) - target).abs() < 1e-9);
         }
         // A shorter car needs less room at the same speed.
         let short = Body {
             half_length: 2.,
             ..other
         };
-        assert_eq!(close_pass_offset(short, 30., 0.04), 0.08);
+        assert_eq!(close_pass_offset(short, 30., 0.04, 0.5), 0.08);
+    }
+
+    #[test]
+    fn reduce_the_offset_before_acceleration_during_a_close_pass() {
+        let other = Vehicle::default().body();
+        let offset = |space, fraction| close_pass_offset(other, 30., space, fraction);
+        for (fraction, target) in [(0., 0.22), (0.25, 0.16), (0.5, 0.10), (0.9, 0.10)] {
+            assert!((offset(0.02, fraction) - target).abs() < 1e-9);
+        }
+        assert_eq!(offset(0.005, 0.), offset(0.005, 0.5));
+        assert_eq!(offset(0.049, 0.), 0.08);
+        let half = offset(0.0075, 0.5) - 0.08;
+        assert!((offset(0.0075, 0.) - 0.08 - 4. * half).abs() < 1e-9);
     }
 
     #[test]

@@ -3138,6 +3138,8 @@ fn leave_room_for_the_outside_tail_as_the_partner_closes_the_rear_gap() {
             (12, 0.099, late),
             (12, 0.015, early),
             (12, 0.017161, early),
+            (20, 0.015, early),
+            (28, 0.015, early),
             (20, 0.017161, early),
             (28, 0.017161, early),
         ] {

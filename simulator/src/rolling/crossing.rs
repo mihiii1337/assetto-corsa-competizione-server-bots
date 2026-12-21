@@ -1770,9 +1770,17 @@ impl RollingField {
                             }
                             // Use the gap from the lane centre until
                             // the outside tail clears the local nose.
-                            if close && tail < body.extent_along(heading) {
-                                crossings[i].shift =
-                                    side * close_pass_offset(traffic[index], car.speed, margin);
+                            if close {
+                                let nose = body.extent_along(heading);
+                                if tail < nose {
+                                    crossings[i].shift = side
+                                        * close_pass_offset(
+                                            traffic[index],
+                                            car.speed,
+                                            margin,
+                                            tail / nose,
+                                        );
+                                }
                             }
                         }
                     }
