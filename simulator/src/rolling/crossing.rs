@@ -2,8 +2,8 @@
 //! that is crossing behind it. All distances refer to vehicle centres.
 use super::{Body, Lane, RollingField, COAST_MARGIN_MPS, OFFSET_M, ROW_M, TARGET_KMH};
 use crate::driver::{
-    room_for_tail, FormationPass, RearGuard, BOX_SPEED, CROSSING_TIME_S, FAST_PASS_MPS, LANE_SPEED,
-    PARALLEL_CLEARANCE_M, STOP_GAP_M, YIELD_SPEED,
+    close_pass_offset, room_for_tail, FormationPass, RearGuard, BOX_SPEED, CROSSING_TIME_S,
+    FAST_PASS_MPS, LANE_SPEED, PARALLEL_CLEARANCE_M, STOP_GAP_M, YIELD_SPEED,
 };
 use crate::dynamics::HZ;
 use crate::field::MAX_CARS;
@@ -1714,10 +1714,11 @@ impl RollingField {
                             if guard == RearGuard::Lane {
                                 crossings[i].passing_pair = Some(PassRecord { close, ..record });
                             }
-                            // Aim 8 cm away from the outside car only
-                            // while its tail is still beside our nose.
+                            // Use the gap from the lane centre until
+                            // the outside tail clears the local nose.
                             if close && tail < body.extent_along(heading) {
-                                crossings[i].shift = side * 0.08;
+                                crossings[i].shift =
+                                    side * close_pass_offset(traffic[index], car.speed, margin);
                             }
                         }
                     }
