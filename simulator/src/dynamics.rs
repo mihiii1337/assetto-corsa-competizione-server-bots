@@ -86,6 +86,7 @@ pub struct Vehicle {
     shaft_reduction: f64,
     wheels: Option<crate::gearing::WheelResponse>,
     wheel_factors: [f64; 2],
+    pub(crate) front_direction: (f64, f64), // sine and cosine of the applied steering angle
 }
 
 // Estimate the rear force per unit of rear load during straight acceleration.
@@ -118,6 +119,7 @@ impl Default for Vehicle {
             shaft_reduction: 0.,
             wheels: None,
             wheel_factors: [1.; 2],
+            front_direction: (0., 1.),
         }
     }
 }
@@ -430,6 +432,7 @@ impl Vehicle {
         // Give a full stop priority at the last tenth of brake travel.
         let cut = (brake * (1.0 - coupled)).max(10.0 * brake - 9.0);
         let (sin, cos) = (input(controls.steer, -1.0) * MAX_STEER_RAD).sin_cos();
+        self.front_direction = (sin, cos);
         let braking = brake * 1.65 * WEIGHT;
         let (throttle, drive, coast) = if self.engine_running() {
             let throttle = input(controls.throttle, 0.0) * (1.0 - cut);

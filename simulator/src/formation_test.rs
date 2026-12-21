@@ -1,8 +1,7 @@
 //! Give the start signal when the pole car completes one formation lap.
 use crate::test_course::{course, station, LAP_M};
 use server_bots_sim::{
-    dynamics::{HZ, WHEEL_RADIUS},
-    motion::Sample,
+    dynamics::HZ,
     road::Road,
     rolling::{Phase, RollingField},
 };
@@ -13,16 +12,6 @@ const HOLD: u32 = 3 * HZ;
 // The last rows can still be on the previous lap.
 fn difference(m: f64) -> f64 {
     (m + 0.5 * LAP_M).rem_euclid(LAP_M) - 0.5 * LAP_M
-}
-
-fn wheels_match(last: &Sample, car: &Sample) -> bool {
-    let start = last.wheel_centers();
-    let end = car.wheel_centers();
-    (0..4).all(|i| {
-        let distance = (end[i][0] - start[i][0]).hypot(end[i][1] - start[i][1]);
-        let rolled = (car.wheel_rad[i] - last.wheel_rad[i]) * WHEEL_RADIUS;
-        rolled > 0. && (rolled - distance).abs() < 1e-8
-    })
 }
 
 fn green(field: &mut RollingField) -> Result<f64, String> {
@@ -44,7 +33,7 @@ fn green(field: &mut RollingField) -> Result<f64, String> {
                 || (dx.hypot(dy) - travel).abs() > 1e-4
                 || dv.abs() > 0.1
                 || (car.yaw_rad - last.yaw_rad).abs() > 0.01
-                || !wheels_match(last, car)
+                || !crate::wheel_check::forward(last, car, field.commands()[i].steer, true)
                 || (tick <= HZ && field.commands()[i].brake != 0.0)
                 || (tick == 1 && dv <= 0.0)
                 || (tick == HZ && car.speed_mps * 3.6 <= 70.0)
@@ -175,6 +164,7 @@ pub fn run() -> Result<(), String> {
 
 #[test]
 fn a_forward_jump_in_one_wheel_fails_the_green_check() {
+    use server_bots_sim::{dynamics::WHEEL_RADIUS, motion::Sample};
     let last = Sample {
         slot: 24,
         tick: 400,
@@ -190,7 +180,7 @@ fn a_forward_jump_in_one_wheel_fails_the_green_check() {
         wheel_rad: [3500. + travel / WHEEL_RADIUS; 4],
         ..last
     };
-    assert!(wheels_match(&last, &car));
+    assert!(crate::wheel_check::forward(&last, &car, 0., true));
     car.wheel_rad[3] += 0.1;
-    assert!(!wheels_match(&last, &car));
+    assert!(!crate::wheel_check::forward(&last, &car, 0., true));
 }

@@ -66,7 +66,13 @@ The model omits suspension, individual wheel dynamics, banking and vertical moti
 
 ## Wheel rotation under load
 
-Without a wheel calibration, the driver uses the distance that each wheel centre travels and a rolling radius of 0.33 m. The wheel centres on each axle are 1.6 m apart. The wheels can turn at different speeds in a bend.
+For free rolling, use a wheel radius of 0.33 m. The wheel centres on each axle are 1.6 m apart. The front wheels use the same steering angle. The rear wheels stay parallel to the centre line of the car.
+
+1. Calculate the movement of each wheel centre during one step. Include the effect of the change in heading.
+2. Use the mean heading during the step. For the two front wheels, add the steering angle that the vehicle used for that step.
+3. Take the component of the movement along each wheel. Divide this distance by the radius to get the angle in radians. Movement in reverse gives a negative angle. A slide at right angles to the wheel gives zero rotation.
+
+For the speed codes, use the current heading and the velocity at each wheel centre. Project the velocity along the wheel in the same way. The direction of each wheel affects its rotation even if the calibration is absent.
 
 A [local drive](recorded-inputs.md#check-the-wheel-speeds) can supply three estimates. Use one reduction for the front axle and one for the rear axle during braking. Use one increase for the rear axle during acceleration.
 

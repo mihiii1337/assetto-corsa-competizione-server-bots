@@ -1,7 +1,7 @@
 //! Synthetic pit lanes on both sides of the Mixed start straight.
 use server_bots_sim::{
     contact::{resolve, Body},
-    dynamics::{Vehicle, HZ, WHEEL_RADIUS},
+    dynamics::{Vehicle, HZ, MAX_STEER_RAD, WHEEL_RADIUS},
     race::{AssignedCar, ClosedCourse, PitLane, PitLayout, PitRoute, PracticeField},
 };
 
@@ -378,8 +378,19 @@ fn check_continuity(a: &AssignedCar, b: &AssignedCar) {
         .enumerate()
     {
         let moved = (p - x).hypot(q - y);
-        let rolled = (b.motion.wheel_rad[i] - a.motion.wheel_rad[i]).abs() * WHEEL_RADIUS;
-        assert!(moved < 0.31 && (rolled - moved).abs() < 1e-7);
+        let rolled = (b.motion.wheel_rad[i] - a.motion.wheel_rad[i]) * WHEEL_RADIUS;
+        let steer = if i < 2 {
+            b.controls.steer * MAX_STEER_RAD
+        } else {
+            0.
+        };
+        let start = a.motion.yaw_rad + steer;
+        let end = b.motion.yaw_rad + steer;
+        let (sin, cos) = (start.sin() + end.sin())
+            .atan2(start.cos() + end.cos())
+            .sin_cos();
+        let projected = (p - x) * cos + (q - y) * sin;
+        assert!(moved < 0.31 && (rolled - projected).abs() < 1e-7);
     }
     assert!((a.motion.yaw_rad - b.motion.yaw_rad).cos() > 0.999);
     assert!((a.motion.speed_mps - b.motion.speed_mps).abs() < 0.1);

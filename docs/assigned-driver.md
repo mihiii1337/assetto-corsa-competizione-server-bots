@@ -535,7 +535,7 @@ If the last local car leaves practice or qualifying, omit `updates` until a car 
 
 The message includes the type byte, both IDs, the sequence byte and the time. It includes the position, orientation, velocity, controls and lap position. The lap fraction starts at the **local finish line**. Check this reference separately for each server circuit. A local timing line can differ from the server line.
 
-The driver estimates the pitch and vertical speed from the road slope. It uses the speed at each wheel centre to estimate rotation. The default calculation assumes free rolling. The circuit app can apply a [calibrated wheel response](vehicle-model.md#wheel-rotation-under-load) to each axle. The wheel and steering scales are estimates from local observations. The model has no body roll or suspension movement. A successful read of the message does not confirm the display in the game.
+The driver estimates the pitch and vertical speed from the road slope. It uses the component of velocity along each wheel to estimate rotation. It includes the steering angle for both front wheels. The default calculation assumes free rolling. The circuit app can apply a [calibrated wheel response](vehicle-model.md#wheel-rotation-under-load) to each axle. The wheel and steering scales are estimates from local observations. The model has no body roll or suspension movement. A successful read of the message does not confirm the display in the game.
 
 ### Report the location of each car
 

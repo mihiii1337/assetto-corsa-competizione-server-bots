@@ -99,7 +99,7 @@ Each sample gives the vehicle centre in metres, heading in radians and speed in 
 3. Rear left
 4. Rear right
 
-The recorder estimates rotation from the distance between consecutive wheel positions. It uses a track width of 1.6 m and a wheel radius of 0.33 m. The default model uses free rolling. The circuit app can apply a [calibrated wheel response](vehicle-model.md#wheel-rotation-under-load). It cannot measure wheel lock or spin. It does not send data to a server.
+The recorder estimates rotation from the distance that each wheel moves in its direction of roll. It uses the steering angle at the front wheels. It uses a track width of 1.6 m and a wheel radius of 0.33 m. The default model uses free rolling. The circuit app can apply a [calibrated wheel response](vehicle-model.md#wheel-rotation-under-load). It cannot measure wheel lock or spin. It does not send data to a server.
 
 ## Set speed from geometry
 

@@ -105,6 +105,10 @@ impl<'a> Session<'a> {
     pub fn sample(&self, slot: u8) -> Option<&Sample> {
         Some(self.pit.current(self.pit.index(slot)?))
     }
+    /// Inputs for the last step of the current occupant. At entry all inputs are zero.
+    pub fn controls(&self, slot: u8) -> Option<crate::dynamics::Controls> {
+        Some(self.pit.command(self.pit.index(slot)?))
+    }
     pub fn clock(&self, slot: u8) -> Option<&LapClock> {
         self.timing.clock(slot)
     }

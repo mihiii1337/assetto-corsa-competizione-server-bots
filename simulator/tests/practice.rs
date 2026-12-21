@@ -1,6 +1,6 @@
 //! Practice and qualifying start in the assigned pit boxes.
 use server_bots_sim::{
-    dynamics::{HZ, WHEEL_RADIUS},
+    dynamics::{HZ, MAX_STEER_RAD, WHEEL_RADIUS},
     race::{ClosedCourse, PracticeField},
     test_course::course_with_laps,
 };
@@ -167,9 +167,20 @@ fn all_24_cars_merge_with_returning_traffic_and_complete_two_valid_laps() {
             let wheels = before.wheel_centers().into_iter().zip(now.wheel_centers());
             for (j, ([a, b], [c, d])) in wheels.enumerate() {
                 let distance = (c - a).hypot(d - b);
-                let roll = (now.wheel_rad[j] - before.wheel_rad[j]).abs() * WHEEL_RADIUS;
+                let roll = (now.wheel_rad[j] - before.wheel_rad[j]) * WHEEL_RADIUS;
+                let steer = if j < 2 {
+                    car.controls.steer * MAX_STEER_RAD
+                } else {
+                    0.
+                };
+                let yaw = before.yaw_rad + steer;
+                let end = now.yaw_rad + steer;
+                let (sin, cos) = (yaw.sin() + end.sin())
+                    .atan2(yaw.cos() + end.cos())
+                    .sin_cos();
+                let projected = (c - a) * cos + (d - b) * sin;
                 assert!(
-                    distance <= 0.31 && (roll - distance).abs() < 1e-7,
+                    distance <= 0.31 && (roll - projected).abs() < 1e-7,
                     "slot {slot} at {tick}"
                 );
             }
