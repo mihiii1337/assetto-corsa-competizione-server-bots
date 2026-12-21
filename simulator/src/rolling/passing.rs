@@ -168,6 +168,10 @@ impl<'a> PassingField<'a> {
         self.field.field.cars()[index].wheel_factors()
     }
 
+    pub(crate) fn rear_transfer(&self, index: usize) -> f64 {
+        self.field.field.cars()[index].rear_transfer()
+    }
+
     pub(crate) fn velocity_mps(&self, index: usize) -> [f64; 2] {
         self.field.field.cars()[index].body().velocity
     }

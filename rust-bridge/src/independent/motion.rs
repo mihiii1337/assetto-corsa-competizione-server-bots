@@ -31,6 +31,9 @@ pub struct MotionCar {
     /// Use the same tyre response for the speed codes and the angles.
     #[serde(skip)]
     pub wheel_factors: [f64; 2],
+    /// Scale for the rear wheel speed difference under power.
+    #[serde(skip)]
+    pub rear_transfer: f64,
     pub gear: u8,
     pub rpm: f64,
     pub throttle: f64,
@@ -50,6 +53,7 @@ impl MotionCar {
             speed_kmh: car.motion.speed_mps * 3.6,
             wheel_rad: car.motion.wheel_rad,
             wheel_factors: car.wheel_factors,
+            rear_transfer: car.rear_transfer,
             gear: car.state.gear,
             rpm: car.state.rpm,
             throttle: car.controls.throttle,

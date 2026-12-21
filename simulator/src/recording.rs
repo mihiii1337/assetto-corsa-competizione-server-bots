@@ -377,6 +377,84 @@ mod tests {
         }
     }
 
+    // Use the first 750 ms in each gear for a turn. Alternate
+    // directions. Keep the rest of the acceleration for the gear fit.
+    fn turn_drive(both: bool, front_sign: f32) -> Vec<u8> {
+        let mut bytes = calibrated_drive();
+        for channel in [3, 9, 10, 11, 12, 13] {
+            let row = DIRECTORY + ENTRY * channel;
+            let start = word(&bytes, row + 8) as usize;
+            let hz = match channel {
+                3 => 60,
+                9 => 20,
+                _ => 200,
+            };
+            for gear in 0..6 {
+                let rate = if both && gear % 2 == 1 { -0.4_f32 } else { 0.4 };
+                for frame in 0..3 * hz / 4 {
+                    let pos = start + 4 * (gear * hz * 4 + frame);
+                    let prior = f32::from_bits(word(&bytes, pos));
+                    let value = match channel {
+                        3 => rate * 100.,
+                        9 => rate,
+                        10 => prior - front_sign * rate * 0.8,
+                        11 => prior + front_sign * rate * 0.8,
+                        12 => prior + rate * 0.5,
+                        _ => prior - rate * 0.5,
+                    };
+                    put(&mut bytes, pos, value.to_bits());
+                }
+            }
+        }
+        bytes
+    }
+
+    #[test]
+    fn require_both_turn_directions_and_confirm_the_front_wheel_order() {
+        use crate::gearing::Calibration;
+        for (both, sign, accepted) in [(true, 1., true), (false, 1., false), (true, -1., false)] {
+            let (_, fit) = Calibration::read_ld(&turn_drive(both, sign)).unwrap();
+            let turn = fit.wheel_response().unwrap().rear_turn_m();
+            assert_eq!(turn.is_some(), accepted);
+            if let Some(k) = turn {
+                assert!((k + 1.).abs() < 0.0001);
+            }
+        }
+    }
+
+    #[test]
+    fn keep_the_same_body_motion_and_mean_rear_rotation_in_both_turns() {
+        use crate::{
+            dynamics::{Controls, Vehicle},
+            gearing::Calibration,
+            motion::MotionSink,
+        };
+        let (_, fit) = Calibration::read_ld(&turn_drive(true, 1.)).unwrap();
+        let (_, plain) = Calibration::read_ld(&turn_drive(false, 1.)).unwrap();
+        for sign in [-1., 1.] {
+            let mut cars = [fit, plain].map(|c| Vehicle::with_calibration(25., 2, c).unwrap());
+            let mut sink = MotionSink::new(&[1, 2], &cars).unwrap();
+            let mut reversed = false;
+            for tick in 1..=400 {
+                let previous = sink.current()[0].wheel_rad;
+                for car in &mut cars {
+                    car.step(Controls {
+                        throttle: 1.,
+                        steer: sign * 0.14,
+                        brake: 0.,
+                    });
+                }
+                assert_eq!(cars[0].state(), cars[1].state());
+                let samples = sink.record(tick, &cars).unwrap();
+                let (a, b) = (samples[0].wheel_rad, samples[1].wheel_rad);
+                assert_eq!(&a[..2], &b[..2]);
+                assert!((a[2] + a[3] - b[2] - b[3]).abs() < 1e-10);
+                reversed |= sign * ((a[2] - previous[2]) - (a[3] - previous[3])) > 0.001;
+            }
+            assert!(reversed);
+        }
+    }
+
     #[test]
     fn optional_wheels_require_four_consistent_channels() {
         use crate::gearing::Calibration;

@@ -4,7 +4,10 @@ use super::{relay::Relay, Active, ClosedCourse, MotionFrame, Named};
 use crate::independent::{Entry, MotionCar};
 use serde::{Deserialize, Serialize, Serializer};
 use serde_json::{json, Value};
-use server_bots_sim::{dynamics::MAX_STEER_RAD, motion::steered_wheel_rates};
+use server_bots_sim::{
+    dynamics::MAX_STEER_RAD,
+    motion::{loaded_wheels, steered_wheel_rates},
+};
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
 #[derive(Deserialize)]
@@ -179,8 +182,9 @@ fn motion(b: &mut [u8; 68], c: &MotionCar, course: &ClosedCourse) {
     // on each axle is on the right in the simulator's coordinate system.
     let steer = c.steer.clamp(-1., 1.) * MAX_STEER_RAD;
     let rates = steered_wheel_rates(o.yaw_rad, [o.vx_mps, o.vz_mps], o.yaw_rate_rps, steer);
+    let rates = loaded_wheels(rates, c.wheel_factors, c.rear_transfer);
     for (dst, i) in b[46..50].iter_mut().zip([1, 0, 3, 2]) {
-        let rate = (rates[i] * c.wheel_factors[i / 2]).clamp(-300., 300.);
+        let rate = rates[i].clamp(-300., 300.);
         let code = 127. * rate.signum() * rate.abs().ln_1p() / 301_f64.ln();
         *dst = (127. + code.round()) as u8;
     }
@@ -232,6 +236,41 @@ mod tests {
             let code =
                 (127. + (127. * rate.signum() * rate.abs().ln_1p() / 301_f64.ln()).round()) as u8;
             assert_eq!(&b[46..50], &[code, code, 127, 127]);
+        }
+    }
+
+    #[test]
+    fn change_only_the_rear_codes_for_a_calibrated_turn() {
+        let course = ClosedCourse::mixed().unwrap();
+        let mut worker = Worker::new(
+            &course,
+            vec![Entry { number: 7, slot: 1 }],
+            1,
+            0,
+            1000,
+            4000,
+        )
+        .unwrap();
+        worker.sample_motion(1).unwrap();
+        worker.advance(1, 1).unwrap();
+        let mut car = worker.motion()[0].cars[0];
+        car.observation.yaw_rad = 0.;
+        car.observation.vx_mps = 20.;
+        car.observation.vz_mps = 0.;
+        car.wheel_factors = [1., 1.05];
+        for sign in [1., -1.] {
+            car.observation.yaw_rate_rps = sign * 0.6;
+            let mut old = [0; 68];
+            let mut new = [0; 68];
+            car.rear_transfer = 0.;
+            motion(&mut old, &car, &course);
+            car.rear_transfer = 1.8;
+            motion(&mut new, &car, &course);
+            assert_eq!(old[..48], new[..48]);
+            assert_eq!(old[50..], new[50..]);
+            let pair = if sign > 0. { [220, 219] } else { [219, 220] };
+            assert_eq!(old[48..50], pair);
+            assert_eq!(new[48..50], [pair[1], pair[0]]);
         }
     }
 

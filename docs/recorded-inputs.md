@@ -71,6 +71,16 @@ The reader uses separate 150 ms intervals with a constant gear for 100 ms before
 
 Each estimate needs at least ten intervals. At least 75% must agree with the median within four percentage points for braking or two for acceleration. At least two gears must each supply three intervals that agree. A missing channel or a failed estimate gives free rolling on both axles. A valid gear calibration stays available.
 
+### Estimate the rear speed difference in a turn
+
+The reader can also estimate how the two rear wheel speeds differ under power. This estimate is optional. It requires the three estimates above.
+
+1. Use the same time intervals, gear, speed, clutch and speed step limits as above. Do not apply the 12° steering limit. Require at least 80% throttle and at most 2% brake travel throughout the interval.
+2. Use the median of the three yaw rates. The magnitude must be from 0.18 to 1 rad/s. The range must not exceed 0.1 rad/s. The product of the magnitude and the middle vehicle speed must be at least 5 m/s².
+3. Keep the 27 wheel speeds on each channel within 85% to 125% of the middle vehicle speed. For each axle, subtract the left speed from the right speed at each instant. Divide the median difference by the median yaw rate. Require a front result from 0.8 to 3.5 m to confirm the order of the wheels.
+4. Check positive and negative yaw rates separately. Each direction needs at least ten intervals. At least 75% of the rear results must be negative. The median must be from −2.4 to −0.1 m. At least 75% must agree with the median within 1.5 m. At least two gears must each supply three results that agree.
+5. If the two medians differ by at most 1 m, use their mean. Otherwise keep the same drive factor for both wheels. A missing turn estimate does not cancel a valid axle calibration.
+
 The output shows the [wheel response](vehicle-model.md#wheel-rotation-under-load) or the free rolling message. The comparison table still gives errors for the vehicle and engine. It does not compare the four wheel speeds.
 
 ## Compare several runs
