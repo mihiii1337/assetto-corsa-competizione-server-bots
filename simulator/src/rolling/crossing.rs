@@ -289,6 +289,11 @@ struct OutsideCar {
 }
 
 impl OutsideCar {
+    // Signed distance from the local centre to the outside tail.
+    fn tail_gap(&self, outside: &Body) -> f64 {
+        self.gap - outside.half_length
+    }
+
     fn parallel(
         body: &Body,
         other: &Body,
@@ -1688,6 +1693,7 @@ impl RollingField {
                         const EDGE_M: f64 = PARALLEL_CLEARANCE_M * 0.5;
                         let centre = centre_gaps().1;
                         let margin = car.margin + lateral - centre;
+                        let tail = car.tail_gap(&traffic[index]);
                         let close = same_pair
                             && previous.is_some()
                             && centre <= width
@@ -1698,8 +1704,14 @@ impl RollingField {
                                 || (margin < EDGE_M
                                     && lead + gain * REPORT_S > length + match_distance))
                             && duration(speed) <= RESPONSE_S
-                            && car.gap > body.half_length
-                            && car.speed - PACE < FAST_PASS_MPS;
+                            && tail > 0.
+                            && car.speed - PACE < FAST_PASS_MPS
+                            && lane.straight_between(
+                                finish + STOP_GAP_M,
+                                finish + STOP_GAP_M + traffic[index].half_length,
+                                sin,
+                                cos,
+                            );
                         if parallel_pass || close {
                             crossings[i].pass.parallel_side = -side;
                             crossings[i].pass.rear_guard = guard;
@@ -1709,7 +1721,7 @@ impl RollingField {
                             }
                             // Aim 8 cm away from the outside car only
                             // while its tail is still beside our nose.
-                            if close && car.gap < length {
+                            if close && tail < body.half_length {
                                 crossings[i].shift = side * 0.08;
                             }
                         }
@@ -2244,6 +2256,23 @@ mod tests {
             field.commands()[1]
         };
         assert_eq!(check([1, 3, 5]), check([5, 3, 1]));
+    }
+
+    #[test]
+    fn keep_steering_until_the_longer_outside_car_clears_the_local_nose() {
+        let local = Vehicle::default().body();
+        let outside = Body {
+            center: [local.center[0] + 4.9, local.center[1] - 2.017],
+            half_length: 3.,
+            ..local
+        };
+        let mut car = OutsideCar::relative(&local, &outside, 32, 1., (0., 1.)).unwrap();
+        assert!(car.tail_gap(&outside) > 0.);
+        assert!(car.tail_gap(&outside) < local.half_length);
+        car.gap = 5.5;
+        assert!(car.tail_gap(&outside) > local.half_length);
+        car.gap = 2.9;
+        assert!(car.tail_gap(&outside) < 0.);
     }
 
     #[test]

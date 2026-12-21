@@ -654,7 +654,7 @@ When the rear gap is active, the driver can move the steering target by up to 0.
 - The outside car must be more than 6 m behind at the start. After 0.1 s at the current relative speed, the calculated distance between the bumpers must be more than 0.12 m.
 - The driver checks for 2 s of straight road before the first input. To continue the correction for the same pair, it checks for 1.5 s of straight road. The speed limits and brake checks still apply.
 
-For a slower outside pass, the driver can also make a short correction near the end of the pass. Both race numbers and both server IDs must agree with the previous step. The outside car must first move parallel to the road. Its speed must exceed the formation limit by more than 2 m/s and less than 10 m/s.
+For a slower outside pass, the driver can also make a short correction near the end of the pass. Both race numbers and both server IDs must agree with the previous step. The outside car must first move parallel to the road. The road must stay straight to its nose when the gap reaches 6 m at a local speed of 16.5 m/s. Its speed must exceed the formation limit by more than 2 m/s and less than 10 m/s.
 
 - The outside car must have less than 0.05 m of side clearance from the local car at the lane centre. Its tail must be past the centre of the local car. At the current speeds, the gap between the centres must reach 6 m within 0.2 s.
 - The other car in the row must approach from behind. At the start of the correction, allow 0.1 s and space to match its speed at 6 m/s². The estimated overlap across the road must be at most 0.05 m at the end of the pass.

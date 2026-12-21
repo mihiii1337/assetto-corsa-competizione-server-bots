@@ -496,13 +496,18 @@ impl Route {
                             && closing <= 1e-6
                             && gap > other.half_length
                         {
-                            target =
-                                target.min(if gap < 0.5 * body.half_length + other.half_length {
-                                    state.speed_mps
-                                } else {
-                                    LANE_SPEED
-                                });
-                            continue;
+                            let time = (STOP_GAP_M - gap) / (along - LANE_SPEED);
+                            let nose = s + along * time + other.half_length;
+                            if self.straight_ahead(body, progress, nose) {
+                                target = target.min(
+                                    if gap < 0.5 * body.half_length + other.half_length {
+                                        state.speed_mps
+                                    } else {
+                                        LANE_SPEED
+                                    },
+                                );
+                                continue;
+                            }
                         }
                         let close_limit = if pass.outward_side == side {
                             pass.close_limit(other, along, space)
@@ -1885,6 +1890,32 @@ mod tests {
             assert!(stop < 15.);
             assert_eq!(limit(&[stopped, outside]), stop);
             assert_eq!(limit(&[outside, stopped]), stop);
+        }
+    }
+
+    #[test]
+    fn check_the_nose_before_a_close_pass_at_lane_speed() {
+        let mut car = Vehicle::rolling(14., 3).unwrap();
+        car.place(0., 0., 0.);
+        for side in [1., -1.] {
+            let limit = |bend| {
+                let line = CircuitLine::new(&[[-25., 0.], [bend, 0.], [100., side * 15.]]).unwrap();
+                let pass = FormationPass {
+                    parallel_side: side,
+                    rear_guard: RearGuard::Lane,
+                    close_pass: true,
+                    ..Default::default()
+                };
+                let outside = Body {
+                    center: [4., side * 2.017],
+                    velocity: [28., 0.],
+                    ..car.body()
+                };
+                line.traffic_limit(&car, 25., &[outside], None, 0., pass)
+            };
+            // At lane speed the centre clears at 8.87 m and the nose at 11.27 m.
+            assert!(limit(10.) < 14.);
+            assert_eq!(limit(12.), LANE_SPEED);
         }
     }
 
