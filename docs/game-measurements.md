@@ -90,7 +90,7 @@ The loader checks the file hash and the line length for both formats. A valid fi
 
 ## Run the offline driving tests
 
-Use a complete local profile with a separate `session-start` folder. For Misano, use the [existing tests](gp-profile.md#test-coverage). Install Windows Hypervisor Platform. Add the folder with the matching runtime library to the process path. The name of the profile folder must be the circuit ID.
+Use a complete local profile with a separate `session-start` folder. For Misano, use the separate commands below. Install Windows Hypervisor Platform. Add the folder with the matching runtime library to the process path. The name of the profile folder must be the circuit ID.
 
 ```powershell
 $env:ACC_BOT_TEST_GAME = 'D:\Games\Assetto Corsa Competizione\AC2\Binaries\Win64\AC2-Win64-Shipping.exe'
@@ -104,6 +104,17 @@ The commands use your own files. The example path does not indicate support for 
 - `measured_circuit_lap` releases one car from box 2. It checks for a pit exit and a valid lap with three sector times in 600 seconds of simulation time.
 
 These tests use no server. Check a full race lap and the drive back to the pits separately. The tests do not measure the position error against a live player.
+
+### Misano
+
+For the Misano driving tests, set `ACC_BOT_TEST_GAME` and the process path as above. Set `ACC_BOT_TEST_SCENE` to your local scene file, `ACC_BOT_TEST_CHECKPOINT` to the numbered physics file for the moving field and `ACC_BOT_TEST_GARAGE` to your garage file. Run one command at a time.
+
+```powershell
+cargo test --locked --manifest-path .\rust-bridge\Cargo.toml --lib --profile release-test local_five -- --ignored --nocapture
+cargo test --locked --manifest-path .\rust-bridge\Cargo.toml --lib --profile release-test local_stalled_pair -- --ignored --nocapture
+```
+
+See [Test coverage](gp-profile.md#test-coverage) for the two-profile position check.
 
 ## Check before you claim support
 

@@ -361,7 +361,8 @@ fn measured_circuit_lap() {
     let mut distance = 0.;
     let mut in_pit = false;
     let mut left_pit = false;
-    let mut stamps = [0_i64; 2];
+    let mut stamps = [None; 2];
+    let mut previous_finish = None;
     for tick in 0..400 * 600 {
         if tick == 140 {
             world.depart(id).expect("Leave the assigned pit");
@@ -406,14 +407,24 @@ fn measured_circuit_lap() {
                 c.sector, c.reason, c.splits
             );
             if c.sector < 2 {
-                stamps[c.sector as usize] = c.stamp;
+                stamps[c.sector as usize] = Some(*c);
             }
             if c.sector == 2 && c.reason == 1 {
-                assert_eq!(stamps[1] - stamps[0], c.splits[1]);
-                assert_eq!(c.stamp - stamps[1], c.splits[2]);
+                let [first, second] = stamps.map(|split| split.expect("Missing sector report"));
+                assert_eq!(first.splits[0], c.splits[0]);
+                assert_eq!(second.splits[..2], c.splits[..2]);
+                if let Some(start) = previous_finish {
+                    assert_eq!(first.stamp - start, c.splits[0]);
+                }
+                assert_eq!(second.stamp - first.stamp, c.splits[1]);
+                assert_eq!(c.stamp - second.stamp, c.splits[2]);
                 eprintln!("Lap time {} ms", c.splits.iter().sum::<i64>());
                 assert!(left_pit && c.splits.iter().all(|&t| t > 0));
                 return;
+            }
+            if c.sector == 2 {
+                previous_finish = Some(c.stamp);
+                stamps = [None; 2];
             }
         }
     }
