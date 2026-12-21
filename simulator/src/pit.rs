@@ -2,7 +2,7 @@
 //! its current occupant. Only a session can change the active cars.
 
 use crate::contact::Body;
-use crate::driver::{Driver, Route};
+use crate::driver::{BoxClearance, Driver, Route};
 use crate::dynamics::{Controls, Vehicle};
 use crate::field::{Field, MAX_CARS};
 use crate::motion::{MotionSink, Sample};
@@ -212,7 +212,7 @@ impl PitField {
             // departure paths can still cross each other's merge area.
             let mut next = None;
             for &i in &self.order {
-                if self.can_clear_queue(i, &[])
+                if self.queue_clearance(i, &[]) == BoxClearance::Clear
                     && self.entries[i]
                         .driver
                         .controls(self.field.cars(), i, true)?
@@ -242,19 +242,47 @@ impl PitField {
         Ok(false)
     }
 
-    fn can_clear_queue(&self, index: usize, traffic: &[Body]) -> bool {
-        // A car can leave its own box and still stop too early to
-        // release the car ahead. Check the entire clearance distance
-        // and stopping gap before choosing which waiting car goes first.
+    fn queue_clearance(&self, index: usize, traffic: &[Body]) -> BoxClearance {
         let cars = self.field.cars();
-        let driver = &self.entries[index].driver;
-        // Cars that left their boxes can stop again in the queue.
-        cars.iter()
+        let entry = &self.entries[index];
+        let car = &cars[index];
+        // Observed traffic has no known route. Keep the full clearance.
+        if traffic
+            .iter()
+            .any(|&body| !entry.driver.clear_of_box(car, body))
+        {
+            return BoxClearance::Blocked;
+        }
+        let mut leaders = [false; MAX_CARS];
+        for (j, other) in cars.iter().enumerate() {
+            if j == index {
+                continue;
+            }
+            match entry
+                .driver
+                .box_clearance(car, entry.clear_m, &self.entries[j].driver, other)
+            {
+                BoxClearance::Blocked => return BoxClearance::Blocked,
+                BoxClearance::WaitForLeader => leaders[j] = true,
+                BoxClearance::Clear => (),
+            }
+        }
+        if !leaders.contains(&true) {
+            return BoxClearance::Clear;
+        }
+        // Ignore only the leaders that we must wait for. A separate
+        // conflict at the merge must not reserve this box.
+        let others = cars
+            .iter()
             .enumerate()
-            .filter(|(j, _)| *j != index)
+            .filter(|(j, _)| *j != index && !leaders[*j])
             .map(|(_, other)| other.body())
-            .chain(traffic.iter().copied())
-            .all(|other| driver.clear_of_box(&cars[index], other))
+            .chain(traffic.iter().copied());
+        if entry.driver.merge_clear(car, others) {
+            BoxClearance::WaitForLeader
+        } else {
+            BoxClearance::Blocked
+        }
     }
 
     /// Advance one tick and return the number of contacts. If permission
@@ -296,12 +324,18 @@ impl PitField {
         self.stopped = true;
         let tick = self.tick.checked_add(1).ok_or("tick overflow")?;
         let ready = allow_release && self.can_release(tick);
+        let mut wait = false;
         let mut grant = None;
         for &i in &self.order {
-            let offer = ready
-                && grant.is_none()
-                && self.entries[i].first_motion.is_none()
-                && (!skip_blocked || self.can_clear_queue(i, traffic));
+            let mut offer =
+                ready && !wait && grant.is_none() && self.entries[i].first_motion.is_none();
+            if offer && skip_blocked {
+                let clearance = self.queue_clearance(i, traffic);
+                // Keep priority only while the leader moves clear.
+                // A blocked car must let the next free box start.
+                wait = clearance == BoxClearance::WaitForLeader;
+                offer = clearance == BoxClearance::Clear;
+            }
             let entry = &mut self.entries[i];
             self.commands[i] = entry
                 .driver

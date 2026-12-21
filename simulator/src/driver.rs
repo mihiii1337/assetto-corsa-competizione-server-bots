@@ -1173,6 +1173,13 @@ pub struct Driver {
     departed: bool,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum BoxClearance {
+    Blocked,
+    WaitForLeader,
+    Clear,
+}
+
 impl Driver {
     pub fn new(route: Route) -> Self {
         Self {
@@ -1300,6 +1307,63 @@ impl Driver {
                 .path_clear(car.body(), incoming, self.progress, end)
     }
 
+    pub(crate) fn merge_clear(
+        &self,
+        car: &Vehicle,
+        traffic: impl Iterator<Item = Body> + Clone,
+    ) -> bool {
+        let s = self.route.merge_m;
+        let body = car.body();
+        let mut ahead = traffic.filter(|other| !self.route.parked_behind(body, *other, s));
+        clear_to_merge(
+            self.route.point(s),
+            self.route.heading(s),
+            5.,
+            ahead.clone(),
+        ) && ahead.all(|other| self.route.exit_clear(body, other))
+    }
+
+    // Only measured exits share a lane and a limiter marker after
+    // the departure turn. Use the marker to compare lane positions.
+    pub(crate) fn box_clearance(
+        &self,
+        car: &Vehicle,
+        clear_m: f64,
+        leader: &Self,
+        other: &Vehicle,
+    ) -> BoxClearance {
+        if self.clear_of_box(car, other.body()) {
+            return BoxClearance::Clear;
+        }
+        let offset = self.route.pit_end_m - leader.route.pit_end_m;
+        if self.route.measured_yield_m.is_none()
+            || leader.route.measured_yield_m.is_none()
+            || offset <= 0.
+        {
+            return BoxClearance::Blocked;
+        }
+        // The leader can have a later control update in this tick.
+        // Use the same pose for the marker, heading and gap checks.
+        let station = leader.station_after(other);
+        if station < leader.route.merge_m || station >= leader.route.pit_end_m {
+            return BoxClearance::Blocked;
+        }
+        let (sin, cos) = leader.route.heading(station).sin_cos();
+        let [vx, vy] = other.body().velocity;
+        if vx * cos + vy * sin < BOX_SPEED {
+            return BoxClearance::Blocked;
+        }
+        // Keep the stop gap between centres at the end of the
+        // reservation. Check both bodies along the full turn.
+        if offset + station >= clear_m + STOP_GAP_M
+            && self.route.path_clear(car.body(), other.body(), 0., clear_m)
+        {
+            BoxClearance::Clear
+        } else {
+            BoxClearance::WaitForLeader
+        }
+    }
+
     /// Only one waiting car may receive a release in a shared lane at a
     /// time. Keep the grant until the car moves. Check for traffic again
     /// on each starter tick. Once moving, the car follows the lane.
@@ -1341,17 +1405,7 @@ impl Driver {
             {
                 return Err("car does not match assigned pit box".into());
             }
-            let s = self.route.merge_m;
-            let body = car.body();
-            let ahead = || {
-                traffic()
-                    .chain(observed.iter().copied())
-                    .filter(|other| !self.route.parked_behind(body, *other, s))
-            };
-            if !release
-                || !clear_to_merge(self.route.point(s), self.route.heading(s), 5., ahead())
-                || !ahead().all(|other| self.route.exit_clear(body, other))
-            {
+            if !release || !self.merge_clear(car, traffic().chain(observed.iter().copied())) {
                 self.launch_requested = false;
                 return Ok(HOLD);
             }
@@ -1451,6 +1505,65 @@ fn crossing_beside(car: Body, other: Body, heading: f64, previous: f64) -> bool 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn check_the_current_position_when_the_leader_crosses_the_marker() {
+        let route = |start: f64| {
+            Route::measured_exit(&[[start, 0.], [140., 0.]], 22. - start, 100. - start).unwrap()
+        };
+        let waiting = Driver::new(route(-6.));
+        let car = waiting.route.vehicle();
+        let mut leader = Driver::new(route(0.));
+        let mut other = Vehicle::rolling(6., 1).unwrap();
+        leader.progress = 21.99;
+        other.place(21.99, 0., 0.);
+        assert_eq!(
+            waiting.box_clearance(&car, 21., &leader, &other),
+            BoxClearance::Clear
+        );
+        // The leader has moved one step. Its controller still has the previous station.
+        other.place(22.005, 0., 0.);
+        assert_eq!(
+            waiting.box_clearance(&car, 21., &leader, &other),
+            BoxClearance::Blocked
+        );
+    }
+
+    #[test]
+    fn shorten_the_reservation_only_for_a_leader_that_moves_away_on_the_lane() {
+        use BoxClearance::{Blocked, Clear, WaitForLeader};
+
+        let route = |start: f64| {
+            Route::measured_exit(&[[start, 0.], [140., 0.]], 80. - start, 100. - start).unwrap()
+        };
+        let waiting = Driver::new(route(-6.));
+        let car = waiting.route.vehicle();
+        let check = |path: Route, progress, x, speed, yaw| {
+            let mut leader = Driver::new(path);
+            leader.progress = progress;
+            let mut other = Vehicle::rolling(speed, 1).unwrap();
+            other.place(x, 0., yaw);
+            assert!(!waiting.clear_of_box(&car, other.body()));
+            waiting.box_clearance(&car, 21., &leader, &other)
+        };
+
+        assert_eq!(check(route(0.), 20.9, 20.9, 6., 0.), WaitForLeader);
+        assert_eq!(check(route(0.), 22., 22., 6., 0.), Clear);
+        assert_eq!(check(route(0.), 22., 22., 0., 0.), Blocked);
+        assert_eq!(check(route(0.), 22., 22., 5., 0.), Blocked);
+        assert_eq!(
+            check(route(0.), 22., 22., 6., std::f64::consts::PI),
+            Blocked
+        );
+        assert_eq!(check(route(0.), 21., 21., 6., 0.), WaitForLeader);
+        // Opposite boxes can be only 0.1 m apart along the lane.
+        // The final path sample still overlaps the clearance margin.
+        assert_eq!(check(route(-5.9), 27., 21.1, 6., 0.), WaitForLeader);
+        assert_eq!(check(route(-5.9), 27.5, 21.6, 6., 0.), Clear);
+        assert_eq!(check(route(-7.), 28., 21., 6., 0.), Blocked);
+        let custom = Route::new(&[[0., 0.], [140., 0.]], 18., 80.).unwrap();
+        assert_eq!(check(custom, 22., 22., 6., 0.), Blocked);
+    }
 
     const PARTNER: Option<RowPartner> = Some(RowPartner {
         index: 0,
