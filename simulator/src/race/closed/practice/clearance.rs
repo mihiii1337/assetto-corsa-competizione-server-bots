@@ -106,6 +106,15 @@ impl ClosedCourse {
     /// skip a blocked box. Check each car from its parked pose
     /// through the first step on the circuit.
     pub fn check_pit_walls(&self, segments: &[Segment]) -> Result<Vec<PitClearance>, String> {
+        self.check_pit_walls_until(segments, || false)
+    }
+
+    /// Check each departure. Return no partial report if the caller stops the check.
+    pub fn check_pit_walls_until(
+        &self,
+        segments: &[Segment],
+        stop: impl Fn() -> bool,
+    ) -> Result<Vec<PitClearance>, String> {
         if !(1..=512).contains(&segments.len()) {
             return Err("Supply 1 to 512 wall segments.".into());
         }
@@ -136,6 +145,9 @@ impl ClosedCourse {
             previous.push((body, segment, gap_m));
         }
         for _ in 0..300 * HZ {
+            if stop() {
+                return Err("Pit wall check stopped.".into());
+            }
             field.step(true)?;
             for (i, r) in results.iter_mut().enumerate() {
                 if r.join_tick != 0 {

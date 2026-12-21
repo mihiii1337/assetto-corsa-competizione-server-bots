@@ -29,6 +29,13 @@ Circuit sessions
    to connect one driver. Select Remove beside a race number to disconnect
    that driver. Wait for the result. Use Stop bots for the last driver.
 
+Optional pit wall check
+Keep the bots stopped. Select a circuit with a complete layout.
+Select Check pit walls and open a local JSON file with measured walls.
+Open Box results to see the minimum gap for each car. The check applies
+only to the supplied wall segments. For the file format, see
+https://github.com/mihiii1337/assetto-corsa-competizione-server-bots/blob/main/docs/measured-pits.md#check-the-car-body-against-measured-walls
+
 Race finish
 Server results shows the final order for your group if the server
 sends a supported result. Position includes cars from other groups.

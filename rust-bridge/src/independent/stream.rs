@@ -1,7 +1,7 @@
 //! Line-oriented transport for local controllers. A caller can advance
 //! several ticks per message without losing lap events inside the batch.
 mod clearance;
-pub use clearance::check_pit_walls;
+pub use clearance::{check_pit_walls, measure_pit_walls};
 mod drive;
 #[cfg(test)]
 mod loopback;
