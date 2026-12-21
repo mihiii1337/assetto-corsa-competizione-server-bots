@@ -24,7 +24,7 @@ cargo run --release --locked --offline --example corner_response -- $run
 ## Run the comparison
 
 ```text
-server-bots-sim measure <run.ld> <first> <last> <signed-ratio> [gear-run.ld]
+server-bots-sim measure <run.ld> <first> <last> <signed-ratio> [gear-run.ld] [--pit-limit-until <frame>]
 ```
 
 Replace the example values with an inclusive pair of zero-based 60 Hz indices from `inspect_run`. Both must be divisible by three and at least 60 frames apart. Start within 3° of center for 0.1 s. Select an interval with the clutch released (0 to 1%) and gears 1 to 6.
@@ -39,6 +39,24 @@ cargo run --release --locked --offline -- measure $run $first $last $ratio
 Divide steering wheel angle by road-wheel angle to estimate the ratio. Use a magnitude of 1 to 60. Choose a positive sign if left turns give positive steering. Otherwise choose a negative sign. The example assumes 17:1. The model accepts road-wheel angles within ±0.45 radians.
 
 Only initial speed and gear set the starting state. The model steps at 400 Hz, holding throttle, brake and steering between samples. It shifts independently. Later measurements never reset the vehicle.
+
+### Check a pit exit
+
+A driver can hold full throttle at constant speed in the pit lane. The reader has no signal for the pit limiter. Use `--pit-limit-until` to test a 50 km/h [limiter](vehicle-model.md#pit-limiter) on a level road. The report identifies this assumption.
+
+1. Run the comparison without the option. Keep the result.
+2. Select the release frame from a separate record of the switch operation, if available. Use an absolute 60 Hz frame number. It must be after the first frame and no later than the last frame.
+3. Repeat the command with the option at the end. Keep the same inputs and calibration. Compare the two reports.
+
+```powershell
+cargo run --release --locked --offline -- measure $run 600 780 17 --pit-limit-until 720
+```
+
+This example limits the throttle for two seconds. The first step at or after frame 720 uses the normal throttle input. Specify 780 to keep the limiter active for all three seconds.
+
+If you do not know the release frame, label the result as a test of an assumption. A small error does not confirm that the driver used the limiter. The `compare_runs` example keeps all windows under its usual selection rules. It applies no limiter.
+
+### Use a separate calibration
 
 By default the model uses generic gear ratios and a fixed upshift speed. For calibration, append a separate recording from the same car and setup. Select a run with steady acceleration in gears 1 to 6. If the driver never selected sixth gear, read the limits below. The `measure` command rejects a calibration file that contains the exact test speed sequence.
 

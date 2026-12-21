@@ -20,6 +20,14 @@ During formation the driver adjusts the throttle for the slope. On a 20% descent
 
 This is a longitudinal approximation. The car moves in the horizontal plane. The model does not calculate pitch, banking, vertical acceleration or suspension motion. Distances and timing gates still use horizontal coordinates. The [slope tests](../simulator/tests/road_grade.rs) use a tilted oval to check grid hold, launch, formation speed and timing.
 
+## Pit limiter
+
+The [offline comparison](recorded-inputs.md#check-a-pit-exit) can use `Vehicle::step_pit_limited` on a level road. The method limits the throttle for one step. It uses the speed of the simulated car.
+
+The maximum throttle decreases linearly from full travel at 47.3 km/h to zero at 50 km/h. The width of this range is an estimate. The limiter never increases a pedal input. It does not change the steering or apply the brakes. If the car enters above the limit, the model must slow down through the usual forces.
+
+The standard vehicle step and the pit driver keep their usual speed controls.
+
 ## Automatic shifts
 
 The default upshift threshold is 7,900 rpm. A [separate drive](recorded-inputs.md) can supply a threshold from 6,000 to 8,300 rpm, inclusive. The model requests an upshift when engine speed exceeds the threshold.

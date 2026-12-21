@@ -51,7 +51,7 @@ const USAGE: &str = "server-bots-sim commands:
   impact-test
   wall-test
   crossing-test
-  measure <run.ld> <first> <last> <signed-ratio> [gear-run.ld]
+  measure <run.ld> <first> <last> <signed-ratio> [gear-run.ld] [--pit-limit-until <frame>]
   bench <1..24>";
 
 fn scenario(tick: u32, slalom: bool) -> Controls {
@@ -252,15 +252,26 @@ fn run(args: &[OsString]) -> Result<(), Box<dyn std::error::Error>> {
                 metres(end)?,
             )?)?;
         }
-        [op, file, start, end, ratio, calibration @ ..]
-            if op == "measure" && calibration.len() <= 1 =>
-        {
+        [op, file, start, end, ratio, options @ ..] if op == "measure" => {
             let index = |v: &OsString| {
                 v.to_str()
                     .and_then(|s| s.parse::<usize>().ok())
                     .ok_or("expected a 60 Hz sample index")
             };
             let (first, last) = (index(start)?, index(end)?);
+            let (calibration, release) = match options {
+                [prefix @ .., flag, frame] if flag == "--pit-limit-until" => {
+                    (prefix, Some(index(frame)?))
+                }
+                _ => (options, None),
+            };
+            if calibration.len() > 1
+                || calibration
+                    .first()
+                    .is_some_and(|s| s == "--pit-limit-until")
+            {
+                return Err("expected an optional gear recording and then an optional --pit-limit-until <frame>".into());
+            }
             let ratio = ratio
                 .to_str()
                 .and_then(|s| s.parse::<f64>().ok())
@@ -282,11 +293,12 @@ fn run(args: &[OsString]) -> Result<(), Box<dyn std::error::Error>> {
             } else {
                 None
             };
-            let report = match fit {
-                Some(settings) => {
+            let report = match (release, fit) {
+                (Some(end), _) => measure::run_pit_exit(&run, first, last, ratio, fit, end)?,
+                (None, Some(settings)) => {
                     measure::run_with_calibration(&run, first, last, ratio, settings)?
                 }
-                None => measure::run(&run, first, last, ratio, None)?,
+                (None, None) => measure::run(&run, first, last, ratio, None)?,
             };
             println!("{}", measure::calibration_summary(fit));
             println!("{report}");

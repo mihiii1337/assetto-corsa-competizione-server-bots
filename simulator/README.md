@@ -201,7 +201,7 @@ See [driver checks and limits](../docs/offline-driver.md) for the traffic model,
 
 ### Recorded driver inputs
 
-Use [the recording procedure](../docs/recorded-inputs.md) for a supported MoTeC LD recording. The `measure` command applies the recorded throttle, brake and steering inputs. It checks speed, rpm, gear, lateral acceleration and yaw rate at the original sample times. Use a separate run for optional gear and shift calibration. Use the `compare_runs` example to compare multiple drives. Keep all recordings private.
+Use [the recording procedure](../docs/recorded-inputs.md) for a supported MoTeC LD recording. The `measure` command applies the recorded throttle, brake and steering inputs. It checks speed, rpm, gear, lateral acceleration and yaw rate at the original sample times. Use a separate run for optional gear and shift calibration. For a pit exit, you can specify the [limiter release frame](../docs/recorded-inputs.md#check-a-pit-exit). Use the `compare_runs` example to compare multiple drives. Keep all recordings private.
 
 ### Same inputs
 
