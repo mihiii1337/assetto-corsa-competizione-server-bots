@@ -2,8 +2,8 @@
 //! that is crossing behind it. All distances refer to vehicle centres.
 use super::{Body, Lane, RollingField, COAST_MARGIN_MPS, OFFSET_M, ROW_M, TARGET_KMH};
 use crate::driver::{
-    FormationPass, RearGuard, BOX_SPEED, CROSSING_TIME_S, LANE_SPEED, PARALLEL_CLEARANCE_M,
-    STOP_GAP_M, YIELD_SPEED,
+    room_for_tail, FormationPass, RearGuard, BOX_SPEED, CROSSING_TIME_S, FAST_PASS_MPS, LANE_SPEED,
+    PARALLEL_CLEARANCE_M, STOP_GAP_M, YIELD_SPEED,
 };
 use crate::dynamics::HZ;
 use crate::field::MAX_CARS;
@@ -427,23 +427,22 @@ impl OutsideCar {
     fn close_approach(&self, speed: f64) -> bool {
         speed >= PACE - 2. * COAST_MARGIN_MPS
             && self.can_cause_braking()
-            && self.speed - PACE >= STOP_GAP_M / (3. * RESPONSE_S)
+            && self.speed - PACE >= FAST_PASS_MPS
             && self.margin <= PARALLEL_CLEARANCE_M
             && self.gap < 0.
             && self.gap + (self.speed - speed) * RESPONSE_S >= -STOP_GAP_M
     }
 
-    // Keep the usual tail clearance at level and a stop gap when
+    // Check the specified lead at level and a stop gap when
     // the outside car has a stop gap ahead. Use the lower speed
     // while coasting to calculate the earliest time at each point.
-    fn room_to_coast(&self, speed: f64, lead: f64, length: f64, gain: f64) -> bool {
+    fn room_to_coast(&self, speed: f64, lead: f64, required: f64, gain: f64) -> bool {
         if !self.close_approach(speed) || self.gap < -STOP_GAP_M || gain <= 0. {
             return false;
         }
         let rate = self.speed - (speed - COAST_MARGIN_MPS);
         let level = -self.gap / rate;
-        lead + gain * level > length + 0.30
-            && lead + gain * (level + STOP_GAP_M / rate) > STOP_GAP_M
+        lead + gain * level > required && lead + gain * (level + STOP_GAP_M / rate) > STOP_GAP_M
     }
 
     // Allow for speed loss while coasting. Require the normal tail
@@ -516,7 +515,7 @@ impl OutsideCar {
         // A fast outside car can draw level before we open the full
         // row gap. Allow at most three response intervals to get 6 m
         // ahead. Require 6 m at lane entry at our actual speed.
-        self.speed - PACE >= STOP_GAP_M / (3. * RESPONSE_S)
+        self.speed - PACE >= FAST_PASS_MPS
             && unbraked_speed.is_some_and(|speed| {
                 // A missing report can cause a short brake input. When
                 // both cars are visible again, use the actual speed
@@ -1937,18 +1936,31 @@ impl RollingField {
                     let nose =
                         body.half_length + other.half_length * b.abs() + other.half_width * a.abs();
                     let coast_gain = speed - COAST_MARGIN_MPS - forward.hypot(closing);
-                    // Require one response plus the transmission delay.
-                    // The nose must clear even at the lower speed. At
-                    // normal speed only a close pass needs this reserve.
-                    if time > RESPONSE_S + turn.age_s
+                    // For an earlier entry, require one report interval
+                    // plus the delay. Check the projected nose at the
+                    // lower speed and reserve space for the outside tail.
+                    let early = time <= RESPONSE_S + turn.age_s;
+                    let entry_gain = if early { coast_gain } else { gain };
+                    if time > REPORT_S + turn.age_s
                         && time <= RESPONSE_S + REPORT_S
                         && lead + coast_gain * time > nose
-                        && lead + gain * time < nose + PARALLEL_CLEARANCE_M
+                        && lead + entry_gain * time < nose + PARALLEL_CLEARANCE_M
                         && b > 0.
                         && a * side < 0.
                     {
                         crossings[i].coast = outside_cars()
-                            .find(|v| v.room_to_coast(speed, lead, length, coast_gain))
+                            .find(|v| {
+                                let required = if early {
+                                    let outside = traffic[1 - report.index];
+                                    if !room_for_tail(outside, v.speed, v.margin) {
+                                        return false;
+                                    }
+                                    nose + PARALLEL_CLEARANCE_M
+                                } else {
+                                    length + 0.30
+                                };
+                                v.room_to_coast(speed, lead, required, coast_gain)
+                            })
                             .and_then(|v| {
                                 Some(ApproachCoast {
                                     number: v.number,

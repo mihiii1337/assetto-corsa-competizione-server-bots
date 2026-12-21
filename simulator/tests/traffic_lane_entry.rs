@@ -2918,6 +2918,50 @@ fn keep_the_lead_when_the_outside_car_moves_away_without_a_body_turn_rate() {
 }
 
 #[test]
+fn keep_the_lead_until_a_fast_parallel_car_clears_the_row() {
+    let course = ClosedCourse::mixed().unwrap();
+    let change = (
+        0.4515624781325459,
+        1.0500090060289948,
+        16.46392202200368,
+        0.7867974689905531,
+    );
+    let outside = (25.40705817937851, 2.049420132003259, 30.016182741895317);
+    // The passing car stays parallel until step 1232. Before the
+    // change, the partner touched the tail at step 1159 with all
+    // reports and at step 1007 with four missing reports.
+    for count in 0..=4 {
+        for slot in [1, 2] {
+            for require_previous_report in [false, true] {
+                let mut field = AssignedField::new(&course, &[slot, 3, 4]).unwrap();
+                let run = simulate_reports(
+                    &mut field,
+                    slot,
+                    154.9492809367366,
+                    change,
+                    false,
+                    Reports {
+                        missing_partner: 847..847 + 20 * count,
+                        relay_age_steps: Some(8),
+                        require_previous_report,
+                        steps: 14 * HZ,
+                        cancel_after_s: Some(1.9509754984097667 - change.1),
+                        outside_turn: Some((1232, 0.053)),
+                        ..Reports::new(20, Some(8))
+                    },
+                    Some(outside),
+                );
+                let case = format!(
+                    "slot {slot}, missing {count}, require previous {require_previous_report}"
+                );
+                assert_eq!(run.contact_ticks, 0, "{case}");
+                assert!(run.min_follow_m > 8., "{case}");
+            }
+        }
+    }
+}
+
+#[test]
 fn keep_room_for_the_outside_car_when_a_turn_report_arrives_late() {
     let course = ClosedCourse::mixed().unwrap();
     // The car in the same row starts to straighten. A faster car

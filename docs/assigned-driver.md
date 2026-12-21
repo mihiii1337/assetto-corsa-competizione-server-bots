@@ -630,6 +630,12 @@ For a zero turn rate, the driver can use a straight path for the outside car. If
 
 At the formation speed limit, the outside car must move more than 6 m ahead in one second. The road must stay straight up to the nose of that car when the gap reaches 6 m. The driver checks the conditions again at each step. Other speed limits still apply.
 
+An outside car can also pass on a parallel path with 0.10 m or less between the sides. For this case, the driver can use a speed limit of 16.5 m/s instead of 5.5 m/s. The same check for the car behind applies. All other speed limits still apply.
+
+- The tail of the outside car must be ahead of the centre of the local car. The outside car must travel at least 10 m/s faster than the formation speed limit. Its heading and velocity must be parallel to the road. Its reported turn rate must be zero.
+- The road must stay straight to the nose of the outside car when it gets 6 m ahead. Use the formation speed limit for the local car in this calculation.
+- Allow space for the tail if the outside car starts to turn away. Use the circuit corner acceleration of 12 m/s². Multiply this acceleration by the square of the distance from the car centre to a corner. Divide by twice the square of the speed of the outside car. At 30 m/s, a car with a corner distance of 2.6 m needs more than 45 mm. This estimate does not cover a sudden turn towards the local lane.
+
 When the rear gap is active, the driver can move the steering target by up to 0.06 m to give the outside car more space. The tail of that car can move inwards when it turns away. Both cars must still be in the report. A different server ID cannot continue the steering correction for the same race number.
 
 - For the additional correction, the partner must stay more than 6 m behind for the next 0.5 s at the current relative speed.
@@ -707,6 +713,11 @@ A short loss of reports can also cause heavy braking before the nose of the othe
 - A recent relay measurement shows that the other car in the row has started to turn back towards a parallel heading. At the current lateral speed, the sides can meet within 0.3 s. The time to this point must exceed 0.2 s plus the transmission delay.
 - At this point, the calculated clearance along the road is less than 0.10 m at current speeds. It must stay positive with a local speed loss of 0.3 m/s and the full speed of the other car along the road. The check includes the angle of the nose.
 - A faster outside car approaches on a parallel path from at most 6 m behind. At the lower local speed, the estimated lead over the other car in the row must exceed the sum of the half-lengths plus 0.30 m when the outside car draws level. It must exceed 6 m when the outside car moves 6 m ahead.
+
+For an earlier crossing, the sides can meet after 0.1 s plus the transmission delay and at or before 0.2 s plus the delay. In this interval, use these changes to the checks above.
+
+- Use the lower local speed and the full speed of the other car along the road for both clearance checks at the crossing. The clearance must be more than zero and less than 0.10 m.
+- Check the space for the tail of the outside car as for a close parallel pass. When that car draws level, require more than 0.10 m of clearance behind the local car. Include the angle of the nose in this check. Keep the 6 m check at the end of the pass.
 
 If the report for the other car in the row stops, the driver requests at most its current speed. Only the same outside car can keep this request. Its race number and server ID must agree. The request stops if the outside car turns, draws level or disappears. It cannot cancel braking or supply a position for steering. When both reports return, the driver checks both cars again.
 
