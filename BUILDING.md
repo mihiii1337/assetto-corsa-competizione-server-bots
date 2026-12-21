@@ -155,7 +155,7 @@ misano/
   misano.private.json.gz        or in data/scene-cache/ next to the app
 ```
 
-Each save uses a matching set of header, physics and race JSON files. The launcher checks the profile against the executable, the racing line, package metadata and checkpoint hashes. Select **Run setup** after you change your installation.
+Use the same number for the header (H), physics (P) and race (R) files in each save. Include the matching U file for the baseline and flying checkpoints and for the GP session start. The grid needs H, P and R only. The launcher checks the profile against the executable, the racing line, package metadata and checkpoint hashes. Select **Run setup** after you change your installation.
 
 To test automatic setup from PowerShell, use the extracted launcher. Replace the sample game path with your local folder. Use `nurburgring` for the GP circuit.
 

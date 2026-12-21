@@ -102,7 +102,7 @@ pub(super) fn has_inputs(dir: &Path, track: Track, root: &Path) -> bool {
         && dir
             .join("race-start/original-formation-slot-rules.private.jsonl.gz")
             .is_file()
-        && save("checkpoint", if gp { "HPRU" } else { "HPR" })
+        && save("checkpoint", "HPRU")
         && save("flying/checkpoint", "HPRU")
         && save("race-start/grid-reference", "HPR")
         && (!gp
@@ -291,6 +291,31 @@ mod tests {
             }
             fs::write(dir.join("scene-cache").join(track.cache()), []).unwrap();
         }
+        let primary = dir.join("profiles/misano");
+        let alternate = dir.join("stock-mesh-local/tracks/misano");
+        fn copy_fixture(from: &Path, to: &Path) {
+            fs::create_dir_all(to).unwrap();
+            for entry in fs::read_dir(from).unwrap() {
+                let entry = entry.unwrap();
+                let dest = to.join(entry.file_name());
+                if entry.file_type().unwrap().is_dir() {
+                    copy_fixture(&entry.path(), &dest);
+                } else {
+                    fs::copy(entry.path(), dest).unwrap();
+                }
+            }
+        }
+        copy_fixture(&primary, &alternate);
+        let baseline = primary.join("checkpoint/1U.json");
+        fs::remove_file(&baseline).unwrap();
+        let mut moved = crate::load_from(&dir).unwrap();
+        suggest_profiles(&mut moved, &dir);
+        assert_eq!(Path::new(&moved.runtime), alternate);
+        assert_eq!(
+            crate::bootstrap::disk_folder(&dir, Track::Misano).unwrap(),
+            alternate
+        );
+        fs::write(baseline, []).unwrap();
         let gp = dir.join("profiles/nurburgring");
         fs::write(gp.join("provenance.private.json"), []).unwrap();
         suggest_profiles(&mut p, &dir);
