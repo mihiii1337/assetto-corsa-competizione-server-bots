@@ -286,3 +286,22 @@ fn a_race_write_error_is_immediate() {
     peer.tcp.shutdown(Shutdown::Write).unwrap();
     assert!(connection_lost(&peer.send(false, &[1, 0, 1]).unwrap_err()));
 }
+
+#[test]
+fn do_not_continue_with_the_previous_clock_after_a_reset() {
+    let mut sent = false;
+    let result = run(0, 2, |servers, row, _| {
+        if !sent && row["phase"] == "open" {
+            let mut reset = [0; 34];
+            reset[..4].copy_from_slice(&[32, 0, 40, 8]);
+            servers[1].tcp.write_all(&reset).unwrap();
+            servers[1].tcp.shutdown(Shutdown::Write).unwrap();
+            sent = true;
+        }
+        row["lastDisconnect"].is_string()
+    });
+    assert!(
+        sent && result.as_ref().is_err_and(connection_lost),
+        "{result:?}"
+    );
+}

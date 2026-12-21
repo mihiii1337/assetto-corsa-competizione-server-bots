@@ -260,9 +260,9 @@ impl Peer {
                 Ok(frame) => {
                     let clock = Schedule::decode(&frame)
                         .ok_or_else(|| io::Error::other("Invalid session clock."))?;
-                    if clock.present != 0 {
-                        self.schedule = Some((clock, frame));
-                    }
+                    // A clock without markers resets the schedule. Do not use
+                    // the previous pit session to authorize a roster change.
+                    self.schedule = (clock.present != 0).then_some((clock, frame));
                 }
                 Err(mpsc::TryRecvError::Empty) => break,
                 Err(_) => {
