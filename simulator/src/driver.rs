@@ -71,6 +71,7 @@ pub(crate) struct FormationPass {
     pub parallel_side: f64,
     // The row partner approaches from the opposite side.
     pub outward_side: f64,
+    pub parallel_partner: Option<ParallelPartner>,
     // A brake command can put the rear of the local car in the
     // path of the other car in its row.
     pub rear_guard: RearGuard,
@@ -108,10 +109,48 @@ enum TrafficSource {
 // A parallel car can start to turn away between two reports. Use the
 // same tail swing estimate as in outward_pass. At the circuit corner
 // acceleration, the initial turn rate is acceleration divided by speed.
-pub(crate) fn room_for_tail(other: Body, speed: f64, space: f64) -> bool {
+fn tail_swing(other: Body, speed: f64) -> f64 {
     let radius_sq = other.half_length.powi(2) + other.half_width.powi(2);
-    let swing = CIRCUIT_LATERAL_MPS2 * radius_sq / (2. * speed.powi(2));
-    speed > 0. && space > swing && space <= PARALLEL_CLEARANCE_M
+    CIRCUIT_LATERAL_MPS2 * radius_sq / (2. * speed.powi(2))
+}
+
+pub(crate) fn room_for_tail(other: Body, speed: f64, space: f64) -> bool {
+    speed > 0. && space > tail_swing(other, speed) && space <= PARALLEL_CLEARANCE_M
+}
+
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) struct ParallelPartner {
+    pub overlap_m: f64,
+    pub min_speed_mps: f64,
+}
+
+impl FormationPass {
+    // Keep room for both the outside tail and the parallel partner.
+    // A small change in the reported angle can move the tail across
+    // the 0.10 m threshold. At constant deceleration, stopping
+    // distance is proportional to speed squared. Interpolate that
+    // distance with the space left after both allowances.
+    fn close_limit(self, other: Body, along: f64, space: f64) -> Option<f64> {
+        let partner = self.parallel_partner?;
+        let overlap = partner.overlap_m;
+        if other.yaw_rate != 0. || along <= 0. || space > PARALLEL_CLEARANCE_M {
+            return None;
+        }
+        let swing = tail_swing(other, along);
+        if space - overlap <= swing {
+            return None;
+        }
+        // Allow for rounding of the heading and velocity in the relay.
+        let (sin, cos) = other.yaw.sin_cos();
+        let slip = other.velocity[1] * cos - other.velocity[0] * sin;
+        if slip.abs() > 1e-5 {
+            return None;
+        }
+        let fraction = (space - overlap - swing) / (PARALLEL_CLEARANCE_M - swing);
+        let limit =
+            (BOX_SPEED.powi(2) + (LANE_SPEED.powi(2) - BOX_SPEED.powi(2)) * fraction).sqrt();
+        (limit >= partner.min_speed_mps).then_some(limit)
+    }
 }
 
 // Return the distance from the outside car to the farthest point
@@ -134,7 +173,6 @@ fn outward_pass(
         || turn >= std::f64::consts::FRAC_PI_2
         || along <= 0.
         || outward < 0.
-        || clearance <= PARALLEL_CLEARANCE_M
         || radius + body.half_length >= STOP_GAP_M
     {
         return None;
@@ -441,6 +479,12 @@ impl Route {
                     // Check the passing car again on every step. Keep
                     // steering checks and limits from all other cars.
                     if let TrafficSource::ObservedFormation { pass, .. } = source {
+                        let space = offset.abs() - body.half_width - width;
+                        let close_limit = if pass.outward_side == side {
+                            pass.close_limit(other, along, space)
+                        } else {
+                            None
+                        };
                         if close_in_formation
                             && partner.is_none()
                             && pass.outward_side == side
@@ -450,19 +494,13 @@ impl Route {
                             // without a turn rate. Use a straight path
                             // only if both point out of the lane.
                             && (other.yaw_rate != 0. || (a.abs() > 1e-6 && -closing > 1e-6))
-                            && outward_pass(
-                                body,
-                                other,
-                                side,
-                                gap,
-                                along,
-                                -closing,
-                                offset.abs() - body.half_width - width,
-                            )
+                            && (space > PARALLEL_CLEARANCE_M || close_limit.is_some())
+                            && outward_pass(body, other, side, gap, along, -closing, space)
                             .is_some_and(|distance| {
                                 self.straight_ahead(body, progress, s + distance)
                             })
                         {
+                            target = target.min(close_limit.unwrap_or(f64::INFINITY));
                             continue;
                         }
                         // A parallel car can pass inside the normal 0.5 m
@@ -474,7 +512,6 @@ impl Route {
                             && other.yaw_rate == 0.
                             && closing <= 1e-6
                         {
-                            let space = offset.abs() - body.half_width - width;
                             let normal = pass.side == side
                                 && space - closing.max(0.) * CROSSING_TIME_S > 0.30;
                             // Require parallel headings and motion for the
@@ -485,7 +522,9 @@ impl Route {
                                 && a.abs() < 1e-6
                                 && b > 0.
                                 && closing.abs() <= 1e-6
-                                && space > PARALLEL_CLEARANCE_M;
+                                && (space > PARALLEL_CLEARANCE_M
+                                    || (pass.rear_guard == RearGuard::Lane
+                                        && close_limit.is_some()));
                             // The tail has passed our centre. Braking to
                             // box speed can now put us in the path of the
                             // row partner. Keep the lower lane limit until
@@ -523,6 +562,7 @@ impl Route {
                                     };
                                 }
                                 if self.straight_ahead(body, progress, end) {
+                                    target = target.min(close_limit.unwrap_or(f64::INFINITY));
                                     continue;
                                 }
                             }
@@ -1591,6 +1631,108 @@ mod tests {
             assert_eq!(limit(22., side, &[stopped, outside]), stop);
             assert_eq!(limit(22., side, &[outside, stopped]), stop);
         }
+    }
+
+    #[test]
+    fn reserve_room_for_the_tail_and_the_parallel_partner() {
+        let mut car = Vehicle::rolling(15., 3).unwrap();
+        car.place(0., 0., 0.);
+        let outside = Body {
+            center: [1., 2.08],
+            velocity: [28., 0.],
+            ..car.body()
+        };
+        let pass = FormationPass {
+            parallel_side: 1.,
+            outward_side: 1.,
+            rear_guard: RearGuard::Lane,
+            parallel_partner: Some(ParallelPartner {
+                overlap_m: 0.005,
+                min_speed_mps: 11.,
+            }),
+            ..Default::default()
+        };
+        let limit = |bend, plan, traffic: &[Body]| {
+            let line = CircuitLine::new(&[[-25., 0.], [bend, 0.], [100., 12.]]).unwrap();
+            line.traffic_limit(&car, 25., traffic, None, 0., plan)
+        };
+        // At 28 m/s the tail needs 51.7 mm. Of the remaining
+        // 28.3 mm, the partner needs 5 mm.
+        let speed = limit(40., pass, &[outside]);
+        assert!(speed > BOX_SPEED && speed < LANE_SPEED);
+        let wider = Body {
+            center: [1., 2.09],
+            ..outside
+        };
+        assert!(limit(40., pass, &[wider]) > speed);
+        for plan in [
+            FormationPass {
+                parallel_partner: None,
+                ..pass
+            },
+            FormationPass {
+                parallel_partner: Some(ParallelPartner {
+                    overlap_m: 0.03,
+                    min_speed_mps: 11.,
+                }),
+                ..pass
+            },
+            FormationPass {
+                parallel_partner: Some(ParallelPartner {
+                    overlap_m: 0.005,
+                    min_speed_mps: speed + 0.01,
+                }),
+                ..pass
+            },
+            FormationPass {
+                rear_guard: RearGuard::Formation,
+                ..pass
+            },
+            FormationPass {
+                outward_side: -1.,
+                ..pass
+            },
+        ] {
+            assert_eq!(limit(40., plan, &[outside]), BOX_SPEED);
+        }
+        assert_eq!(limit(14., pass, &[outside]), BOX_SPEED);
+        let angle = 0.01_f64;
+        let turn = Body {
+            center: [1., 1.08 + angle.cos() + outside.half_length * angle.sin()],
+            velocity: [28., 28. * angle.tan()],
+            yaw: angle,
+            ..outside
+        };
+        assert!((limit(40., pass, &[turn]) - speed).abs() < 1e-9);
+        for unsafe_pass in [
+            Body {
+                velocity: [28., 0.1],
+                ..turn
+            },
+            Body {
+                yaw_rate: 0.1,
+                ..turn
+            },
+            Body {
+                yaw: -angle,
+                ..turn
+            },
+            Body {
+                velocity: [28., -0.1],
+                ..turn
+            },
+        ] {
+            assert!(limit(40., pass, &[unsafe_pass]) <= BOX_SPEED);
+        }
+        let stopped = Body {
+            center: [7., 0.],
+            velocity: [0.; 2],
+            ..outside
+        };
+        let stop = limit(40., pass, &[stopped]);
+        assert!(stop < speed);
+        assert_eq!(limit(40., pass, &[stopped, turn]), stop);
+        assert_eq!(limit(40., pass, &[outside, stopped]), stop);
     }
 
     #[test]

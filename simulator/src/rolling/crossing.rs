@@ -1486,6 +1486,16 @@ impl RollingField {
                         || lead + gain * REPORT_S > length + 0.30 + match_distance)
                 {
                     crossings[i].pass.outward_side = -side;
+                    // Only a parallel partner has a constant side offset.
+                    // Keep space for the part that extends into our lane.
+                    if parallel && lateral < width {
+                        // The driver must be able to match the partner speed
+                        // from the new limit in one response interval.
+                        crossings[i].pass.parallel_partner = Some(crate::driver::ParallelPartner {
+                            overlap_m: width - lateral,
+                            min_speed_mps: forward - MATCH_ACCEL_MPS2 * RESPONSE_S,
+                        });
+                    }
                 }
                 // The driver can brake for a bend even if the outside car
                 // has more than 0.5 m of side clearance. Track the pair

@@ -2962,6 +2962,47 @@ fn keep_the_lead_until_a_fast_parallel_car_clears_the_row() {
 }
 
 #[test]
+fn keep_the_parallel_partner_clear_when_the_outside_car_starts_to_turn() {
+    let course = ClosedCourse::mixed().unwrap();
+    let change = (
+        0.47069688688963646,
+        1.0369635747279973,
+        15.680782855609431,
+        0.8149468199070543,
+    );
+    let outside = (27.99334865771234, 2.0951676300275137, 27.831797381583602);
+    // The outside car starts to turn just after it draws level.
+    // With updates every 12 steps, an age of 16 steps gave contact.
+    // The same paths with an age of 17 steps stayed clear.
+    for interval in [1, 8, 12, 40] {
+        for age in [0, 2, 14, 16, 17, 28] {
+            for slot in [1, 2] {
+                let mut field = AssignedField::new(&course, &[slot, 3, 4]).unwrap();
+                let run = simulate_reports(
+                    &mut field,
+                    slot,
+                    164.88963854243048,
+                    change,
+                    false,
+                    Reports {
+                        relay_age_steps: Some(age),
+                        require_previous_report: true,
+                        steps: 14 * HZ,
+                        cancel_after_s: Some(1.841930858662177 - change.1),
+                        outside_turn: Some((1207, 0.169)),
+                        ..Reports::new(interval, Some(0))
+                    },
+                    Some(outside),
+                );
+                let case = format!("interval {interval}, age {age}, slot {slot}");
+                assert_eq!(run.contact_ticks, 0, "{case}");
+                assert!(run.min_follow_m > 8., "{case}");
+            }
+        }
+    }
+}
+
+#[test]
 fn keep_room_for_the_outside_car_when_a_turn_report_arrives_late() {
     let course = ClosedCourse::mixed().unwrap();
     // The car in the same row starts to straighten. A faster car
