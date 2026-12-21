@@ -2884,9 +2884,10 @@ fn keep_the_lead_when_the_outside_car_moves_away_without_a_body_turn_rate() {
     );
     let outside = (26.322222106857225, 2.009482025188394, 29.452045620651916);
     // A second brake input lets the partner catch up before the bend.
-    // The relay supplies turn estimates separately from the bodies.
+    // With four missing reports the outside car reaches the local
+    // tail first. The relay supplies turns separately from the bodies.
     for slot in [1, 2] {
-        for count in 0..=3 {
+        for count in 0..=4 {
             for require_previous_report in [false, true] {
                 let mut field = AssignedField::new(&course, &[slot, 3, 4]).unwrap();
                 let run = simulate_reports(

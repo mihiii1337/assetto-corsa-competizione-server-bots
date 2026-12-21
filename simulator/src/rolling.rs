@@ -206,6 +206,7 @@ struct Position {
     yielding: bool,
     room_for_partner: bool,
     outside_pass: OutsidePass,
+    coast: Option<crossing::ApproachCoast>,
     rear_reserve: Option<crossing::RearReserve>,
     rear_gap: Option<crossing::RearGap>,
     passing_pair: Option<crossing::PassRecord>,
@@ -304,6 +305,7 @@ impl RollingField {
                 yielding: false,
                 room_for_partner: false,
                 outside_pass: OutsidePass::default(),
+                coast: None,
                 rear_reserve: None,
                 rear_gap: None,
                 passing_pair: None,
@@ -558,6 +560,7 @@ impl RollingField {
             pos.yielding = crossing.brake;
             pos.room_for_partner = crossing.partner_behind_m > 0.;
             pos.outside_pass = crossing.outside_pass;
+            pos.coast = crossing.coast;
             pos.rear_reserve = crossing.rear_reserve;
             if let Some(reserve) = &mut pos.rear_reserve {
                 reserve.record_sources(&self.relay_sources);
