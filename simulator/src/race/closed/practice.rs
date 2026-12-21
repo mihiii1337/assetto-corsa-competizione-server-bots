@@ -209,6 +209,7 @@ impl<'a> PracticeField<'a> {
         self.cars.push(AssignedCar {
             motion: *self.field.current(index),
             velocity_mps: self.field.cars()[index].body().velocity,
+            wheel_factors: self.field.cars()[index].wheel_factors(),
             state: self.field.cars()[index].state(),
             controls: self.field.command(index),
             station_m,
@@ -609,6 +610,7 @@ impl<'a> PracticeField<'a> {
             self.next.push(AssignedCar {
                 motion,
                 velocity_mps: self.field.cars()[i].body().velocity,
+                wheel_factors: self.field.cars()[i].wheel_factors(),
                 state: self.field.cars()[i].state(),
                 controls: self.field.command(i),
                 station_m,

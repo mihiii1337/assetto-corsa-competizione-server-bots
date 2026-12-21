@@ -118,6 +118,8 @@ The app requires valid measurements for gears 1–5. If you selected sixth gear,
 
 The app estimates the reduction in engine speed during sustained hard braking from the same `.ld` file. It does not measure wheel slip. The model limits the reduction to 6% and smooths the engine speed for 80 ms during a downshift under braking. If too few samples agree, the model makes no braking adjustment.
 
+If the recording has [four wheel speed channels](recorded-inputs.md#check-the-wheel-speeds), the app also estimates how the wheels turn under load. Move the pointer over the gearing label to check the response for each axle. If the check fails, the app shows **Wheel speed from free rolling**. These estimates change the wheel angles and the four speed codes that the driver sends. They do not change the motion of the car.
+
 For a separate offline check, use the independent Windows app. Give a recording and an optional map. Without a map, the check uses Oval and Mixed. The exit code is 0 for success, 1 for a failed check or 2 for an incorrect argument list.
 
 ```powershell

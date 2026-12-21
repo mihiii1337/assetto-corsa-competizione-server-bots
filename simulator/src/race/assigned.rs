@@ -16,6 +16,8 @@ pub struct AssignedCar {
     pub state: State,
     /// Velocity of the centre of gravity along the world X and Y axes.
     pub velocity_mps: [f64; 2],
+    /// Speed of each axle relative to free rolling, front then rear.
+    pub wheel_factors: [f64; 2],
     /// Inputs for this step. All inputs are zero on the initial grid.
     pub controls: Controls,
     /// Distance from the full formation signal along the centre line.
@@ -335,6 +337,7 @@ impl<'a> AssignedField<'a> {
                 motion,
                 state: self.field.state(i),
                 velocity_mps: self.field.velocity_mps(i),
+                wheel_factors: self.field.wheel_factors(i),
                 controls: self.field.commands()[i],
                 station_m,
                 elevation_m,

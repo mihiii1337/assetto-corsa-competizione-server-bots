@@ -9,6 +9,9 @@ use crate::{
 };
 use std::f64::consts::TAU;
 
+mod wheels;
+pub use wheels::WheelResponse;
+
 /// A local six-speed fit for the whole field. Do not keep the recording
 /// or change a moving car when the operator selects a new file.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -17,9 +20,34 @@ pub struct Calibration {
     model_sixth: bool,
     upshift_rpm: Option<f64>,
     braking_reduction: Option<f64>,
+    wheels: Option<WheelResponse>,
 }
 
 impl Calibration {
+    /// Fit the gears and the optional wheel response from the same LD export.
+    pub fn read_ld(bytes: &[u8]) -> Result<(Recording, Self), String> {
+        let (run, wheels) = crate::recording::read_with_wheels(bytes)?;
+        let mut fit = Self::from_recording(&run)?;
+        fit.wheels = wheels.and_then(|channels| wheels::estimate(&run, channels));
+        Ok((run, fit))
+    }
+
+    pub fn wheel_response(self) -> Option<WheelResponse> {
+        self.wheels
+    }
+
+    pub fn wheel_summary(self) -> String {
+        match self.wheels {
+            Some(response) => {
+                let [front, rear] = response.braking();
+                format!("Wheel speed under full braking   Front −{:.1}%   Rear −{:.1}%\nRear wheel speed at drive force equal to rear load   +{:.1}%",
+                    100. * front, 100. * rear, 100. * response.drive())
+            }
+            None => "Wheel speed from free rolling.".into(),
+        }
+    }
+
+    /// Use only the standard channels. Wheel rotation assumes free rolling.
     pub fn from_recording(run: &Recording) -> Result<Self, String> {
         if run.gear.iter().any(|&g| !(-1..=6).contains(&g)) {
             return Err("the model supports up to six forward gears".into());
@@ -34,6 +62,7 @@ impl Calibration {
             model_sixth,
             upshift_rpm: estimate_upshift_rpm(run, ratios),
             braking_reduction: estimate_braking_reduction(run, ratios),
+            wheels: None,
         })
     }
 
@@ -221,13 +250,35 @@ fn fit_ratios(run: &Recording, model_sixth: bool) -> Result<[f64; 6], String> {
     Ok(result)
 }
 
+// Require consistent samples in at least two different gears.
+#[derive(Default)]
+struct Evidence(Vec<(i8, f64)>);
+
+impl Evidence {
+    fn fit(&self, low: f64, high: f64, tolerance: f64) -> Option<f64> {
+        if self.0.len() < 10 {
+            return None;
+        }
+        let middle = median(&mut self.0.iter().map(|&(_, x)| x).collect::<Vec<_>>());
+        let mut counts = [0; 6];
+        for &(gear, x) in &self.0 {
+            if (x - middle).abs() <= tolerance {
+                counts[gear as usize - 1] += 1;
+            }
+        }
+        ((low..=high).contains(&middle)
+            && counts.iter().sum::<usize>() * 4 >= self.0.len() * 3
+            && counts.iter().filter(|&&n| n >= 3).count() >= 2)
+            .then_some(middle)
+    }
+}
+
 // Use disjoint 150 ms intervals in one gear. The caller has already
 // checked the channel lengths and the six ratios. Exclude changes of
 // gear for 100 ms on either side. A gear indication can lead the rpm.
 fn estimate_braking_reduction(run: &Recording, ratios: [f64; 6]) -> Option<f64> {
     const FRAMES: usize = 9;
-    let mut observations = Vec::new();
-    let mut gears = Vec::new();
+    let mut observations = Evidence::default();
     for start in (3 * GUARD..run.speed_mps.len()).step_by(FRAMES) {
         let end = start + FRAMES;
         let Some(window) = run.gear.get(start / 3 - GUARD..end / 3 + GUARD) else {
@@ -254,25 +305,10 @@ fn estimate_braking_reduction(run: &Recording, ratios: [f64; 6]) -> Option<f64> 
         let scale = ratios[gear as usize - 1] * 60.0 / (TAU * WHEEL_RADIUS);
         let mut loss: [f64; FRAMES] =
             std::array::from_fn(|j| 1.0 - run.rpm[start + j] / (speed[j] * scale));
-        observations.push(median(&mut loss));
-        gears.push(gear);
+        observations.0.push((gear, median(&mut loss)));
     }
-    if observations.len() < 10 {
-        return None;
-    }
-    let center = median(&mut observations.clone());
-    let mut support = [0; 6];
-    for (value, gear) in observations.iter().zip(gears) {
-        if (value - center).abs() <= 0.04 {
-            support[gear as usize - 1] += 1;
-        }
-    }
-    // Limit the correction because the recording cannot separate wheel
-    // slip from changes in rolling radius or from a speed channel offset.
-    ((0.02..=0.16).contains(&center)
-        && support.iter().sum::<usize>() * 4 >= observations.len() * 3
-        && support.iter().filter(|&&n| n >= 3).count() >= 2)
-        .then_some(center.min(0.06))
+    // The measured change can also include a change in rolling radius.
+    observations.fit(0.02, 0.16, 0.04).map(|x| x.min(0.06))
 }
 
 /// Estimate the model shaft speed at full-load upshifts. Use the same

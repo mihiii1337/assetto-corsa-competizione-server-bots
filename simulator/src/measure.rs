@@ -246,7 +246,7 @@ pub fn calibration_summary(calibration: Option<Calibration>) -> String {
     } else {
         format!("Separate gear calibration {ratios:.4?}")
     };
-    format!("{source}\n{shift}\n{brake}")
+    format!("{source}\n{shift}\n{brake}\n{}", fit.wheel_summary())
 }
 
 fn compare(

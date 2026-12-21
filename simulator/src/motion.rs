@@ -14,7 +14,7 @@ const WHEELS: [[f64; 2]; 4] = [
 ];
 
 /// Instantaneous angular speeds in the order of Sample::wheel_rad.
-/// Use the velocity at each wheel centre. As in roll_from, assume no slip.
+/// Use the velocity at each wheel centre before the tyre response.
 pub fn wheel_rates(yaw_rad: f64, velocity_mps: [f64; 2], yaw_rate_rps: f64) -> [f64; 4] {
     let (sin, cos) = yaw_rad.sin_cos();
     let [vx, vz] = velocity_mps;
@@ -72,18 +72,18 @@ impl Sample {
         })
     }
 
-    fn roll_from(&mut self, previous: &Self) -> Result<(), String> {
+    fn roll_from(&mut self, previous: &Self, factors: [f64; 2]) -> Result<(), String> {
         let (s0, c0) = previous.yaw_rad.sin_cos();
         let (s1, c1) = self.yaw_rad.sin_cos();
         let dx = self.center[0] - previous.center[0];
         let dy = self.center[1] - previous.center[1];
         for (i, [x, y]) in WHEELS.into_iter().enumerate() {
             // Add the change in each rotated offset to the centre movement.
-            // Assume no slip. The mean heading gives the direction of roll.
+            // The mean heading gives the direction of roll.
             let wx = dx + (c1 - c0) * x - (s1 - s0) * y;
             let wy = dy + (s1 - s0) * x + (c1 - c0) * y;
             let reverse = wx * (c0 + c1) + wy * (s0 + s1) < 0.0;
-            let angle = wx.hypot(wy) / WHEEL_RADIUS;
+            let angle = wx.hypot(wy) / WHEEL_RADIUS * factors[i / 2];
             self.wheel_rad[i] = previous.wheel_rad[i] + if reverse { -angle } else { angle };
             if !self.wheel_rad[i].is_finite() {
                 return Err(format!("invalid wheel rotation in slot {}", self.slot));
@@ -166,7 +166,7 @@ impl MotionSink {
         self.next.clear();
         for (previous, car) in self.current.iter().zip(cars) {
             let mut sample = Sample::new(previous.slot, tick, car)?;
-            sample.roll_from(previous)?;
+            sample.roll_from(previous, car.wheel_factors())?;
             self.next.push(sample);
         }
         std::mem::swap(&mut self.current, &mut self.next);
@@ -204,7 +204,7 @@ mod tests {
         let rate = 0.4;
         next.yaw_rad += rate * dt;
         next.center = [10. * dt, 8. * dt];
-        next.roll_from(&previous).unwrap();
+        next.roll_from(&previous, [1.; 2]).unwrap();
         let speeds = wheel_rates(previous.yaw_rad + rate * dt / 2., [10., 8.], rate);
         for (angle, speed) in next.wheel_rad.into_iter().zip(speeds) {
             assert!((angle / dt - speed).abs() < 1e-6);

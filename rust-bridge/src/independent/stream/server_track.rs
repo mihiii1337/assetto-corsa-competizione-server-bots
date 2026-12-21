@@ -90,8 +90,9 @@ fn drive_from_24_pits_on_each_circuit() {
         .expect("Set BOT_TEST_LAYOUTS to the circuit folder.");
     let gearing = std::env::var_os("BOT_TEST_GEARING").map(|file| {
         let bytes = std::fs::read(file).expect("Check BOT_TEST_GEARING.");
-        let run = server_bots_sim::recording::read(&bytes).unwrap();
-        server_bots_sim::gearing::Calibration::from_recording(&run).unwrap()
+        server_bots_sim::gearing::Calibration::read_ld(&bytes)
+            .unwrap()
+            .1
     });
     for (id, stem) in CIRCUITS {
         let folder = Path::new(&folder);

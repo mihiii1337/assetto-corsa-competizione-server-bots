@@ -49,8 +49,13 @@ braking in the same file agree. It does not measure wheel slip. With
 the estimate, the model limits the reduction to 6% and smooths the
 engine speed during a downshift under braking (80 ms).
 
+If the file has four wheel speed channels at 200 Hz, the app can also
+estimate wheel rotation under load. Check the gearing label for the
+front and rear estimates. If the samples do not agree, the app uses
+free rolling. The estimates do not change tyre grip or engine speed.
+
 The app keeps the ratios, the source of the sixth gear ratio and any
-shift and braking estimates in memory. It does not save the file,
+shift, brake and wheel estimates in memory. It does not save the file,
 its path or the calibration. Select Use model default to clear the
 calibration.
 
