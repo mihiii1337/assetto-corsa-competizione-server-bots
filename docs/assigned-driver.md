@@ -636,6 +636,16 @@ An outside car can also pass on a parallel path with 0.10 m or less between the 
 - The road must stay straight to the nose of the outside car when it gets 6 m ahead. Use the formation speed limit for the local car in this calculation.
 - Allow space for the tail if the outside car starts to turn away. Use the circuit corner acceleration of 12 m/s². Multiply this acceleration by the square of the distance from the car centre to a corner. Divide by twice the square of the speed of the outside car. At 30 m/s, a car with a corner distance of 2.6 m needs more than 45 mm. This estimate does not cover a sudden turn towards the local lane.
 
+If the car behind travels parallel to the local car, the sides can overlap across the road. The two cars still have space between them along the road. A small change in the reported heading of the outside car can put its tail just inside the 0.10 m limit. A brake input at this point can cause contact with the car behind.
+
+For this condition, the driver can use a speed limit between 5.5 and 16.5 m/s. The previous checks for the rear gap and the straight road still apply.
+
+- The outside car must have a reported turn rate of zero. Its velocity must agree with its heading. Allow a lateral speed of up to 0.00001 m/s relative to the car body for rounding.
+- The outside car can move away from the local lane. Its heading and velocity must both point away. For parallel motion, the lower formation limit must already apply to the pair.
+- From the side clearance, subtract the estimated tail movement and the lateral overlap with the parallel car behind. The remaining space must be positive.
+- Divide the remaining space by 0.10 m minus the estimated tail movement. Use this fraction to interpolate between the squares of the two speeds. Take the square root for the speed limit. This gives a linear change in stopping distance at constant deceleration.
+- If the limit is more than 1.2 m/s below the speed of the car behind, keep the usual brake request. At 6 m/s², the driver can close this speed difference in 0.2 s. A lower limit from other traffic still applies.
+
 When the rear gap is active, the driver can move the steering target by up to 0.06 m to give the outside car more space. The tail of that car can move inwards when it turns away. Both cars must still be in the report. A different server ID cannot continue the steering correction for the same race number.
 
 - For the additional correction, the partner must stay more than 6 m behind for the next 0.5 s at the current relative speed.
