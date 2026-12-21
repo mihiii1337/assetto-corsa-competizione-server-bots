@@ -174,17 +174,27 @@ fn grid_progress(sample: &Value, ids: &[usize]) -> Result<Vec<f64>> {
         .iter()
         .map(|id| positions.remove(id).ok_or(INVALID))
         .collect::<Result<Vec<_>>>()?;
-    let mut span = 0.;
+    let mut wrapped = false;
     for pair in progress.windows(2) {
         if pair[0] == pair[1] {
             return Err(INVALID);
         }
-        // Keep the endpoint order unambiguous. Only 0 followed by 1 can
-        // give a zero gap. A reversed pair would span almost a full lap.
-        let gap = pair[0] - pair[1];
-        span += if gap < 0. { gap + 1. } else { gap };
+        if pair[0] < pair[1] {
+            if wrapped {
+                return Err(INVALID);
+            }
+            wrapped = true;
+        }
     }
-    if span <= 0. || span >= 0.5 {
+    // Compare the endpoints directly. Adding all gaps can round a span
+    // of exactly half a lap down and accept an ambiguous order.
+    let end_difference = progress[0] - progress[progress.len() - 1];
+    let valid = if wrapped {
+        -1. < end_difference && end_difference < -0.5
+    } else {
+        0. < end_difference && end_difference < 0.5
+    };
+    if !valid {
         return Err(INVALID);
     }
     Ok(progress)
@@ -566,6 +576,40 @@ mod grid_tests {
         let mut duplicate = sample();
         duplicate["cars"][0]["id"] = json!(1);
         assert!(grid_progress(&duplicate, &ids).is_err());
+    }
+
+    #[test]
+    fn reject_a_grid_that_spans_half_a_lap() {
+        let ids = (0..25).collect::<Vec<_>>();
+        let mut field = sample();
+        for car in field["cars"].as_array_mut().unwrap() {
+            let id = integer(&car["id"]).unwrap();
+            car["u"] = json!(if id == 24 {
+                0.625
+            } else {
+                0.125 - id as f64 * 0.002
+            });
+        }
+        assert!(grid_progress(&field, &ids).is_err());
+        field["cars"][0]["u"] = json!(0.626);
+        assert!(grid_progress(&field, &ids).is_ok());
+    }
+
+    #[test]
+    fn read_legacy_slot_side_and_mode() {
+        let raw = format!("{}1200000001000000", "00".repeat(0x1d8));
+        assert_eq!(
+            slot_and_side(&json!({"privateFormationState":raw})).unwrap(),
+            (18, 1)
+        );
+        let raw = format!("{}06000000", "00".repeat(0x408));
+        let mut modes = Vec::new();
+        mode(
+            &json!({"cars":[{"privateDriverBytes":raw}],"simMs":82}),
+            &mut modes,
+        )
+        .unwrap();
+        assert_eq!(modes[0]["mode"], 6);
     }
 
     #[test]
