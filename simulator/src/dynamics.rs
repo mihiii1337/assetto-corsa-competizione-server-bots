@@ -303,6 +303,16 @@ impl Vehicle {
         self.state.rpm = self.rpm();
     }
 
+    // A taller first gear gives less force for the same engine torque.
+    // Limit the change in pedal response for very small fitted ratios.
+    pub(crate) fn first_gear_gain(&self) -> f64 {
+        if self.state.gear == 1 {
+            (RATIOS[0] / self.ratios[0]).clamp(1., 1.5)
+        } else {
+            1.
+        }
+    }
+
     fn ratio(&self) -> f64 {
         self.ratios[self.state.gear as usize - 1]
     }
@@ -382,7 +392,7 @@ impl Vehicle {
             self.shift_ticks -= 1;
             return 0.0;
         }
-        // An idealized slipping clutch holds idle at low speed.
+        // The previous step includes any clutch slip at low speed.
         let rpm = self.state.rpm;
         let torque = if rpm < 3000.0 {
             390.0 + (rpm - IDLE_RPM) * 0.09
@@ -404,6 +414,15 @@ impl Vehicle {
     /// forward direction. The caller supplies a finite grade within ±0.20.
     /// Grade changes the forces only. Motion stays planar with no pitch or bank.
     pub(crate) fn step_on_grade(&mut self, controls: Controls, grade: f64) {
+        self.step_with_launch(controls, grade, false);
+    }
+
+    pub(crate) fn step_with_launch(
+        &mut self,
+        controls: Controls,
+        grade: f64,
+        timed_formation: bool,
+    ) {
         let brake = input(controls.brake, 0.0);
         // Decouple at rest against a held brake. At speed the pedals
         // request independent forces that oppose each other at the rear.
@@ -522,7 +541,23 @@ impl Vehicle {
                 Engine::Starting(ticks + 1)
             };
         }
+        let previous_rpm = self.state.rpm;
         self.state.rpm = self.rpm();
+        // Model a slipping clutch at the start of a timed formation.
+        // A 25% loss of leverage requests the full 4800 rpm at full
+        // throttle. These limits are estimates. The shaft takes over
+        // when it reaches the requested speed. Do not change the ratio.
+        if timed_formation
+            && self.engine_running()
+            && self.state.gear == 1
+            && self.shift_ticks == 0
+            && brake == 0.
+        {
+            let loss = (1. - self.ratios[0] / RATIOS[0]).clamp(0., 0.25);
+            let request = IDLE_RPM + (4800. - IDLE_RPM) * throttle * (loss / 0.25);
+            let limit = previous_rpm + 16_000. * DT;
+            self.state.rpm = self.state.rpm.max(request.min(limit));
+        }
     }
 }
 
@@ -541,6 +576,27 @@ mod tests {
             vehicle.step(controls);
         }
         vehicle.state()
+    }
+
+    #[test]
+    fn timed_launch_uses_the_clutch_until_the_shaft_catches_up() {
+        let mut car = Vehicle::with_ratios(0., 1, [8.5, 7., 5.5, 4.6, 3.9, 3.3]).unwrap();
+        car.step_with_launch(Controls { brake: 1., ..GAS }, 0., true);
+        assert_eq!((car.state.speed_mps, car.state.rpm), (0., IDLE_RPM));
+        let mut normal = car.clone();
+        for _ in 0..HZ {
+            normal.step(GAS);
+            car.step_with_launch(GAS, 0., true);
+        }
+        assert!(car.state.speed_mps > normal.state.speed_mps);
+        assert!(car.state.rpm > car.shaft_rpm(1));
+        assert!(car.state.rpm <= 4800.);
+        for _ in 0..2 * HZ {
+            car.step_with_launch(GAS, 0., true);
+        }
+        assert_eq!(car.state.gear, 1);
+        assert!(car.state.rpm > 4800.);
+        assert_eq!(car.state.rpm, car.shaft_rpm(1));
     }
 
     #[test]

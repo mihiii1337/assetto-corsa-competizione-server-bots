@@ -444,7 +444,12 @@ impl RollingField {
                 }
             }
         }
-        if !self.field.step_on_road(&self.commands, &road)?.is_empty() {
+        let timed = phase == Phase::Formation && self.timed_formation();
+        if !self
+            .field
+            .step_with_launch(&self.commands, &road, timed)?
+            .is_empty()
+        {
             return Err("contact during the rolling start".into());
         }
         if phase == Phase::Formation {
@@ -488,6 +493,12 @@ impl RollingField {
                 (road.heights_m[i], road.grades[i]) = profile.sample(pos.s - pole_m);
             }
         }
+    }
+
+    fn timed_formation(&self) -> bool {
+        self.schedule
+            .as_ref()
+            .is_some_and(|plan| plan.green.is_some())
     }
 
     fn form_commands(
@@ -698,8 +709,15 @@ impl RollingField {
             } else {
                 0.
             };
+            // Correct the speed response only. Keep the grade correction,
+            // brake demand and all limits independent of the gear ratio.
+            let gain = if self.timed_formation() {
+                car.first_gear_gain()
+            } else {
+                1.
+            };
             self.commands[i] = Controls {
-                throttle: (5.0 * (error + bias)).clamp(0., 1.),
+                throttle: (5.0 * (error * gain + bias)).clamp(0., 1.),
                 brake,
                 steer: formation_steering(&lane.path, state, pos.s, clearance),
             };

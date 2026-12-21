@@ -803,6 +803,10 @@ For a partial grid with `formationM`, the driver checks the other cars and keeps
 
 For a partial grid without `formationM`, the driver calculates the distance it could travel from release to green at 70 km/h. If this distance is at least one lap and less than two laps, the driver adjusts its pace. It allows extra time for the final bends and distributes long delays over the lap. The last timing correction ends 120 m before the signal. Road and traffic limits still apply. The controller gives the green signal even if a car is late.
 
+During this adjustment, a first gear ratio below the model value of 11.2 gives less force at the wheels. To compensate, the driver lets the clutch slip at low speed in first gear. The engine speed can increase by up to 16,000 rpm per second until it reaches the clutch target. At full throttle, a ratio of 8.4 or less gives a target of 4,800 rpm. These values are estimates. When the shaft reaches this speed, the clutch no longer slips. The measured gear ratios do not change.
+
+The driver also increases the throttle response to a speed difference in first gear. The increase cannot exceed 50%. The grade correction and the brake control stay the same. These changes apply only when the controller adjusts the pace for one full formation lap. They do not change the release time or the green signal.
+
 A single controller with all 24 slots sets the reference pace. It does not adjust the pace for a delayed signal. Short formations and schedules for two or more laps also use the usual formation pace.
 
 ## Replies
@@ -826,6 +830,12 @@ For a ten-lap test, omit both time limits. Read `completed` for each car. Contin
 The offline viewer still ends after two timed laps. The field command does not connect to a server. Contact or a wheel outside the road can stop the simulation.
 
 ## Check the results
+
+To check three first gear ratios on **Mixed**, run this test. Two controllers each drive 12 cars. The test checks the speed, the position at the green signal, contact and two valid laps for each car.
+
+```powershell
+cargo test --manifest-path .\rust-bridge\Cargo.toml --no-default-features --locked --profile release-test --test shared_circuit -- --ignored --exact full_grid_with_calibrated_first_gears
+```
 
 To compare 24 cars with the offline viewer on **Mixed**, run the following test.
 

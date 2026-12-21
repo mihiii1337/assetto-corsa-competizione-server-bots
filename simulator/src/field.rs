@@ -141,6 +141,15 @@ impl Field {
         controls: &[Controls],
         road: &RoadSamples,
     ) -> Result<&[FieldContact], String> {
+        self.step_with_launch(controls, road, false)
+    }
+
+    pub(crate) fn step_with_launch(
+        &mut self,
+        controls: &[Controls],
+        road: &RoadSamples,
+        timed_formation: bool,
+    ) -> Result<&[FieldContact], String> {
         if controls.len() != self.cars.len() {
             return Err("expected one set of controls per car".into());
         }
@@ -155,7 +164,7 @@ impl Field {
             {
                 restarts[i] += 1;
             }
-            car.step_on_grade(command, road.grades[i]);
+            car.step_with_launch(command, road.grades[i], timed_formation);
             self.bodies[i] = car.body();
             if !self.bodies[i].valid() {
                 return Err(format!("invalid motion for car {i}"));
