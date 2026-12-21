@@ -1706,12 +1706,7 @@ impl RollingField {
                             && duration(speed) <= RESPONSE_S
                             && tail > 0.
                             && car.speed - PACE < FAST_PASS_MPS
-                            && lane.straight_between(
-                                finish + STOP_GAP_M,
-                                finish + STOP_GAP_M + traffic[index].half_length,
-                                sin,
-                                cos,
-                            );
+                            && lane.line.straight_for_close_pass(progress, &traffic[index]);
                         if parallel_pass || close {
                             crossings[i].pass.parallel_side = -side;
                             crossings[i].pass.rear_guard = guard;
@@ -2259,19 +2254,19 @@ mod tests {
     }
 
     #[test]
-    fn keep_steering_until_the_longer_outside_car_clears_the_local_nose() {
+    fn stop_steering_when_the_shorter_outside_car_clears_the_local_nose() {
         let local = Vehicle::default().body();
         let outside = Body {
-            center: [local.center[0] + 4.9, local.center[1] - 2.017],
-            half_length: 3.,
+            center: [local.center[0] + 4.2, local.center[1] - 2.017],
+            half_length: 2.,
             ..local
         };
         let mut car = OutsideCar::relative(&local, &outside, 32, 1., (0., 1.)).unwrap();
         assert!(car.tail_gap(&outside) > 0.);
         assert!(car.tail_gap(&outside) < local.half_length);
-        car.gap = 5.5;
+        car.gap = 4.5;
         assert!(car.tail_gap(&outside) > local.half_length);
-        car.gap = 2.9;
+        car.gap = 1.9;
         assert!(car.tail_gap(&outside) < 0.);
     }
 

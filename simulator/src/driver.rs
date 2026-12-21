@@ -255,6 +255,10 @@ impl CircuitLine {
         self.0.heading(s)
     }
 
+    pub(crate) fn straight_for_close_pass(&self, progress: f64, outside: &Body) -> bool {
+        self.0.straight_for_close_pass(progress, outside)
+    }
+
     pub(crate) fn path(&self) -> &[Point] {
         &self.0.path
     }
@@ -495,19 +499,15 @@ impl Route {
                             && b > 0.
                             && closing <= 1e-6
                             && gap > other.half_length
+                            && self.straight_for_close_pass(progress, &other)
                         {
-                            let time = (STOP_GAP_M - gap) / (along - LANE_SPEED);
-                            let nose = s + along * time + other.half_length;
-                            if self.straight_ahead(body, progress, nose) {
-                                target = target.min(
-                                    if gap < 0.5 * body.half_length + other.half_length {
-                                        state.speed_mps
-                                    } else {
-                                        LANE_SPEED
-                                    },
-                                );
-                                continue;
-                            }
+                            target =
+                                target.min(if gap < 0.5 * body.half_length + other.half_length {
+                                    state.speed_mps
+                                } else {
+                                    LANE_SPEED
+                                });
+                            continue;
                         }
                         let close_limit = if pass.outward_side == side {
                             pass.close_limit(other, along, space)
@@ -1034,15 +1034,37 @@ impl Route {
         distance >= -6. && self.straight_ahead(body, s, s + distance + 12.)
     }
 
+    // The steering input moves the car off the lane centre. Check the
+    // same road for both commands, independent of this displacement.
+    fn straight_for_close_pass(&self, progress: f64, outside: &Body) -> bool {
+        let origin = self.point(progress);
+        let (sin, cos) = self.heading(progress).sin_cos();
+        let gap = (outside.center[0] - origin[0]) * cos + (outside.center[1] - origin[1]) * sin;
+        let along = outside.velocity[0] * cos + outside.velocity[1] * sin;
+        if along <= LANE_SPEED || gap <= outside.half_length || gap >= STOP_GAP_M {
+            return false;
+        }
+        let time = (STOP_GAP_M - gap) / (along - LANE_SPEED);
+        let nose = progress + STOP_GAP_M + LANE_SPEED * time + outside.half_length;
+        self.straight_from(origin, (sin, cos), progress, nose)
+    }
+
     fn straight_ahead(&self, body: Body, s: f64, end: f64) -> bool {
         let (sin, cos) = body.yaw.sin_cos();
         let lateral = cos * body.velocity[1] - sin * body.velocity[0];
-        if end > self.length_m() + 1e-6 || lateral.abs() > 1e-6 || body.yaw_rate.abs() > 1e-6 {
+        if lateral.abs() > 1e-6 || body.yaw_rate.abs() > 1e-6 {
+            return false;
+        }
+        self.straight_from(body.center, (sin, cos), s, end)
+    }
+
+    fn straight_from(&self, origin: [f64; 2], (sin, cos): (f64, f64), s: f64, end: f64) -> bool {
+        if end > self.length_m() + 1e-6 {
             return false;
         }
         let matches = |d: f64, [x, y]: [f64; 2]| {
-            (body.center[0] + (d - s) * cos - x).abs() < 1e-6
-                && (body.center[1] + (d - s) * sin - y).abs() < 1e-6
+            (origin[0] + (d - s) * cos - x).abs() < 1e-6
+                && (origin[1] + (d - s) * sin - y).abs() < 1e-6
         };
         let first = self.path.partition_point(|p| p.s <= s);
         matches(s, self.point(s))
@@ -1897,25 +1919,36 @@ mod tests {
     fn check_the_nose_before_a_close_pass_at_lane_speed() {
         let mut car = Vehicle::rolling(14., 3).unwrap();
         car.place(0., 0., 0.);
+        let initial = car.body();
         for side in [1., -1.] {
-            let limit = |bend| {
-                let line = CircuitLine::new(&[[-25., 0.], [bend, 0.], [100., side * 15.]]).unwrap();
-                let pass = FormationPass {
-                    parallel_side: side,
-                    rear_guard: RearGuard::Lane,
-                    close_pass: true,
-                    ..Default::default()
+            for offset in [0., 0.015] {
+                car.apply_body(Body {
+                    center: [0., -side * offset],
+                    yaw_rate: -side * offset,
+                    ..initial
+                });
+                let limit = |bend, rise| {
+                    let line =
+                        CircuitLine::new(&[[-25., 0.], [bend, 0.], [100., side * rise]]).unwrap();
+                    let pass = FormationPass {
+                        parallel_side: side,
+                        rear_guard: RearGuard::Lane,
+                        close_pass: true,
+                        ..Default::default()
+                    };
+                    let outside = Body {
+                        center: [4., side * 2.017],
+                        velocity: [28., 0.],
+                        ..initial
+                    };
+                    line.traffic_limit(&car, 25., &[outside], None, 0., pass)
                 };
-                let outside = Body {
-                    center: [4., side * 2.017],
-                    velocity: [28., 0.],
-                    ..car.body()
-                };
-                line.traffic_limit(&car, 25., &[outside], None, 0., pass)
-            };
-            // At lane speed the centre clears at 8.87 m and the nose at 11.27 m.
-            assert!(limit(10.) < 14.);
-            assert_eq!(limit(12.), LANE_SPEED);
+                // At lane speed the centre clears at 8.87 m and the nose at 11.27 m.
+                for rise in [15., 0.45] {
+                    assert!(limit(10., rise) < 14.);
+                    assert_eq!(limit(12., rise), LANE_SPEED);
+                }
+            }
         }
     }
 
