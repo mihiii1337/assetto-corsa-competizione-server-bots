@@ -1,4 +1,4 @@
-//! Ordinary server welcome and spawn records. Only display and assignment
+//! Ordinary server welcome, spawn and result records. Only display and assignment
 //! fields are retained. All other sections are consumed within the input frame.
 #[cfg(any(feature = "game", test))]
 pub(crate) use crate::grid::grid;
@@ -9,6 +9,40 @@ use std::collections::BTreeMap;
 use std::slice;
 
 type Result<T> = std::result::Result<T, i32>;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct RaceRow {
+    pub id: u16,
+    pub number: u16,
+    pub position: u16,
+    pub laps: u16,
+    pub best_ms: Option<u32>,
+}
+
+/// A results message contains the previous sessions and then the current
+/// session. Keep only the last leaderboard. Ignore reset messages.
+pub(crate) fn race_results(frame: &[u8], index: u8) -> Result<Vec<RaceRow>> {
+    let mut r = Reader(frame);
+    if r.u8()? != 0x3e || r.u8()? != index.checked_add(1).ok_or(INVALID)? {
+        return Err(INVALID);
+    }
+    for _ in 0..index {
+        r.bytes(23)?;
+        r.leaderboard(|_| {})?;
+    }
+    if r.bytes(23)?[18] != 10 {
+        return Err(INVALID);
+    }
+    let mut rows = Vec::new();
+    if !r.leaderboard(|row| rows.push(row))? || rows.is_empty() || !r.0.is_empty() {
+        return Err(INVALID);
+    }
+    let mut ids = std::collections::BTreeSet::new();
+    if rows.iter().any(|r| !ids.insert(r.id)) {
+        return Err(INVALID);
+    }
+    Ok(rows)
+}
 
 pub(crate) struct Reader<'a>(pub(crate) &'a [u8]);
 impl<'a> Reader<'a> {
@@ -85,12 +119,14 @@ impl<'a> Reader<'a> {
             profile,
         })
     }
-    fn leaderboard(&mut self) -> Result<()> {
+    fn leaderboard(&mut self, mut visit: impl FnMut(RaceRow)) -> Result<bool> {
         self.bytes(4)?;
         self.counted(4)?;
         let formation = self.u8()? != 0;
-        for _ in 0..self.u16()? {
-            self.bytes(8)?;
+        for i in 0..self.u16()? {
+            let id = self.u16()?;
+            let number = self.u16()?;
+            self.bytes(4)?;
             if self.u8()? != 0 {
                 self.bytes(6)?;
             }
@@ -104,14 +140,25 @@ impl<'a> Reader<'a> {
                 }
                 self.bytes(3)?;
             }
-            self.bytes(17)?;
+            self.bytes(2)?;
+            let best = self.u32()?;
+            self.bytes(4)?;
+            let laps = self.u16()?;
+            self.bytes(5)?;
+            visit(RaceRow {
+                id,
+                number,
+                position: i + 1,
+                laps,
+                best_ms: (best > 0 && best < i32::MAX as u32).then_some(best),
+            });
             let width = if self.u8()? != 0 { 4 } else { 2 };
             self.counted(width)?;
             self.counted(width)?;
             self.bytes(2)?;
         }
         self.bytes(2)?;
-        Ok(())
+        Ok(formation)
     }
     fn welcome_tail(&mut self, track: &str) -> Result<Option<[f32; 3]>> {
         self.bytes(102)?;
@@ -145,7 +192,7 @@ impl<'a> Reader<'a> {
             }
         }
         self.bytes(23)?;
-        self.leaderboard()?;
+        self.leaderboard(|_| {})?;
         self.bytes(48)?;
         for _ in 0..2 {
             let n = self.u16()? as i16;
@@ -272,6 +319,86 @@ pub unsafe extern "C" fn bridge_roster_packet(
 #[cfg(test)]
 mod tests {
     use super::*;
+    fn append_table(out: &mut Vec<u8>, kind: u8, ids: &[u16]) {
+        let mut header = [0; 23];
+        header[18] = kind;
+        out.extend(header);
+        out.extend([0; 4]);
+        out.push(3);
+        out.extend([0; 12]);
+        out.push(u8::from(kind == 10));
+        out.extend((ids.len() as u16).to_le_bytes());
+        for (i, id) in ids.iter().enumerate() {
+            out.extend(id.to_le_bytes());
+            out.extend((42 + i as u16).to_le_bytes());
+            out.extend([0; 4]);
+            out.push(1);
+            out.extend([0; 6]);
+            if kind == 10 {
+                out.push(0);
+            }
+            out.extend([0, 1]);
+            for _ in 0..4 {
+                out.extend([1, 90, 0, 0, 0]);
+            }
+            out.extend([0; 3 + 2]);
+            out.extend(if i == 0 { 84_325u32 } else { i32::MAX as u32 }.to_le_bytes());
+            out.extend([0; 4]);
+            out.extend((10 - i as u16).to_le_bytes());
+            out.extend([0; 5]);
+            out.push(i as u8);
+            for _ in 0..2 {
+                out.push(1);
+                out.extend(vec![0; if i == 0 { 2 } else { 4 }]);
+            }
+            out.extend([0; 2]);
+        }
+        out.extend([u8::from(kind == 10), 0]);
+    }
+
+    #[test]
+    fn read_only_the_last_race_in_server_order() {
+        let mut frame = vec![0x3e, 3];
+        append_table(&mut frame, 0, &[13]);
+        append_table(&mut frame, 4, &[5, 13]);
+        append_table(&mut frame, 10, &[13, 5]);
+        assert_eq!(
+            race_results(&frame, 2).unwrap(),
+            [
+                RaceRow {
+                    id: 13,
+                    number: 42,
+                    position: 1,
+                    laps: 10,
+                    best_ms: Some(84_325)
+                },
+                RaceRow {
+                    id: 5,
+                    number: 43,
+                    position: 2,
+                    laps: 9,
+                    best_ms: None
+                },
+            ]
+        );
+        for n in 0..frame.len() {
+            assert!(race_results(&frame[..n], 2).is_err());
+        }
+        assert!(race_results(&frame, 1).is_err());
+        frame.push(0);
+        assert!(race_results(&frame, 2).is_err());
+    }
+
+    #[test]
+    fn reject_reset_wrong_session_and_duplicate_cars_in_race_results() {
+        assert!(race_results(&[0x3e, 0], u8::MAX).is_err());
+        for (kind, ids) in [(4, vec![3]), (10, vec![]), (10, vec![2, 2])] {
+            let mut frame = vec![0x3e, 1];
+            append_table(&mut frame, kind, &ids);
+            assert!(race_results(&frame, 0).is_err());
+        }
+    }
+
     #[test]
     fn grid_preserves_wire_order_and_rejects_duplicate_cars() {
         let mut payload = vec![2, 41, 0, 3, 1, 2, 3, 4, 5, 4, 0, 9, 11, 12, 13, 14, 2];

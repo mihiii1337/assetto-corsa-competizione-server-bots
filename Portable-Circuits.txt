@@ -29,6 +29,12 @@ Circuit sessions
    to connect one driver. Select Remove beside a race number to disconnect
    that driver. Wait for the result. Use Stop bots for the last driver.
 
+Race finish
+Server results shows the final order for your group if the server
+sends a supported result. Position includes cars from other groups.
+Change shows places gained (+) or lost (-) from the starting grid.
+If this table does not appear, check the result file on the server.
+
 Optional gearing
 Before you start the bots, select Load gearing in Circuit sessions.
 Select a local MoTeC .ld recording of 128 MiB or less. Use straight
