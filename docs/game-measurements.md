@@ -79,6 +79,15 @@ cargo test --locked --manifest-path .\rust-bridge\Cargo.toml --lib measured_grid
 
 The test puts each of the 24 AI cars in all 25 positions. It checks the grid side and track position. It compares the positions, orientations and velocities of the car body, tank and four suspension bodies in the local road frame. It checks the floor below the centre of the car. It does not simulate a start or check tyre contact after the move. Do not use the 25 measured areas as a circuit surface.
 
+## Use the installed racing line
+
+For a measured profile, put the SHA-256 of the local racing line in `scene.lane.cacheSHA256`. Supply the measured `length` in metres and the closed circuit flag `flag78`. Use one of these two formats.
+
+- For a new profile, put seven arrays in `scene.lane.calibration.columns`. Supply one finite number per node in each array. Use the node order of the installed line. The arrays set fields 18, 19, 20, 22, 23, 25 and 26 in this order. Field numbers start at zero. The loader keeps the installed positions and all other fields. Omit `nodes` and `metadataU32`.
+- For an existing full profile, keep both `nodes` and `metadataU32`. Omit `calibration`. The loader checks each position against the installed line.
+
+The loader checks the file hash and the line length for both formats. A valid file does not confirm the accuracy of the measurements. Check them with a separate drive.
+
 ## Check before you claim support
 
 - [ ] Check the [profile inputs](gp-profile.md#required-local-data) and file hashes. The loader also needs surface properties, racing line and pit route metadata, a pit search grid, braking factors, environment values and vehicle model records. Leave the layout unverified if an input has no independent source.
