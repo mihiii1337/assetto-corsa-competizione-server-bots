@@ -19,8 +19,11 @@ const CRUISE: f64 = 65.0;
 // Retain the larger stopping distance in the pit lane and behind traffic.
 const DECEL: f64 = 7.0;
 const CIRCUIT_DECEL: f64 = 9.0;
+const CIRCUIT_LATERAL_MPS2: f64 = 12.;
 const BRAKE_PREVIEW_M: f64 = 4.0;
 pub(crate) const STOP_GAP_M: f64 = 6.0;
+// A fast car gains a full stop gap in 0.6 s at the formation limit.
+pub(crate) const FAST_PASS_MPS: f64 = STOP_GAP_M / 0.6;
 pub(crate) const PARALLEL_CLEARANCE_M: f64 = 0.10;
 // Include an outside car up to one metre beyond the next column.
 pub(crate) const FORMATION_REACH_M: f64 = 2. * crate::formation::OFFSET_M + 1.;
@@ -100,6 +103,15 @@ enum TrafficSource {
     },
     ObservedDrive,
     LaneChange,
+}
+
+// A parallel car can start to turn away between two reports. Use the
+// same tail swing estimate as in outward_pass. At the circuit corner
+// acceleration, the initial turn rate is acceleration divided by speed.
+pub(crate) fn room_for_tail(other: Body, speed: f64, space: f64) -> bool {
+    let radius_sq = other.half_length.powi(2) + other.half_width.powi(2);
+    let swing = CIRCUIT_LATERAL_MPS2 * radius_sq / (2. * speed.powi(2));
+    speed > 0. && space > swing && space <= PARALLEL_CLEARANCE_M
 }
 
 // Return the distance from the outside car to the farthest point
@@ -474,6 +486,26 @@ impl Route {
                                 && b > 0.
                                 && closing.abs() <= 1e-6
                                 && space > PARALLEL_CLEARANCE_M;
+                            // The tail has passed our centre. Braking to
+                            // box speed can now put us in the path of the
+                            // row partner. Keep the lower lane limit until
+                            // the outside car has a full stop gap.
+                            let gain = along - TARGET_KMH / 3.6;
+                            if pass.outward_side == side
+                                && a.abs() < 1e-6
+                                && b > 0.
+                                && closing.abs() <= 1e-6
+                                && gap > other.half_length
+                                && gain >= FAST_PASS_MPS
+                                && room_for_tail(other, along, space)
+                            {
+                                let time = (STOP_GAP_M - gap) / gain;
+                                let end = s + along * time + other.half_length;
+                                if self.straight_ahead(body, progress, end) {
+                                    target = target.min(LANE_SPEED);
+                                    continue;
+                                }
+                            }
                             if normal || parallel {
                                 let mut end = s + along * CROSSING_TIME_S;
                                 let protect_rear = pass.rear_guard != RearGuard::None;
@@ -853,7 +885,7 @@ impl Route {
             let side_product =
                 (bx - ax).hypot(by - ay) * (cx - ax).hypot(cy - ay) * (cx - bx).hypot(cy - by);
             let curve = 2.0 * twice_area / side_product.max(1e-9);
-            let lateral = if in_lane { 4.0 } else { 12.0 };
+            let lateral = if in_lane { 4.0 } else { CIRCUIT_LATERAL_MPS2 };
             let corner = (lateral / curve.max(1e-6)).sqrt();
             let limit = if pit.is_some() && s <= merge_m.max(18.0) {
                 BOX_SPEED
@@ -1559,6 +1591,69 @@ mod tests {
             assert_eq!(limit(22., side, &[stopped, outside]), stop);
             assert_eq!(limit(22., side, &[outside, stopped]), stop);
         }
+    }
+
+    #[test]
+    fn limit_a_fast_parallel_pass_only_after_the_tail_passes_the_centre() {
+        let mut car = Vehicle::rolling(18., 3).unwrap();
+        car.place(0., 0., 0.);
+        let outside = Body {
+            center: [2.5, 2.05],
+            velocity: [30., 0.],
+            ..car.body()
+        };
+        let limit = |bend, side, traffic: &[Body]| {
+            let line = CircuitLine::new(&[[-25., 0.], [bend, 0.], [100., 12.]]).unwrap();
+            let pass = FormationPass {
+                outward_side: side,
+                ..Default::default()
+            };
+            line.traffic_limit(&car, 25., traffic, None, 0., pass)
+        };
+        // At 30 m/s the tail needs 45 mm. The nose reaches
+        // approximately 14.85 m when the car is 6 m ahead.
+        assert_eq!(limit(16., 1., &[outside]), LANE_SPEED);
+        assert!(limit(14., 1., &[outside]) < LANE_SPEED);
+        for side in [0., -1.] {
+            assert!(limit(40., side, &[outside]) < LANE_SPEED);
+        }
+        for other in [
+            Body {
+                center: [2.5, 2.04],
+                ..outside
+            },
+            Body {
+                center: [2.4, 2.05],
+                ..outside
+            },
+            Body {
+                velocity: [29., 0.],
+                ..outside
+            },
+            Body {
+                velocity: [30., -0.01],
+                ..outside
+            },
+            Body {
+                yaw: -0.001,
+                ..outside
+            },
+            Body {
+                yaw_rate: -0.01,
+                ..outside
+            },
+        ] {
+            assert!(limit(40., 1., &[other]) < LANE_SPEED, "{other:?}");
+        }
+        let stopped = Body {
+            center: [10., 0.],
+            velocity: [0.; 2],
+            ..outside
+        };
+        let stop = limit(40., 1., &[stopped]);
+        assert!(stop < LANE_SPEED);
+        assert_eq!(limit(40., 1., &[outside, stopped]), stop);
+        assert_eq!(limit(40., 1., &[stopped, outside]), stop);
     }
 
     #[test]
