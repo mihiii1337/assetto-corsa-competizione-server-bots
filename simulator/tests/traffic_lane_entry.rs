@@ -3131,13 +3131,15 @@ fn leave_room_for_the_outside_tail_as_the_partner_closes_the_rear_gap() {
     for slot in [1, 2] {
         let late = (1121, 0.212);
         let early = (1080, 0.41);
-        for (clearance, turn) in [
-            (0.001, late),
-            (0.017161, late),
-            (0.049, late),
-            (0.099, late),
-            (0.015, early),
-            (0.017161, early),
+        for (age, clearance, turn) in [
+            (12, 0.001, late),
+            (12, 0.017161, late),
+            (12, 0.049, late),
+            (12, 0.099, late),
+            (12, 0.015, early),
+            (12, 0.017161, early),
+            (20, 0.017161, early),
+            (28, 0.017161, early),
         ] {
             let mut field = AssignedField::new(&course, &[slot, 3, 4]).unwrap();
             let run = simulate_reports(
@@ -3147,7 +3149,7 @@ fn leave_room_for_the_outside_tail_as_the_partner_closes_the_rear_gap() {
                 change,
                 false,
                 Reports {
-                    relay_age_steps: Some(12),
+                    relay_age_steps: Some(age),
                     steps: 14 * HZ,
                     cancel_after_s: Some(1.851777 - change.1),
                     outside_turn: Some(turn),
@@ -3155,10 +3157,37 @@ fn leave_room_for_the_outside_tail_as_the_partner_closes_the_rear_gap() {
                 },
                 Some((25.186949, 2. + clearance, 28.920116)),
             );
-            let case = format!("slot {slot}, clearance {clearance}, turn {turn:?}");
+            let case = format!("slot {slot}, age {age}, clearance {clearance}, turn {turn:?}");
             assert_eq!(run.contact_ticks, 0, "{case}");
             assert!(run.min_follow_m > 8.5, "{case}");
         }
+    }
+}
+
+#[test]
+fn keep_the_rear_gap_after_the_estimate_of_side_overlap_increases() {
+    let course = ClosedCourse::mixed().unwrap();
+    let change = (0.507317, 1.005499, 15.613936, 0.813899);
+    for slot in [1, 2] {
+        let mut field = AssignedField::new(&course, &[slot, 3, 4]).unwrap();
+        let run = simulate_reports(
+            &mut field,
+            slot,
+            153.270703,
+            change,
+            false,
+            Reports {
+                relay_age_steps: Some(20),
+                steps: 14 * HZ,
+                missing_partner: 725..757,
+                cancel_after_s: Some(1.882452 - change.1),
+                outside_turn: Some((1299, 0.288)),
+                ..Reports::new(16, Some(8))
+            },
+            Some((26.214985, 2.047934, 28.985224)),
+        );
+        assert_eq!(run.contact_ticks, 0, "slot {slot}");
+        assert!(run.min_follow_m > 8.5, "slot {slot}");
     }
 }
 
