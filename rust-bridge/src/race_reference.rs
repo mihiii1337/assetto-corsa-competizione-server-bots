@@ -593,6 +593,17 @@ mod grid_tests {
         assert!(grid_progress(&field, &ids).is_err());
         field["cars"][0]["u"] = json!(0.626);
         assert!(grid_progress(&field, &ids).is_ok());
+
+        // Check the same boundary on a grid that does not cross zero.
+        for car in field["cars"].as_array_mut().unwrap() {
+            let id = integer(&car["id"]).unwrap();
+            car["u"] = json!(0.75 - id as f64 / 48.);
+        }
+        assert!(grid_progress(&field, &ids).is_err());
+        field["cars"][0]["u"] = json!(0.251);
+        assert!(grid_progress(&field, &ids).is_ok());
+        field["cars"][0]["u"] = json!(0.249);
+        assert!(grid_progress(&field, &ids).is_err());
     }
 
     #[test]
