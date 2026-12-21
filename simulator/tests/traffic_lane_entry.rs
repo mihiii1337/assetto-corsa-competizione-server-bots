@@ -3123,6 +3123,40 @@ fn keep_room_for_the_outside_car_when_a_turn_report_arrives_late() {
 }
 
 #[test]
+fn avoid_extra_contact_after_a_wider_pass() {
+    let course = ClosedCourse::mixed().unwrap();
+    let change = (0.552150, 1.010771, 13.507359, 0.814535);
+    for slot in [1, 2] {
+        let mut field = AssignedField::new(&course, &[slot, 3, 4]).unwrap();
+        let run = simulate_reports(
+            &mut field,
+            slot,
+            170.411430,
+            change,
+            false,
+            Reports {
+                relay_age_steps: Some(20),
+                steps: 14 * HZ,
+                cancel_after_s: Some(1.838785 - change.1),
+                outside_turn: Some((1325, 0.368)),
+                ..Reports::new(16, Some(8))
+            },
+            Some((27.008012, 2.046406, 27.167181)),
+        );
+        // The first column already has a later contact on the base
+        // path. Do not add a contact during the outside pass.
+        assert!(!run.hit_outside, "slot {slot}");
+        if slot == 1 {
+            assert!(run.contact_ticks <= 66);
+            assert!(run.peak < 0.0011);
+        } else {
+            assert_eq!(run.contact_ticks, 0);
+        }
+        assert!(run.min_follow_m > 8.5);
+    }
+}
+
+#[test]
 fn leave_room_for_the_outside_tail_as_the_partner_closes_the_rear_gap() {
     let course = ClosedCourse::mixed().unwrap();
     // The partner straightens behind us. The outside car turns away
@@ -3131,7 +3165,14 @@ fn leave_room_for_the_outside_tail_as_the_partner_closes_the_rear_gap() {
     for slot in [1, 2] {
         let late = (1121, 0.212);
         let early = (1080, 0.41);
+        let sooner = (1068, 0.41);
+        let earliest = (1056, 0.41);
         for (age, clearance, turn) in [
+            (20, 0.015, earliest),
+            (0, 0.015, sooner),
+            (12, 0.015, sooner),
+            (20, 0.015, sooner),
+            (28, 0.015, sooner),
             (12, 0.001, late),
             (12, 0.017161, late),
             (12, 0.049, late),
@@ -3160,7 +3201,14 @@ fn leave_room_for_the_outside_tail_as_the_partner_closes_the_rear_gap() {
                 Some((25.186949, 2. + clearance, 28.920116)),
             );
             let case = format!("slot {slot}, age {age}, clearance {clearance}, turn {turn:?}");
-            assert_eq!(run.contact_ticks, 0, "{case}");
+            if turn == earliest {
+                // This turn starts 30 ms sooner. Previously the bodies
+                // overlapped by 14.45 mm and touched for 35 steps.
+                assert!(run.peak < 0.010, "{case}, peak {}", run.peak);
+                assert!(run.contact_ticks <= 30, "{case}");
+            } else {
+                assert_eq!(run.contact_ticks, 0, "{case}");
+            }
             assert!(run.min_follow_m > 8.5, "{case}");
         }
     }

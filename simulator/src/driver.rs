@@ -134,7 +134,14 @@ pub(crate) fn close_pass_offset(other: Body, speed: f64, space: f64, tail_fracti
     let coast = (1. - 2. * tail_fraction).clamp(0., 1.);
     let room = ((space - 0.005) / 0.005).clamp(0., 1.);
     let correction = missing.min(allowance);
-    BASE_M + correction * (1. + 6. * coast * room)
+    // Give the nose more room in the middle of the coast. Keep the
+    // same target at both ends. The parabolic term adds at most seven
+    // times the correction, when the tail is a quarter of the way past.
+    // With more space, the extra input can put the rear corner in
+    // the path of the row partner. Taper it from 20 to 40 mm.
+    let tight = (2. - space / MAX_EXTRA_M).clamp(0., 1.);
+    let pulse = 28. * coast * (1. - coast) * tight;
+    BASE_M + correction * (1. + (pulse + 6. * coast) * room)
 }
 
 pub(crate) fn room_for_tail(other: Body, speed: f64, space: f64) -> bool {
@@ -2080,12 +2087,20 @@ mod tests {
     }
 
     #[test]
-    fn reduce_the_offset_before_acceleration_during_a_close_pass() {
+    fn give_the_nose_more_room_only_during_the_coast() {
         let other = Vehicle::default().body();
         let offset = |space, fraction| close_pass_offset(other, 30., space, fraction);
-        for (fraction, target) in [(0., 0.22), (0.25, 0.16), (0.5, 0.10), (0.9, 0.10)] {
+        for (fraction, target) in [(0., 0.22), (0.25, 0.30), (0.5, 0.10), (0.9, 0.10)] {
             assert!((offset(0.02, fraction) - target).abs() < 1e-9);
         }
+        // The maximum of 6t + 28t(1-t) is at t = 17/28.
+        let peak = offset(0.02, 11. / 56.);
+        assert!(peak > 0.306 && peak < 0.307);
+        for (space, factor) in [(0.02, 11.), (0.03, 7.5), (0.04, 4.)] {
+            let extra = offset(space, 0.5) - 0.08;
+            assert!((offset(space, 0.25) - 0.08 - factor * extra).abs() < 1e-9);
+        }
+        assert_eq!(offset(0.005, 0.25), offset(0.005, 0.5));
         assert_eq!(offset(0.005, 0.), offset(0.005, 0.5));
         assert_eq!(offset(0.049, 0.), 0.08);
         let half = offset(0.0075, 0.5) - 0.08;
