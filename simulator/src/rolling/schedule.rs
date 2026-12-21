@@ -12,7 +12,7 @@ const SPEED: f64 = TARGET_KMH / 3.6;
 const PREVIEW_M: usize = 600;
 const ROW_TOLERANCE_M: f64 = 2.;
 const SPEED_NOISE_MPS: f64 = 0.05;
-const HARD_BRAKING_MPS2: f64 = 20.;
+pub(super) const HARD_BRAKING_MPS2: f64 = 20.;
 
 struct SpeedReport {
     speed: f64,

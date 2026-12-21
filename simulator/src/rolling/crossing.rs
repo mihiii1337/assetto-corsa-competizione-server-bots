@@ -45,6 +45,41 @@ pub(super) enum OutsidePass {
     Resuming,
 }
 
+// Check if one more step of hard braking can use the space to
+// match the partner speed. Include one report interval in both checks.
+fn last_brake_step(space: f64, gain: f64) -> bool {
+    let step = 1. / f64::from(HZ);
+    let next_gain = gain - super::schedule::HARD_BRAKING_MPS2 * step;
+    space + next_gain * (REPORT_S + step) <= next_gain.min(0.).powi(2) / (2. * MATCH_ACCEL_MPS2)
+}
+
+// A relay projects the position at the last velocity. A partner
+// that straightens during the delay can now move across the road
+// more slowly. Only use the measured delay. Do not assume that the
+// turn continues after receipt or that the partner moves away.
+fn closing_after_delay(
+    forward: f64,
+    closing: f64,
+    angle: f64,
+    side: f64,
+    turn: super::EntryTurn,
+) -> f64 {
+    let rate = side * turn.rate_rps;
+    let (sin, cos) = angle.sin_cos();
+    // Require forward travel without slip. A change in body heading
+    // alone does not give a new direction of travel.
+    if rate <= 0.
+        || closing <= 0.
+        || side * sin >= 0.
+        || forward * cos - side * closing * sin <= 0.
+        || (forward * sin + side * closing * cos).abs() > 1e-5
+    {
+        return closing;
+    }
+    let (sin, cos) = (rate * turn.age_s).sin_cos();
+    (closing * cos - forward * sin).max(0.)
+}
+
 // Only the same two cars can continue a pass when the row partner
 // stops moving across the lane. Use numbers because report order can change.
 #[derive(Clone, Copy, PartialEq)]
@@ -1694,15 +1729,34 @@ impl RollingField {
                         let centre = centre_gaps().1;
                         let margin = car.margin + lateral - centre;
                         let tail = car.tail_gap(&traffic[index], heading);
+                        // Use the delay only if another brake step can
+                        // prevent us from matching the partner speed.
+                        let entry_closing = || {
+                            if brake > 0.
+                                && other.yaw_rate == 0.
+                                && last_brake_step(lead - length, gain)
+                            {
+                                if let Some(turn) = report.recent_turn {
+                                    return closing_after_delay(
+                                        forward, closing, angle, side, turn,
+                                    );
+                                }
+                            }
+                            closing
+                        };
+                        // Check the side overlap at entry. Do not brake
+                        // into the partner if it then crosses faster.
+                        // Keep the rear clearance and identity checks above.
                         let close = same_pair
                             && previous.is_some()
                             && centre <= width
-                            && centre - closing.max(0.) * duration(speed) >= width - EDGE_M
                             && margin > 0.
                             && gain < 0.
                             && (continuing
                                 || (margin < EDGE_M
-                                    && lead + gain * REPORT_S > length + match_distance))
+                                    && lead + gain * REPORT_S > length + match_distance
+                                    && centre - entry_closing().max(0.) * duration(speed)
+                                        >= width - EDGE_M))
                             && duration(speed) <= RESPONSE_S
                             && tail > 0.
                             && car.speed - PACE < FAST_PASS_MPS
@@ -2269,6 +2323,37 @@ mod tests {
         assert!(car.tail_gap(&outside, 0.) > local.half_length);
         car.gap = 1.9;
         assert!(car.tail_gap(&outside, 0.) < 0.);
+    }
+
+    #[test]
+    fn allow_one_more_brake_step_only_if_the_rear_gap_permits_it() {
+        // At a 3 m/s speed difference, the car needs 0.30 m for a
+        // report and 0.75 m to match the speed of the other car.
+        assert!(last_brake_step(1.06, -3.));
+        assert!(!last_brake_step(1.10, -3.));
+    }
+
+    #[test]
+    fn correct_only_a_measured_turn_towards_a_parallel_heading() {
+        for side in [-1., 1.] {
+            let angle = -side * 0.02_f64;
+            let forward = 15. * angle.cos();
+            let closing = -side * 15. * angle.sin();
+            let estimate = |heading, rate, age_s| {
+                let turn = crate::rolling::EntryTurn {
+                    server_id: 1,
+                    rate_rps: side * rate,
+                    age_s,
+                };
+                closing_after_delay(forward, closing, heading, side, turn)
+            };
+            assert!((estimate(angle, 0.2, 0.05) - 15. * 0.01_f64.sin()).abs() < 1e-10);
+            assert_eq!(estimate(angle, 0.5, 0.05), 0.);
+            assert_eq!(estimate(angle, -0.2, 0.05), closing);
+            assert_eq!(estimate(angle, 0.2, 0.), closing);
+            assert_eq!(estimate(angle * 0.5, 0.2, 0.05), closing);
+            assert_eq!(estimate(-angle, 0.2, 0.05), closing);
+        }
     }
 
     #[test]
