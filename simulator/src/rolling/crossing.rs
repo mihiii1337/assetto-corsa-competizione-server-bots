@@ -290,8 +290,8 @@ struct OutsideCar {
 
 impl OutsideCar {
     // Signed distance from the local centre to the outside tail.
-    fn tail_gap(&self, outside: &Body) -> f64 {
-        self.gap - outside.half_length
+    fn tail_gap(&self, outside: &Body, heading: f64) -> f64 {
+        self.gap - outside.extent_along(heading)
     }
 
     fn parallel(
@@ -1693,7 +1693,7 @@ impl RollingField {
                         const EDGE_M: f64 = PARALLEL_CLEARANCE_M * 0.5;
                         let centre = centre_gaps().1;
                         let margin = car.margin + lateral - centre;
-                        let tail = car.tail_gap(&traffic[index]);
+                        let tail = car.tail_gap(&traffic[index], heading);
                         let close = same_pair
                             && previous.is_some()
                             && centre <= width
@@ -1716,7 +1716,7 @@ impl RollingField {
                             }
                             // Aim 8 cm away from the outside car only
                             // while its tail is still beside our nose.
-                            if close && tail < body.half_length {
+                            if close && tail < body.extent_along(heading) {
                                 crossings[i].shift = side * 0.08;
                             }
                         }
@@ -2262,12 +2262,12 @@ mod tests {
             ..local
         };
         let mut car = OutsideCar::relative(&local, &outside, 32, 1., (0., 1.)).unwrap();
-        assert!(car.tail_gap(&outside) > 0.);
-        assert!(car.tail_gap(&outside) < local.half_length);
+        assert!(car.tail_gap(&outside, 0.) > 0.);
+        assert!(car.tail_gap(&outside, 0.) < local.half_length);
         car.gap = 4.5;
-        assert!(car.tail_gap(&outside) > local.half_length);
+        assert!(car.tail_gap(&outside, 0.) > local.half_length);
         car.gap = 1.9;
-        assert!(car.tail_gap(&outside) < 0.);
+        assert!(car.tail_gap(&outside, 0.) < 0.);
     }
 
     #[test]

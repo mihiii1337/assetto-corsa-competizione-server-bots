@@ -498,15 +498,18 @@ impl Route {
                             && side * a >= -1e-6
                             && b > 0.
                             && closing <= 1e-6
-                            && gap > other.half_length
+                            && gap > other.extent_along(heading)
                             && self.straight_for_close_pass(progress, &other)
                         {
-                            target =
-                                target.min(if gap < 0.5 * body.half_length + other.half_length {
+                            target = target.min(
+                                if gap
+                                    < 0.5 * body.extent_along(heading) + other.extent_along(heading)
+                                {
                                     state.speed_mps
                                 } else {
                                     LANE_SPEED
-                                });
+                                },
+                            );
                             continue;
                         }
                         let close_limit = if pass.outward_side == side {
@@ -1038,14 +1041,16 @@ impl Route {
     // same road for both commands, independent of this displacement.
     fn straight_for_close_pass(&self, progress: f64, outside: &Body) -> bool {
         let origin = self.point(progress);
-        let (sin, cos) = self.heading(progress).sin_cos();
+        let heading = self.heading(progress);
+        let extent = outside.extent_along(heading);
+        let (sin, cos) = heading.sin_cos();
         let gap = (outside.center[0] - origin[0]) * cos + (outside.center[1] - origin[1]) * sin;
         let along = outside.velocity[0] * cos + outside.velocity[1] * sin;
-        if along <= LANE_SPEED || gap <= outside.half_length || gap >= STOP_GAP_M {
+        if along <= LANE_SPEED || gap <= extent || gap >= STOP_GAP_M {
             return false;
         }
         let time = (STOP_GAP_M - gap) / (along - LANE_SPEED);
-        let nose = progress + STOP_GAP_M + LANE_SPEED * time + outside.half_length;
+        let nose = progress + STOP_GAP_M + LANE_SPEED * time + extent;
         self.straight_from(origin, (sin, cos), progress, nose)
     }
 
@@ -1912,6 +1917,24 @@ mod tests {
             assert!(stop < 15.);
             assert_eq!(limit(&[stopped, outside]), stop);
             assert_eq!(limit(&[outside, stopped]), stop);
+        }
+    }
+
+    #[test]
+    fn check_the_front_corner_when_the_outside_car_turns_away() {
+        let line = CircuitLine::new(&[[-25., 0.], [11.5, 0.], [91.5, 60.]]).unwrap();
+        for side in [1., -1.] {
+            let mut outside = Body {
+                center: [3.852, side * 2.017],
+                velocity: [28., 0.],
+                ..Vehicle::default().body()
+            };
+            // The front edge reaches 11.482 m. A 0.04 rad turn puts
+            // the front corner at 11.520 m, beyond the end of the straight.
+            assert!(line.straight_for_close_pass(25., &outside));
+            outside.yaw = side * 0.04;
+            outside.velocity[1] = 28. * outside.yaw.tan();
+            assert!(!line.straight_for_close_pass(25., &outside));
         }
     }
 
