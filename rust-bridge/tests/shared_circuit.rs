@@ -230,6 +230,127 @@ fn full_grid() {
     );
 }
 
+fn with_first_gear(course: ClosedCourse, first: f64) -> ClosedCourse {
+    use server_bots_sim::{dynamics::WHEEL_RADIUS, gearing::Calibration, recording::Recording};
+    use std::f64::consts::TAU;
+
+    // Two seconds per gear. Sample speed at 60 Hz and gear at 20 Hz.
+    let ratios = [first, 7., 5.5, 4.6, 3.9, 3.3];
+    let speed_mps: Vec<_> = (0..720).map(|i| 18. + 0.04 * f64::from(i)).collect();
+    let rpm = speed_mps
+        .iter()
+        .enumerate()
+        .map(|(i, v)| v * ratios[i / 120] * 60. / (TAU * WHEEL_RADIUS))
+        .collect();
+    let run = Recording {
+        speed_mps,
+        rpm,
+        throttle: vec![0.6; 720],
+        brake: vec![0.; 720],
+        clutch: vec![0.; 720],
+        steer_deg: vec![0.; 720],
+        gear: (0..240).map(|i| 1 + (i / 40) as i8).collect(),
+        lateral_raw: vec![0.; 240],
+        longitudinal_raw: vec![0.; 240],
+        yaw_rate_rps: vec![0.; 240],
+    };
+    let fit = Calibration::from_recording(&run).unwrap();
+    assert!((fit.ratios()[0] - first).abs() < 1e-9);
+    course.with_gearing(fit).unwrap()
+}
+
+#[test]
+fn the_first_row_reaches_green_with_a_tall_first_gear() {
+    let course = with_first_gear(ClosedCourse::mixed().unwrap(), 8.5);
+    let mut field = Worker::new(
+        &course,
+        vec![Entry {
+            slot: 1,
+            number: 701,
+        }],
+        1,
+        0,
+        3000,
+        109800,
+    )
+    .unwrap();
+    for _ in 0..1098 {
+        field.advance(1, 40).unwrap();
+    }
+    let car = field.cars().next().unwrap().1;
+    assert_eq!(field.phase(), Phase::Formation);
+    assert!((car.station_m - course.length_m()).abs() < 2.);
+    let speed = car.motion.speed_mps * 3.6;
+    assert!(speed > 69.8 && speed <= 70.);
+}
+
+#[test]
+#[ignore = "three full grids with two controllers and two timed laps each"]
+fn full_grid_with_calibrated_first_gears() {
+    for first in [8.5, 10., 11.2] {
+        let course = with_first_gear(ClosedCourse::mixed().unwrap(), first);
+        exchange(&course, 109800, 240, |s| (s - 1) % 4 >= 2, 24, 40);
+    }
+}
+
+#[test]
+fn a_tall_first_gear_keeps_the_speed_limit_on_a_grade() {
+    use server_bots_sim::{race::AssignedField, test_course::course_with_laps};
+
+    for slope in [-0.19, 0.19] {
+        let points: Vec<_> = course_with_laps(1., 1)
+            .windows(2)
+            .flat_map(|pair| {
+                let [x, z] = pair[0];
+                (0..5).map(move |i| {
+                    let t = f64::from(i) / 5.;
+                    let x = x + (pair[1][0] - x) * t;
+                    [x, 100. + slope * x, z + (pair[1][1] - z) * t]
+                })
+            })
+            .collect();
+        let course = with_first_gear(ClosedCourse::from_recording(&points, 140.).unwrap(), 8.5);
+        let mut field = AssignedField::new(&course, &[1, 3]).unwrap();
+        field.schedule_formation(0, 90 * 400);
+        for _ in 0..8 * 400 {
+            for car in field.step(Phase::Formation).unwrap() {
+                assert!(car.grade.abs() > 0.18);
+                assert!(car.motion.speed_mps * 3.6 <= 70.);
+            }
+        }
+        for car in field.cars() {
+            assert!(car.motion.speed_mps * 3.6 > 69.5);
+        }
+    }
+}
+
+#[test]
+fn keep_the_clock_when_a_short_approach_needs_more_time() {
+    let course = with_first_gear(ClosedCourse::mixed().unwrap(), 8.5);
+    // At 70 km/h the car could cover 150 m in 8 s, but it starts at rest.
+    let mut car = Worker::with_formation(
+        &course,
+        vec![Entry {
+            slot: 1,
+            number: 701,
+        }],
+        1,
+        0,
+        0,
+        8000,
+        Some(150.),
+    )
+    .unwrap();
+    for _ in 0..3200 {
+        car.advance(1, 1).unwrap();
+        assert_eq!(car.phase(), Phase::Formation);
+        assert!(car.cars().next().unwrap().1.motion.speed_mps * 3.6 <= 70.);
+    }
+    assert!(car.cars().next().unwrap().1.station_m < -10.);
+    car.advance(1, 1).unwrap();
+    assert_eq!(car.phase(), Phase::Green);
+}
+
 #[test]
 fn keep_clear_when_the_inside_car_changes_direction_at_the_second_exit() {
     use server_bots_sim::dynamics::HZ;
