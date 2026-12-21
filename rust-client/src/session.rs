@@ -1,7 +1,7 @@
 #[path = "../../atomic_file.rs"]
 mod atomic_file;
 use crate::profile::Track;
-use crate::storage;
+use crate::{bootstrap, reference_files, storage};
 use serde_json::{json, Value};
 use std::{
     env,
@@ -49,6 +49,7 @@ pub struct Settings {
     pub count: u8,
     pub track: Track,
     pub password: String,
+    #[serde(default)]
     pub runtime: PathBuf,
     pub game: PathBuf,
     #[serde(default, rename = "traceMisanoBMW")]
@@ -57,8 +58,34 @@ pub struct Settings {
     pub check_profile_only: bool,
 }
 impl Settings {
+    pub fn setup(game: PathBuf, track: Track, runtime: PathBuf) -> Self {
+        Self {
+            game,
+            track,
+            runtime,
+            host: Ipv4Addr::UNSPECIFIED,
+            tcp: 0,
+            udp: 0,
+            count: 0,
+            password: String::new(),
+            trace_misano_bmw: false,
+            check_profile_only: true,
+        }
+    }
+    fn driver_input(&self) -> io::Result<Value> {
+        let mut input = serde_json::to_value(self)?;
+        if self.check_profile_only {
+            for key in ["host", "tcp", "udp", "count", "password"] {
+                input.as_object_mut().unwrap().remove(key);
+            }
+        }
+        Ok(input)
+    }
     fn validate(&self) -> io::Result<()> {
-        if !misano_bridge::valid_server_endpoint(self.host, self.tcp, self.udp) || self.count > 24 {
+        if !self.check_profile_only
+            && (!misano_bridge::valid_server_endpoint(self.host, self.tcp, self.udp)
+                || self.count > 24)
+        {
             return Err(io::Error::other(
                 "Check the IPv4 address, ports and bot count (0–24)",
             ));
@@ -79,6 +106,10 @@ impl Settings {
         }
         if self.track != Track::Misano && self.trace_misano_bmw {
             return Err(io::Error::other("BMW #28 diagnostics require Misano."));
+        }
+        if bootstrap::included() || (self.runtime.as_os_str().is_empty() && self.check_profile_only)
+        {
+            return Ok(());
         }
         let data_profile = !self.runtime.as_os_str().is_empty()
             && crate::profile::directory(&self.runtime, self.track)
@@ -101,7 +132,14 @@ impl Worker {
     pub fn launch(mut s: Settings) -> io::Result<Self> {
         s.validate()?;
         s.game = std::path::absolute(&s.game)?;
-        s.runtime = std::path::absolute(&s.runtime)?;
+        if bootstrap::included() {
+            s.runtime.clear();
+        } else if !s.runtime.as_os_str().is_empty() {
+            s.runtime = std::path::absolute(&s.runtime)?;
+        }
+        if s.check_profile_only {
+            s.password.clear();
+        }
         let runs = storage::child(&storage::data_dir()?, "runs")?;
         fs::create_dir_all(&runs)?;
         let now = SystemTime::now()
@@ -180,9 +218,13 @@ fn report(folder: &Path, phase: &str, extras: Value) -> io::Result<()> {
     atomic_file::replace(tmp, folder.join("status.json"))
 }
 
-fn worker_main(s: Settings, folder: &Path) -> io::Result<i32> {
+fn worker_main(mut s: Settings, folder: &Path) -> io::Result<i32> {
     s.validate()?;
-    let mut input = serde_json::to_value(&s)?;
+    if bootstrap::included() || s.runtime.as_os_str().is_empty() {
+        report(folder, "preparing-game", json!({"track":s.track}))?;
+        s.runtime = bootstrap::resolve(&storage::data_dir()?, s.track)?;
+    }
+    let mut input = s.driver_input()?;
     input["working"] = json!(folder);
     input["bridgeBackend"] = json!("rust");
     report(
@@ -199,7 +241,7 @@ fn worker_main(s: Settings, folder: &Path) -> io::Result<i32> {
     let local = profile.directory.join(&name);
     // The GP manifest binds its adjacent cache to the other profile files.
     let mut candidates = Vec::new();
-    if s.track == Track::Misano {
+    if !bootstrap::included() && s.track == Track::Misano {
         candidates.push(storage::data_dir()?.join("scene-cache").join(&name));
     }
     candidates.push(local);
@@ -207,6 +249,7 @@ fn worker_main(s: Settings, folder: &Path) -> io::Result<i32> {
         .into_iter()
         .find(|f| scene_key.matches(f))
         .ok_or_else(|| {
+            if bootstrap::included() {return io::Error::other("The installed game does not match the built-in circuit data. Check the game version and installation folder.");}
             io::Error::other(format!(
                 "Missing or outdated scene. Put the matching {name} in the {} profile folder.",
                 s.track.label()
@@ -215,27 +258,14 @@ fn worker_main(s: Settings, folder: &Path) -> io::Result<i32> {
     input["scene"] = json!(cache);
     let grid = profile.directory.join("race-start");
     if profile.departures.len() != 24
-        || !grid.join("grid-reference").is_dir()
-        || !grid
-            .join("original-grid-physics.private.jsonl.gz")
-            .is_file()
-        || !grid
-            .join("original-formation-slot-rules.private.jsonl.gz")
-            .is_file()
+        || !reference_files::is_dir(grid.join("grid-reference"))
+        || !reference_files::is_file(grid.join("original-grid-physics.private.jsonl.gz"))
+        || !reference_files::is_file(grid.join("original-formation-slot-rules.private.jsonl.gz"))
     {
         return Err(io::Error::other(format!(
             "Missing {} driver or short formation reference files.",
             s.track.label()
         )));
-    }
-    if s.check_profile_only {
-        report(
-            folder,
-            "profile-ready",
-            json!({"track":s.track,"profileBackend":"rust","sceneSource":"cache",
-                  "checkpointSlot":profile.car_id,"modelSlot":profile.model_slot,"drivers":profile.departures.len()}),
-        )?;
-        return Ok(0);
     }
     input["preparedProfile"] = serde_json::to_value(profile)?;
     let mut child = Command::new(app_folder()?.join("driver.exe"))
@@ -243,15 +273,33 @@ fn worker_main(s: Settings, folder: &Path) -> io::Result<i32> {
         .creation_flags(0x08000000)
         .stdin(Stdio::piped())
         .spawn()?;
-    if let Err(error) = serde_json::to_writer(child.stdin.take().unwrap(), &input) {
+    let mut send_input = || -> io::Result<()> {
+        let mut pipe = child.stdin.take().unwrap();
+        if bootstrap::included() {
+            reference_files::send(&mut pipe, bootstrap::PACK)?;
+        }
+        serde_json::to_writer(pipe, &input)?;
+        Ok(())
+    };
+    if let Err(error) = send_input() {
         let _ = child.kill();
         let _ = child.wait();
-        return Err(error.into());
+        return Err(error);
     }
     let code = child.wait()?.code().unwrap_or(1);
     let last = fs::read(folder.join("status.json"))
         .ok()
         .and_then(|data| serde_json::from_slice(&data).ok());
+    if s.check_profile_only
+        && code == 0
+        && !last.as_ref().is_some_and(|v: &Value| {
+            v["phase"] == "profile-ready" || v["phase"] == "stopped" || worker_failure(v).is_some()
+        })
+    {
+        return Err(io::Error::other(
+            "The Game Engine did not finish its offline check.",
+        ));
+    }
     Ok(
         if code == 0 && last.as_ref().and_then(worker_failure).is_some() {
             1
@@ -312,6 +360,19 @@ pub fn headless() -> io::Result<i32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn no_connection_data_reaches_the_driver_during_setup() {
+        let mut settings = Settings::setup("game".into(), Track::Misano, Default::default());
+        settings.password = "test-only".to_string();
+        let input = settings.driver_input().unwrap();
+        assert_eq!(input["checkProfileOnly"], true);
+        for key in ["host", "tcp", "udp", "password", "count"] {
+            assert!(input.get(key).is_none());
+        }
+        settings.check_profile_only = false;
+        assert_eq!(settings.driver_input().unwrap()["password"], "test-only");
+        assert!(settings.validate().is_err());
+    }
     #[test]
     fn only_known_profile_ids_round_trip_on_the_wire() {
         let mut settings = json!({"host":"127.0.0.1","tcp":9232,"udp":9231,"count":1,

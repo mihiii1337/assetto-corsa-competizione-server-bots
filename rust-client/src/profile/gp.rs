@@ -1,9 +1,9 @@
 //! Verify the prepared Nürburgring GP folder before using its pit references.
 use super::{bad, check_header, file_hash, json, physics_file, rows, sibling, Track};
+use crate::reference_files;
 use serde::Deserialize;
 use std::{
     collections::BTreeMap,
-    fs::File,
     io,
     path::{Path, PathBuf},
 };
@@ -42,7 +42,7 @@ impl Manifest {
 
 pub(super) fn verify(dir: &Path, base: &Path, flying: &Path, grid: &Path) -> io::Result<PathBuf> {
     let mut manifest: Manifest =
-        serde_json::from_reader(File::open(dir.join("provenance.private.json"))?)?;
+        serde_json::from_reader(reference_files::open(dir.join("provenance.private.json"))?)?;
     if manifest.version != 1 || manifest.track != TRACK {
         return Err(bad("Invalid Nürburgring GP profile manifest."));
     }

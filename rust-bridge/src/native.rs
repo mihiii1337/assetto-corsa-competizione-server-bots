@@ -4,6 +4,10 @@ mod clock;
 mod grid;
 pub mod independent;
 mod join;
+#[cfg(feature = "game")]
+#[allow(dead_code)]
+#[path = "../../reference_files.rs"]
+mod reference_files;
 mod roster;
 mod schedule;
 mod submission;

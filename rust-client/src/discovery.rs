@@ -108,6 +108,9 @@ pub(super) fn detect(p: &mut Preferences) {
             p.game = game;
         }
     }
+    if super::bootstrap::included() {
+        return;
+    }
     if let Ok(root) = data_dir() {
         suggest_profiles(p, &root);
     }
@@ -115,25 +118,32 @@ pub(super) fn detect(p: &mut Preferences) {
 
 // Use file markers only. Do not read the game, saves or scene in the UI loop.
 pub(super) fn status(p: &Preferences) -> &'static str {
+    status_for(p, super::bootstrap::included())
+}
+
+fn status_for(p: &Preferences, included: bool) -> &'static str {
     if !game_ready(p) {
         return "Select game";
     }
     if !has_line(Path::new(&p.game), p.track) {
         return "Check circuit";
     }
+    if included {
+        return "Local files found";
+    }
     if p.folder().is_empty() {
-        return "Select profile";
+        return "Setup required";
     }
     let dir = profile::directory(Path::new(p.folder()), p.track);
     if !dir.join("drivers.private.json").is_file()
         || (p.track == Track::Nurburgring && !dir.join("provenance.private.json").is_file())
     {
-        return "Select profile";
+        return "Setup required";
     }
     if !scene_exists(&dir, p.track, data_dir().ok().as_deref()) {
         return "Check cache";
     }
-    "Check profile"
+    "Local files found"
 }
 
 #[cfg(test)]
@@ -187,11 +197,12 @@ mod tests {
             track: Track::Nurburgring,
             ..Preferences::default()
         };
-        assert_eq!(status(&prefs), "Select game");
+        assert_eq!(status_for(&prefs, false), "Select game");
         prefs.game = exe.to_str().unwrap().to_owned();
-        assert_eq!(status(&prefs), "Check circuit");
+        assert_eq!(status_for(&prefs, false), "Check circuit");
         prefs.track = Track::Misano;
-        assert_eq!(status(&prefs), "Select profile");
+        assert_eq!(status_for(&prefs, true), "Local files found");
+        assert_eq!(status_for(&prefs, false), "Setup required");
         prefs.track = Track::Nurburgring;
         let gp = lane.with_file_name("nurburgring");
         fs::create_dir(&gp).unwrap();
@@ -200,11 +211,11 @@ mod tests {
         fs::create_dir_all(profile.join("checkpoint")).unwrap();
         fs::write(profile.join("drivers.private.json"), []).unwrap();
         prefs.nurburgring_runtime = profile.to_str().unwrap().to_owned();
-        assert_eq!(status(&prefs), "Select profile");
+        assert_eq!(status_for(&prefs, false), "Setup required");
         fs::write(profile.join("provenance.private.json"), []).unwrap();
-        assert_eq!(status(&prefs), "Check cache");
+        assert_eq!(status_for(&prefs, false), "Check cache");
         fs::write(profile.join(Track::Nurburgring.cache()), []).unwrap();
-        assert_eq!(status(&prefs), "Check profile");
+        assert_eq!(status_for(&prefs, false), "Local files found");
         fs::remove_dir_all(dir).unwrap();
     }
 

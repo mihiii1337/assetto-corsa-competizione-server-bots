@@ -120,7 +120,7 @@ fn floor_hit(p: Vector, a: Vector, b: Vector, c: Vector) -> Option<(f64, Vector)
 }
 impl Reference {
     pub(super) fn road_frames(&self, path: &Path) -> Result<Vec<Frame>> {
-        let file = fs::File::open(path).map_err(|_| INVALID)?;
+        let file = reference_files::open(path).map_err(|_| INVALID)?;
         let input = BufReader::new(MultiGzDecoder::new(file).take(512 * 1024 * 1024));
         let road: Cached = serde_json::from_reader(input).map_err(|_| INVALID)?;
         let entries = rows(&self.race["officialTiming"], "entryList")?;

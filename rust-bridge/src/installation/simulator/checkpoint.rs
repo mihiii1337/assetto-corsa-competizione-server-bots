@@ -2,6 +2,7 @@
 use super::*;
 use crate::{
     checkpoint_json::game_json,
+    reference_files::read,
     vehicle::*,
     world::{WorldBuilder, WorldEntry},
 };
@@ -124,18 +125,17 @@ impl Saved {
             .filter(|s| !s.is_empty() && s.as_bytes().iter().all(u8::is_ascii_digit))
             .ok_or(INVALID)?;
         let race = format!("{number}R.json");
-        let header =
-            game_json(&fs::read(parent.join(format!("{number}H.json"))).map_err(|_| INVALID)?)
-                .map_err(|_| INVALID)?;
+        let header = game_json(&read(parent.join(format!("{number}H.json"))).map_err(|_| INVALID)?)
+            .map_err(|_| INVALID)?;
         if header["trackName"] != circuit.name() || header["sessionType"] != "Qualifying" {
             return Err(INVALID);
         }
         let manifest: BTreeMap<String, String> = serde_json::from_slice(
-            &fs::read(root.join("driver-checkpoint-hashes.private.json")).map_err(|_| INVALID)?,
+            &read(root.join("driver-checkpoint-hashes.private.json")).map_err(|_| INVALID)?,
         )
         .map_err(|_| INVALID)?;
         let bound = |p: &Path, key: &str| -> Result<Json> {
-            let bytes = fs::read(p).map_err(|_| INVALID)?;
+            let bytes = read(p).map_err(|_| INVALID)?;
             if manifest.get(key) != Some(&format!("{:x}", Sha256::digest(&bytes))) {
                 return Err(INVALID);
             }

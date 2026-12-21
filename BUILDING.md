@@ -4,7 +4,7 @@ The [Windows release](README.md#first-start) contains 25 measured layouts for **
 
 | Build | Data for server sessions |
 | --- | --- |
-| [Full launcher](#build-and-test-the-full-launcher) | The default script builds both engines without circuit measurements. Use **Local circuits** with your own files. Add `-CircuitFolder` at build time to include 25 layouts. **Game Engine** always requires the installed game and a compatible profile and cache. |
+| [Full launcher](#build-and-test-the-full-launcher) | The default script builds both engines without circuit measurements. Use **Local circuits** with your own files. Add `-CircuitFolder` at build time to include 25 layouts. **Game Engine** requires the installed game and compatible reference data. You can [include the data in a local build](#build-with-local-game-engine-data). |
 | [Independent Windows app](#build-the-independent-windows-app) | Supply your own measurements. This package has no game worker. |
 | [Offline viewer](#build-the-offline-race) or [standalone driver](#build-the-standalone-driver) | Use the test circuits or your own data. These builds do not require a game or a server for offline tests. |
 
@@ -121,9 +121,23 @@ The [compiler](rust-client/examples/pack_layouts.rs) validates each set, then co
 
 Extract the ZIP to a separate writable directory. Keep the `engine` folder next to `Server Bots.exe`. Open the launcher, select **Native Engine**, select a circuit and open **Offline race**. The app saves settings and run files in `data/` next to the executable. Keep the build cache, ZIP, measurements and `data/` folder out of Git.
 
+## Build with local Game Engine data
+
+Use this option only for a private copy. You must have both complete reference sets and the matching game installation on the build computer. The packer checks the file list and package metadata. It records SHA-256 values for the installed packages. It does not copy the game executable or game packages.
+
+```powershell
+.\Build-Portable.ps1 -OutputPath .\dist\local.zip -UnicornDll 'D:\Tools\unicorn.dll' -LocalReferenceFolder 'D:\Local\profiles' -GameFolder 'D:\Games\Assetto Corsa Competizione' -CircuitFolder 'D:\Local\circuits'
+```
+
+The reference folder must contain only `misano` and `nurburgring`. Each folder must contain its own scene. See the [file list](rust-client/examples/pack_references.rs). Do not put unrelated files in either folder. The option for the 25 Native Engine layouts is independent of the Game Engine data.
+
+Keep the local ZIP, EXE and build cache private. Compression does not prevent extraction. Do not commit the inputs, the binary pack or build products. Omit `-LocalReferenceFolder` and `-GameFolder` for a build without private game data. The script checks the output mode before it creates the ZIP.
+
+The launcher reads the pack in memory. The driver receives it through a local pipe. Both check the game version and circuit data. If the package timestamps change, the app can verify the package contents. This can take longer.
+
 ## Existing Misano profiles
 
-Select **Game Engine** and **Misano** on **Session**. Open **Game setup** and select the profile folder. The following layout describes an existing Misano reference set. See [Nürburgring GP](docs/gp-profile.md) for the extra inputs and checks for that layout. Profile generation is tracked in [issue #5](https://github.com/mihiii1337/assetto-corsa-competizione-server-bots/issues/5).
+Select **Game Engine** and **Misano** on **Session**. If necessary, open **Game setup** and select the game installation. To select a reference folder manually, open **Advanced**. The following layout describes an existing Misano reference set. See [Nürburgring GP](docs/gp-profile.md) for the extra inputs and checks for that layout. Profile generation is tracked in [issue #5](https://github.com/mihiii1337/assetto-corsa-competizione-server-bots/issues/5).
 
 ```text
 misano/
@@ -141,7 +155,17 @@ misano/
   misano.private.json.gz        or in data/scene-cache/ next to the app
 ```
 
-Each save uses a matching set of header, physics and race JSON files. The launcher checks the profile against the executable, the racing line, package metadata and checkpoint hashes. Run **Check profile** after changing your installation.
+Each save uses a matching set of header, physics and race JSON files. The launcher checks the profile against the executable, the racing line, package metadata and checkpoint hashes. Select **Run setup** after you change your installation.
+
+To test automatic setup from PowerShell, use the extracted launcher. Replace the sample game path with your local folder. Use `nurburgring` for the GP circuit.
+
+```powershell
+$game = 'D:\Games\Assetto Corsa Competizione'
+$process = Start-Process -FilePath '.\Server Bots.exe' -ArgumentList "--setup-game `"$game`" misano" -Wait -PassThru
+$process.ExitCode
+```
+
+The command uses the built-in data if available. Otherwise it uses the portable data folder. It ignores manual profile overrides. It does not start a server session. Exit code 0 indicates that the offline check passed. See `data/runs/` for the status and log files.
 
 ## Optional integration tests
 

@@ -4,6 +4,8 @@ param(
     [Parameter(Mandatory, ParameterSetName='Garage')][string]$UnicornDll,
     [Parameter(Mandatory, ParameterSetName='Independent')][switch]$Independent,
     [Parameter(ParameterSetName='Garage')][string]$CircuitFolder,
+    [Parameter(ParameterSetName='Garage')][string]$LocalReferenceFolder,
+    [Parameter(ParameterSetName='Garage')][string]$GameFolder,
     [string]$BuildCache
 )
 $ErrorActionPreference = 'Stop'
@@ -20,8 +22,10 @@ $stage = Join-Path $env:TEMP ('accd-portable-' + [guid]::NewGuid().ToString('N')
 $flags = $env:CARGO_ENCODED_RUSTFLAGS
 $oldPath = $env:PATH
 $oldPack = $env:SERVER_BOTS_LAYOUT_PACK
+$oldReferences = $env:SERVER_BOTS_LOCAL_PACK
 try {
     $env:SERVER_BOTS_LAYOUT_PACK = $null
+    $env:SERVER_BOTS_LOCAL_PACK = $null
     $package = Join-Path $stage 'package'
     $engine = Join-Path $package 'engine'
     [IO.Directory]::CreateDirectory($package) | Out-Null
@@ -54,6 +58,15 @@ try {
         if ($LASTEXITCODE) { throw 'Circuit data compilation failed.' }
         $env:SERVER_BOTS_LAYOUT_PACK = $pack
     }
+    if ($LocalReferenceFolder) {
+        if (!$GameFolder) { throw 'Set GameFolder to the installation used to prepare the reference files.' }
+        $gameRoot = (Resolve-Path -LiteralPath $GameFolder).Path
+        $references = (Resolve-Path -LiteralPath $LocalReferenceFolder).Path
+        $privatePack = Join-Path $stage 'references.bin'
+        & cargo run --quiet --locked --release --manifest-path (Join-Path $PSScriptRoot 'rust-client/Cargo.toml') --target-dir $clientTarget --example pack_references -- $references $privatePack $gameRoot
+        if ($LASTEXITCODE) { throw 'Local Game Engine data compilation failed.' }
+        $env:SERVER_BOTS_LOCAL_PACK = $privatePack
+    }
     foreach ($item in $items) {
         $allowed += $item.dest
         $crateTarget = Join-Path $buildTarget $item.crate
@@ -62,6 +75,13 @@ try {
         Copy-Item -LiteralPath (Join-Path $crateTarget "release/$($item.bin).exe") -Destination (Join-Path $package $item.dest)
     }
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot $readme) -Destination (Join-Path $package 'README.txt')
+    if ($LocalReferenceFolder) {
+        Add-Content -LiteralPath (Join-Path $package 'README.txt') -Encoding utf8 -Value @(
+            '', 'Local build', 'This copy of Server Bots.exe contains private Game Engine inputs.',
+            'Keep the EXE and ZIP private. Do not upload them.',
+            'Select the installed game. You do not need a separate profile folder.'
+        )
+    }
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'LICENSE') -Destination (Join-Path $package 'LICENSE.txt')
     & cargo run --quiet --locked --release --manifest-path (Join-Path $PSScriptRoot 'rust-client/Cargo.toml') --target-dir $clientTarget --example release_notices -- (Join-Path $package 'THIRD-PARTY.txt') @noticeOptions
     if ($LASTEXITCODE) { throw 'Third-party notice generation failed.' }
@@ -69,6 +89,11 @@ try {
     foreach ($program in $items.dest) {
         $launch = Start-Process -FilePath (Join-Path $package $program) -WorkingDirectory $package -ArgumentList '--self-test' -WindowStyle Hidden -Wait -PassThru
         if ($launch.ExitCode -ne 0) { throw "Self-test failed for $program." }
+    }
+    if (!$Independent) {
+        $expected = if ($LocalReferenceFolder) { '--check-local-pack' } else { '--check-no-local-pack' }
+        $check = Start-Process -FilePath (Join-Path $package 'Server Bots.exe') -WorkingDirectory $package -ArgumentList $expected -WindowStyle Hidden -Wait -PassThru
+        if ($check.ExitCode -ne 0) { throw 'The local Game Engine data does not match the build options.' }
     }
     if ($CircuitFolder) {
         $check = Start-Process -FilePath (Join-Path $package 'Server Bots.exe') -WorkingDirectory $package -ArgumentList '--check-circuits' -WindowStyle Hidden -Wait -PassThru
@@ -81,6 +106,7 @@ try {
     Get-FileHash -LiteralPath $output -Algorithm SHA256
 } finally {
     $env:SERVER_BOTS_LAYOUT_PACK = $oldPack
+    $env:SERVER_BOTS_LOCAL_PACK = $oldReferences
     $env:PATH = $oldPath
     $env:CARGO_ENCODED_RUSTFLAGS = $flags
     $parent = [IO.Path]::GetFullPath($env:TEMP).TrimEnd('\')

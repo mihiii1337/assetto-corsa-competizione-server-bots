@@ -5,17 +5,17 @@ This experimental **Game Engine** profile requires a prepared scene cache. The b
 ## Select the profile
 
 1. Stop the bot session. On **Session**, select **Game Engine**.
-2. Select **Change circuit** and **Nürburgring GP**. Open **Game setup**. Select your game installation. Use **Choose folder** to open the folder that contains `drivers.private.json` for that circuit. Keep the two circuit profiles in separate folders.
-3. Select **Check profile**. This operation reads files on this computer. It does not connect to a server.
+2. Select **Change circuit** and **Nürburgring GP**. If necessary, open **Game setup** and select the game folder. A build with embedded data starts the offline test without a reference folder.
+3. Wait for the offline test with 24 cars. For builds without embedded data, open **Advanced** and select **Choose folder**. Select the folder with `drivers.private.json` for this circuit. To repeat the test, select **Run setup**.
 4. Before a private test, check that the server uses `nurburgring`. The `nurburgring_24h` layout needs different data. Check that public lobby registration is off.
 
 The app stores the last selection and the two folder paths separately. The circuit selector is locked while the session runs. Changing the circuit in the app does not change the track on the server.
 
-If you have no saved GP folder, the app looks for the manifest and scene cache in `data/profiles/nurburgring/` next to `Server Bots.exe`. You must still check the profile before a test.
+If you have no saved GP folder, the app looks for the manifest and scene cache in `data/profiles/nurburgring/` next to `Server Bots.exe`. A build with embedded data always uses its internal records.
 
 ## Required local data
 
-Use an existing set of measurements from the same installation. The source and packages contain no profiles. The launcher does not record these measurements or build the scene cache.
+Use an existing set of measurements from the same installation. The source files and the public v0.1.0 package contain no profiles. The launcher does not record these measurements or build the scene cache.
 
 | Input | Purpose |
 | --- | --- |

@@ -85,8 +85,9 @@ impl Files {
             return Err(INVALID);
         }
         let load = |kind: char, digest: Option<&str>| -> Result<Json> {
-            let data = fs::read(path.with_file_name(format!("{prefix}{kind}.json")))
-                .map_err(|_| INVALID)?;
+            let data =
+                crate::reference_files::read(path.with_file_name(format!("{prefix}{kind}.json")))
+                    .map_err(|_| INVALID)?;
             if digest.is_some_and(|d| d != format!("{:x}", Sha256::digest(&data))) {
                 return Err(INVALID);
             }
@@ -120,7 +121,7 @@ impl Starts {
     }
     pub(super) fn load(base: &Saved, file: &Path, early: &Path) -> Result<Self> {
         let root = file.parent().and_then(Path::parent).ok_or(INVALID)?;
-        let read = |name: &str| fs::read(root.join(name)).map_err(|_| INVALID);
+        let read = |name: &str| crate::reference_files::read(root.join(name)).map_err(|_| INVALID);
         let index: Index =
             serde_json::from_slice(&read("pit-starts.private.json")?).map_err(|_| INVALID)?;
         let map: Map =

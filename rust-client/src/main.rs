@@ -1,10 +1,14 @@
 #![windows_subsystem = "windows"]
 use assetto_corsa_competizione_server_bots::{icon, native_options, offline, ICON};
 mod appearance;
+mod bootstrap;
 mod circuits;
 mod cockpit;
 mod discovery;
 mod profile;
+#[allow(dead_code)]
+#[path = "../../reference_files.rs"]
+mod reference_files;
 mod session;
 use appearance::*;
 
@@ -165,10 +169,7 @@ fn portable_preferences(dir: &Path, original: &Preferences) -> Preferences {
         (Track::Misano, &mut p.runtime),
         (Track::Nurburgring, &mut p.nurburgring_runtime),
     ] {
-        if ["profiles", "stock-mesh-local/tracks"]
-            .iter()
-            .any(|base| Path::new(value) == dir.join(base).join(track.id()))
-        {
+        if Path::new(value) == dir.join("profiles").join(track.id()) {
             value.clear();
         }
     }
@@ -209,10 +210,11 @@ fn game_ready(p: &Preferences) -> bool {
             .is_some_and(|n| n.eq_ignore_ascii_case("AC2-Win64-Shipping.exe"))
 }
 fn runtime_ready(p: &Preferences) -> bool {
-    !p.folder().is_empty()
-        && profile::directory(Path::new(p.folder()), p.track)
-            .join("drivers.private.json")
-            .is_file()
+    bootstrap::included()
+        || !p.folder().is_empty()
+            && profile::directory(Path::new(p.folder()), p.track)
+                .join("drivers.private.json")
+                .is_file()
 }
 fn profile_selector(ui: &mut egui::Ui, heading: &str, track: &mut Track, idle: bool) {
     ui.horizontal(|ui| {
@@ -320,11 +322,11 @@ impl Garage {
         if self.worker.is_some() || self.page == Page::Offline {
             return;
         }
-        if !game_ready(&self.prefs) || !runtime_ready(&self.prefs) {
+        if !game_ready(&self.prefs) || (!check && !runtime_ready(&self.prefs)) {
             self.page = Page::Setup;
             self.feedback(
                 format!(
-                    "Select the installed game and the {} profile, then check the profile.",
+                    "Select the installed game to set up {}.",
                     self.prefs.track.label()
                 ),
                 true,
@@ -333,6 +335,13 @@ impl Garage {
         }
         let p = &self.prefs;
         let settings = (|| -> io::Result<Settings> {
+            if check {
+                return Ok(Settings::setup(
+                    p.game.clone().into(),
+                    p.track,
+                    p.folder().into(),
+                ));
+            }
             Ok(Settings {
                 host: p
                     .host
@@ -353,13 +362,9 @@ impl Garage {
                 track: p.track,
                 game: p.game.clone().into(),
                 runtime: p.folder().into(),
-                password: if check {
-                    String::new()
-                } else {
-                    self.passwords.garage.clone()
-                },
+                password: self.passwords.garage.clone(),
                 trace_misano_bmw: p.track == Track::Misano && p.trace_bmw,
-                check_profile_only: check,
+                check_profile_only: false,
             })
         })();
         match settings.and_then(|s| {
@@ -373,7 +378,10 @@ impl Garage {
                 self.checking = check;
                 self.feedback(
                     if check {
-                        format!("Checking the {} profile…", self.prefs.track.label())
+                        format!(
+                            "Preparing {} and testing physics offline…",
+                            self.prefs.track.label()
+                        )
                     } else {
                         "Starting bots…".to_owned()
                     },
@@ -400,12 +408,23 @@ impl Garage {
                 let check = self.checking;
                 self.worker.take();
                 self.checking = false;
+                if check {
+                    discovery::detect(&mut self.prefs);
+                    if !self.quitting && (!s.success() || self.state["phase"] != "profile-ready") {
+                        self.state["setupFailed"] = true.into();
+                        self.page = Page::Setup;
+                    }
+                }
                 if let Some(reason) = session::worker_failure(&self.state) {
                     self.feedback(reason, true)
                 } else if s.success() {
                     self.feedback(
                         if check && self.state["phase"] == "profile-ready" {
-                            format!("{} profile check passed.", self.prefs.track.label())
+                            format!(
+                                "{} ready   /   24 cars   /   {:.0} Hz",
+                                self.prefs.track.label(),
+                                self.state["measuredHz"].as_f64().unwrap_or_default()
+                            )
                         } else if check {
                             "Profile check stopped.".to_owned()
                         } else {
@@ -502,78 +521,155 @@ impl Garage {
             ui.set_min_width(ui.available_width());caption(ui,if busy{"Waiting for the first driver update…"}else{"Connected bots and their lap times appear here when a session is running."});});
         }
     }
-    fn setup(&mut self, ui: &mut egui::Ui) {
+    fn check_installation(&mut self) {
+        self.desk.game = true;
+        self.prefs.game_engine = true;
+        self.passwords = Passwords::default();
+        self.state = serde_json::Value::Null;
+        self.last_run = None;
+        discovery::detect(&mut self.prefs);
+        if !game_ready(&self.prefs) {
+            self.page = Page::Setup;
+            self.feedback(
+                "Select the folder that contains AC2 or select AC2-Win64-Shipping.exe.",
+                true,
+            );
+        } else {
+            self.launch(true);
+        }
+    }
+    fn setup_card(&mut self, ui: &mut egui::Ui) {
         let busy = self.worker.is_some();
+        ui.set_min_width(ui.available_width());
+        let before = self.prefs.track;
+        self.profile_heading(ui, "Game Engine");
+        let mut check = before != self.prefs.track;
+        ui.add_space(6.);
+        caption(
+            ui,
+            "Installation   /   Select the folder that contains AC2.",
+        );
+        ui.add_enabled_ui(!busy, |ui| {
+            ui.horizontal(|ui| {
+                let w = (ui.available_width() - 240.).max(100.);
+                if ui
+                    .add(
+                        egui::TextEdit::singleline(&mut self.prefs.game)
+                            .desired_width(w)
+                            .hint_text("Game executable"),
+                    )
+                    .changed()
+                {
+                    self.state = serde_json::Value::Null;
+                    self.feedback("", false);
+                }
+                if smallbtn(ui, "Select game folder") {
+                    if let Some(dir) = rfd::FileDialog::new().pick_folder() {
+                        self.prefs.game = bootstrap::executable(&dir).display().to_string();
+                        check = true;
+                    }
+                }
+                if smallbtn(ui, "Select EXE") {
+                    if let Some(p) = rfd::FileDialog::new()
+                        .add_filter("Game executable", &["exe"])
+                        .pick_file()
+                    {
+                        self.prefs.game = p.display().to_string();
+                        check = true;
+                    }
+                }
+            });
+            ui.add_space(6.);
+            ui.horizontal(|ui| {
+                if primary(ui, "Run setup") {
+                    check = true;
+                }
+                caption(
+                    ui,
+                    "Check local files and run 24 cars offline. This can take a minute.",
+                );
+            });
+        });
+        if busy && self.checking {
+            ui.horizontal(|ui| {
+                ui.spinner();
+                ui.label(match self.state["phase"].as_str().unwrap_or_default() {
+                    "preparing-game" => "Preparing local session files…",
+                    "checking-track" => "Checking the installation and circuit…",
+                    _ => "Loading the Game Engine and checking the physics rate…",
+                });
+                if smallbtn(ui, "Cancel") {
+                    self.stop();
+                }
+            });
+        } else if !busy
+            && !self.issue
+            && self.state["phase"] == "profile-ready"
+            && primary(ui, "Go to session")
+        {
+            self.page = Page::Session;
+        } else if !busy && self.issue && smallbtn(ui, "Use Native Engine") {
+            self.desk.game = false;
+            self.prefs.game_engine = false;
+            self.circuits.select(self.prefs.track.id().to_owned());
+            self.page = Page::Session;
+            self.feedback("", false);
+        }
+        ui.add_space(8.);
+        caption(
+            ui,
+            if bootstrap::included() {
+                "Circuit data is built in. No profile folder is required."
+            } else {
+                "This build needs compatible local reference files. Your game files stay unchanged."
+            },
+        );
+        ui.add_enabled_ui(!busy, |ui| {
+            ui.collapsing("Advanced", |ui| self.advanced_setup(ui, &mut check));
+        });
+        if check && !busy {
+            self.check_installation();
+        }
+    }
+    fn advanced_setup(&mut self, ui: &mut egui::Ui, check: &mut bool) {
+        if !bootstrap::included() {
+            caption(ui, "Leave this empty for automatic setup. To use another recording, select its folder with drivers.private.json.");
+            ui.horizontal(|ui| {
+                let w = (ui.available_width() - 202.).max(100.);
+                if ui
+                    .add(egui::TextEdit::singleline(self.prefs.folder_mut()).desired_width(w))
+                    .changed()
+                {
+                    self.state = serde_json::Value::Null;
+                    self.feedback("", false);
+                }
+                if smallbtn(ui, "Choose folder") {
+                    if let Some(p) = rfd::FileDialog::new().pick_folder() {
+                        *self.prefs.folder_mut() = p.display().to_string();
+                        *check = true;
+                    }
+                }
+                if smallbtn(ui, "Auto") {
+                    self.prefs.folder_mut().clear();
+                    *check = true;
+                }
+            });
+        }
+        if self.prefs.track == Track::Misano {
+            ui.checkbox(
+                &mut self.prefs.trace_bmw,
+                "Record BMW #28 corner diagnostics",
+            );
+        }
+        if smallbtn(ui, "Save settings") {
+            self.save()
+        }
+    }
+    fn setup(&mut self, ui: &mut egui::Ui) {
         frame(Color32::WHITE, 16)
             .stroke(Stroke::new(1.0_f32, LINE))
-            .show(ui, |ui| {
-                ui.set_min_width(ui.available_width());
-                self.profile_heading(ui, "Game & track data");
-                ui.add_enabled_ui(!busy, |ui| {
-                    ui.horizontal(|ui| {
-                        caption(ui, "Licensed game installation · AC2-Win64-Shipping.exe");
-                        if smallbtn(ui, "Select game folder") {
-                            if let Some(dir) = rfd::FileDialog::new().pick_folder() {
-                                self.prefs.game = dir
-                                    .join("AC2/Binaries/Win64/AC2-Win64-Shipping.exe")
-                                    .display()
-                                    .to_string();
-                                discovery::detect(&mut self.prefs);
-                            }
-                        }
-                    });
-                    ui.horizontal(|ui| {
-                        let w = (ui.available_width() - 110.).max(100.);
-                        ui.add(egui::TextEdit::singleline(&mut self.prefs.game).desired_width(w));
-                        if smallbtn(ui, "Browse…") {
-                            if let Some(p) = rfd::FileDialog::new()
-                                .add_filter("Game executable", &["exe"])
-                                .pick_file()
-                            {
-                                self.prefs.game = p.display().to_string();
-                                discovery::detect(&mut self.prefs);
-                            }
-                        }
-                    });
-                    caption(
-                        ui,
-                        &format!(
-                            "{} profile · folder containing drivers.private.json",
-                            self.prefs.track.label()
-                        ),
-                    );
-                    ui.horizontal(|ui| {
-                        let w = (ui.available_width() - 110.).max(100.);
-                        ui.add(
-                            egui::TextEdit::singleline(self.prefs.folder_mut()).desired_width(w),
-                        );
-                        if smallbtn(ui, "Choose folder") {
-                            if let Some(p) = rfd::FileDialog::new().pick_folder() {
-                                *self.prefs.folder_mut() = p.display().to_string();
-                            }
-                        }
-                    });
-                    if self.prefs.track == Track::Misano {
-                        ui.checkbox(
-                            &mut self.prefs.trace_bmw,
-                            "Record BMW #28 corner diagnostics",
-                        );
-                    } else {
-                        caption(
-                            ui,
-                            "Keep nurburgring.private.json.gz in the selected profile folder.",
-                        );
-                    }
-                    ui.horizontal(|ui| {
-                        if primary(ui, "Check profile") {
-                            self.launch(true)
-                        }
-                        if smallbtn(ui, "Save settings") {
-                            self.save()
-                        }
-                    });
-                });
-            });
+            .show(ui, |ui| self.setup_card(ui));
+
         ui.add_space(12.);
         title(ui, "Local files");
         caption(ui, "data/ next to Server Bots.exe");
@@ -585,6 +681,9 @@ impl Garage {
                 ("circuits/", "Your local measurements for the Native Engine"),
                 ("scene-cache/", "Optional Misano cache"),
             ] {
+                if bootstrap::included() && matches!(file, "profiles/" | "scene-cache/") {
+                    continue;
+                }
                 ui.monospace(file);
                 ui.label(desc);
                 ui.end_row();
@@ -594,7 +693,10 @@ impl Garage {
             self.open_dir(data_dir())
         }
         ui.add_space(8.);
-        caption(ui, "Each circuit has its own local profile folder.");
+        caption(
+            ui,
+            "Keep this folder private. It contains local game and session data.",
+        );
     }
 }
 impl eframe::App for Garage {
@@ -660,7 +762,7 @@ impl eframe::App for Garage {
                     .auto_shrink([false, false])
                     .show(ui, |ui| {
                         title(ui,"Game setup");
-                        caption(ui,"Use the installed game and a matching local profile. The Native Engine needs neither.");
+                        caption(ui,"Select your installation. The app checks the selected circuit automatically.");
                         ui.add_space(6.);
                         self.setup(ui);
                         if !self.note.is_empty() {
@@ -682,12 +784,41 @@ fn main() -> eframe::Result<()> {
     match mode.as_deref() {
         Some("--offline") => return offline::run_cli(false, env::args_os().skip(2)),
         Some("--offline-self-test") => return offline::run_cli(true, env::args_os().skip(2)),
+        Some("--check-local-pack" | "--check-no-local-pack") => {
+            let expected = mode.as_deref() == Some("--check-local-pack");
+            std::process::exit(i32::from(expected != bootstrap::included()));
+        }
         Some("--check-circuits") => {
             use assetto_corsa_competizione_server_bots::catalog;
             if !catalog::included() || catalog::check().is_err() {
                 std::process::exit(1)
             }
             return Ok(());
+        }
+        Some("--setup-game") => {
+            let args = env::args_os().skip(2).collect::<Vec<_>>();
+            let [dir, track] = args.as_slice() else {
+                std::process::exit(2)
+            };
+            let track = match track.to_str() {
+                Some("misano") => Track::Misano,
+                Some("nurburgring") => Track::Nurburgring,
+                _ => std::process::exit(2),
+            };
+            let Ok(dir) = std::path::absolute(Path::new(dir)) else {
+                std::process::exit(2)
+            };
+            let game = bootstrap::executable(&dir);
+            let result = Worker::launch(Settings::setup(game, track, PathBuf::new())).and_then(
+                |mut worker| {
+                    let success = worker.process.wait()?.success();
+                    Ok(success
+                        && worker
+                            .status()
+                            .is_some_and(|s| s["phase"] == "profile-ready"))
+                },
+            );
+            std::process::exit(if matches!(result, Ok(true)) { 0 } else { 1 })
         }
         Some("--worker") => std::process::exit(session::run_worker().unwrap_or_else(|e| {
             eprintln!("Worker failed: {e}");
@@ -698,7 +829,8 @@ fn main() -> eframe::Result<()> {
             1
         })),
         Some("--self-test") => {
-            if icon().rgba.len() != 64 * 64 * 4
+            if (bootstrap::included() && bootstrap::check_pack().is_err())
+                || icon().rgba.len() != 64 * 64 * 4
                 || session::app_folder().is_err()
                 || assetto_corsa_competizione_server_bots::catalog::check().is_err()
             {

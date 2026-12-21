@@ -20,6 +20,8 @@ struct Identity {
 }
 #[derive(Deserialize)]
 pub(crate) struct Cache {
+    #[serde(skip)]
+    embedded: bool,
     identity: Identity,
     scene: Scene,
 }
@@ -72,9 +74,11 @@ pub(crate) fn read(
     circuit: Circuit,
     expected: Option<&[String; 4]>,
 ) -> Result<Cache> {
-    let file = fs::File::open(cache).map_err(|_| INVALID)?;
+    let file = crate::reference_files::open(cache).map_err(|_| INVALID)?;
     let reader = BufReader::new(GzDecoder::new(file).take(512 * 1024 * 1024));
-    let Cache { identity, scene } = serde_json::from_reader(reader).map_err(|_| INVALID)?;
+    let Cache {
+        identity, scene, ..
+    } = serde_json::from_reader(reader).map_err(|_| INVALID)?;
     if identity.version != 1
         || identity.track != circuit.name()
         || identity.checkpoints.len() != 4
@@ -93,7 +97,11 @@ pub(crate) fn read(
             return Err(INVALID);
         }
     }
-    Ok(Cache { identity, scene })
+    Ok(Cache {
+        identity,
+        scene,
+        embedded: crate::reference_files::embedded(cache),
+    })
 }
 
 #[cfg(test)]
@@ -110,14 +118,25 @@ pub(crate) fn restore(
     engine: u64,
     track: u64,
 ) -> Result<BTreeMap<i32, Json>> {
-    let Cache { identity, scene } = cache;
+    let Cache {
+        identity,
+        scene,
+        embedded,
+    } = cache;
     let content = game.ancestors().nth(3).ok_or(INVALID)?.join("Content");
-    if fs::canonicalize(identity.install).map_err(|_| INVALID)?
-        != fs::canonicalize(game).map_err(|_| INVALID)?
+    if !embedded
+        && fs::canonicalize(identity.install).map_err(|_| INVALID)?
+            != fs::canonicalize(game).map_err(|_| INVALID)?
     {
         return Err(INVALID);
     }
-    verify_packages(&content, &identity.packages)?;
+    if verify_packages(&content, &identity.packages).is_err()
+        && (!embedded
+            || !crate::reference_files::package_match(&content.join("Paks"), &identity.track)
+                .map_err(|_| INVALID)?)
+    {
+        return Err(INVALID);
+    }
     let blob = fs::read(
         content
             .join("Cache")
