@@ -526,21 +526,17 @@ impl Garage {
         self.state = serde_json::Value::Null;
         self.last_run = None;
         discovery::detect(&mut self.prefs);
-        if !game_ready(&self.prefs) {
-            self.page = Page::Setup;
-            self.feedback(
-                "Select the folder that contains AC2 or select AC2-Win64-Shipping.exe.",
-                true,
-            );
-        } else {
-            self.launch(true);
-        }
+        self.launch(true);
     }
     fn setup_card(&mut self, ui: &mut egui::Ui) {
         let busy = self.worker.is_some();
         ui.set_min_width(ui.available_width());
         let before = self.prefs.track;
         self.profile_heading(ui, "Game Engine");
+        let Ok(embedded) = bootstrap::embedded(self.prefs.track) else {
+            self.feedback(bootstrap::INVALID_INDEX, true);
+            return;
+        };
         let mut check = before != self.prefs.track;
         ui.add_space(6.);
         caption(
@@ -616,21 +612,23 @@ impl Garage {
         ui.add_space(8.);
         caption(
             ui,
-            if bootstrap::embedded(self.prefs.track) {
+            if embedded {
                 "This circuit has built-in reference data."
             } else {
                 "This circuit needs a local profile. Select its folder in Advanced."
             },
         );
         ui.add_enabled_ui(!busy, |ui| {
-            ui.collapsing("Advanced", |ui| self.advanced_setup(ui, &mut check));
+            ui.collapsing("Advanced", |ui| {
+                self.advanced_setup(ui, &mut check, embedded)
+            });
         });
         if check && !busy {
             self.check_installation();
         }
     }
-    fn advanced_setup(&mut self, ui: &mut egui::Ui, check: &mut bool) {
-        if !bootstrap::embedded(self.prefs.track) {
+    fn advanced_setup(&mut self, ui: &mut egui::Ui, check: &mut bool, embedded: bool) {
+        if !embedded {
             caption(ui, &format!("Put the profile in data/profiles/{}/ for automatic setup or select the folder that contains drivers.private.json.", self.prefs.track.id()));
             ui.horizontal(|ui| {
                 let w = (ui.available_width() - 202.).max(100.);
@@ -679,7 +677,9 @@ impl Garage {
                 ("circuits/", "Your local measurements for the Native Engine"),
                 ("scene-cache/", "Optional Misano cache"),
             ] {
-                if file == "scene-cache/" && bootstrap::embedded(Track::Misano) {
+                if file == "scene-cache/"
+                    && !matches!(bootstrap::embedded(Track::Misano), Ok(false))
+                {
                     continue;
                 }
                 ui.monospace(file);
@@ -784,7 +784,9 @@ fn main() -> eframe::Result<()> {
         Some("--offline-self-test") => return offline::run_cli(true, env::args_os().skip(2)),
         Some("--check-local-pack" | "--check-no-local-pack") => {
             let expected = mode.as_deref() == Some("--check-local-pack");
-            std::process::exit(i32::from(expected != bootstrap::included()));
+            std::process::exit(i32::from(
+                !bootstrap::included().is_ok_and(|found| found == expected),
+            ));
         }
         Some("--check-circuits") => {
             use assetto_corsa_competizione_server_bots::catalog;
@@ -814,6 +816,9 @@ fn main() -> eframe::Result<()> {
                             .is_some_and(|s| s["phase"] == "profile-ready"))
                 },
             );
+            if let Err(error) = &result {
+                eprintln!("Game setup failed: {error}");
+            }
             std::process::exit(if matches!(result, Ok(true)) { 0 } else { 1 })
         }
         Some("--worker") => std::process::exit(session::run_worker().unwrap_or_else(|e| {
@@ -825,7 +830,7 @@ fn main() -> eframe::Result<()> {
             1
         })),
         Some("--self-test") => {
-            if (bootstrap::included() && bootstrap::check_pack().is_err())
+            if bootstrap::check_pack().is_err()
                 || icon().rgba.len() != 64 * 64 * 4
                 || session::app_folder().is_err()
                 || assetto_corsa_competizione_server_bots::catalog::check().is_err()

@@ -436,12 +436,13 @@ impl Garage {
                         for (key, name) in choices {
                             let entry = if self.desk.game {
                                 if let Some(track) = Track::from_id(key) {
-                                    let source = if bootstrap::embedded(track) {
-                                        "Built in"
-                                    } else if self.prefs.folder_for(track).is_empty() {
-                                        "Profile required"
-                                    } else {
-                                        "Local folder"
+                                    let source = match bootstrap::embedded(track) {
+                                        Err(_) => discovery::Status::InvalidIndex.label(),
+                                        Ok(true) => "Built in",
+                                        Ok(false) if self.prefs.folder_for(track).is_empty() => {
+                                            "Profile required"
+                                        }
+                                        Ok(false) => "Local folder",
                                     };
                                     format!("{name}   ·   {source}")
                                 } else {

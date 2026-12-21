@@ -62,10 +62,11 @@ GAME ENGINE
 Game Engine requires a compatible, licensed installation of Assetto Corsa
 Competizione and Windows Hypervisor Platform. Tests used version 1.10.4.
 The v0.1.1 Windows release includes a minimized reference cache in
-Server Bots.exe for Misano and experimental Nürburgring GP. You do not
-need a separate profile folder.
+Server Bots.exe for Misano and experimental Nürburgring GP. Local builds
+can include different circuits. Check the source in Change circuit.
+Only circuits marked Built in can run without a local profile folder.
 
-1. Select Session and Game Engine. Select Misano or Nürburgring GP.
+1. Select Session and Game Engine. Select the circuit for your session.
    If the app finds your game, it starts the check automatically.
 2. If necessary, open Game setup. Use Select game folder to open
    the folder that contains AC2.
@@ -76,8 +77,10 @@ need a separate profile folder.
 5. Use Add driver or Remove driver and select a race number. Select Stop
    session to disconnect the group. The server stays online.
 
-If you build from source without the cache, supply your own records.
-In Game setup, open Advanced and use Choose folder to select the profile.
+For each circuit without a built-in profile, put your complete profile
+in data/profiles/<id>/ next to Server Bots.exe. Use the server circuit ID
+for <id>. To select a different location, open Game setup, select Advanced
+and use Choose folder.
 
 The tests used ACCD. Compatibility with the official dedicated server
 remains unverified. Server Bots is independent of ACCD and Assetto Corsa
@@ -103,7 +106,7 @@ second storage location. The driver password stays in memory.
 
 data/settings.json         Server, ports, bot count, circuit and file paths
 data/circuits/             Optional local measurements
-data/profiles/             Optional misano and nurburgring profile folders
+data/profiles/<id>/        Local Game Engine profile for one circuit
 data/scene-cache/          Alternative location for the Misano scene cache
 data/opponent-models/      Optional local vehicle references
 data/runs/                 Game Engine logs, status and diagnostics

@@ -107,7 +107,7 @@ impl Settings {
         if self.track != Track::Misano && self.trace_misano_bmw {
             return Err(io::Error::other("BMW #28 diagnostics require Misano."));
         }
-        if bootstrap::embedded(self.track)
+        if bootstrap::embedded(self.track)?
             || (self.runtime.as_os_str().is_empty() && self.check_profile_only)
         {
             return Ok(());
@@ -131,7 +131,7 @@ pub struct Worker {
 }
 impl Worker {
     pub fn launch(mut s: Settings) -> io::Result<Self> {
-        if bootstrap::embedded(s.track) {
+        if bootstrap::embedded(s.track)? {
             s.runtime.clear();
         } else if s.runtime.as_os_str().is_empty() && !s.check_profile_only {
             s.runtime = bootstrap::disk_folder(&storage::data_dir()?, s.track)?;
@@ -222,8 +222,8 @@ fn report(folder: &Path, phase: &str, extras: Value) -> io::Result<()> {
 }
 
 fn worker_main(mut s: Settings, folder: &Path) -> io::Result<i32> {
+    let embedded = bootstrap::embedded(s.track)?;
     s.validate()?;
-    let embedded = bootstrap::embedded(s.track);
     if embedded || s.runtime.as_os_str().is_empty() {
         report(folder, "preparing-game", json!({"track":s.track}))?;
         s.runtime = bootstrap::resolve(&storage::data_dir()?, s.track)?;

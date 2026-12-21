@@ -79,7 +79,9 @@ try {
         Add-Content -LiteralPath (Join-Path $package 'README.txt') -Encoding utf8 -Value @(
             '', 'Local build', 'This copy of Server Bots.exe contains private Game Engine inputs.',
             'Keep the EXE and ZIP private. Do not upload them.',
-            'Select the installed game. You do not need a separate profile folder.'
+            'Select the installed game. Check the source in Change circuit.',
+            'Only circuits marked Built in can run without a local profile folder.',
+            'For each other circuit, supply a complete profile in data/profiles/<id>/.'
         )
     }
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'LICENSE') -Destination (Join-Path $package 'LICENSE.txt')
