@@ -800,6 +800,10 @@ impl Panel {
         let mut remove = None;
         if let Some(cars) = self.state["cars"].as_array() {
             let editable = self.can_change() && cars.len() > 1;
+            let final_order = self.state["serverResults"] == true;
+            if final_order {
+                ui.strong("Server results");
+            }
             frame(Color32::WHITE, 12)
                 .stroke(Stroke::new(1_f32, LINE))
                 .show(ui, |ui| {
@@ -816,8 +820,8 @@ impl Panel {
                                 } else {
                                     "Pit box"
                                 },
-                                "Stage",
-                                "km/h",
+                                if final_order { "Position" } else { "Stage" },
+                                if final_order { "Change" } else { "km/h" },
                                 "Laps",
                                 "Best lap",
                             ] {
@@ -830,16 +834,21 @@ impl Panel {
                             for car in cars {
                                 ui.label(format!("#{}", car["number"]));
                                 ui.label(car["slot"].to_string());
-                                ui.label(
-                                    car["stage"]
-                                        .as_str()
-                                        .or(self.state["phase"].as_str())
-                                        .unwrap_or("–"),
-                                );
-                                ui.monospace(format!(
-                                    "{:.1}",
-                                    car["speedKmh"].as_f64().unwrap_or(0.)
-                                ));
+                                if final_order {
+                                    ui.strong(car["position"].to_string());
+                                    ui.monospace(place_change(car));
+                                } else {
+                                    ui.label(
+                                        car["stage"]
+                                            .as_str()
+                                            .or(self.state["phase"].as_str())
+                                            .unwrap_or("–"),
+                                    );
+                                    ui.monospace(format!(
+                                        "{:.1}",
+                                        car["speedKmh"].as_f64().unwrap_or(0.)
+                                    ));
+                                }
                                 ui.label(car["completed"].to_string());
                                 ui.monospace(
                                     car["bestMs"]
@@ -870,6 +879,14 @@ impl Panel {
                 "The grid, speed and times appear here when the server sends the session clock.",
             );
         }
+    }
+}
+
+fn place_change(car: &Value) -> String {
+    match (car["slot"].as_i64(), car["position"].as_i64()) {
+        (Some(grid), Some(place)) if grid != place => format!("{:+}", grid - place),
+        (Some(_), Some(_)) => "0".into(),
+        _ => "–".into(),
     }
 }
 
@@ -1057,6 +1074,17 @@ mod tests {
             thread::sleep(Duration::from_millis(1));
             panel.poll();
         }
+    }
+
+    #[test]
+    fn show_places_gained_from_the_race_grid() {
+        for (position, change) in [(1, "+3"), (4, "0"), (9, "-5")] {
+            assert_eq!(
+                place_change(&serde_json::json!({"slot":4,"position":position})),
+                change
+            );
+        }
+        assert_eq!(place_change(&serde_json::json!({"slot":4})), "–");
     }
 
     #[test]

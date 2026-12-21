@@ -148,7 +148,15 @@ Use these controls when the pit lane is open in practice or qualifying. They are
 
 If the server refuses the new connection, the other drivers continue. The app does not retry. It waits up to 12 seconds for the first UDP heartbeat. An unexpected TCP disconnect or a missing heartbeat for 10 seconds on an active car stops the group.
 
-Use one group for one race. The server can end overtime early. If the next session starts before the group has all race results, the app disconnects the group. Check the results on the server. Start a new group in practice or qualifying for the next event.
+### Read the race results
+
+Use one group for one race. Start a new group in practice or qualifying for the next event.
+
+A server can end overtime when all drivers finish. The app reads the final order from the first connection in the group. It checks the session index, session type, car IDs and race numbers. It discards the tables from earlier sessions. When the app gets a matching result, it stops the group. It does not wait for the scheduled deadline.
+
+**Server results** shows your cars in the order from the server. **Grid** gives the starting slot. **Position** includes cars from other groups. **Change** gives the number of places gained (+) or lost (−) from the grid. **Laps** and **Best lap** come from the same result. A blank time mark means that the server supplied no valid best time.
+
+If the local race ends first, the app waits up to two seconds for the result. It sends no more motion or lap messages. If there is no supported result, use the server file to check the order. The last local times do not confirm the finish order. A session change before the local finish without a matching result still causes an error.
 
 ### Check the countdown
 
@@ -171,6 +179,8 @@ cargo test --locked --profile release-test --manifest-path rust-bridge/Cargo.tom
 ```
 
 Check that one test passed in each terminal. The test checks the time in each motion packet before transmission. It uses the clock for heartbeat replies. It also checks that the sample time has passed. Compare the grid slots, lap times and three sector times with the server results.
+
+To require a server result, set `$env:BOT_TEST_RESULTS = '1'` before you run the test. This option also enables the finish check. Allow time for all cars to set a valid lap. Check the `Server results` line against the saved race file. Compare each car by race number. With two groups, the position numbers in one group can have gaps. Remove the variable after the test.
 
 A server warning about a future timestamp can include a clock correction. If this occurs, compare the packet time with the server time before and after the correction. A delay in the first update after a clock reset can affect later corrections. See [issue #141](https://github.com/mihiii1337/assetto-corsa-competizione-server-bots/issues/141).
 

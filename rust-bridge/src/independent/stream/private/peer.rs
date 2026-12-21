@@ -70,10 +70,39 @@ pub(super) struct Peer {
     pub grid: Option<Vec<u8>>,
     pub schedule: Option<(Schedule, Vec<u8>)>,
     pub sequence: u8,
+    pub results: Option<(u8, Vec<crate::roster::RaceRow>)>,
     incoming: Receiver<Vec<u8>>,
     tcp: TcpStream,
     udp: UdpSocket,
 }
+// A server can issue the final order just after the last local tick.
+// Do not send another update or enter a new session during this wait.
+fn wait_for_results(
+    input: &Receiver<Vec<u8>>,
+    index: u8,
+    stop: &std::sync::atomic::AtomicBool,
+    deadline: Instant,
+) -> Option<Vec<crate::roster::RaceRow>> {
+    while !stop.load(std::sync::atomic::Ordering::Relaxed) {
+        let remaining = deadline.checked_duration_since(Instant::now())?;
+        match input.recv_timeout(remaining.min(Duration::from_millis(20))) {
+            Ok(frame) if frame.first() == Some(&0x3e) => {
+                if let Ok(rows) = crate::roster::race_results(&frame, index) {
+                    return Some(rows);
+                }
+            }
+            Ok(frame) => {
+                if Schedule::decode(&frame).is_some_and(|c| c.kind != 10 || c.index != index) {
+                    break;
+                }
+            }
+            Err(mpsc::RecvTimeoutError::Timeout) => continue,
+            Err(mpsc::RecvTimeoutError::Disconnected) => break,
+        }
+    }
+    None
+}
+
 impl Drop for Peer {
     fn drop(&mut self) {
         let _ = self.tcp.shutdown(Shutdown::Both);
@@ -145,7 +174,7 @@ impl Peer {
                     if packet.is_empty() || input.read_exact(&mut packet).is_err() {
                         break;
                     }
-                    if matches!(packet[0], 40 | 63) && tx.send(packet).is_err() {
+                    if matches!(packet[0], 40 | 62 | 63) && tx.send(packet).is_err() {
                         break;
                     }
                 }
@@ -161,11 +190,25 @@ impl Peer {
             grid: None,
             schedule: None,
             sequence: 0,
+            results: None,
             tcp,
             udp,
             incoming,
         })
     }
+    pub fn final_order(
+        &self,
+        index: u8,
+        stop: &std::sync::atomic::AtomicBool,
+    ) -> Option<Vec<crate::roster::RaceRow>> {
+        wait_for_results(
+            &self.incoming,
+            index,
+            stop,
+            Instant::now() + Duration::from_secs(2),
+        )
+    }
+
     pub fn poll(
         &mut self,
         ping: bool,
@@ -182,6 +225,20 @@ impl Peer {
         for _ in 0..64 {
             match self.incoming.try_recv() {
                 Ok(frame) if frame[0] == 63 => self.grid = Some(frame),
+                Ok(frame) if frame[0] == 0x3e => {
+                    // The first connection supplies the group clock and final order.
+                    let Some((clock, _)) = &self.schedule else {
+                        continue;
+                    };
+                    if outside.is_none() || clock.kind != 10 || clock.present & 8 == 0 {
+                        continue;
+                    }
+                    if let Ok(rows) = crate::roster::race_results(&frame, clock.index) {
+                        self.results = Some((clock.index, rows));
+                        // A new clock or a disconnect can follow in the same batch.
+                        return Ok(true);
+                    }
+                }
                 Ok(frame) => {
                     let clock = Schedule::decode(&frame)
                         .ok_or_else(|| io::Error::other("Invalid session clock."))?;
@@ -309,6 +366,38 @@ mod entry;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn collect_a_late_result_only_until_stop_deadline_or_the_next_clock() {
+        use std::sync::atomic::AtomicBool;
+        let (tx, rx) = mpsc::channel();
+        let mut result = vec![0x3e, 1];
+        let mut header = [0; 23];
+        header[18] = 10;
+        result.extend(header);
+        result.extend([0, 0, 0, 0, 0, 1, 1, 0]); // One car. No best sectors.
+        result.extend([9, 0, 45, 0]);
+        result.extend([0; 30]); // Rest of record, including empty arrays.
+        result.extend([1, 0]);
+        let mut next = vec![0; 32];
+        next[0] = 0x28;
+        next[1] = 1;
+        next[27] = 4;
+        tx.send(next).unwrap();
+        tx.send(vec![0x3e, 0]).unwrap();
+        tx.send(result).unwrap();
+        let until = Instant::now() + Duration::from_secs(2);
+        let stop = AtomicBool::new(false);
+        assert!(wait_for_results(&rx, 0, &stop, until).is_none());
+        assert!(wait_for_results(&rx, 0, &AtomicBool::new(true), until).is_none());
+        assert!(
+            wait_for_results(&rx, 0, &stop, Instant::now() - Duration::from_millis(1)).is_none()
+        );
+        drop(tx);
+        let rows = wait_for_results(&rx, 0, &stop, until).unwrap();
+        assert_eq!((rows[0].id, rows[0].number), (9, 45));
+        assert!(wait_for_results(&rx, 0, &stop, until).is_none());
+    }
 
     #[test]
     fn accept_a_new_number_and_reject_conflicting_assignments() {

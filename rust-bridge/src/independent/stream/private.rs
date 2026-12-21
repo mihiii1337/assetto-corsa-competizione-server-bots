@@ -135,7 +135,7 @@ impl PrivateSession {
         };
         let mut outside = Outside::default();
         outside.set_local(peers.iter().map(|p| p.car.local_car()).collect());
-        let mut field = None;
+        let mut field: Option<Active<'_>> = None;
         let mut locations = updates::Locations::default();
         let mut state = Run::default();
         let mut ping = origin;
@@ -145,8 +145,34 @@ impl PrivateSession {
         while !stop.load(Ordering::Relaxed) {
             let heartbeat = Instant::now() >= ping;
             let mut ready = true;
-            for (i, p) in peers.iter_mut().enumerate() {
-                ready &= p.poll(heartbeat, origin, (i == 0).then_some(&mut outside))?;
+            let ended = state.finished && state.kind == 10;
+            let results = if ended {
+                peers[0]
+                    .final_order(state.index, stop)
+                    .map(|rows| (state.index, rows))
+            } else {
+                for (i, p) in peers.iter_mut().enumerate() {
+                    ready &= p.poll(heartbeat, origin, (i == 0).then_some(&mut outside))?;
+                    if p.results.is_some() {
+                        break;
+                    }
+                }
+                peers[0].results.take()
+            };
+            if let (Some(active), Some((index, rows))) = (field.as_ref(), results) {
+                if let Some(mut row) = state.server_finish(
+                    index,
+                    &rows,
+                    &active.session().entries,
+                    peers.iter().map(|p| p.car),
+                )? {
+                    roster.status(&mut row);
+                    report(row);
+                    return Ok(());
+                }
+            }
+            if ended {
+                break;
             }
             if heartbeat {
                 ping = Instant::now() + Duration::from_secs(1);
@@ -217,9 +243,6 @@ impl PrivateSession {
             if cmd["op"] == "pitclock" {
                 wait_for_traffic(&mut field);
             }
-            if state.finished && state.kind == 10 {
-                break;
-            }
         }
         Ok(())
     }
@@ -270,6 +293,43 @@ struct Run {
     grid: Option<Vec<u8>>,
 }
 impl Run {
+    // The server can close overtime before the local deadline. Use its
+    // final standings, including the positions of cars from other groups.
+    // Do not replay lap or motion events on this last notification.
+    fn server_finish(
+        &self,
+        index: u8,
+        rows: &[crate::roster::RaceRow],
+        entries: &[Entry],
+        assignments: impl Iterator<Item = crate::independent::Assignment>,
+    ) -> io::Result<Option<Value>> {
+        if self.kind != 10 || self.index != index || self.seen & 8 == 0 {
+            return Ok(None);
+        }
+        let mut cars = Vec::new();
+        for car in assignments {
+            let result = rows
+                .iter()
+                .find(|r| r.id == car.car_id && r.number == car.number)
+                .ok_or_else(|| {
+                    io::Error::other(format!("Check the server result for car #{}.", car.number))
+                })?;
+            let entry = entries
+                .iter()
+                .find(|e| e.number == car.number)
+                .ok_or_else(|| io::Error::other("Check the final grid."))?;
+            cars.push(
+                json!({"number":car.number,"slot":entry.slot,"position":result.position,
+                "completed":result.laps,"bestMs":result.best_ms}),
+            );
+        }
+        cars.sort_by_key(|r| r["position"].as_u64());
+        Ok(Some(
+            json!({"session":"race","phase":"ended","epoch":self.epoch,"tick":self.tick,
+            "connected":0,"laps":[],"cars":cars,"serverResults":true}),
+        ))
+    }
+
     // The server can end overtime early. Its next session can arrive
     // before our final tick. A group must not enter a second event.
     fn needs_start(&self, index: u8, kind: u8) -> io::Result<bool> {
@@ -517,6 +577,96 @@ mod trials {
     }
 
     #[test]
+    fn accept_only_matching_race_results_and_keep_absolute_positions() {
+        use crate::{independent::Assignment, roster::RaceRow};
+        let run = Run {
+            kind: 10,
+            index: 2,
+            seen: 63,
+            epoch: 3,
+            tick: 44000,
+            ..Run::default()
+        };
+        let first = Assignment {
+            number: 40,
+            car_id: 7,
+            slot: 1,
+            model: 35,
+            udp_port: 1,
+            connection_id: 11,
+        };
+        let second = Assignment {
+            number: 11,
+            car_id: 9,
+            slot: 2,
+            connection_id: 12,
+            ..first
+        };
+        let entries = [
+            Entry {
+                number: 40,
+                slot: 3,
+            },
+            Entry {
+                number: 11,
+                slot: 4,
+            },
+        ];
+        let mut rows = [
+            RaceRow {
+                id: 20,
+                number: 5,
+                position: 1,
+                best_ms: Some(61000),
+                laps: 9,
+            },
+            RaceRow {
+                id: 9,
+                number: 11,
+                position: 2,
+                best_ms: Some(62000),
+                laps: 8,
+            },
+            RaceRow {
+                id: 7,
+                number: 40,
+                position: 3,
+                best_ms: None,
+                laps: 2,
+            },
+        ];
+        let end = |state: &Run, data: &[RaceRow]| {
+            state.server_finish(2, data, &entries, [first, second].into_iter())
+        };
+        let report = end(&run, &rows).unwrap().unwrap();
+        assert_eq!(
+            report["cars"],
+            json!([
+                {"number":11, "slot":4, "position":2, "bestMs":62000, "completed":8},
+                {"number":40, "slot":3, "position":3, "bestMs":null, "completed":2}
+            ])
+        );
+        assert_eq!(report["phase"], "ended");
+        assert_eq!(report["connected"], 0);
+        assert_eq!(report["laps"], json!([]));
+        for (kind, index, seen) in [(4, 2, 63), (10, 1, 63), (10, 2, 7)] {
+            let state = Run {
+                kind,
+                index,
+                seen,
+                ..Run::default()
+            };
+            assert!(end(&state, &rows).unwrap().is_none());
+        }
+        assert!(end(&run, &rows[..2]).is_err());
+        rows[1].number = 40;
+        assert!(end(&run, &rows).is_err());
+        rows[1].number = 11;
+        rows[1].id = 70;
+        assert!(end(&run, &rows).is_err());
+    }
+
+    #[test]
     fn stop_at_a_new_session_after_the_race_flag() {
         let mut run = Run::default();
         assert!(run.needs_start(0, 0).unwrap());
@@ -658,7 +808,9 @@ mod trials {
         };
         let stop = AtomicBool::new(false);
         let mut previous = String::new();
-        let finish = std::env::var_os("BOT_TEST_FINISH").is_some();
+        let require_results = std::env::var_os("BOT_TEST_RESULTS").is_some();
+        let finish = require_results || std::env::var_os("BOT_TEST_FINISH").is_some();
+        let mut received = false;
         let mut ended = false;
         let mut green = false;
         let mut timed = std::collections::BTreeSet::new();
@@ -676,6 +828,22 @@ mod trials {
                         timed.insert(lap["number"].as_u64().unwrap());
                     }
                 }
+                if row["serverResults"] == true {
+                    assert!(!received);
+                    received = true;
+                    let cars = row["cars"].as_array().unwrap();
+                    assert_eq!(cars.len(), usize::from(count));
+                    let mut position = 0;
+                    for car in cars {
+                        let place = car["position"].as_u64().unwrap();
+                        assert!(place > position);
+                        position = place;
+                        assert!(timed.contains(&car["number"].as_u64().unwrap()));
+                        assert!(car["completed"].as_u64().unwrap() > 0);
+                        assert!(car["bestMs"].as_u64().unwrap() > 0);
+                    }
+                    println!("Server results {}", row["cars"]);
+                }
                 ended |= row["session"] == "race" && row["phase"] == "ended";
                 if !finish && timed.len() == usize::from(count) {
                     stop.store(true, Ordering::Relaxed);
@@ -684,6 +852,7 @@ mod trials {
             .unwrap();
         assert!(green);
         assert!(!finish || ended);
+        assert!(!require_results || received, "No final server standings.");
         assert_eq!(timed.len(), usize::from(count));
     }
 }
