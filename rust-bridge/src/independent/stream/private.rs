@@ -410,9 +410,11 @@ impl Run {
             ..
         } = *clock;
         if peers.iter().any(|p| {
-            !p.schedule
-                .as_ref()
-                .is_some_and(|(c, _)| c.index == index && c.kind == kind)
+            p.pit_ended
+                || !p
+                    .schedule
+                    .as_ref()
+                    .is_some_and(|(c, _)| c.index == index && c.kind == kind)
         }) {
             return Ok(None);
         }

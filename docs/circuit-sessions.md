@@ -171,7 +171,7 @@ When the pit lane is open in practice or qualifying, the app can remove one or m
 
 **Last disconnect** shows the simulation step, race numbers and reason for the most recent loss. The app does not reconnect the drivers. Check the server before you use **Add bot**. A disconnect message does not confirm a request to add or remove a driver.
 
-The group stops if all connections fail. It also stops if an active driver loses the connection before the pit lane opens, at a session change, from the flag or during a race. An invalid session clock still stops the group.
+The group stops if all connections fail. It also stops if an active driver loses the connection before the pit lane opens, at a session change, from the flag or during a race. The app waits for the next session clock after it receives the results for practice or qualifying. An invalid session clock still stops the group.
 
 If the server restarts the same session or resets the weekend, check the circuit and start a new group. The app stops the previous group even if the session index stays the same.
 

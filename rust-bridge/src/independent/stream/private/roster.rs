@@ -239,7 +239,8 @@ fn can_change(state: &Run, active: &Active<'_>, peers: &[Peer]) -> bool {
 }
 
 fn same_session(peer: &Peer, index: u8, kind: u8) -> bool {
-    peer.grid.is_none()
+    !peer.pit_ended
+        && peer.grid.is_none()
         && peer
             .schedule
             .as_ref()

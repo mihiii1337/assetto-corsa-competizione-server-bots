@@ -70,6 +70,7 @@ pub(super) struct Peer {
     pub plan: StartPlan,
     pub grid: Option<Vec<u8>>,
     pub schedule: Option<(Schedule, Vec<u8>)>,
+    pub pit_ended: bool,
     pub sequence: u8,
     pub results: Option<(u8, Vec<crate::roster::RaceRow>)>,
     incoming: Receiver<Vec<u8>>,
@@ -94,7 +95,9 @@ fn wait_for_results(
                 }
             }
             Ok(frame) => {
-                if Schedule::decode(&frame).is_some_and(|c| c.kind != 10 || c.index != index) {
+                if !Schedule::decode(&frame)
+                    .is_some_and(|c| c.kind == 10 && c.index == index && c.present != 0)
+                {
                     break;
                 }
             }
@@ -202,6 +205,7 @@ impl Peer {
             plan,
             grid: None,
             schedule: None,
+            pit_ended: false,
             sequence: 0,
             results: None,
             tcp,
@@ -255,6 +259,15 @@ impl Peer {
                     let Some((clock, _)) = &self.schedule else {
                         continue;
                     };
+                    // The result count includes all sessions through the
+                    // current index. An empty table only clears the display.
+                    if matches!(clock.kind, 0 | 4)
+                        && frame
+                            .get(1)
+                            .is_some_and(|&count| count.checked_sub(1) == Some(clock.index))
+                    {
+                        self.pit_ended = true;
+                    }
                     if outside.is_none() || clock.kind != 10 || clock.present & 8 == 0 {
                         continue;
                     }
@@ -278,6 +291,13 @@ impl Peer {
                         return Err(io::Error::other(
                             "The server restarted the session. Start a new group.",
                         ));
+                    }
+                    if self
+                        .schedule
+                        .as_ref()
+                        .is_none_or(|(s, _)| s.index != clock.index)
+                    {
+                        self.pit_ended = false;
                     }
                     self.schedule = (clock.present != 0).then_some((clock, frame));
                 }
@@ -455,12 +475,20 @@ mod tests {
         next[0] = 0x28;
         next[1] = 1;
         next[27] = 4;
-        tx.send(next).unwrap();
-        tx.send(vec![0x3e, 0]).unwrap();
-        tx.send(result).unwrap();
+        let mut restart = vec![0; 32];
+        restart[0] = 0x28;
+        restart[27] = 10;
         let until = Instant::now() + Duration::from_secs(2);
         let stop = AtomicBool::new(false);
-        assert!(wait_for_results(&rx, 0, &stop, until).is_none());
+        for boundary in [next, restart, vec![0x40]] {
+            let (sender, receiver) = mpsc::channel();
+            sender.send(boundary).unwrap();
+            sender.send(result.clone()).unwrap();
+            assert!(wait_for_results(&receiver, 0, &stop, until).is_none());
+            assert_eq!(receiver.try_recv().unwrap(), result);
+        }
+        tx.send(vec![0x3e, 0]).unwrap();
+        tx.send(result).unwrap();
         assert!(wait_for_results(&rx, 0, &AtomicBool::new(true), until).is_none());
         assert!(
             wait_for_results(&rx, 0, &stop, Instant::now() - Duration::from_millis(1)).is_none()

@@ -39,6 +39,7 @@ fn car(slot: u8, kind: u8) -> (Peer, Server) {
         },
         grid: None,
         schedule: Some((Schedule::decode(&frame).unwrap(), frame)),
+        pit_ended: false,
         sequence: 0,
         results: None,
         incoming: read_frames(&tcp, number).unwrap(),
@@ -342,4 +343,65 @@ fn clock_frame(kind: u8) -> Vec<u8> {
     tail[18] = kind;
     frame.extend(tail);
     frame
+}
+
+fn practice_results() -> Vec<u8> {
+    let mut frame = vec![0x3e, 8];
+    for _ in 0..8 {
+        frame.extend([0; 23]);
+        frame.extend([0, 0, 0, 0, 0, 1, 1, 0]);
+        frame.extend([172, 0, 72, 0]);
+        frame.extend([0; 30]);
+        frame.extend([1, 0]);
+    }
+    let mut bytes = (frame.len() as u16).to_le_bytes().to_vec();
+    bytes.extend(frame);
+    bytes
+}
+
+#[test]
+fn stop_if_a_car_leaves_after_practice_results_before_the_new_clock() {
+    let mut sent = false;
+    let result = run(0, 2, |servers, row, _| {
+        if !sent && row["phase"] == "open" {
+            servers[1].tcp.write_all(&practice_results()).unwrap();
+            servers[1].tcp.shutdown(Shutdown::Write).unwrap();
+            sent = true;
+        }
+        row["lastDisconnect"].is_string()
+    });
+    assert!(
+        sent && result.as_ref().is_err_and(connection_lost),
+        "{result:?}"
+    );
+}
+
+#[test]
+fn open_qualifying_after_practice_results_and_a_new_clock() {
+    let mut sent = false;
+    let mut started = false;
+    run(0, 2, |servers, row, _| {
+        if !sent && row["phase"] == "open" {
+            let mut data = practice_results();
+            let mut empty = [0; 34];
+            empty[..4].copy_from_slice(&[32, 0, 40, 8]);
+            data.extend(empty);
+            let mut next = clock_frame(4);
+            next[1] = 8;
+            data.extend((next.len() as u16).to_le_bytes());
+            data.extend(next);
+            for server in servers {
+                server.tcp.write_all(&data).unwrap();
+            }
+            sent = true;
+        }
+        if row["session"] == "qualifying" && row["phase"] == "open" {
+            assert_eq!(row["epoch"], 2);
+            assert_eq!(row["connected"], 2);
+            started = true;
+        }
+        started
+    })
+    .unwrap();
+    assert!(started);
 }
