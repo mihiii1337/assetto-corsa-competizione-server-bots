@@ -3145,6 +3145,7 @@ fn avoid_extra_contact_after_a_wider_pass() {
         );
         // The first column already has a later contact on the base
         // path. Do not add a contact during the outside pass.
+        assert!(!run.hit_outside, "slot {slot}");
         if slot == 1 {
             assert!(run.contact_ticks <= 66);
             assert!(run.peak < 0.0011);
