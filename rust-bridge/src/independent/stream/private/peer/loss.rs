@@ -1,0 +1,288 @@
+//! Run the private session on loopback sockets with a fixed test clock.
+use super::super::{Roster, RosterChange};
+use super::*;
+use crate::independent::stream::ClosedCourse;
+use std::net::{Ipv4Addr, TcpListener};
+use std::sync::atomic::{AtomicBool, Ordering};
+
+struct Server {
+    tcp: TcpStream,
+    udp: UdpSocket,
+}
+
+fn car(slot: u8, kind: u8) -> (Peer, Server) {
+    let address = (Ipv4Addr::LOCALHOST, 0);
+    let listener = TcpListener::bind(address).unwrap();
+    let tcp = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+    let remote = listener.accept().unwrap().0;
+    let udp = UdpSocket::bind(address).unwrap();
+    let socket = UdpSocket::bind(address).unwrap();
+    socket.connect(udp.local_addr().unwrap()).unwrap();
+    udp.connect(socket.local_addr().unwrap()).unwrap();
+    udp.set_nonblocking(true).unwrap();
+    socket.set_nonblocking(true).unwrap();
+    let number = 70 + u16::from(slot);
+    let mut frame = vec![40, 7];
+    for value in [0_f32, 0., 0., 0., 60000., 70000.] {
+        frame.push(1);
+        frame.extend(value.to_le_bytes());
+    }
+    frame.push(0);
+    let mut tail = [0; 23];
+    tail[18] = kind;
+    frame.extend(tail);
+    let peer = Peer {
+        requested: 100 + u16::from(slot),
+        car: Assignment {
+            number,
+            slot,
+            car_id: number + 100,
+            connection_id: number + 200,
+            udp_port: socket.local_addr().unwrap().port(),
+            model: 35,
+        },
+        plan: StartPlan {
+            short_green: 100.,
+            formation_m: 150.,
+        },
+        grid: None,
+        schedule: Some((Schedule::decode(&frame).unwrap(), frame)),
+        sequence: 0,
+        results: None,
+        incoming: read_frames(&tcp, number).unwrap(),
+        tcp,
+        udp,
+        heartbeat: Heartbeat {
+            start: None,
+            last: Some(Instant::now()),
+        },
+        send_error: None,
+    };
+    (
+        peer,
+        Server {
+            tcp: remote,
+            udp: socket,
+        },
+    )
+}
+
+fn run(
+    kind: u8,
+    count: u8,
+    mut step: impl FnMut(&mut [Server], &serde_json::Value, &mpsc::Sender<RosterChange>) -> bool,
+) -> io::Result<()> {
+    let course = ClosedCourse::mixed().unwrap();
+    let (peers, mut servers): (Vec<_>, Vec<_>) = (1..=count).map(|i| car(i, kind)).unzip();
+    let config = PrivateSession {
+        host: Ipv4Addr::LOCALHOST,
+        tcp: 0,
+        udp: 0,
+        track: String::new(),
+        password: String::new(),
+        count,
+        folder: Default::default(),
+        timing: None,
+    };
+    let stop = AtomicBool::new(false);
+    let (tx, rx) = mpsc::channel();
+    let origin = Instant::now();
+    thread::scope(|scope| {
+        let mut roster = Roster::new(scope, &config, &stop, &rx, 0, origin);
+        PrivateSession::drive(&mut roster, &stop, &course, peers, origin, |row| {
+            assert!(
+                origin.elapsed() < Duration::from_secs(15),
+                "No progress: {row}"
+            );
+            if step(&mut servers, &row, &tx) {
+                stop.store(true, Ordering::Relaxed);
+            }
+        })
+    })
+}
+
+#[test]
+fn keep_the_session_clock_and_relay_after_the_first_socket_closes() {
+    let mut lost_at = 0;
+    let mut resumed = false;
+    let mut observed = false;
+    run(0, 3, |servers, row, tx| {
+        let tick = row["tick"].as_u64().unwrap_or_default();
+        if tick < 120 {
+            return false;
+        }
+        if lost_at == 0 {
+            servers[0].tcp.shutdown(Shutdown::Both).unwrap();
+            lost_at = tick;
+        }
+        let mut packet = [0; 64];
+        packet[0] = 0x1e;
+        packet[1] = 45;
+        packet[4..8].copy_from_slice(&(tick as u32).to_le_bytes());
+        packet[10..14].copy_from_slice(&800_f32.to_le_bytes());
+        servers[1].udp.send(&packet).unwrap();
+        let Some(loss) = row["lastDisconnect"].as_str() else {
+            return false;
+        };
+        assert!(loss.contains("#71"));
+        assert_eq!(row["epoch"], 1);
+        assert!(tick > lost_at);
+        assert_eq!(row["cars"][0]["number"], 72);
+        assert_eq!(row["cars"][0]["slot"], 2);
+        if !resumed {
+            assert_eq!(row["connected"], 2);
+            assert_eq!(row["rosterRevision"], 0);
+            tx.send(RosterChange::Remove {
+                epoch: 1,
+                number: 73,
+            })
+            .unwrap();
+            resumed = true;
+        } else {
+            assert_eq!(row["rosterRevision"], 1);
+            assert_eq!(row["rosterError"], false);
+            assert_eq!(row["connected"], 1);
+            observed |= row["observed"] == 1;
+        }
+        observed && tick > lost_at + 240
+    })
+    .unwrap();
+    assert!(resumed && observed);
+}
+
+#[test]
+fn keep_qualifying_with_one_heartbeat_and_two_timeouts() {
+    let mut continued = false;
+    let mut warnings = String::new();
+    run(4, 3, |servers, row, _| {
+        servers[1].udp.send(&[0x14, 0, 0, 0, 0]).unwrap();
+        if let Some(message) = row["lastDisconnect"].as_str() {
+            warnings.push_str(message);
+        }
+        if row["connected"] == 1 {
+            assert_eq!(row["session"], "qualifying");
+            assert_eq!(row["cars"][0]["number"], 72);
+            assert!(warnings.contains("#71") && warnings.contains("#73"));
+            assert!(warnings.contains("timeout"));
+            if continued {
+                return true;
+            }
+            continued = true;
+        }
+        false
+    })
+    .unwrap();
+    assert!(continued);
+}
+
+#[test]
+fn stop_on_an_invalid_clock_or_an_empty_message() {
+    for frame in [&[1, 0, 40][..], &[0, 0]] {
+        let mut sent = false;
+        let err = run(0, 2, |servers, row, _| {
+            if !sent && row["phase"] == "open" {
+                servers[1].tcp.write_all(frame).unwrap();
+                sent = true;
+            }
+            false
+        })
+        .unwrap_err();
+        assert!(sent && !connection_lost(&err), "{err}");
+    }
+}
+
+#[test]
+fn stop_if_the_last_car_or_a_car_on_hold_loses_tcp() {
+    for count in [1, 2] {
+        let mut closed = false;
+        let error = run(0, count, |servers, row, _| {
+            if !closed
+                && ((count == 1 && row["phase"] == "open") || (count == 2 && row["tick"] == 0))
+            {
+                servers[0].tcp.shutdown(Shutdown::Both).unwrap();
+                closed = true;
+            }
+            false
+        })
+        .unwrap_err();
+        assert!(closed && connection_lost(&error), "{error}");
+    }
+}
+
+#[test]
+fn defer_a_failed_write_until_the_next_poll() {
+    let (mut peer, _server) = car(1, 0);
+    peer.tcp.shutdown(Shutdown::Write).unwrap();
+    peer.send(false, &[1, 0, 1]).unwrap();
+    peer.send(true, &[42]).unwrap();
+    assert_eq!(peer.sequence, 0);
+    assert!(connection_lost(
+        &peer.poll(false, Instant::now(), None).unwrap_err()
+    ));
+}
+
+#[test]
+fn keep_motion_sequences_for_survivors_in_a_full_field() {
+    let mut counts = [0_u8; 24];
+    let mut sent = false;
+    let mut resumed = None;
+    run(4, 24, |servers, row, _| {
+        for (index, server) in servers.iter().enumerate() {
+            let mut packet = [0; 2048];
+            while let Ok(size) = server.udp.recv(&mut packet) {
+                assert!(size >= 10);
+                assert_eq!(
+                    u16::from_le_bytes([packet[3], packet[4]]),
+                    171 + index as u16
+                );
+                assert_eq!(packet[5], counts[index]);
+                counts[index] = counts[index].wrapping_add(1);
+            }
+        }
+        if !sent && row["phase"] == "open" {
+            for index in [0, 11, 23] {
+                servers[index].tcp.shutdown(Shutdown::Both).unwrap();
+            }
+            sent = true;
+        }
+        if row["connected"] == 21 {
+            let cars = row["cars"].as_array().unwrap();
+            assert_eq!(cars.len(), 21);
+            if let Some(start) = resumed {
+                for car in cars {
+                    let i = car["slot"].as_u64().unwrap() as usize - 1;
+                    assert!(![0, 11, 23].contains(&i));
+                    assert_eq!(car["number"], 71 + i);
+                    assert!(counts[i] > start);
+                }
+                return true;
+            }
+            resumed = Some(counts[1]);
+        }
+        false
+    })
+    .unwrap();
+    assert!(resumed.is_some());
+}
+
+#[test]
+fn keep_the_group_stop_when_a_grid_arrives_before_the_disconnect() {
+    let mut sent = false;
+    let err = run(4, 2, |servers, row, _| {
+        if !sent && row["phase"] == "open" {
+            servers[0].tcp.write_all(&[1, 0, 63]).unwrap();
+            servers[0].tcp.shutdown(Shutdown::Write).unwrap();
+            sent = true;
+        }
+        false
+    })
+    .unwrap_err();
+    assert!(sent && connection_lost(&err), "{err}");
+}
+
+#[test]
+fn a_race_write_error_is_immediate() {
+    let (mut peer, _server) = car(1, 10);
+    peer.tcp.shutdown(Shutdown::Write).unwrap();
+    assert!(connection_lost(&peer.send(false, &[1, 0, 1]).unwrap_err()));
+}

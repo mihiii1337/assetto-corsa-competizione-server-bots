@@ -29,6 +29,12 @@ Circuit sessions
    to connect one driver. Select Remove beside a race number to disconnect
    that driver. Wait for the result. Use Stop bots for the last driver.
 
+If a driver loses the connection
+With the pit lane open in practice or qualifying, the other drivers can
+continue. Last disconnect shows the car numbers and the cause. Check the
+server before you add a driver. The app does not reconnect automatically.
+During the race or a session change, a lost connection stops the group.
+
 Optional pit wall check
 Keep the bots stopped. Select a circuit with a complete layout.
 Select Check pit walls and open a local JSON file with measured walls.

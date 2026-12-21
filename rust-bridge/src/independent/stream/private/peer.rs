@@ -36,9 +36,9 @@ impl Heartbeat {
             {
                 Err(io::Error::other("No UDP heartbeat. Check the server port."))
             }
-            Some(last) if now.duration_since(last) >= Duration::from_secs(10) => {
-                Err(io::Error::other("Lost the server UDP heartbeat."))
-            }
+            Some(last) if now.duration_since(last) >= Duration::from_secs(10) => Err(
+                io::Error::new(io::ErrorKind::TimedOut, "Lost the server UDP heartbeat."),
+            ),
             _ => Ok(self.last.is_some()),
         }
     }
@@ -64,6 +64,7 @@ impl Heartbeat {
 
 pub(super) struct Peer {
     heartbeat: Heartbeat,
+    send_error: Option<io::Error>,
     pub requested: u16,
     pub car: Assignment,
     pub plan: StartPlan,
@@ -134,6 +135,31 @@ fn check_assignment(
     Ok(())
 }
 
+fn read_frames(tcp: &TcpStream, number: u16) -> io::Result<Receiver<Vec<u8>>> {
+    let mut input = tcp.try_clone()?;
+    let (tx, incoming) = mpsc::sync_channel(64);
+    thread::Builder::new()
+        .name(format!("field-{number}"))
+        .spawn(move || {
+            let mut length = [0; 2];
+            while input.read_exact(&mut length).is_ok() {
+                let mut packet = vec![0; usize::from(u16::from_le_bytes(length))];
+                if packet.is_empty() {
+                    // Keep a protocol error distinct from a closed socket.
+                    let _ = tx.send(packet);
+                    break;
+                }
+                if input.read_exact(&mut packet).is_err() {
+                    break;
+                }
+                if matches!(packet[0], 40 | 62 | 63) && tx.send(packet).is_err() {
+                    break;
+                }
+            }
+        })?;
+    Ok(incoming)
+}
+
 impl Peer {
     pub fn open(
         s: &PrivateSession,
@@ -163,27 +189,13 @@ impl Peer {
         tcp.set_nodelay(true)?;
         tcp.set_write_timeout(Some(Duration::from_secs(1)))?;
         udp.set_nonblocking(true)?;
-        let mut input = tcp.try_clone()?;
-        let (tx, incoming) = mpsc::sync_channel(64);
-        thread::Builder::new()
-            .name(format!("field-{}", car.number))
-            .spawn(move || {
-                let mut length = [0; 2];
-                while input.read_exact(&mut length).is_ok() {
-                    let mut packet = vec![0; usize::from(u16::from_le_bytes(length))];
-                    if packet.is_empty() || input.read_exact(&mut packet).is_err() {
-                        break;
-                    }
-                    if matches!(packet[0], 40 | 62 | 63) && tx.send(packet).is_err() {
-                        break;
-                    }
-                }
-            })?;
+        let incoming = read_frames(&tcp, car.number)?;
         Ok(Self {
             heartbeat: Heartbeat {
                 start: None,
                 last: None,
             },
+            send_error: None,
             requested: number,
             car,
             plan,
@@ -224,6 +236,12 @@ impl Peer {
         }
         for _ in 0..64 {
             match self.incoming.try_recv() {
+                Ok(frame) if frame.is_empty() => {
+                    return Err(io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        "Empty server frame.",
+                    ));
+                }
                 Ok(frame) if frame[0] == 63 => self.grid = Some(frame),
                 Ok(frame) if frame[0] == 0x3e => {
                     // The first connection supplies the group clock and final order.
@@ -248,12 +266,15 @@ impl Peer {
                 }
                 Err(mpsc::TryRecvError::Empty) => break,
                 Err(_) => {
-                    return Err(io::Error::other(format!(
-                        "Car #{} lost the connection.",
-                        self.car.number
-                    )))
+                    return Err(io::Error::new(
+                        io::ErrorKind::ConnectionAborted,
+                        format!("Car #{} lost the connection.", self.car.number),
+                    ))
                 }
             }
+        }
+        if let Some(error) = self.send_error.take() {
+            return Err(error);
         }
         let mut bytes = [0; 2048];
         for _ in 0..256 {
@@ -281,17 +302,49 @@ impl Peer {
         }
         self.heartbeat
             .ready(Instant::now())
-            .map_err(|e| io::Error::other(format!("Car #{}: {e}", self.car.number)))
+            .map_err(|e| io::Error::new(e.kind(), format!("Car #{}: {e}", self.car.number)))
     }
     pub fn send(&mut self, motion: bool, bytes: &[u8]) -> io::Result<()> {
-        if motion {
-            self.udp.send(bytes)?;
-            self.sequence = self.sequence.wrapping_add(1);
-            Ok(())
+        // A reply borrows the field. Finish the batch for the other cars
+        // and process a lost connection at the next poll boundary.
+        if self.send_error.is_some() {
+            return Ok(());
+        }
+        let sent = if motion {
+            self.udp
+                .send(bytes)
+                .map(|_| self.sequence = self.sequence.wrapping_add(1))
         } else {
             self.tcp.write_all(bytes)
+        };
+        match sent {
+            Err(e)
+                if connection_lost(&e)
+                    && self.grid.is_none()
+                    && self
+                        .schedule
+                        .as_ref()
+                        .is_some_and(|(s, _)| matches!(s.kind, 0 | 4)) =>
+            {
+                self.send_error = Some(e);
+                Ok(())
+            }
+            result => result,
         }
     }
+}
+
+pub(super) fn connection_lost(error: &io::Error) -> bool {
+    use io::ErrorKind::*;
+    matches!(
+        error.kind(),
+        ConnectionAborted
+            | ConnectionReset
+            | BrokenPipe
+            | NotConnected
+            | TimedOut
+            | ConnectionRefused
+    )
 }
 
 // Use the relay on the first socket. Do not feed the local field back
@@ -362,6 +415,8 @@ impl Outside {
 }
 #[cfg(test)]
 mod entry;
+#[cfg(test)]
+mod loss;
 
 #[cfg(test)]
 mod tests {

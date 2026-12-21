@@ -796,6 +796,9 @@ impl Panel {
                 }
             }
         });
+        if let Some(message) = self.state["lastDisconnect"].as_str() {
+            ui.colored_label(ALERT, message);
+        }
         if let Some(ctrl) = self.task.as_ref().and_then(|t| t.controls.as_ref()) {
             if self.state["rosterRevision"]
                 .as_u64()

@@ -151,11 +151,27 @@ impl PrivateSession {
                     .final_order(state.index, stop)
                     .map(|rows| (state.index, rows))
             } else {
+                let mut lost = Vec::new();
                 for (i, p) in peers.iter_mut().enumerate() {
-                    ready &= p.poll(heartbeat, origin, (i == 0).then_some(&mut outside))?;
+                    // If the first socket closed, take traffic from the first
+                    // survivor in this batch. Keep the old local ID filter.
+                    let traffic = (i == lost.len()).then_some(&mut outside);
+                    match p.poll(heartbeat, origin, traffic) {
+                        Err(e) if peer::connection_lost(&e) => lost.push((i, e)),
+                        result => ready &= result?,
+                    }
                     if p.results.is_some() {
                         break;
                     }
+                }
+                if !lost.is_empty() {
+                    if !ready || field.is_none() || lost.len() == peers.len() {
+                        return Err(lost.remove(0).1);
+                    }
+                    let active = field.as_mut().unwrap();
+                    roster.disconnect(&state, active, &mut peers, &mut outside, lost)?;
+                    locations.retain(active);
+                    publish = Instant::now();
                 }
                 peers[0].results.take()
             };
