@@ -37,6 +37,9 @@ Last disconnect shows the car numbers and the cause. The app does not
 reconnect automatically. You cannot change the driver list in a race.
 A loss on the grid, during formation, from the flag or at a session
 change stops the group.
+For a UDP heartbeat timeout, check the time since the last motion packet
+and the maximum time between local checks. See the troubleshooting steps at
+https://github.com/mihiii1337/assetto-corsa-competizione-server-bots/blob/main/docs/circuit-sessions.md#if-a-driver-loses-the-connection
 
 Optional pit wall check
 Keep the bots stopped. Select a circuit with a complete layout.
