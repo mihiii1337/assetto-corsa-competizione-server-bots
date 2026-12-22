@@ -124,9 +124,9 @@ impl StartPlan {
         // On the short COTA grid the formation marker is just behind
         // the last row. The signal is beyond the timing line. Keep the
         // same pole for a partial grid. The server still controls green.
+        // Match the three standard server zones to four decimal places.
         let staggered = expected_track == "cota"
-            && (0.87..0.89).contains(&start)
-            && (0.04..0.05).contains(&green)
+            && [start, green, end].map(|v| (v * 10_000.).round() as u32) == [8815, 454, 606]
             && (5300.0..5500.0).contains(&lap_m);
         let distance = if staggered {
             approach * lap_m - 169.5

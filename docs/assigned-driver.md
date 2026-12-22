@@ -803,7 +803,7 @@ For a partial grid with one-lap timing, the outside driver can steer away during
 
 ### Row spacing and formation speed
 
-The driver allows 9 m between rows. It uses the progress of the cars and the speed limits of both lanes to keep the rows together. An observed car that stops, leaves its row or disappears from the report cannot set the reference position of the formation.
+The driver allows 9 m between rows on the standard grid. The staggered short grid at Circuit of the Americas uses 14 m between rows. The driver uses the progress of the cars and the speed limits of both lanes to keep the rows together. An observed car that stops, leaves its row or disappears from the report cannot set the reference position of the formation.
 
 When a car crosses behind its row partner, a driver in the next row can brake first. If the front driver also brakes to keep the rows together, the two paths can meet. The front rows can temporarily keep a higher speed. Each driver still obeys the speed limit, traffic ahead and the approach to green.
 

@@ -406,6 +406,36 @@ mod tests {
     }
 
     #[test]
+    fn match_the_vacant_staggered_slot_on_the_correct_side() {
+        use crate::{
+            driver::CircuitLine,
+            dynamics::Vehicle,
+            formation::OFFSET_M,
+            test_course::{course_with_laps, LAP_M},
+        };
+        let line = CircuitLine::new(&course_with_laps(1., 4)).unwrap();
+        let lanes = [OFFSET_M, -OFFSET_M].map(|m| Lane::new(&line, m).unwrap());
+        let circuit = Circuit {
+            shift_at_m: 140. + 2. * LAP_M,
+            lap_m: LAP_M,
+        };
+        let start = 140. + LAP_M + 60.;
+        for (slot, lane, back) in [(3, 0, 17.), (4, 1, 14.)] {
+            let own = Sample::new(slot, 0, &Vehicle::default()).unwrap();
+            let mut plan = Schedule::new(None, circuit, &[own], &lanes, Some(150.), 210.);
+            plan.layout = super::super::GridLayout::Staggered;
+            let pos = lanes[lane].distance(start - back);
+            let partner = Body {
+                center: lanes[lane].line.point(pos),
+                yaw: lanes[lane].line.heading(pos),
+                ..Vehicle::default().body()
+            };
+            plan.limit(&lanes, &[partner], &[76], start, TrafficStep::Measured(&[]));
+            assert_eq!(plan.partner_report(slot).unwrap().index, 0);
+        }
+    }
+
+    #[test]
     fn keep_the_leading_row_in_view_if_green_is_delayed_by_several_laps() {
         use crate::{
             driver::CircuitLine,

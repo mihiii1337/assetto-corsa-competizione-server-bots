@@ -174,7 +174,8 @@ fn the_short_cota_grid_uses_the_marker_across_the_line() {
         .collect();
     course = ClosedCourse::from_sector_fractions(&points, 4900., [0.25, 0.67]).unwrap();
     let length = course.length_m();
-    let mut data = event("cota", [0.88, 0.045, 0.06]);
+    let zones = [0.8815, 0.0454, 0.0606];
+    let mut data = event("cota", zones);
     // Replace the track in the outer welcome too.
     let at = data.windows(12).position(|w| w == b"indianapolis").unwrap();
     data.splice(at - 2..at + 12, [4, 0, b'c', b'o', b't', b'a']);
@@ -186,7 +187,7 @@ fn the_short_cota_grid_uses_the_marker_across_the_line() {
     for (car, behind) in field.cars().iter().zip([157., 3., 0., 28., 115.]) {
         let u = ((car.station_m - course.finish_m()) / length).rem_euclid(1.);
         assert!((0.88..0.95).contains(&u));
-        assert!(((u - 0.88) * length - (169.5 - behind)).abs() < 0.01);
+        assert!(((u - f64::from(zones[0])) * length - (169.5 - behind)).abs() < 0.01);
     }
     let full = AssignedField::new(&course, &slots).unwrap();
     assert!((full.cars()[0].station_m + 99.).abs() < 0.01);
@@ -194,10 +195,10 @@ fn the_short_cota_grid_uses_the_marker_across_the_line() {
     assert!(full.cars()[2].station_m.abs() < 0.01);
 
     // Keep the default approach for other tracks and custom zones.
-    let other = event("indianapolis", [0.88, 0.045, 0.06]);
+    let other = event("indianapolis", zones);
     let normal = StartPlan::read(&other, "indianapolis", length).unwrap();
     assert!((normal.formation_m - length * 0.08).abs() < 0.01);
-    let mut custom = event("cota", [0.75, 0.95, 0.99]);
+    let mut custom = event("cota", [zones[0], zones[1], 0.061]);
     custom.splice(at - 2..at + 12, [4, 0, b'c', b'o', b't', b'a']);
     let normal = StartPlan::read(&custom, "cota", length).unwrap();
     assert!((normal.formation_m - length * 0.08).abs() < 0.01);
