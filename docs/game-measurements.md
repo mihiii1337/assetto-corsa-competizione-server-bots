@@ -48,8 +48,27 @@ The tool writes a new gzip file with a JSON report and a list of tiles. Each til
 ## Record the field and timing
 
 - [ ] Make three qualifying saves. Record the session start, the cars in their boxes and the field on track. Keep matching H, P, R and U files for each save. Match each car to its driver and box.
-- [ ] Check the last valid splits across the moving field in **one** save. Require one consistent position for each gate, with `0 < S1 < S2 < finish <= 1`. Use the measured finish even if it comes before the end of the racing line. If a gate is missing, save again when the cars are farther apart.
+- [ ] Check the last valid splits across the moving field. Require one consistent position for each gate, with `0 < S1 < S2 < finish <= 1`. Use the measured finish even if it comes before the end of the racing line. If the save lacks a gate, take another save or use the procedure below.
 - [ ] Keep the race H, P and R files with the qualifying order. Record all 25 starting positions, row sides, stopped vehicle states, formation changes and release point.
+
+### Complete a partial set of sector markers
+
+The usual procedure uses one moving qualifying save. Keep that procedure if the save contains all three gates. The single-file reader always requires all three gates.
+
+If the cars cross the timing lines in a group, one save can miss a gate. In this case, use two moving saves from the same qualifying session. Check that the circuit, car IDs and assignments agree. Keep the first set of files unchanged. Use independent practice observations for `timingSamples`. Supply 5 to 24 positions per sector. The maximum spread is 0.0005 of a lap. Only an exact finish at the wrap permits an empty last list.
+
+In the local scene, add an optional top-level `markerSupplement` object. Set `track` to the circuit ID. In `observations`, supply one row per selected car from the second save. Use at least two different cars for each sector that you include. Use only confirmed splits with a set timestamp. Keep the files and observations out of Git.
+
+| Field | Source in the second save |
+| --- | --- |
+| `carId` | Use the same ID in the two files. Use IDs 1 to 24. |
+| `nextSplitId` | Use 1 after sector 1, 2 after sector 2 or 0 after the finish. |
+| `lastSplitNpos` | Use the saved position. Do not replace it with a practice measurement. |
+| `splitMs` | Use the nonnegative last split time in milliseconds. |
+| `lapStartMs` | Use the lap start time in milliseconds, or null if it is unavailable. |
+| `armLap` | Use the recorded Boolean value. |
+
+The moving save must supply at least one marker. The additional positions must agree with that save and the practice measurements. At the finish, the lap start time must equal the split time and `armLap` must be false. A confirmed finish at zero is equivalent to a finish at one. Reject incomplete or inconsistent results. Check all three gates against separate qualifying and race laps before you use the profile.
 
 ## Check the recorded start
 

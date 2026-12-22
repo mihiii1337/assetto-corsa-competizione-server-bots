@@ -1,5 +1,90 @@
 //! Refine the checkpoint markers with independent practice crossings.
 use super::{Result, INVALID};
+use std::collections::{BTreeMap, BTreeSet};
+
+/// The field can pass a sector in one group. A second qualifying observation
+/// can then supply the missing sectors. It must agree with all other evidence.
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Supplement {
+    track: String,
+    observations: Vec<Observation>,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct Observation {
+    car_id: i64,
+    next_split_id: u8,
+    last_split_npos: f64,
+    split_ms: f64,
+    lap_start_ms: Option<f64>,
+    arm_lap: bool,
+}
+
+impl Supplement {
+    pub(crate) fn check(self, track: &str, measured: Option<[f64; 3]>) -> Result<Self> {
+        let lines = measured.ok_or(INVALID)?;
+        if self.track != track || !(2..=24).contains(&self.observations.len()) {
+            return Err(INVALID);
+        }
+        let mut ids = BTreeSet::new();
+        let mut counts = [0; 3];
+        for row in &self.observations {
+            let (i, p) = row.marker()?;
+            if !ids.insert(row.car_id)
+                || !(1..=24).contains(&row.car_id)
+                || !matches_line(i, p, lines[i])
+            {
+                return Err(INVALID);
+            }
+            counts[i] += 1;
+        }
+        if counts.contains(&1) {
+            return Err(INVALID);
+        }
+        Ok(self)
+    }
+
+    pub(crate) fn combine(
+        &self,
+        points: &BTreeMap<i64, f64>,
+        markers: &mut [Option<f64>; 3],
+    ) -> Result<()> {
+        if markers.iter().all(Option::is_none) {
+            return Err(INVALID);
+        }
+        for row in &self.observations {
+            let (i, p) = row.marker()?;
+            if !points.contains_key(&row.car_id)
+                || markers[i].replace(p).is_some_and(|old| old != p)
+            {
+                return Err(INVALID);
+            }
+        }
+        Ok(())
+    }
+}
+
+impl Observation {
+    fn marker(&self) -> Result<(usize, f64)> {
+        let p = self.last_split_npos;
+        if self.next_split_id > 2
+            || !self.split_ms.is_finite()
+            || self.split_ms < 0.
+            || !(0.0..=1.).contains(&p)
+        {
+            return Err(INVALID);
+        }
+        if self.next_split_id == 0 {
+            if self.arm_lap || self.lap_start_ms != Some(self.split_ms) {
+                return Err(INVALID);
+            }
+            return Ok((2, if p == 0. { 1. } else { p }));
+        }
+        Ok((usize::from(self.next_split_id - 1), p))
+    }
+}
 
 #[derive(serde::Deserialize)]
 pub(crate) struct Measurements([Vec<f64>; 3]);
@@ -36,23 +121,24 @@ impl Measurements {
     }
 }
 
+fn matches_line(i: usize, marker: f64, line: f64) -> bool {
+    // A finish at the position wrap must stay at the wrap.
+    if i == 2 && (marker == 1. || line == 1.) {
+        return marker == line;
+    }
+    // lastSplitNpos stores the lower hundredth as a single precision number.
+    let bucket = (marker * 100.).round();
+    let lower = bucket / 100.;
+    let upper = (bucket + 1.) / 100.;
+    (marker - lower).abs() <= 1e-6 && (lower..upper).contains(&line)
+}
+
 pub(crate) fn resolve(markers: [f64; 3], measured: Option<[f64; 3]>) -> Result<[f64; 3]> {
     let Some(lines) = measured else {
         return Ok(markers);
     };
     for (i, &marker) in markers.iter().enumerate() {
-        // A finish at the position wrap must stay at the wrap.
-        if i == 2 && marker == 1. {
-            if lines[i] != 1. {
-                return Err(INVALID);
-            }
-            continue;
-        }
-        // lastSplitNpos stores the lower hundredth as a single precision number.
-        let bucket = (marker * 100.).round();
-        let lower = bucket / 100.;
-        let upper = (bucket + 1.) / 100.;
-        if (marker - lower).abs() > 1e-6 || !(lower..upper).contains(&lines[i]) {
+        if !matches_line(i, marker, lines[i]) {
             return Err(INVALID);
         }
     }

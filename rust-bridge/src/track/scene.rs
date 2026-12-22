@@ -28,6 +28,8 @@ pub(crate) struct Cache {
     pub(crate) approaches: BTreeMap<u8, super::approach::Approach>,
     #[serde(rename = "timingSamples")]
     pub(crate) timing_samples: Option<super::crossings::Measurements>,
+    #[serde(rename = "markerSupplement")]
+    pub(crate) marker_supplement: Option<super::crossings::Supplement>,
 }
 #[derive(Deserialize)]
 struct Scene {
@@ -40,6 +42,24 @@ struct Scene {
     surfaces: Vec<surface::Surface>,
     models: BTreeMap<i32, Json>,
 }
+impl Cache {
+    pub(crate) fn take_timing(
+        &mut self,
+    ) -> Result<(Option<[f64; 3]>, Option<super::crossings::Supplement>)> {
+        let lines = self
+            .timing_samples
+            .take()
+            .map(|samples| samples.lines())
+            .transpose()?;
+        let extra = self
+            .marker_supplement
+            .take()
+            .map(|e| e.check(&self.identity.track, lines))
+            .transpose()?;
+        Ok((lines, extra))
+    }
+}
+
 fn verify_packages(content: &Path, expected: &[(String, u64, i64)]) -> Result<()> {
     let mut installed = BTreeMap::new();
     for entry in fs::read_dir(content.join("Paks")).map_err(|_| INVALID)? {
@@ -84,6 +104,7 @@ pub(crate) fn read(
         identity,
         scene,
         timing_samples,
+        marker_supplement,
         approaches,
         ..
     } = serde_json::from_reader(reader).map_err(|_| INVALID)?;
@@ -119,6 +140,7 @@ pub(crate) fn read(
         identity,
         scene,
         timing_samples,
+        marker_supplement,
         embedded: crate::reference_files::embedded(cache),
     })
 }

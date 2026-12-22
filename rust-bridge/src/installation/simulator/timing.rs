@@ -53,6 +53,14 @@ fn read(path: PathBuf) -> Result<Value> {
     game_json(&crate::reference_files::read(path).map_err(|_| INVALID)?).map_err(|_| INVALID)
 }
 pub(super) fn gates(file: &Path, expected: Option<Circuit>) -> Result<[f64; 3]> {
+    gates_with_extra(file, expected, None)
+}
+
+pub(super) fn gates_with_extra(
+    file: &Path,
+    expected: Option<Circuit>,
+    extra: Option<&crate::track::crossings::Supplement>,
+) -> Result<[f64; 3]> {
     let sequence = file
         .file_name()
         .and_then(|n| n.to_str())
@@ -64,10 +72,19 @@ pub(super) fn gates(file: &Path, expected: Option<Circuit>) -> Result<[f64; 3]> 
     if expected.is_some_and(|track| track != circuit) {
         return Err(INVALID);
     }
-    measured_gates(&load('R')?, &load('U')?)
+    checkpoint_gates(&load('R')?, &load('U')?, extra)
 }
 
+#[cfg(test)]
 fn measured_gates(race: &Value, user: &Value) -> Result<[f64; 3]> {
+    checkpoint_gates(race, user, None)
+}
+
+fn checkpoint_gates(
+    race: &Value,
+    user: &Value,
+    extra: Option<&crate::track::crossings::Supplement>,
+) -> Result<[f64; 3]> {
     if race["officialTiming"]["sectorCount"] != 3 {
         return Err(INVALID);
     }
@@ -114,6 +131,9 @@ fn measured_gates(race: &Value, user: &Value) -> Result<[f64; 3]> {
             return Err(INVALID);
         }
     }
+    if let Some(extra) = extra {
+        extra.combine(&points, &mut values)?;
+    }
     match values {
         [Some(a), Some(b), Some(c)] if 0. < a && a < b && b < c && c <= 1. => Ok([a, b, c]),
         _ => Err(INVALID),
@@ -135,7 +155,7 @@ impl Timing {
             return Err(INVALID);
         }
         let length = g.read::<f64>(manager + 0xf8 + 0x70)?;
-        let markers = gates(path, Some(s.circuit))?;
+        let markers = gates_with_extra(path, Some(s.circuit), s.marker_supplement.as_ref())?;
         let gates = crate::track::crossings::resolve(markers, s.measured_lines)?;
         let [start, end] = g.read::<[u64; 2]>(s.track + 0x10)?;
         let n = end
@@ -332,6 +352,126 @@ pub unsafe extern "C" fn bridge_timing_lines(
 mod tests {
     use super::*;
     use serde_json::json;
+
+    fn extra_rows() -> Value {
+        json!({"track":"example","observations":[
+            {"carId":1,"nextSplitId":2,"lastSplitNpos":0.68,"splitMs":200.,"armLap":true},
+            {"carId":2,"nextSplitId":2,"lastSplitNpos":0.68,"splitMs":201.,"armLap":true},
+            {"carId":3,"nextSplitId":0,"lastSplitNpos":0.,"splitMs":302.,"lapStartMs":302.,"armLap":false},
+            {"carId":4,"nextSplitId":0,"lastSplitNpos":1.,"splitMs":303.,"lapStartMs":303.,"armLap":false}
+        ]})
+    }
+
+    fn validate_extra(rows: Value) -> Result<crate::track::crossings::Supplement> {
+        serde_json::from_value::<crate::track::crossings::Supplement>(rows)
+            .map_err(|_| INVALID)?
+            .check("example", Some([0.365, 0.684, 1.]))
+    }
+
+    #[test]
+    fn require_both_qualifying_observations_and_check_each_car() {
+        let (mut race, mut user) = observations(&[1., 1., 1.]);
+        let extra = validate_extra(extra_rows()).unwrap();
+        let expected = [0.36, 0.68, 1.];
+        assert_eq!(
+            checkpoint_gates(&race, &user, Some(&extra)).unwrap(),
+            expected
+        );
+        // The checkpoint arrays have different orders. Select the split
+        // by ID and verify that the checkpoint is valid on its own.
+        let user_index = |id: i64| {
+            user["cars"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .position(|car| car["carId"] == id)
+                .unwrap()
+        };
+        let second = user_index(1);
+        let fourth = user_index(4);
+        user["cars"][second]["lastSplitNpos"] = json!(0.69);
+        assert_eq!(measured_gates(&race, &user).unwrap(), [0.36, 0.69, 1.]);
+        assert!(checkpoint_gates(&race, &user, Some(&extra)).is_err());
+        user["cars"][second]["lastSplitNpos"] = json!(0.68);
+        for car in &mut race["carStates"].as_array_mut().unwrap()[1..] {
+            car["timingCache"]["lastSplitTS"]["isSet"] = json!(false);
+        }
+        assert!(measured_gates(&race, &user).is_err());
+        assert_eq!(
+            checkpoint_gates(&race, &user, Some(&extra)).unwrap(),
+            expected
+        );
+        user["cars"][fourth]["carId"] = json!(5);
+        race["carStates"][4]["carId"] = json!(5);
+        assert!(checkpoint_gates(&race, &user, Some(&extra)).is_err());
+        user["cars"][fourth]["carId"] = json!(4);
+        race["carStates"][4]["carId"] = json!(4);
+        assert_eq!(
+            checkpoint_gates(&race, &user, Some(&extra)).unwrap(),
+            expected
+        );
+        race["carStates"][0]["timingCache"]["lastSplitTS"]["isSet"] = json!(false);
+        assert!(checkpoint_gates(&race, &user, Some(&extra)).is_err());
+    }
+
+    #[test]
+    fn a_complete_supplement_cannot_replace_the_original_observation() {
+        let (mut race, user) = observations(&[1., 1., 1., 1., 1.]);
+        let mut rows = extra_rows();
+        for id in [5, 6] {
+            rows["observations"].as_array_mut().unwrap().push(json!({
+                "carId":id, "nextSplitId":1, "lastSplitNpos":0.36, "splitMs":135., "armLap":true
+            }));
+        }
+        let extra = validate_extra(rows).unwrap();
+        assert!(checkpoint_gates(&race, &user, Some(&extra)).is_ok());
+        for row in race["carStates"].as_array_mut().unwrap() {
+            row["timingCache"]["lastSplitTS"]["isSet"] = json!(false);
+        }
+        assert!(checkpoint_gates(&race, &user, Some(&extra)).is_err());
+    }
+
+    #[test]
+    fn do_not_round_a_supplemental_finish_to_the_wrap() {
+        let mut rows = extra_rows();
+        for i in [2, 3] {
+            rows["observations"][i]["lastSplitNpos"] = json!(0.9999995);
+        }
+        assert!(validate_extra(rows).is_err());
+        assert!(crate::track::crossings::resolve(
+            [0.36, 0.68, 0.9999995],
+            Some([0.365, 0.684, 1.])
+        )
+        .is_err());
+    }
+
+    #[test]
+    fn reject_unconfirmed_extra_markers() {
+        for (key, value) in [
+            ("carId", json!(4)),
+            ("nextSplitId", json!(3)),
+            ("lastSplitNpos", json!(0.99)),
+            ("splitMs", json!(-1.)),
+            ("lapStartMs", json!(301.)),
+            ("armLap", json!(true)),
+        ] {
+            let mut rows = extra_rows();
+            rows["observations"][2][key] = value;
+            assert!(validate_extra(rows).is_err());
+        }
+        let mut rows = extra_rows();
+        rows["observations"][0]["lastSplitNpos"] = json!(0.67);
+        assert!(validate_extra(rows).is_err());
+        let mut rows = extra_rows();
+        rows["observations"].as_array_mut().unwrap().pop();
+        assert!(validate_extra(rows).is_err());
+        let mut rows = extra_rows();
+        rows["track"] = json!("different");
+        assert!(validate_extra(rows).is_err());
+        let rows: crate::track::crossings::Supplement =
+            serde_json::from_value(extra_rows()).unwrap();
+        assert!(rows.check("example", None).is_err());
+    }
 
     fn observations(finishes: &[f64]) -> (Value, Value) {
         let mut states = Vec::new();
