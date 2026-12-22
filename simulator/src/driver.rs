@@ -15,7 +15,9 @@ const MAX_LINE_KM: u32 = 125;
 pub(crate) const BOX_SPEED: f64 = 5.5;
 pub(crate) const YIELD_SPEED: f64 = 1.;
 pub(crate) const LANE_SPEED: f64 = 16.5;
-const CRUISE: f64 = 65.0;
+// Keep the straight target above the normal top speed. The corner and
+// traffic plans still set the braking point.
+pub(crate) const CRUISE: f64 = 80.0;
 // Retain the larger stopping distance in the pit lane and behind traffic.
 const DECEL: f64 = 7.0;
 const CIRCUIT_DECEL: f64 = 9.0;

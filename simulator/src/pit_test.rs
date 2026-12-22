@@ -35,7 +35,8 @@ fn route(slot: u8) -> Result<Route, String> {
         .map(|p| (p[1][0] - p[0][0]).hypot(p[1][1] - p[0][1]))
         .sum();
     let pit_end_m = turn_m + EXIT_X - (x0 + 15.0);
-    points.push([8500.0, 0.0]);
+    // Allow for the full 130 s test at the 80 m/s circuit target.
+    points.push([11_000.0, 0.0]);
     Route::new(&points, MERGE_M, pit_end_m)
 }
 

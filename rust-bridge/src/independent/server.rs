@@ -11,6 +11,7 @@ pub(super) struct ServerRace {
     pub(super) local: Vec<LocalCar>,
     clock: Schedule,
     intervals: Intervals,
+    extended: bool,
 }
 
 fn entries(frame: &[u8], local: &[LocalCar]) -> Result<Vec<Entry>, String> {
@@ -248,8 +249,54 @@ impl<'a> Worker<'a> {
             local,
             clock,
             intervals,
+            extended: false,
         });
         Ok(worker)
+    }
+
+    // The live server can give the field one full overtime period from
+    // the leader's finish. Keep the initial clock as the reference. Only
+    // the last marker can move. A change of the clock offset does not count.
+    pub(super) fn apply_overtime(&mut self, update: Schedule) {
+        let now = self.tick();
+        let (Some(race), Some(closing), Some(timing)) = (
+            &mut self.server,
+            &mut self.session.closing,
+            &mut self.session.timing,
+        ) else {
+            return;
+        };
+        if race.extended
+            || update.kind != 10
+            || update.index != race.clock.index
+            || update.present != 63
+            || closing.phase(now) != Some("flag")
+        {
+            return;
+        }
+        let raw = &update.bounds[..6];
+        let start = f64::from(self.session.start_ms);
+        let flag = relative(race.clock.bounds[4], start);
+        let end = relative(race.clock.bounds[5], start);
+        let period = end - flag;
+        let new_period = difference(raw[5], raw[4]);
+        let new_end = flag + new_period;
+        // The new deadline minus one overtime period is the leader's finish.
+        // Allow the same two seconds of delay as the live motion clock.
+        let elapsed_ms = now as f64 * 1000. / f64::from(super::HZ);
+        if new_period <= period
+            || new_period > 2. * period
+            || new_end - period > elapsed_ms + 2000.
+            || new_end >= 2147483648.
+            || raw.iter().any(|t| !(-HOUR..=MAX_READING).contains(t))
+            || check_intervals(&raw[..5], Some(race)).is_err()
+            || check_intervals(raw, Some(race)).is_ok()
+        {
+            return;
+        }
+        closing.extend_end(new_end);
+        timing.extend_end(new_end);
+        race.extended = true;
     }
 
     /// A network loss can retire a car between green and the flag.
@@ -319,6 +366,68 @@ impl<'a> Worker<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn accept_one_later_server_deadline_only_during_race_overtime() {
+        let course = ClosedCourse::mixed().unwrap();
+        let grid = [63, 1, 71, 0, 1, 0, 0, 0, 0, 2];
+        let local = vec![LocalCar {
+            car_id: 71,
+            number: 22,
+        }];
+        let mut frame = vec![40, 2];
+        for time in [0_f32, 3000., 3000., 11765., 20000., 25000.] {
+            frame.push(1);
+            frame.extend(time.to_le_bytes());
+        }
+        frame.push(0);
+        let mut tail = [0; 23];
+        tail[18] = 10;
+        frame.extend(tail);
+        let mut race =
+            Worker::from_server(&course, local, 1, 0, &grid, &frame, Some(150.)).unwrap();
+        let mut clock = Schedule::decode(&frame).unwrap();
+        // The server also changed the projection of its clock by 80 ms.
+        for time in &mut clock.bounds[..6] {
+            *time += 80.;
+        }
+        let mut later = clock;
+        later.bounds[5] += 3000.;
+        race.apply_overtime(later);
+        assert!(!race.server.as_ref().unwrap().extended);
+        for _ in 0..23 {
+            race.advance(1, 400).unwrap();
+        }
+        let mut wrong = later;
+        wrong.bounds[4] -= 1.;
+        let mut excessive = later;
+        excessive.bounds[5] += 2001.;
+        for invalid in [
+            clock,
+            wrong,
+            excessive,
+            Schedule { index: 3, ..later },
+            Schedule { kind: 4, ..later },
+            Schedule {
+                present: 15,
+                ..later
+            },
+        ] {
+            race.apply_overtime(invalid);
+            assert!(!race.server.as_ref().unwrap().extended);
+        }
+        race.apply_overtime(later);
+        assert!(race.server.as_ref().unwrap().extended);
+        later.bounds[5] += 1000.;
+        race.apply_overtime(later);
+        for _ in 0..4 {
+            race.advance(1, 400).unwrap();
+        }
+        assert_eq!(race.tick(), 27 * 400);
+        race.advance(1, 400).unwrap();
+        assert_eq!(race.tick(), 28 * 400);
+        assert!(race.advance(1, 1).is_err());
+    }
 
     #[test]
     #[ignore = "24 cars on Mixed through the end of a timed race"]

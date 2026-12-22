@@ -94,6 +94,11 @@ impl Closing {
         }
     }
 
+    pub(super) fn extend_end(&mut self, end: f64) {
+        self.end_tick = tick(end);
+        self.end_ms = end.ceil() as u64;
+    }
+
     pub(super) fn batch(&self, now: u64, requested: u32) -> Result<u32, String> {
         let left = self.end_tick.saturating_sub(now);
         if left == 0 {

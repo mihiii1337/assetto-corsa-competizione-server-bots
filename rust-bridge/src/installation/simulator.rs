@@ -56,6 +56,8 @@ pub struct Simulator {
     parked: std::collections::BTreeSet<i32>,
     pit_reference: Option<checkpoint::Saved>,
     members: Option<membership::Members>,
+    // A clock reset or a new set of timing lines must not discard a pit departure.
+    pit_exits: BTreeMap<i32, timing::pit_exit::Exit>,
     timing: Option<timing::Timing>,
     measured_lines: Option<[f64; 3]>,
     marker_supplement: Option<crate::track::crossings::Supplement>,
@@ -103,6 +105,7 @@ impl Simulator {
             parked: Default::default(),
             pit_reference: None,
             members: None,
+            pit_exits: BTreeMap::new(),
             timing: None,
             measured_lines: None,
             marker_supplement: None,

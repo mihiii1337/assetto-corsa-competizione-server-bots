@@ -7,7 +7,7 @@ mod traffic_tests;
 use super::{Phase, RollingField, TrafficStep, OFFSET_M};
 use crate::{
     contact::Body,
-    driver::{following_gap, CircuitLine, Driver},
+    driver::{following_gap, CircuitLine, Driver, CRUISE},
     dynamics::{Controls, State, HZ},
     elevation::Elevation,
     guidance::project,
@@ -27,7 +27,7 @@ pub struct PassingField<'a> {
 
 impl<'a> PassingField<'a> {
     /// Set optional maximum speed targets in m/s by grid slot. Each
-    /// specified slot must occur once. All other targets are 65 m/s.
+    /// specified slot must occur once. All other targets are 80 m/s.
     pub fn new(
         slots: &[u8],
         centre: &[[f64; 2]],
@@ -53,14 +53,14 @@ impl<'a> PassingField<'a> {
                 .iter()
                 .position(|&s| s == slot)
                 .ok_or("unassigned pace slot")?;
-            if !(20.0..=65.0).contains(&limit) || pace[i].replace(limit).is_some() {
+            if !(20.0..=CRUISE).contains(&limit) || pace[i].replace(limit).is_some() {
                 return Err(format!("invalid or duplicate pace for slot {slot}"));
             }
         }
         let plan = Plan {
             road,
             elevation: None,
-            pace: pace.into_iter().map(|v| v.unwrap_or(65.)).collect(),
+            pace: pace.into_iter().map(|v| v.unwrap_or(CRUISE)).collect(),
             observations: vec![Pace::default(); slots.len()],
             external: Vec::new(),
             active: None,
@@ -563,7 +563,7 @@ fn lane_limit(f: &RollingField, s: f64) -> f64 {
     f.lanes
         .iter()
         .map(|l| l.line.speed_at(l.distance(s)))
-        .fold(65., f64::min)
+        .fold(CRUISE, f64::min)
 }
 
 // Zero slope and curvature of the lateral shift at each end.

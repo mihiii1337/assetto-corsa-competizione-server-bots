@@ -101,6 +101,7 @@ impl Simulator {
         }
         if let Some(adapter) = &self.adapters {
             adapter.pit_launch(&self.g, id, None)?;
+            self.pit_exits.remove(&id);
         }
         self.parked.remove(&id);
         if let Some(f) = &self.formation {
