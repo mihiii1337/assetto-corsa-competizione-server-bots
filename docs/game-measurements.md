@@ -146,6 +146,8 @@ $env:ACC_BOT_TEST_PACK_TRACK = 'spa'
 cargo test --locked --manifest-path .\rust-bridge\Cargo.toml --lib --profile release-test measured_race_lap -- --ignored --nocapture --test-threads 1
 ```
 
+To measure the load time only, use the same pack variables and replace `measured_race_lap` with `packed_circuit_load`. This test also accepts a packed Misano profile. It starts the timer after it mounts the pack. It prepares 24 cars and checks their initial positions. It does not start a race or connect to a server. Use the same PC and pack for each comparison.
+
 Use the same two pack variables for `measured_circuit_start`, `recorded_circuit_start`, `measured_circuit_lap`, `all_box_departures` and `full_field_qualifying`. For Misano, use the separate tests below. To use a full profile again, clear both pack variables and set `ACC_BOT_TEST_PROFILE`. Run the launcher setup check separately to verify the executable.
 
 ### Check the driving results

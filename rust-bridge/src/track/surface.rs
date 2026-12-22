@@ -1,6 +1,6 @@
 //! Construct a collision mesh using the installed game's static track factory.
 use super::*;
-use crate::uc_mem_read;
+use crate::{uc_mem_read, INCOMPLETE};
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -51,7 +51,13 @@ impl Surface {
     }
 }
 impl WorldBuilder {
-    pub(super) fn surface(&mut self, core: u64, track: u64, s: Surface) -> Result<u64> {
+    pub(super) fn surface(
+        &mut self,
+        core: u64,
+        track: u64,
+        s: Surface,
+        stop: Option<fn() -> bool>,
+    ) -> Result<Option<u64>> {
         let engine = self.g.read::<u64>(track + 8)?;
         if engine == 0 || self.g.read::<u64>(engine + 0x228)? != core {
             return Err(INVALID);
@@ -71,20 +77,32 @@ impl WorldBuilder {
         };
         let tag = self.allocate(80)?;
         self.g.write(tag, descriptor)?;
-        self.g.call_limited(
-            self.g.base + 0x3475ed0,
-            &[track, 0, va, s.vertices.len() as u64],
-            &[],
-            &[
-                ia,
-                s.indices.len() as u64,
-                tag,
-                0,
-                payload,
-                extra.len() as u64,
-            ],
-            (s.indices.len() * 18000).max(10_000_000),
-        )?;
+        let target = self.g.base + 0x3475ed0;
+        let args = [track, 0, va, s.vertices.len() as u64];
+        let extra = [
+            ia,
+            s.indices.len() as u64,
+            tag,
+            0,
+            payload,
+            extra.len() as u64,
+        ];
+        let budget = s
+            .indices
+            .len()
+            .checked_mul(18000)
+            .ok_or(INVALID)?
+            .max(10_000_000);
+        // Use block accounting only in a new, disposable scene. Keep the
+        // ordinary instruction limit for small parts and the standalone API.
+        if let Some(stop) = stop.filter(|_| s.indices.len() / 3 >= 512) {
+            self.g.prepare_call(&args, &[], &extra)?;
+            if !meter::run(&self.g, target, budget, stop)? {
+                return Ok(None);
+            }
+        } else {
+            self.g.call_limited(target, &args, &[], &extra, budget)?;
+        }
         let end = self.g.read::<u64>(track + 0x18)?;
         let wrapper = self.g.read::<u64>(end.checked_sub(8).ok_or(INVALID)?)?;
         if wrapper == 0
@@ -137,7 +155,7 @@ impl WorldBuilder {
         if !indices.into_iter().eq(s.indices.into_iter().map(u32::from)) {
             return Err(INVALID);
         }
-        Ok(wrapper)
+        Ok(Some(wrapper))
     }
 }
 
@@ -162,7 +180,9 @@ pub unsafe extern "C" fn bridge_track_surface(
         }
         let surface =
             serde_json::from_slice(slice::from_raw_parts(input, size)).map_err(|_| INVALID)?;
-        *out = WorldBuilder::new(vm, base, heap)?.surface(core, track, surface)?;
+        *out = WorldBuilder::new(vm, base, heap)?
+            .surface(core, track, surface, None)?
+            .ok_or(INCOMPLETE)?;
         Ok(())
     })())
 }

@@ -201,7 +201,7 @@ impl Simulator {
         &mut self,
         cache: &Path,
         expected: Option<&[String; 4]>,
-        stop: impl Fn() -> bool,
+        stop: fn() -> bool,
     ) -> Result<bool> {
         if self.loaded {
             return Err(INVALID);

@@ -177,13 +177,12 @@ pub(crate) fn create_manager(builder: &mut WorldBuilder, engine: u64, track: u64
 fn load_parts<T>(
     parts: impl IntoIterator<Item = T>,
     stop: impl Fn() -> bool,
-    mut load: impl FnMut(T) -> Result<()>,
+    mut load: impl FnMut(T) -> Result<bool>,
 ) -> Result<bool> {
     for part in parts {
-        if stop() {
+        if stop() || !load(part)? {
             return Ok(false);
         }
-        load(part)?;
     }
     Ok(!stop())
 }
@@ -194,7 +193,7 @@ pub(crate) fn restore(
     cache: Cache,
     engine: u64,
     track: u64,
-    stop: impl Fn() -> bool,
+    stop: fn() -> bool,
 ) -> Result<Option<BTreeMap<i32, Json>>> {
     let Cache {
         identity,
@@ -238,7 +237,9 @@ pub(crate) fn restore(
     )?;
     let core = builder.g.read::<u64>(engine + 0x228)?;
     if !load_parts(scene.surfaces, stop, |s| {
-        builder.surface(core, track, s).map(|_| ())
+        builder
+            .surface(core, track, s, Some(stop))
+            .map(|p| p.is_some())
     })? {
         return Ok(None);
     }
@@ -258,7 +259,7 @@ fn stop_before_the_first_surface_between_surfaces_and_after_the_last_surface() {
             |i| {
                 assert_eq!(loaded.get(), i);
                 loaded.set(i + 1);
-                Ok(())
+                Ok(true)
             },
         )
         .unwrap();
@@ -266,4 +267,14 @@ fn stop_before_the_first_surface_between_surfaces_and_after_the_last_surface() {
         assert_eq!(done, limit > 3);
     }
     assert!(load_parts([1], || false, |_| Err(INVALID)).is_err());
+    let completed = load_parts(
+        [1, 2],
+        || false,
+        |index| {
+            assert_eq!(index, 1);
+            Ok(false)
+        },
+    )
+    .unwrap();
+    assert!(!completed);
 }

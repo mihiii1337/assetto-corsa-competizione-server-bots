@@ -26,7 +26,6 @@ pub(super) fn profile() -> Option<(PathBuf, Circuit)> {
         .and_then(|s| s.to_str())
         .and_then(Circuit::from_id)
         .expect("Set ACC_BOT_TEST_PACK_TRACK to the circuit ID");
-    assert_ne!(track, Circuit::Misano, "Use the legacy Misano tests");
     let path = PathBuf::from(file.expect("Set ACC_BOT_TEST_PACK"));
     // The worker can mount only one pack. A test filter can select several
     // driving tests for the same circuit in this process.
