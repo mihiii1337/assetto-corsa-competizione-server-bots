@@ -197,6 +197,25 @@ A server can end overtime when all drivers finish. The app reads the final order
 
 If the local race ends first, the app waits up to two seconds for the result. It sends no more motion or lap messages. If the app cannot confirm the result, it disconnects the bots and shows a warning. **Last local data** shows the last speed and times that the app recorded. Use the server file to check the finish order. A session change before the local finish without a matching result still causes an error.
 
+### Find the cause of a group stop
+
+For **Native Engine**, open `data/native-stops` next to the application. Sort the files by the time of the last change. Open the newest JSON file. The app keeps up to eight records. Each record uses at most 1,024 bytes.
+
+| `last.reason` | Meaning |
+|---|---|
+| `manual-stop` | The app requested a stop. |
+| `worker-failure` | The worker could not start or continue the session. Check the message in the app. |
+| `connection-loss` | A lost connection caused the group to stop while other connections remained. |
+| `all-connections-lost` | The worker detected the loss of all remaining connections. |
+| `confirmed-finish` | The server sent a matching result. |
+| `local-deadline` | The local race clock expired. The worker did not get a matching result. |
+
+`startedUnixMs` gives the start time in milliseconds since the Unix epoch. `elapsedMs` includes setup. The `last` object gives the session, phase, simulation tick and number of active connections before shutdown. One tick is 2.5 ms. `heartbeatTimeouts` counts the UDP heartbeat timeouts that the worker detected during the run. A timeout cannot identify where the signal was lost.
+
+For a race, compare `firstDeadlineMs` and `extendedDeadlineMs`. Both use milliseconds from the local race start. A null value means that the worker did not record that deadline. Only a matching result sets `serverResults` to true.
+
+The worker writes one record after it releases the connections. A forced exit or a file error can prevent the write. A missing record cannot prove that the app crashed. Do not publish the contents of your data folder.
+
 ### Check the countdown
 
 The driver waits for all clients to receive the same grid. The session clock continues during this wait. If the grid arrives 0.8 seconds after the start of a 30-second countdown, 29.2 seconds remain.

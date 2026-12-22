@@ -94,6 +94,10 @@ impl Closing {
         }
     }
 
+    pub(super) fn deadline_ms(&self) -> u64 {
+        self.end_ms
+    }
+
     pub(super) fn extend_end(&mut self, end: f64) {
         self.end_tick = tick(end);
         self.end_ms = end.ceil() as u64;
