@@ -92,8 +92,7 @@ pub(crate) fn read(
         || identity.line != scene.lane.hash
         || scene.surfaces.is_empty()
         || scene.models.is_empty()
-        || !(1..=65536).contains(&scene.brakes.len())
-        || scene.brakes.iter().any(|n| !n.is_finite() || *n <= 0.)
+        || !circuit.valid_brake_table(&scene.brakes)
     {
         return Err(INVALID);
     }
