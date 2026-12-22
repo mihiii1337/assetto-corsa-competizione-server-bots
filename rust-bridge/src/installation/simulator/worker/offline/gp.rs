@@ -224,9 +224,11 @@ fn recorded_circuit_start() {
 #[test]
 #[ignore = "Requires ACC_BOT_TEST_GAME, a local profile or pack and Windows Hypervisor Platform"]
 fn measured_race_lap() {
+    let order = race_order(env::var_os("ACC_BOT_TEST_RACE_GRID").as_deref())
+        .expect("Check ACC_BOT_TEST_RACE_GRID");
     let _guard = OFFLINE_WORLD.lock().unwrap_or_else(|e| e.into_inner());
     let (root, track) = measured_profile();
-    check_start(&root, track, Order::Assigned, measured_start::<true>);
+    check_start(&root, track, order, measured_start::<true>);
 }
 
 fn measured_profile() -> (PathBuf, Circuit) {
@@ -253,6 +255,53 @@ type StartTest = fn(&mut Simulator, Session, &[i32], &[Position]);
 enum Order {
     Assigned,
     Recorded,
+    Slots(Vec<usize>),
+}
+
+// Keep the same driver IDs and pit assignments when only the grid changes.
+fn race_order(raw: Option<&std::ffi::OsStr>) -> Result<Order, &'static str> {
+    let Some(raw) = raw else {
+        return Ok(Order::Assigned);
+    };
+    let mut slots = Vec::with_capacity(FIELD);
+    for field in raw.to_str().ok_or("Use decimal numbers")?.split(',') {
+        let slot = field
+            .trim()
+            .parse::<usize>()
+            .ok()
+            .filter(|n| (1..=FIELD + 1).contains(n))
+            .ok_or("Use a slot from 1 to 25")?;
+        if slots.contains(&slot) {
+            return Err("Use each slot only once");
+        }
+        slots.push(slot);
+    }
+    if slots.len() != FIELD {
+        return Err("Supply 24 slots in driver ID order");
+    }
+    if !slots.contains(&1) {
+        return Err("Assign a driver to pole position");
+    }
+    Ok(Order::Slots(slots))
+}
+
+#[test]
+fn change_only_the_offline_race_grid() {
+    assert!(matches!(race_order(None), Ok(Order::Assigned)));
+    let text = "25, 1, 3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24";
+    let Ok(Order::Slots(slots)) = race_order(Some(text.as_ref())) else {
+        panic!("Accept an empty second slot and a different driver on pole");
+    };
+    assert_eq!(slots, [25, 1].into_iter().chain(3..=24).collect::<Vec<_>>());
+}
+
+#[test]
+fn reject_incomplete_or_ambiguous_race_grids() {
+    let rest = "2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24";
+    assert!(race_order(Some(rest.as_ref())).is_err());
+    for first in ["", "0", "3", "25", "26", "-1", "1,25", "driver"] {
+        assert!(race_order(Some(format!("{first},{rest}").as_ref())).is_err());
+    }
 }
 
 fn recorded_slots(order: &[[usize; 2]], field: &[[usize; 2]]) -> Option<Vec<usize>> {
@@ -318,6 +367,7 @@ fn check_start(root: &Path, track: Circuit, order: Order, test: StartTest) {
     }
     let slots: Vec<_> = match order {
         Order::Assigned => (1..FIELD).chain([FIELD + 1]).collect(),
+        Order::Slots(slots) => slots,
         Order::Recorded => {
             let grid = world.race_grid.as_ref().unwrap();
             let field: Vec<_> = ids
@@ -336,6 +386,7 @@ fn check_start(root: &Path, track: Circuit, order: Order, test: StartTest) {
     };
     let mut grid = Vec::with_capacity(FIELD);
     for (&id, slot) in ids.iter().zip(slots) {
+        eprintln!("Grid assignment for driver ID {id} is slot {slot}");
         world
             .place_on_grid(id, slot)
             .expect("Place the car on the grid");

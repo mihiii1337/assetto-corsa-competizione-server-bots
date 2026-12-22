@@ -173,6 +173,23 @@ To check the first timed race lap for each of the 24 cars, use the same profile.
 cargo test --locked --manifest-path .\rust-bridge\Cargo.toml --lib --profile release-test measured_race_lap -- --ignored --nocapture --test-threads 1
 ```
 
+### Compare two race grids
+
+The `measured_race_lap` test uses slots 1 through 23 and slot 25 by default. To repeat the test with different traffic, set `ACC_BOT_TEST_RACE_GRID`. Supply 24 different slot numbers from 1 to 25 in ascending order of local driver ID. Include slot 1. The leader controls the change to close order.
+
+This example puts the first driver in slot 25 and the second driver on pole. Slot 2 stays empty. The test prints each assignment before the start. Compare the first failed check, the sector times and the lap status for each driver ID. The setting has no effect on a server session or on the other tests.
+
+```powershell
+$env:ACC_BOT_TEST_RACE_GRID = '25,1,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24'
+try {
+    cargo test --locked --manifest-path .\rust-bridge\Cargo.toml --lib --profile release-test measured_race_lap -- --ignored --nocapture --test-threads 1
+} finally {
+    Remove-Item Env:ACC_BOT_TEST_RACE_GRID
+}
+```
+
+### Check pit boxes and qualifying laps
+
 To test all 25 pit boxes, run this command with the same files.
 
 ```powershell
