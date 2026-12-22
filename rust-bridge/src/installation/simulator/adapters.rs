@@ -110,6 +110,13 @@ impl Adapters {
         g.write(slot("rand")?, race.at("race_random")?)?;
         g.write(race.at("race_original_controls")?, GAME + 0x3485020)?;
         g.write(race.at("race_group_rule")?, GAME + 0x3472990)?;
+        for (&id, reference) in &s.approaches {
+            if !(1..=24).contains(&id) {
+                return Err(INVALID);
+            }
+            let stride = std::mem::size_of::<crate::approach::Reference>() as u64;
+            g.write(race.at("approach_curves")? + stride * id as u64, *reference)?;
+        }
         let mut adapter = Self {
             field,
             race,
@@ -142,6 +149,15 @@ impl Adapters {
     }
     pub(super) fn limit(&self, g: &Guest, kmh: f64) -> Result<()> {
         g.write(self.race.at("race_limit_kmh")?, kmh)
+    }
+    pub(super) fn approach(&self, g: &Guest, id: i32, active: bool) -> Result<()> {
+        if !(1..=24).contains(&id) {
+            return Err(INVALID);
+        }
+        g.write(
+            self.race.at("approach_enabled")? + id as u64,
+            u8::from(active),
+        )
     }
     pub(super) fn pit_launch(&self, g: &Guest, id: i32, origin: Option<[f64; 3]>) -> Result<()> {
         if !(1..=24).contains(&id) {

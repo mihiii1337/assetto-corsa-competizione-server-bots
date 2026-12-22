@@ -24,6 +24,8 @@ pub(crate) struct Cache {
     embedded: bool,
     identity: Identity,
     scene: Scene,
+    #[serde(default)]
+    pub(crate) approaches: BTreeMap<u8, super::approach::Approach>,
     #[serde(rename = "timingSamples")]
     pub(crate) timing_samples: Option<super::crossings::Measurements>,
 }
@@ -82,6 +84,7 @@ pub(crate) fn read(
         identity,
         scene,
         timing_samples,
+        approaches,
         ..
     } = serde_json::from_reader(reader).map_err(|_| INVALID)?;
     if identity.version != 1
@@ -101,7 +104,18 @@ pub(crate) fn read(
             return Err(INVALID);
         }
     }
+    for (&model, curve) in &approaches {
+        curve.reference()?;
+        if !scene
+            .models
+            .values()
+            .any(|m| m["carModel"].as_u64() == Some(model.into()))
+        {
+            return Err(INVALID);
+        }
+    }
     Ok(Cache {
+        approaches,
         identity,
         scene,
         timing_samples,

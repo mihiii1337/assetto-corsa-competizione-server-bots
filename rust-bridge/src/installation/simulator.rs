@@ -58,6 +58,7 @@ pub struct Simulator {
     members: Option<membership::Members>,
     timing: Option<timing::Timing>,
     measured_lines: Option<[f64; 3]>,
+    approaches: BTreeMap<i32, crate::approach::Reference>,
 }
 impl Simulator {
     pub(super) fn open(path: &Path) -> Result<Box<Self>> {
@@ -103,6 +104,7 @@ impl Simulator {
             members: None,
             timing: None,
             measured_lines: None,
+            approaches: BTreeMap::new(),
         });
         let pages = unsafe { s.pages.as_mut() }.ok_or(INVALID)?;
         let platform = unsafe { s.platform.as_mut() }.ok_or(INVALID)?;
@@ -199,6 +201,7 @@ impl Simulator {
         self.loaded = true;
         let mut b = crate::world::WorldBuilder::new(self.g.vm, GAME, self.heap)?;
         let mut scene = crate::track::scene::read(cache, self.circuit, expected)?;
+        let approaches = std::mem::take(&mut scene.approaches);
         self.measured_lines = scene
             .timing_samples
             .take()
@@ -206,6 +209,15 @@ impl Simulator {
             .transpose()?;
         self.models =
             crate::track::scene::restore(&mut b, &self.game, scene, self.engine, self.track)?;
+        if !approaches.is_empty() {
+            for (&id, record) in &self.models {
+                let model = u8::try_from(record["carModel"].as_u64().ok_or(INVALID)?)
+                    .map_err(|_| INVALID)?;
+                if let Some(curve) = approaches.get(&model) {
+                    self.approaches.insert(id, curve.reference()?);
+                }
+            }
+        }
         self.scene_path = Some(cache.to_owned());
         Ok(())
     }

@@ -66,12 +66,10 @@ impl Clock {
             .then_some(self.first_invalid.serial)
     }
 
-    #[cfg(test)]
     pub(crate) fn lap_start(&self) -> Option<i64> {
         (self.count != 0).then_some(self.stamps[0])
     }
 
-    #[cfg(test)]
     pub(crate) fn eligible_at(&self, serial: u64) -> bool {
         self.has_previous != 0 && self.previous.serial == serial && self.previous.reason == ELIGIBLE
     }

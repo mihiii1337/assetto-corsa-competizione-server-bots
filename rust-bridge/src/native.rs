@@ -1,4 +1,8 @@
 //! Driver entry points and shared session timing.
+#[cfg(feature = "game")]
+#[allow(dead_code)]
+#[path = "../../rust-guest/approach.rs"]
+mod approach;
 #[cfg(any(feature = "game", test))]
 mod clock;
 mod grid;

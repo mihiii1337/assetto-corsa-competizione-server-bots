@@ -211,6 +211,17 @@ impl Simulator {
             );
             *last = Some(self.tick);
             *location = sample.location;
+            if self.approaches.contains_key(&id) {
+                if let Some(adapter) = &self.adapters {
+                    // A legal sample can have unloaded tyres. The location code
+                    // requires load on all four wheels. Use the current lap sample
+                    // so a brief loss of load cannot cancel the brake request.
+                    let on_lap = clock.eligible_at(self.tick)
+                        && clock.lap_start().is_some()
+                        && self.formation.is_none_or(|f| f.mode == 1 && f.command == 2);
+                    adapter.approach(&self.g, id, on_lap)?;
+                }
+            }
             Ok(n as usize)
         }
     }
@@ -245,6 +256,11 @@ pub extern "C" fn bridge_simulator_timing_sample(
 #[no_mangle]
 pub extern "C" fn bridge_simulator_timing_reset(s: &mut Simulator, id: i32) -> i32 {
     status((|| {
+        if s.approaches.contains_key(&id) {
+            if let Some(adapter) = &s.adapters {
+                adapter.approach(&s.g, id, false)?;
+            }
+        }
         let timing = s.timing.as_mut().ok_or(INVALID)?;
         *timing.cars.get_mut(&id).ok_or(INVALID)? = (
             Clock::new(timing.gates, timing.length).ok_or(INVALID)?,
