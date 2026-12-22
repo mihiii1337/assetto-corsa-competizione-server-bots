@@ -188,6 +188,13 @@ impl<'a> AssignedField<'a> {
     /// Update the pace after `await_green`. Keep the other cars' original
     /// slots and speed measurements. The caller still sets the phase.
     pub fn confirm_green(&mut self, release_tick: u64, green_tick: u64) {
+        // The driver did not know the green time on the previous step.
+        // Keep a measured start, but do not replay a completed sector.
+        if self.formation_timing && !self.green {
+            for clock in &mut self.clocks {
+                clock.take_formation_sector(None);
+            }
+        }
         self.field
             .update_green(self.pace_deadline(release_tick, green_tick));
     }

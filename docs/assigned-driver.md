@@ -392,7 +392,7 @@ Supply the countdown start and release first. The next times are the formation m
 
 The first release time stays fixed. Each update must keep the same session index and previous time intervals. The driver allows for rounding and a common clock shift. Each interval must agree with all earlier readings within their precision.
 
-Allow at least one second from release to green. Give green within one hour of entry. Until then the cars stay in formation after release. A late green applies on the next step. The driver rejects a new finish window if the flag time has passed.
+Allow at least one second from release to green. Give green within one hour of entry. Until then the cars stay in formation after release. If the driver knows the green time during a step, it compares the sector time with that time. A late green applies on the next step. The driver does not send a sector that ended before it received the green time. The driver rejects a new finish window if the flag time has passed.
 
 Try this example on Mixed.
 

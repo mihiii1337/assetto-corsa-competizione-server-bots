@@ -87,7 +87,7 @@ fn a_race_without_finish_times_has_no_timing_collector() {
 
 #[test]
 fn compare_sector_one_with_green_inside_the_last_formation_step() {
-    fn at_signal(course: &ClosedCourse) -> (Worker<'_>, f64, f64) {
+    fn at_signal(course: &ClosedCourse, late: bool) -> (Worker<'_>, f64, f64) {
         let mut schedule = vec![40, 17];
         for time in [0f32, 1000., 2000., 10001., 180000., 200000.] {
             schedule.push(1);
@@ -97,13 +97,16 @@ fn compare_sector_one_with_green_inside_the_last_formation_step() {
         let mut tail = [0; 23];
         tail[18] = 10;
         schedule.extend(tail);
+        let mut release = schedule[..2 + 3 * 5].to_vec();
+        release.extend([0; 4]);
+        release.extend(tail);
         let mut w = Worker::from_server(
             course,
             vec![CAR],
             EPOCH,
             0,
             &grid([260, 4]),
-            &schedule,
+            if late { &release } else { &schedule },
             Some(40.),
         )
         .unwrap();
@@ -114,6 +117,10 @@ fn compare_sector_one_with_green_inside_the_last_formation_step() {
         w.advance(EPOCH, 1).unwrap();
         let b = w.cars().next().unwrap().1.station_m;
         assert_eq!(w.phase(), Phase::Formation);
+        if late {
+            assert!(w.crossings().is_empty() && w.timing().is_none());
+            w.signal(EPOCH, &schedule).unwrap();
+        }
         assert!(w.crossings().is_empty() && w.timing().unwrap().frames().is_empty());
         (w, a, b)
     }
@@ -123,25 +130,29 @@ fn compare_sector_one_with_green_inside_the_last_formation_step() {
         .unwrap()
         .with_short_green(0.)
         .unwrap();
-    let (_, a, b) = at_signal(&road);
-    for (fraction, stamp) in [(0.1, None), (0.4, Some(10001)), (0.8, Some(10002))] {
-        let course = ClosedCourse::new(
-            &server_bots_sim::race::outline(),
-            [50., a + (b - a) * fraction, 750.],
-        )
-        .unwrap()
-        .with_short_green(0.)
-        .unwrap();
-        let (mut w, _, _) = at_signal(&course);
-        w.advance(EPOCH, 1).unwrap();
-        assert_eq!(w.phase(), Phase::Green);
-        assert_eq!(w.crossings().first().map(|c| c.time_ms), stamp);
-        assert_eq!(
-            w.timing().unwrap().frames().len(),
-            usize::from(stamp.is_some())
-        );
-        w.advance(EPOCH, 1).unwrap();
-        assert!(w.crossings().is_empty() && w.timing().unwrap().frames().is_empty());
+    for late in [false, true] {
+        let (_, a, b) = at_signal(&road, late);
+        for (fraction, at_line) in [(0.1, None), (0.4, Some(10001)), (0.8, Some(10002))] {
+            // A late signal applies to the next step. Do not replay an earlier sector.
+            let stamp = if late { None } else { at_line };
+            let course = ClosedCourse::new(
+                &server_bots_sim::race::outline(),
+                [50., a + (b - a) * fraction, 750.],
+            )
+            .unwrap()
+            .with_short_green(0.)
+            .unwrap();
+            let (mut w, _, _) = at_signal(&course, late);
+            w.advance(EPOCH, 1).unwrap();
+            assert_eq!(w.phase(), Phase::Green);
+            assert_eq!(w.crossings().first().map(|c| c.time_ms), stamp);
+            assert_eq!(
+                w.timing().unwrap().frames().len(),
+                usize::from(stamp.is_some())
+            );
+            w.advance(EPOCH, 1).unwrap();
+            assert!(w.crossings().is_empty() && w.timing().unwrap().frames().is_empty());
+        }
     }
 }
 
