@@ -2,6 +2,14 @@
 use super::super::super::recovery::Monitor;
 use super::*;
 
+mod qualifying;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Goal {
+    Departure,
+    Qualifying,
+}
+
 struct Departure {
     id: i32,
     slot: usize,
@@ -12,6 +20,7 @@ struct Departure {
     stationary: u32,
     in_pit: bool,
     on_track: bool,
+    laps: qualifying::Laps,
 }
 
 impl Departure {
@@ -30,15 +39,16 @@ impl Departure {
             stationary: 0,
             in_pit: false,
             on_track: false,
+            laps: qualifying::Laps::default(),
         }
     }
 
-    fn observe(&mut self, world: &mut Simulator, elapsed: u32) {
+    fn observe(&mut self, world: &mut Simulator, elapsed: u32, goal: Goal) {
         let mut events = [Crossing::default(); 3];
         let mut location = 0;
-        world
+        let count = world
             .timing_sample(self.id, &mut events, &mut location)
-            .unwrap();
+            .unwrap_or_else(|code| panic!("Cannot time car #{}: {code}", self.number));
         if location == 2 {
             self.in_pit = true;
         } else if self.in_pit
@@ -55,6 +65,17 @@ impl Departure {
             );
         }
 
+        if goal == Goal::Qualifying {
+            for &event in &events[..count] {
+                if let Some(issue) = world.lap_issue(self.id, event) {
+                    eprintln!(
+                        "Car #{}: {} at {:.6}, step {}",
+                        self.number, issue.reason, issue.track_fraction, issue.tick
+                    );
+                }
+                self.laps.observe(self.number, self.on_track, event);
+            }
+        }
         if !elapsed.is_multiple_of(40) {
             return;
         }
@@ -101,18 +122,24 @@ fn all_box_departures() {
             .enumerate()
             .map(|(i, &id)| Departure::prepare(&mut world, id, first + i))
             .collect();
-        run(&mut world, &mut cars);
+        run(&mut world, &mut cars, Goal::Departure);
         for car in cars {
             world.set_member(car.id, false).unwrap();
         }
     }
 }
 
-fn run(world: &mut Simulator, cars: &mut [Departure]) {
+fn run(world: &mut Simulator, cars: &mut [Departure], goal: Goal) {
     let mut recovery = Monitor::default();
     let start = Instant::now();
     let release = |i: usize| 140 + 1200 * i as u32;
-    let end = release(cars.len() - 1) + 90 * 400;
+    let departure_limit = release(cars.len() - 1) + 90 * 400;
+    let end = match goal {
+        Goal::Departure => departure_limit,
+        // Include the first 72 seconds. A short circuit can have splits in this interval.
+        Goal::Qualifying => (72 + 650) * 400,
+    };
+    let mut departed = false;
     assert!(lap_sample_due(world.tick));
     for tick in 0..end {
         for (i, car) in cars.iter().enumerate() {
@@ -126,7 +153,7 @@ fn run(world: &mut Simulator, cars: &mut [Departure]) {
         }
         for (i, car) in cars.iter_mut().enumerate() {
             if let Some(elapsed) = tick.checked_sub(release(i)) {
-                car.observe(world, elapsed + 1);
+                car.observe(world, elapsed + 1, goal);
             }
         }
         if recovery.due(world.tick, 1.) {
@@ -138,9 +165,22 @@ fn run(world: &mut Simulator, cars: &mut [Departure]) {
             );
             assert_eq!(recovery.errors, 0);
         }
-        if cars.iter().all(Departure::passed) {
+        departed |= cars.iter().all(Departure::passed);
+        if departed && (goal == Goal::Departure || cars.iter().all(|c| c.laps.valid)) {
             return;
         }
+        if !departed && tick + 1 >= departure_limit {
+            break;
+        }
+    }
+    if departed {
+        for c in cars.iter().filter(|c| !c.laps.valid) {
+            eprintln!(
+                "Car #{}: {} completed laps, {:.1} m, last position={:?}",
+                c.number, c.laps.completed, c.distance, c.previous
+            );
+        }
+        panic!("Some cars have no valid time after 722 s");
     }
     for c in cars.iter().filter(|car| !car.passed()) {
         eprintln!(
