@@ -58,6 +58,7 @@ pub struct Simulator {
     members: Option<membership::Members>,
     timing: Option<timing::Timing>,
     measured_lines: Option<[f64; 3]>,
+    marker_supplement: Option<crate::track::crossings::Supplement>,
     approaches: BTreeMap<i32, crate::approach::Reference>,
 }
 impl Simulator {
@@ -104,6 +105,7 @@ impl Simulator {
             members: None,
             timing: None,
             measured_lines: None,
+            marker_supplement: None,
             approaches: BTreeMap::new(),
         });
         let pages = unsafe { s.pages.as_mut() }.ok_or(INVALID)?;
@@ -202,11 +204,7 @@ impl Simulator {
         let mut b = crate::world::WorldBuilder::new(self.g.vm, GAME, self.heap)?;
         let mut scene = crate::track::scene::read(cache, self.circuit, expected)?;
         let approaches = std::mem::take(&mut scene.approaches);
-        self.measured_lines = scene
-            .timing_samples
-            .take()
-            .map(|samples| samples.lines())
-            .transpose()?;
+        (self.measured_lines, self.marker_supplement) = scene.take_timing()?;
         self.models =
             crate::track::scene::restore(&mut b, &self.game, scene, self.engine, self.track)?;
         if !approaches.is_empty() {

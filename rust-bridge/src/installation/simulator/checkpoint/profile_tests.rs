@@ -190,8 +190,6 @@ fn check_profiles(
         let rolling = Saved::load(&flying, circuit).expect("Rolling");
         assert!(Saved::load(&baseline, other).is_err());
         assert!(timing::gates(&flying, Some(other)).is_err());
-        let gates = timing::gates(&flying, Some(circuit)).expect("All three timing gates");
-        assert_eq!(timing::gates(&flying, None).unwrap(), gates);
         if circuit != Circuit::Misano {
             assert!(pits::Starts::load(&base, &baseline, &baseline).is_err());
             base.pits = Some(Box::new(
@@ -202,8 +200,18 @@ fn check_profiles(
         let mut stale = hashes.clone();
         stale.swap(0, 2);
         assert!(scene::read(&scene, circuit, Some(&stale)).is_err());
-        let cache = scene::read(&scene, circuit, Some(&hashes))
+        let mut cache = scene::read(&scene, circuit, Some(&hashes))
             .expect("Typed cache, build and checkpoint identities");
+        let (lines, extra) = cache
+            .take_timing()
+            .expect("Check the practice measurements");
+        let gates = timing::gates_with_extra(&flying, Some(circuit), extra.as_ref())
+            .expect("All three timing gates");
+        assert_eq!(
+            timing::gates_with_extra(&flying, None, extra.as_ref()).unwrap(),
+            gates
+        );
+        crate::track::crossings::resolve(gates, lines).expect("Check each sector");
         let race = root.join("race-start");
         assert!(Grid::open(&race, &scene, other).is_err());
         let grid = Grid::open(&race, &scene, circuit).expect("Grid frames");
