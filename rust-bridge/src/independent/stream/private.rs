@@ -243,6 +243,13 @@ impl PrivateSession {
                 break;
             }
             let advancing = cmd["op"] == "advance";
+            if advancing {
+                if let (Some(Active::Race(worker)), Some((clock, _))) =
+                    (field.as_mut(), peers[0].schedule.as_ref())
+                {
+                    worker.apply_overtime(*clock);
+                }
+            }
             let Response::Once(reply) = handle_input(
                 course,
                 reports,

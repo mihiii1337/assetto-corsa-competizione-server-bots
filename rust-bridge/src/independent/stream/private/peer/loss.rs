@@ -578,6 +578,51 @@ fn keep_the_other_23_cars_on_the_same_grid_after_a_race_timeout() {
 }
 
 #[test]
+fn keep_fifteen_cars_until_the_result_in_extended_overtime() {
+    let mut stage = 0;
+    let clock = |end: f32| {
+        let mut data = race_clock(6);
+        data[23..27].copy_from_slice(&4000_f32.to_le_bytes());
+        data[28..32].copy_from_slice(&end.to_le_bytes());
+        data
+    };
+    run(4, 15, |servers, row, _| {
+        let tick = row["tick"].as_u64().unwrap_or(0);
+        match stage {
+            0 if row["phase"] == "open" => start_race(servers),
+            1 if row["session"] == "race" => {
+                for server in servers {
+                    send_frame(server, &clock(6000.));
+                }
+            }
+            2 if row["phase"] == "flag" && tick >= 2000 => {
+                for server in servers {
+                    send_frame(server, &clock(7000.));
+                }
+            }
+            // The initial clock expires at tick 2400. Send the order only
+            // after the group has advanced beyond that point.
+            3 if tick > 2400 => {
+                assert_eq!(row["phase"], "flag");
+                assert_eq!(row["connected"], 15);
+                let order: Vec<_> = (71..=85).rev().collect();
+                send_frame(&mut servers[0], &race_results(&order));
+            }
+            4 if row["serverResults"] == true => {
+                assert_eq!(row["cars"].as_array().unwrap().len(), 15);
+                assert_eq!(row["cars"][0]["number"], 85);
+                assert_eq!(row["connected"], 0);
+            }
+            _ => return false,
+        }
+        stage += 1;
+        false
+    })
+    .unwrap();
+    assert_eq!(stage, 5);
+}
+
+#[test]
 fn keep_racing_after_the_first_driver_and_the_leader_disconnect() {
     let mut stage = 0;
     let mut lost = 0;
