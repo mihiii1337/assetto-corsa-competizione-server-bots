@@ -24,6 +24,8 @@ pub(crate) struct Cache {
     embedded: bool,
     identity: Identity,
     scene: Scene,
+    #[serde(rename = "timingSamples")]
+    pub(crate) timing_samples: Option<super::crossings::Measurements>,
 }
 #[derive(Deserialize)]
 struct Scene {
@@ -77,7 +79,10 @@ pub(crate) fn read(
     let file = crate::reference_files::open(cache).map_err(|_| INVALID)?;
     let reader = BufReader::new(GzDecoder::new(file).take(512 * 1024 * 1024));
     let Cache {
-        identity, scene, ..
+        identity,
+        scene,
+        timing_samples,
+        ..
     } = serde_json::from_reader(reader).map_err(|_| INVALID)?;
     if identity.version != 1
         || identity.track != circuit.name()
@@ -100,6 +105,7 @@ pub(crate) fn read(
     Ok(Cache {
         identity,
         scene,
+        timing_samples,
         embedded: crate::reference_files::embedded(cache),
     })
 }
@@ -144,6 +150,7 @@ pub(crate) fn restore(
         identity,
         scene,
         embedded,
+        ..
     } = cache;
     let content = game.ancestors().nth(3).ok_or(INVALID)?.join("Content");
     if !embedded
