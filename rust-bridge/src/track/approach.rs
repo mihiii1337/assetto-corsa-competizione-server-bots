@@ -14,6 +14,30 @@ impl Approaches {
 impl<'de> Deserialize<'de> for Approaches {
     fn deserialize<D: serde::Deserializer<'de>>(d: D) -> std::result::Result<Self, D::Error> {
         use serde::de::{Error, MapAccess, SeqAccess, Visitor};
+        // A derived struct also accepts a sequence of field values. Require
+        // a map for each list item, as for a single zone.
+        struct Object(Approach);
+        impl<'de> Deserialize<'de> for Object {
+            fn deserialize<T: serde::Deserializer<'de>>(
+                d: T,
+            ) -> std::result::Result<Self, T::Error> {
+                struct ReadObject;
+                impl<'de> Visitor<'de> for ReadObject {
+                    type Value = Object;
+                    fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+                        f.write_str("an approach object")
+                    }
+                    fn visit_map<M: MapAccess<'de>>(
+                        self,
+                        m: M,
+                    ) -> std::result::Result<Object, M::Error> {
+                        Approach::deserialize(serde::de::value::MapAccessDeserializer::new(m))
+                            .map(Object)
+                    }
+                }
+                d.deserialize_map(ReadObject)
+            }
+        }
         struct ReadZones;
         impl<'de> Visitor<'de> for ReadZones {
             type Value = Approaches;
@@ -41,7 +65,7 @@ impl<'de> Deserialize<'de> for Approaches {
                 let mut zones = EMPTY;
                 let mut end = None;
                 let mut count = 0;
-                while let Some(zone) = list.next_element::<Approach>()? {
+                while let Some(Object(zone)) = list.next_element::<Object>()? {
                     if count == MAX_ZONES || end.is_some_and(|last| last >= zone.start) {
                         return Err(A::Error::custom("Invalid number or order of approaches"));
                     }
@@ -209,6 +233,7 @@ mod zone_tests {
             json!([zone(0.2), zone(0.2 + 0.03)]),
             json!([zone(0.2), invalid]),
             json!([zone(0.2), null]),
+            json!([zone(0.2), [1, 0.5, 0.53, 160, 1, zone(0.5)["samplesKmh"]]]),
             json!([zone(0.2), zone(0.99)]),
         ] {
             assert!(from_value::<Approaches>(input).is_err());
