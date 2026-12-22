@@ -60,6 +60,11 @@ pub struct Clock {
 }
 
 impl Clock {
+    #[cfg(test)]
+    pub(crate) fn eligible_at(&self, serial: u64) -> bool {
+        self.has_previous != 0 && self.previous.serial == serial && self.previous.reason == ELIGIBLE
+    }
+
     pub(crate) fn lap_issue(&self, finish: Crossing) -> Option<LapIssue> {
         if finish.sector != 2
             || self.completed == 0
@@ -274,6 +279,37 @@ pub unsafe extern "C" fn bridge_clock_observe(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn road_check_requires_current_contact_evidence() {
+        let mut clock = Clock::new([0.33, 0.71, 0.99], 100.).unwrap();
+        let mut out = [Crossing::default(); 3];
+        assert!(!clock.eligible_at(0));
+        for (serial, reason) in [(1, PIT), (2, OUTSIDE), (3, ELIGIBLE), (4, MISSING), (5, 3)] {
+            clock.observe(
+                Sample {
+                    serial,
+                    time: serial as f64 * 10.,
+                    position: 0.2,
+                    reason,
+                    ..Default::default()
+                },
+                &mut out,
+            );
+            assert_eq!(clock.eligible_at(serial), reason == ELIGIBLE);
+            assert!(!clock.eligible_at(serial - 1));
+        }
+        clock.observe(
+            Sample {
+                serial: 6,
+                position: f64::NAN,
+                reason: ELIGIBLE,
+                ..Default::default()
+            },
+            &mut out,
+        );
+        assert!(!clock.eligible_at(6));
+    }
 
     #[test]
     fn finish_before_the_position_wrap_counts_once_per_lap() {

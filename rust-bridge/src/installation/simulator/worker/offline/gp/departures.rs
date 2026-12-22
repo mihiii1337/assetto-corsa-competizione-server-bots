@@ -41,7 +41,11 @@ impl Departure {
             .unwrap();
         if location == 2 {
             self.in_pit = true;
-        } else if self.in_pit && location == 1 && self.distance > 50. && !self.on_track {
+        } else if self.in_pit
+            && world.on_road(self.id, location)
+            && self.distance > 50.
+            && !self.on_track
+        {
             self.on_track = true;
             eprintln!(
                 "Box {}: car #{} reached the road after {:.2} s",

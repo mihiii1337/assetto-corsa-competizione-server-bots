@@ -400,7 +400,7 @@ fn measured_circuit_lap() {
         if location == 2 {
             in_pit = true;
         }
-        if location == 1 && in_pit {
+        if in_pit && world.on_road(id, location) {
             left_pit = true;
         }
         for c in &crossings[..count] {

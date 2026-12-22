@@ -109,7 +109,7 @@ To test all 25 pit boxes, run this command with the same files.
 cargo test --locked --manifest-path .\rust-bridge\Cargo.toml --lib --profile release-test all_box_departures -- --ignored --nocapture
 ```
 
-The test releases 24 cars at intervals of three seconds. It then uses one car for box 25. Each car must leave the pit surface, reach the road and travel at least 500 m. The test stops if a car stays still for 20 seconds. The test does not simulate other players at the pit exit.
+The test releases 24 cars at intervals of three seconds. It then uses one car for box 25. Each car must leave the pit surface, reach the road and travel at least 500 m. Both driving tests require a sample with four loaded tyres off the pit surface and a valid course verdict on the same tick. The box test stops if a car stays still for 20 seconds. The test does not simulate other players at the pit exit.
 
 These tests use no server. Check a full race lap and the drive back to the pits separately. The tests do not measure the position error against a live player.
 
