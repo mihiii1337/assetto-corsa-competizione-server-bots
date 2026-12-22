@@ -151,7 +151,7 @@ Select **Dismiss** to close the report. After you change a file, select **Refres
 4. Select **Start bots**. The app saves the circuit ID, address, ports and group size. For local files it also saves the selected folder. It keeps the password in memory only. A change to the address or a port clears the password.
    - **Server Bots.exe** saves settings in `data/settings.json`. The two engines share the address, ports and group size.
    - **Circuit Sessions.exe** saves settings in `data/independent/settings.json`.
-5. Check the pit boxes and speeds. In the race, check the grid positions. The first crossing after green starts the clock for each car. A car that passed the line before green must cross it again to start its first timed lap. Allow time for two full laps. The table shows the times from the driver. Use the server results to confirm the times.
+5. Check the pit boxes and speeds. In the race, check the grid positions. A car can cross the start line after release and before green. The driver keeps that time if the car completes the first sector at or after green. The driver sends no sector times before green. Check all three sector times and the first lap in the server results. The table shows the times from the driver.
 6. Select **Stop bots** to disconnect all drivers before you change the circuit.
 
 ### Change the driver list

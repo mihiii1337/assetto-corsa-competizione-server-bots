@@ -6,6 +6,7 @@ use crate::schedule::{self, Session, Submission};
 #[derive(Default)]
 pub struct Times {
     proposed: Submission,
+    formation_start: Option<(u64, i64)>,
     pub sectors: u32,
     pub laps: u32,
     pub eligible: u32,
@@ -16,6 +17,30 @@ pub struct Times {
     pub(crate) issue: Option<crate::clock::LapIssue>,
 }
 impl Times {
+    // Only the car's own clock can supply this start. Never derive it
+    // from a sector duration or from the position of another car.
+    pub(crate) fn remember_start(&mut self, session: &Session, stamp: i64) {
+        if self.sectors == 0 && session.schedule.kind == 10 {
+            self.formation_start = Some((session.epoch, stamp));
+        }
+    }
+
+    #[cfg(feature = "game")]
+    pub(crate) fn clock_crossing(
+        &mut self,
+        session: &Session,
+        c: crate::clock::Crossing,
+        start: Option<i64>,
+        tx: &mut Vec<u8>,
+    ) {
+        if c.sector == 0 {
+            if let Some(stamp) = start {
+                self.remember_start(session, stamp);
+            }
+        }
+        self.crossing(session, c, tx);
+    }
+
     #[cfg(any(feature = "game", test))]
     pub(crate) fn crossing(
         &mut self,
@@ -67,7 +92,12 @@ impl Times {
             });
         }
         let mut next = Submission::default();
-        let n = schedule::bridge_submission(session, &self.proposed, c, &mut next, frame);
+        let measured = self
+            .formation_start
+            .filter(|&(epoch, _)| epoch == session.epoch && self.laps == 0)
+            .map(|(_, start)| start);
+        let n =
+            schedule::measured_submission(session, &self.proposed, c, &mut next, frame, measured);
         if n != 0 {
             self.proposed = next;
             self.sectors += 1;
@@ -84,6 +114,48 @@ impl Times {
 mod tests {
     use super::*;
     use crate::schedule::Schedule;
+    #[test]
+    fn only_a_measured_race_start_can_precede_green() {
+        for (kind, recorded, start, expected) in [
+            (10, Some(200), 200, true),
+            (10, None, 200, false),
+            (10, Some(201), 200, false),
+            (10, Some(99), 99, false),
+            (10, Some(100), 100, false), // sector one ends before green
+            (10, Some(150), 150, true),  // sector one ends at green
+            (4, Some(200), 200, false),
+            (0, Some(200), 200, false),
+        ] {
+            let mut session = Session::default();
+            session.update(Schedule {
+                kind,
+                index: 1,
+                present: 63,
+                bounds: [0., 100., 125., 250., 1000., 1500., 0.],
+            });
+            let mut times = Times::default();
+            if let Some(at) = recorded {
+                times.remember_start(&session, at);
+            }
+            let mut bytes = Vec::new();
+            for sector in 0..3 {
+                times.crossing(
+                    &session,
+                    crate::clock::Crossing {
+                        sector,
+                        stamp: start + 100 * (1 + i64::from(sector)),
+                        splits: [100; 3],
+                        reason: 4,
+                    },
+                    &mut bytes,
+                );
+            }
+            assert_eq!(times.laps, u32::from(expected));
+            assert_eq!(times.eligible, 0);
+            assert_eq!(bytes.len(), if expected { 57 } else { 0 });
+        }
+    }
+
     #[test]
     fn sector_and_lap_packets_are_ordered_and_non_best_laps_are_marked() {
         let mut s = Session::default();

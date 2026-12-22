@@ -167,7 +167,7 @@ The pit departure and stationary car checks have the same limits on all circuits
 
 For both start tests, check the output for each car. The maximum speed in close order (`peak`) must be between 60 and 70 km/h, inclusive. The distance between the positions two seconds before green and at green (`last2s`) must be at least 20 m. The second check can detect a car that stops after it reaches the target speed. These limits apply to the offline tests only.
 
-To check the first timed race lap for each of the 24 cars, use the same profile. The test includes the start checks. Each car must complete a lap that starts at or after green. The test compares all three sector times with the crossing times. It keeps the first complete lap, even if it is invalid. At least one car must have a valid lap. The test then ends the grid session and checks each assigned pit position. It does not test the drive into the pits.
+To check the first timed race lap for each of the 24 cars, use the same profile. The test includes the start checks. A car can cross the start line after release and before green if it completes the first sector at or after green. The test compares all three sector times with the crossing times. It checks that the driver accepts all three reports for one lap. The test sends no data to a server. It keeps the first complete lap, even if it is invalid. At least one car must have a valid lap. The test then ends the grid session and checks each assigned pit position. It does not test the drive into the pits.
 
 ```powershell
 cargo test --locked --manifest-path .\rust-bridge\Cargo.toml --lib --profile release-test measured_race_lap -- --ignored --nocapture --test-threads 1
@@ -224,7 +224,7 @@ Use the top-level `approaches` object in the scene. Use the decimal vehicle mode
 
 Use measurements from valid laps in the same conditions. Update the scene hash in the local profile. Keep the measurements and the profile out of Git.
 
-The control needs a crossing of the timing line and a current road sample. In a race, it also needs the green signal. If a car crosses the line in formation, the control can operate after green on the partial lap. This does not make the partial lap a timed lap.
+The control needs a crossing of the timing line and a current road sample. In a race, it also needs the green signal. If a car crosses the line in formation, the control can operate after green. The timing checks apply separately.
 
 A car must exceed the entry threshold in the first tenth of the zone. The control can decrease throttle and increase brake demand. It cannot reduce the driver's brake demand. Steering, position and lap validation stay with the existing systems.
 

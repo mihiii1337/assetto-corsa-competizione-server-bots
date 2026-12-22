@@ -410,6 +410,9 @@ impl<'a> Worker<'a> {
             return Err("The grid has already been released.".into());
         }
         self.field = place_grid(self.course, &entries, self.tick(), self.formation_m)?;
+        if self.server.is_some() {
+            self.field.enable_formation_timing()?;
+        }
         set_formation(&mut self.field, self.session.start_ms, &self.schedule);
         self.entry_history = traffic::EntryHistory::default();
         self.session.entries = entries;
@@ -468,6 +471,11 @@ impl<'a> Worker<'a> {
         }
         for age in 0..ticks {
             let phase = self.next_phase()?;
+            if self.phase == Phase::Formation && phase == Phase::Green {
+                if let Some(timing) = &mut self.session.timing {
+                    timing.formation_starts(self.field.formation_starts());
+                }
+            }
             if age > 0 && phase == Phase::Green && self.phase == Phase::Formation {
                 // A batch can include the green signal. End each inferred
                 // turn before the first racing step.

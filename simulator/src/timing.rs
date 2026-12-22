@@ -251,6 +251,22 @@ impl LapClock {
         self.running.as_ref().map(|r| r.stamps[0])
     }
 
+    // A server can give green after the timing line. Retain only a
+    // forward start that has not reached sector one. Never record a
+    // sector or a completed lap during formation.
+    pub(crate) fn observe_formation(&mut self, sample: &Sample) -> Result<(), String> {
+        self.observe(sample, Surface::Road)?;
+        if self
+            .running
+            .as_ref()
+            .is_some_and(|r| r.last_gate != 0 || r.reversed)
+        {
+            self.running = None;
+        }
+        self.crossing = None;
+        Ok(())
+    }
+
     /// Accept consecutive post-step samples for this slot. The first
     /// sample sets a baseline. A rejected sample leaves the clock unchanged.
     pub fn observe(&mut self, sample: &Sample, surface: Surface) -> Result<Option<Lap>, String> {

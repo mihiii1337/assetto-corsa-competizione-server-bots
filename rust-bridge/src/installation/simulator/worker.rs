@@ -891,7 +891,7 @@ fn run(c: Config, data: &Path) -> io::Result<()> {
                 }
                 for &e in &out[..count] {
                     let before = p.times.measured;
-                    p.sample(e);
+                    p.sample(e, w.lap_start(p.id));
                     if p.times.measured != before {
                         p.times.issue = w.lap_issue(p.id, e);
                     }

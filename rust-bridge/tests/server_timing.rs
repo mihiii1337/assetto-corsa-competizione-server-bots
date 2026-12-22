@@ -86,6 +86,63 @@ fn a_race_without_finish_times_has_no_timing_collector() {
 }
 
 #[test]
+fn keep_the_real_start_when_the_signal_arrives_after_the_line() {
+    let road = ClosedCourse::mixed().unwrap();
+    let course = road.with_short_green(0.).unwrap();
+    // Place the first slot 40 m before the timing line. Use a late
+    // signal and a wrapped session clock. Change slots during the hold.
+    for count in [2, 6] {
+        let mut w = Worker::from_server(
+            &course,
+            vec![CAR],
+            EPOCH,
+            START,
+            &grid([4, 260]),
+            &clock(count, 0.),
+            Some(40.),
+        )
+        .unwrap();
+        w.advance(EPOCH, HZ).unwrap();
+        w.regrid(EPOCH, &grid([260, 4])).unwrap();
+        let mut frames = vec![];
+        let mut line = None;
+        while w.tick() < 120 * u64::from(HZ) {
+            let before = w.cars().next().unwrap().1.station_m - course.finish_m();
+            let now = w.tick();
+            w.advance(EPOCH, 1).unwrap();
+            let car = w.cars().next().unwrap().1;
+            let after = car.station_m - course.finish_m();
+            if w.phase() != Phase::Green {
+                assert!(w.crossings().is_empty() && w.finishes().is_empty());
+                assert_eq!(car.completed, 0);
+                if before < 0. && after >= 0. {
+                    line = Some(
+                        ((now as f64 - before / (after - before)) * 2.5).round_ties_even() as u64,
+                    );
+                    if count == 2 {
+                        w.signal(EPOCH, &clock(6, 12_000.)).unwrap();
+                    }
+                }
+            }
+            if let Some(timing) = w.timing() {
+                for f in timing.frames() {
+                    frames.push(f.sector);
+                }
+            }
+            if let Some(lap) = w.finishes().first() {
+                assert!(line.unwrap() < 6912);
+                assert_eq!(lap.finish_ms - lap.elapsed_ms, line.unwrap());
+                assert_eq!(lap.sectors_ms.iter().sum::<u64>(), lap.elapsed_ms);
+                assert_eq!(frames, [1, 2, 3]);
+                assert_eq!(w.timing().unwrap().stats(NEW).unwrap().laps, 1);
+                break;
+            }
+        }
+        assert_eq!(frames, [1, 2, 3]);
+    }
+}
+
+#[test]
 fn the_first_message_and_a_later_message_use_the_same_timing_window() {
     let course = ClosedCourse::mixed().unwrap();
     let mut initial = race(&course, 6);
