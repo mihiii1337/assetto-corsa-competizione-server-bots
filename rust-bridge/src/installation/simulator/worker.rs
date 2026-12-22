@@ -427,6 +427,17 @@ fn open_world(
     Ok(world)
 }
 
+// Use the completed physics tick. The worker samples the lap clock at 100 Hz.
+fn lap_sample_due(tick: u64) -> bool {
+    tick.is_multiple_of(4)
+}
+
+#[test]
+fn sample_after_four_completed_physics_steps() {
+    let ticks: Vec<_> = (961..=1360).filter(|&t| lap_sample_due(t)).collect();
+    assert_eq!(ticks, (964..=1360).step_by(4).collect::<Vec<_>>());
+}
+
 fn run(c: Config, data: &Path) -> io::Result<()> {
     let session = c.live_session()?;
     let expected = c.profile.verify(c.track, &c.scene)?;
@@ -665,7 +676,7 @@ fn run(c: Config, data: &Path) -> io::Result<()> {
             }
         }
         for (&n, p) in peers.iter_mut() {
-            if w.tick.is_multiple_of(4) && p.release.is_none() {
+            if lap_sample_due(w.tick) && p.release.is_none() {
                 let mut out = [Crossing::default(); 3];
                 let mut location = 0;
                 let count = w
