@@ -195,9 +195,14 @@ impl Simulator {
         format!("{pc:x} ({service:?}), stack {stack:x?}")
     }
     pub(super) fn scene(&mut self, cache: &Path) -> Result<()> {
-        self.scene_for_profile(cache, None)
+        self.scene_for_profile(cache, None, || false).map(|_| ())
     }
-    fn scene_for_profile(&mut self, cache: &Path, expected: Option<&[String; 4]>) -> Result<()> {
+    fn scene_for_profile(
+        &mut self,
+        cache: &Path,
+        expected: Option<&[String; 4]>,
+        stop: impl Fn() -> bool,
+    ) -> Result<bool> {
         if self.loaded {
             return Err(INVALID);
         }
@@ -208,8 +213,12 @@ impl Simulator {
         let mut scene = crate::track::scene::read(cache, self.circuit, expected)?;
         let approaches = std::mem::take(&mut scene.approaches);
         (self.measured_lines, self.marker_supplement) = scene.take_timing()?;
-        self.models =
-            crate::track::scene::restore(&mut b, &self.game, scene, self.engine, self.track)?;
+        let Some(models) =
+            crate::track::scene::restore(&mut b, &self.game, scene, self.engine, self.track, stop)?
+        else {
+            return Ok(false);
+        };
+        self.models = models;
         if !approaches.is_empty() {
             for (&id, record) in &self.models {
                 let model = u8::try_from(record["carModel"].as_u64().ok_or(INVALID)?)
@@ -220,7 +229,7 @@ impl Simulator {
             }
         }
         self.scene_path = Some(cache.to_owned());
-        Ok(())
+        Ok(true)
     }
     pub(super) fn construct_driver(&mut self, id: i32) -> Result<()> {
         self.build_driver(id, None)

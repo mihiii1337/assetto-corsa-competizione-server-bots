@@ -173,13 +173,29 @@ pub(crate) fn create_manager(builder: &mut WorldBuilder, engine: u64, track: u64
     Ok(manager)
 }
 
+// Finish each surface before the next stop check. Never use a partial scene.
+fn load_parts<T>(
+    parts: impl IntoIterator<Item = T>,
+    stop: impl Fn() -> bool,
+    mut load: impl FnMut(T) -> Result<()>,
+) -> Result<bool> {
+    for part in parts {
+        if stop() {
+            return Ok(false);
+        }
+        load(part)?;
+    }
+    Ok(!stop())
+}
+
 pub(crate) fn restore(
     builder: &mut WorldBuilder,
     game: &Path,
     cache: Cache,
     engine: u64,
     track: u64,
-) -> Result<BTreeMap<i32, Json>> {
+    stop: impl Fn() -> bool,
+) -> Result<Option<BTreeMap<i32, Json>>> {
     let Cache {
         identity,
         scene,
@@ -221,10 +237,33 @@ pub(crate) fn restore(
         },
     )?;
     let core = builder.g.read::<u64>(engine + 0x228)?;
-    for s in scene.surfaces {
-        builder.surface(core, track, s)?;
+    if !load_parts(scene.surfaces, stop, |s| {
+        builder.surface(core, track, s).map(|_| ())
+    })? {
+        return Ok(None);
     }
     builder.environment(engine, track, scene.environment)?;
     builder.vector(track + 0x88, &scene.brakes)?;
-    Ok(scene.models)
+    Ok(Some(scene.models))
+}
+
+#[test]
+fn stop_before_the_first_surface_between_surfaces_and_after_the_last_surface() {
+    use std::cell::Cell;
+    for limit in 0..=4 {
+        let loaded = Cell::new(0);
+        let done = load_parts(
+            0..3,
+            || loaded.get() == limit,
+            |i| {
+                assert_eq!(loaded.get(), i);
+                loaded.set(i + 1);
+                Ok(())
+            },
+        )
+        .unwrap();
+        assert_eq!(loaded.get(), limit.min(3));
+        assert_eq!(done, limit > 3);
+    }
+    assert!(load_parts([1], || false, |_| Err(INVALID)).is_err());
 }

@@ -81,6 +81,10 @@ To test the installation without a connection, select Game setup and
 Run setup. This optional test closes the simulation when it finishes.
 Start bots loads it again. Skip this test if you want to connect now.
 
+To stop a circuit load, select Stop session or Cancel setup. The app
+completes the current surface before it stops. It discards the partial
+circuit. The next start loads the circuit from the beginning.
+
 For each circuit without a built-in profile, put your complete profile
 in data/profiles/<id>/ next to Server Bots.exe. Use the server circuit ID
 for <id>. To select a different location, open Game setup, select Advanced

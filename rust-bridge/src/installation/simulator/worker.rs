@@ -443,6 +443,7 @@ fn open_world(
     scene: &Path,
     expected: &[String; 4],
     mut begin: impl FnMut(&str) -> io::Result<bool>,
+    stopped: impl Fn() -> bool,
 ) -> io::Result<Option<Box<Simulator>>> {
     if !begin("grid")? {
         return Ok(None);
@@ -456,7 +457,12 @@ fn open_world(
     if !begin("circuit")? {
         return Ok(None);
     }
-    world.scene_for_profile(scene, Some(expected)).at("scene")?;
+    if !world
+        .scene_for_profile(scene, Some(expected), stopped)
+        .at("scene")?
+    {
+        return Ok(None);
+    }
     world.race_grid = Some(grid);
     Ok(Some(world))
 }
@@ -607,6 +613,7 @@ fn run(c: Config, data: &Path) -> io::Result<()> {
         &c.scene,
         &expected,
         |stage| begin(stage, None),
+        stop,
     )?
     else {
         return finish(c.track);
