@@ -442,21 +442,42 @@ fn heartbeat_stamp(epoch: f64, first: u64, elapsed: Duration) -> u32 {
 // Do not send old positions while the field waits on the grid. The server
 // uses consecutive position timestamps to measure clock drift. A burst of
 // catch-up steps after a grid restore would distort that measurement.
-fn publish_position(held: bool, steps: u64, elapsed: Duration, silence: Duration) -> bool {
+fn publish_position(
+    formation: Option<crate::schedule::Formation>,
+    mut assigned: impl Iterator<Item = bool>,
+    steps: u64,
+    elapsed: Duration,
+    silence: Duration,
+) -> bool {
     // Keep the normal send interval within two physics steps of real time.
     // Do not suppress all updates if a slow host cannot clear the backlog.
-    !held || silence >= Duration::from_secs(1) || elapsed.as_secs_f64() * 400. <= steps as f64 + 2.
+    silence >= Duration::from_secs(1)
+        || elapsed.as_secs_f64() * 400. <= steps as f64 + 2.
+        || !formation.is_some_and(|f| (f.mode, f.command) == (1, 0))
+        || !assigned.all(|on_grid| on_grid)
 }
 
 #[test]
 fn wait_for_current_grid_positions_without_skipping_moving_cars() {
-    let elapsed = Duration::from_millis;
-    assert!(publish_position(true, 400, elapsed(1000), elapsed(30)));
-    assert!(!publish_position(true, 401, elapsed(1437), elapsed(437)));
-    assert!(!publish_position(true, 490, elapsed(1467), elapsed(467)));
-    assert!(publish_position(true, 600, elapsed(1505), elapsed(505)));
-    assert!(publish_position(false, 401, elapsed(1437), elapsed(437)));
-    assert!(publish_position(true, 700, elapsed(2000), elapsed(1000)));
+    let publish = |phase, assigned, steps, ms, gap| {
+        let formation = crate::schedule::Formation::default().next(phase, 0., 1., 0.8, 0.);
+        publish_position(
+            formation,
+            [true, assigned].into_iter(),
+            steps,
+            Duration::from_millis(ms),
+            Duration::from_millis(gap),
+        )
+    };
+    assert!(publish(0, true, 400, 1000, 30));
+    assert!(!publish(0, true, 401, 1437, 437));
+    assert!(!publish(1, true, 490, 1467, 467));
+    assert!(publish(1, false, 490, 1467, 467));
+    assert!(publish(1, true, 600, 1505, 505));
+    assert!(publish(1, true, 700, 2000, 1000));
+    for phase in 2..=8 {
+        assert!(publish(phase, true, 401, 1437, 437));
+    }
 }
 
 #[test]
@@ -720,7 +741,8 @@ fn run(c: Config, data: &Path) -> io::Result<()> {
         }
         let publish = send_due
             && publish_position(
-                w.formation.is_some_and(|f| f.mode == 1),
+                w.formation,
+                peers.values().map(|p| w.grid_slots.contains_key(&p.id)),
                 w.tick - first,
                 t0.elapsed(),
                 last_position.elapsed(),
