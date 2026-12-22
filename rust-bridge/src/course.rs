@@ -31,11 +31,28 @@ pub struct Course {
     wheels: [Wheel; 4],
 }
 
+fn outside_width(s: &Course) -> bool {
+    s.offset <= -s.left || s.offset >= s.right
+}
+
+#[cfg(test)]
+impl Course {
+    pub(crate) fn limit_reason(&self) -> Option<&'static str> {
+        (self.reason == 4).then(|| {
+            if outside_width(self) {
+                "Outside the measured width"
+            } else {
+                "Fewer than two loaded tyres on the road"
+            }
+        })
+    }
+}
+
 fn verdict(s: &Course) -> u32 {
     if ![s.offset, s.left, s.right].iter().all(|v| v.is_finite()) || s.left.min(s.right) <= 0. {
         return 2;
     }
-    if s.offset <= -s.left || s.offset >= s.right {
+    if outside_width(s) {
         return 4;
     }
     let (mut supported, mut legal) = (0, 0);
@@ -139,4 +156,42 @@ pub unsafe extern "C" fn bridge_course(
         s.has_evidence = u32::from(s.reason != 1);
         Ok(())
     })())
+}
+
+#[test]
+fn distinguish_width_from_surface_without_changing_the_verdict() {
+    let mut s = Course {
+        left: 4.,
+        right: 5.,
+        ..Course::default()
+    };
+    for wheel in &mut s.wheels {
+        wheel.load = 1.;
+        wheel.material.address = 1;
+        wheel.material.category = 1;
+    }
+    s.wheels[0].material.course = 1;
+    s.reason = verdict(&s);
+    assert_eq!(s.reason, 4);
+    assert_eq!(
+        s.limit_reason(),
+        Some("Fewer than two loaded tyres on the road")
+    );
+    for edge in [-4., 5.] {
+        s.offset = edge;
+        s.reason = verdict(&s);
+        assert_eq!(s.reason, 4);
+        assert_eq!(s.limit_reason(), Some("Outside the measured width"));
+    }
+    s.offset = 0.;
+    s.wheels[1].material.course = 1;
+    s.reason = verdict(&s);
+    assert_eq!(s.reason, 1);
+    assert_eq!(s.limit_reason(), None);
+    for wheel in &mut s.wheels {
+        wheel.load = 0.;
+    }
+    s.reason = verdict(&s);
+    assert_eq!(s.reason, 3);
+    assert_eq!(s.limit_reason(), None);
 }

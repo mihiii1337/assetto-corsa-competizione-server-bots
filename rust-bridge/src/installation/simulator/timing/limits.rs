@@ -1,0 +1,75 @@
+//! Keep the cause of a track limit report for offline tests only.
+use crate::clock::{Clock, Crossing, LapIssue};
+
+type Reading = (u64, &'static str);
+
+#[derive(Default)]
+pub(super) struct History {
+    previous: Option<Reading>,
+    active: Option<Reading>,
+    finished: Option<Reading>,
+}
+
+impl History {
+    pub(super) fn record(
+        &mut self,
+        clock: &Clock,
+        tick: u64,
+        limit: Option<&'static str>,
+        events: &[Crossing],
+    ) {
+        let current = limit.map(|reason| (tick, reason));
+        // A crossing can use the same sample for both laps. Match the clock's
+        // exact tick before we replace either of the old readings.
+        let readings = [self.active, self.previous, current];
+        let find = |tick| readings.into_iter().flatten().find(|r| r.0 == tick);
+        for &event in events.iter().filter(|event| event.sector == 2) {
+            self.finished = clock.lap_issue(event).and_then(|issue| find(issue.tick));
+        }
+        self.active = clock.pending_limit_tick().and_then(find);
+        self.previous = current;
+    }
+
+    pub(super) fn describe(&self, mut issue: LapIssue) -> LapIssue {
+        if let Some((tick, reason)) = self.finished {
+            if issue.tick == tick && issue.reason == "Track limits" {
+                issue.reason = reason;
+            }
+        }
+        issue
+    }
+}
+
+#[test]
+fn match_the_first_limit_on_both_sides_of_the_finish() {
+    use crate::clock::{bridge_clock_observe, Sample};
+    let mut clock = Clock::new([0.3, 0.6, 1.], 1000.).unwrap();
+    let mut log = History::default();
+    let mut reports = Vec::new();
+    for serial in 0..=3002 {
+        let limit = match serial {
+            1004 | 2000 | 3000 => Some("width"),
+            1020 | 1999 => Some("contact"),
+            _ => None,
+        };
+        let sample = Sample {
+            time: serial as f64 * 10.,
+            position: (serial % 1000) as f64 / 1000.,
+            serial,
+            reason: if limit.is_some() { 4 } else { 1 },
+            ..Sample::default()
+        };
+        let mut out = [Crossing::default(); 3];
+        let n = unsafe { bridge_clock_observe(&mut clock, &sample, &mut out) };
+        let events = &out[..n as usize];
+        log.record(&clock, serial, limit, events);
+        for &event in events {
+            if let Some(issue) = clock.lap_issue(event) {
+                assert_eq!(event.reason, 4);
+                assert_eq!(issue.reason, "Track limits");
+                reports.push((issue.tick, log.describe(issue).reason));
+            }
+        }
+    }
+    assert_eq!(reports, [(1004, "width"), (1999, "contact")]);
+}

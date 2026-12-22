@@ -170,6 +170,13 @@ cargo test --locked --manifest-path .\rust-bridge\Cargo.toml --lib --profile rel
 
 The test releases 24 cars from boxes 1 to 24 at intervals of three seconds. Each car must pass the departure checks and complete a valid lap. The test checks the sector order, the three sector times and the finish time for each valid lap. An invalid lap does not stop the test. The test stops when all cars pass or at the time limit in the table. The output identifies cars by race number.
 
+In the offline race and qualifying tests, check the first sample that caused a track limit report.
+
+- `Outside the measured width` means that the lateral offset reached or exceeded a side limit. The width check occurs first.
+- `Fewer than two loaded tyres on the road` means that the car passed the width check. At least two tyres had a load. Fewer than two of these tyres touched a surface that the profile identifies as road.
+
+The report identifies the check that failed. It does not give the cause of the failure. The tests use the same lap rules as the application.
+
 These tests use no server. Check a full race lap and the drive back to the pits separately. The tests do not measure the position error against a live player.
 
 ### Misano

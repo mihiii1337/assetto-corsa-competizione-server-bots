@@ -61,6 +61,12 @@ pub struct Clock {
 
 impl Clock {
     #[cfg(test)]
+    pub(crate) fn pending_limit_tick(&self) -> Option<u64> {
+        (self.count != 0 && self.first_invalid.reason == OUTSIDE)
+            .then_some(self.first_invalid.serial)
+    }
+
+    #[cfg(test)]
     pub(crate) fn lap_start(&self) -> Option<i64> {
         (self.count != 0).then_some(self.stamps[0])
     }
