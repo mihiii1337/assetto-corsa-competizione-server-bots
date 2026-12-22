@@ -66,7 +66,7 @@ impl Departure {
             }
             let past_line = self.exit_point.is_some_and(|point| {
                 let pos = world.position(self.id).unwrap();
-                (pos[0] - point[0]).hypot(pos[2] - point[2]) >= 12.
+                (pos[0] - point[0]).hypot(pos[2] - point[2]) >= 1.
             });
             if !past_line {
                 assert!(

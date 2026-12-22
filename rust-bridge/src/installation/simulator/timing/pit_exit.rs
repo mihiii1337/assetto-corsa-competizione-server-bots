@@ -21,9 +21,9 @@ impl Exit {
             return false;
         };
         let start = self.first_road.get_or_insert(p);
-        // At COTA the pit surface ends before the speed line. Allow 12 m
-        // on the road. Waiting in a queue does not count as movement.
-        (p[0] - start[0]).hypot(p[2] - start[2]) >= 12.
+        // At COTA the reference cars accelerated about 1 m after all four
+        // tyres left the pit surface. Time in a queue does not count.
+        (p[0] - start[0]).hypot(p[2] - start[2]) >= 1.
     }
 }
 
@@ -38,7 +38,7 @@ fn require_the_lane_and_continuous_road_distance() {
     assert!(exit.left_box());
     for gap in [0, 2] {
         assert!(!exit.clear(1, at(0.)));
-        assert!(!exit.clear(1, at(11.9)));
+        assert!(!exit.clear(1, at(0.99)));
         assert!(!exit.clear(gap, None));
     }
     assert!(!exit.clear(1, at(13.)));
@@ -46,6 +46,16 @@ fn require_the_lane_and_continuous_road_distance() {
     for _ in 0..500 {
         assert!(!exit.clear(1, at(30.)));
     }
-    assert!(!exit.clear(1, Some([30., 18., 11.9])));
-    assert!(exit.clear(1, Some([30., 18., 12.])));
+    assert!(!exit.clear(1, Some([30., 18., 0.99])));
+    assert!(exit.clear(1, Some([30., 18., 1.])));
+}
+
+#[test]
+fn keep_the_limit_at_the_exit_until_the_car_moves_one_metre() {
+    let mut exit = Exit::default();
+    assert!(!exit.clear(2, None));
+    for i in 0..=10 {
+        let z = f64::from(i) * 0.1;
+        assert_eq!(exit.clear(1, Some([5., 1., z])), i == 10);
+    }
 }
