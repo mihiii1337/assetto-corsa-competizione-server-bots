@@ -91,11 +91,10 @@ impl Formation {
             0 | 1 => (1, 0),
             2 => (2, 3),
             3 => {
-                let mode = if self.mode == 6 || (close..=1.).contains(&pole) {
-                    6
-                } else {
-                    5
-                };
+                // A short formation can cross the lap boundary before close order.
+                // Use the forward half of the lap from the close point.
+                let reached = (0.0..=1.0).contains(&pole) && (pole - close).rem_euclid(1.0) < 0.5;
+                let mode = if self.mode == 6 || reached { 6 } else { 5 };
                 let command = if relative(now, next.release) < delay {
                     3
                 } else {
@@ -330,6 +329,38 @@ pub extern "C" fn bridge_submission(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn close_order_after_the_lap_boundary() {
+        let advance =
+            |s: Formation, phase, now, pole| s.next(phase, now, 1250., 0.03, pole).unwrap();
+        let mut s = advance(Formation::default(), 2, 0., 0.91);
+        s = advance(s, 3, 1000., 0.91);
+        assert_eq!((s.mode, s.command), (5, 3));
+        for pole in [1., 0., f64::NAN, -0.001, 1.001, 0.02999] {
+            s = advance(s, 3, 2000., pole);
+            assert_eq!((s.mode, s.command), (5, 2));
+        }
+        s = advance(s, 3, 3000., 0.03);
+        assert_eq!((s.mode, s.command), (6, 2));
+        assert_eq!(advance(s, 3, 3500., f64::NAN).mode, 6);
+        assert_eq!(advance(s, 4, 4000., 0.04).mode, 1);
+    }
+
+    #[test]
+    fn close_order_when_a_sample_crosses_the_boundary() {
+        let mode = |close, pole| {
+            Formation::default()
+                .next(3, 0., 0., close, pole)
+                .unwrap()
+                .mode
+        };
+        assert_eq!(mode(0.99, 0.01), 6);
+        assert_eq!(mode(0.25, 0.75), 5);
+        assert_eq!(mode(0.75, 0.25), 5);
+        assert_eq!(mode(0.01, 0.02), 6);
+        assert_eq!(mode(0.01, 1.02), 5);
+    }
+
     #[test]
     fn grid_hold_release_close_order_and_green_follow_server_timing() {
         let advance =

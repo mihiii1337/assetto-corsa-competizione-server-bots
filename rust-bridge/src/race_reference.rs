@@ -216,6 +216,23 @@ fn grid_progress(sample: &Value, ids: &[usize]) -> Result<Vec<f64>> {
     Ok(progress)
 }
 
+// A short start must reach close order in less than half a lap.
+// Use the signed difference to exclude a point exactly half a lap away.
+fn short_formation(start: f64, close: f64) -> bool {
+    let delta = close - start;
+    (0.0 < delta && delta < 0.5) || (-1.0 < delta && delta < -0.5)
+}
+
+#[test]
+fn check_forward_distance_to_close_order() {
+    assert!(short_formation(0.91, 0.03));
+    assert!(short_formation(0.81, 0.99));
+    assert!(!short_formation(0.75, 0.75));
+    assert!(!short_formation(0.75, 0.25));
+    assert!(!short_formation(0.25, 0.75));
+    assert!(!short_formation(0.75, 0.74));
+}
+
 // Current surveys record individual values. Read the original two
 // profile formats when the named fields are absent.
 fn slot_and_side(car: &Value) -> Result<(usize, i32)> {
@@ -448,7 +465,9 @@ impl Reference {
                 break;
             }
         }
-        let close_order_u = close.filter(|&v| v > 0. && v < 1.).ok_or(INVALID)?;
+        let close_order_u = close
+            .filter(|&v| v > 0. && v < 1. && short_formation(progress[0], v))
+            .ok_or(INVALID)?;
         let player = integer(&first["playerId"])?;
         let (slot_sides, body) = grid_columns(&first_rules, &ids, player)?;
         let phys = physics
