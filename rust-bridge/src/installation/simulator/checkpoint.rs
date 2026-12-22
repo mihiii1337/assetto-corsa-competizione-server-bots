@@ -627,6 +627,9 @@ mod pit_checks {
     #[test]
     #[ignore = "Requires installed simulator, Misano saves and scene cache"]
     fn compare_isolated_box_departures() {
+        let _world = super::super::OFFLINE_WORLD
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         let file = |k: &str| PathBuf::from(std::env::var_os(k).unwrap());
         let mut w = Simulator::open(&file("ACC_BOT_TEST_GAME")).unwrap();
         w.scene(&file("ACC_BOT_TEST_SCENE")).unwrap();
