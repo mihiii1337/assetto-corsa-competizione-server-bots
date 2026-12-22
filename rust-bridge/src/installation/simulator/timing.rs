@@ -377,8 +377,22 @@ mod tests {
             checkpoint_gates(&race, &user, Some(&extra)).unwrap(),
             expected
         );
-        user["cars"][1]["lastSplitNpos"] = json!(0.69);
+        // The checkpoint arrays have different orders. Select the split
+        // by ID and verify that the checkpoint is valid on its own.
+        let user_index = |id: i64| {
+            user["cars"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .position(|car| car["carId"] == id)
+                .unwrap()
+        };
+        let second = user_index(1);
+        let fourth = user_index(4);
+        user["cars"][second]["lastSplitNpos"] = json!(0.69);
+        assert_eq!(measured_gates(&race, &user).unwrap(), [0.36, 0.69, 1.]);
         assert!(checkpoint_gates(&race, &user, Some(&extra)).is_err());
+        user["cars"][second]["lastSplitNpos"] = json!(0.68);
         for car in &mut race["carStates"].as_array_mut().unwrap()[1..] {
             car["timingCache"]["lastSplitTS"]["isSet"] = json!(false);
         }
@@ -387,13 +401,48 @@ mod tests {
             checkpoint_gates(&race, &user, Some(&extra)).unwrap(),
             expected
         );
-        user["cars"][4]["carId"] = json!(5);
+        user["cars"][fourth]["carId"] = json!(5);
         race["carStates"][4]["carId"] = json!(5);
         assert!(checkpoint_gates(&race, &user, Some(&extra)).is_err());
-        user["cars"][4]["carId"] = json!(4);
+        user["cars"][fourth]["carId"] = json!(4);
         race["carStates"][4]["carId"] = json!(4);
+        assert_eq!(
+            checkpoint_gates(&race, &user, Some(&extra)).unwrap(),
+            expected
+        );
         race["carStates"][0]["timingCache"]["lastSplitTS"]["isSet"] = json!(false);
         assert!(checkpoint_gates(&race, &user, Some(&extra)).is_err());
+    }
+
+    #[test]
+    fn a_complete_supplement_cannot_replace_the_original_observation() {
+        let (mut race, user) = observations(&[1., 1., 1., 1., 1.]);
+        let mut rows = extra_rows();
+        for id in [5, 6] {
+            rows["observations"].as_array_mut().unwrap().push(json!({
+                "carId":id, "nextSplitId":1, "lastSplitNpos":0.36, "splitMs":135., "armLap":true
+            }));
+        }
+        let extra = validate_extra(rows).unwrap();
+        assert!(checkpoint_gates(&race, &user, Some(&extra)).is_ok());
+        for row in race["carStates"].as_array_mut().unwrap() {
+            row["timingCache"]["lastSplitTS"]["isSet"] = json!(false);
+        }
+        assert!(checkpoint_gates(&race, &user, Some(&extra)).is_err());
+    }
+
+    #[test]
+    fn do_not_round_a_supplemental_finish_to_the_wrap() {
+        let mut rows = extra_rows();
+        for i in [2, 3] {
+            rows["observations"][i]["lastSplitNpos"] = json!(0.9999995);
+        }
+        assert!(validate_extra(rows).is_err());
+        assert!(crate::track::crossings::resolve(
+            [0.36, 0.68, 0.9999995],
+            Some([0.365, 0.684, 1.])
+        )
+        .is_err());
     }
 
     #[test]

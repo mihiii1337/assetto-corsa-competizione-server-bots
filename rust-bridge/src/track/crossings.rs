@@ -123,8 +123,8 @@ impl Measurements {
 
 fn matches_line(i: usize, marker: f64, line: f64) -> bool {
     // A finish at the position wrap must stay at the wrap.
-    if i == 2 && marker == 1. {
-        return line == 1.;
+    if i == 2 && (marker == 1. || line == 1.) {
+        return marker == line;
     }
     // lastSplitNpos stores the lower hundredth as a single precision number.
     let bucket = (marker * 100.).round();
