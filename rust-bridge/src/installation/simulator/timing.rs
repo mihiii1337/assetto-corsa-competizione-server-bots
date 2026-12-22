@@ -8,6 +8,7 @@ use crate::{
 };
 use serde_json::Value;
 mod limits;
+pub(super) mod pit_exit;
 
 fn approach_allowed(
     clock: &Clock,
@@ -274,6 +275,20 @@ impl Simulator {
             limits.record(clock, self.tick, sample.limit_reason(), &out[..n]);
             *last = Some(self.tick);
             *location = sample.location;
+            if let Some(state) = self.pit_exits.get_mut(&id) {
+                let position = if sample.location == 1 && state.left_box() {
+                    Some(Self::body_position(&self.g, car)?)
+                } else {
+                    None
+                };
+                if state.clear(sample.location, position) {
+                    self.adapters
+                        .as_ref()
+                        .ok_or(INVALID)?
+                        .pit_lane(&self.g, id, false)?;
+                    self.pit_exits.remove(&id);
+                }
+            }
             if self.approaches.contains_key(&id) {
                 if let Some(adapter) = &self.adapters {
                     // A legal sample can have unloaded tyres. The location code
