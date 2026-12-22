@@ -168,6 +168,13 @@ impl Adapters {
             u8::from(active),
         )
     }
+    #[cfg(test)]
+    pub(super) fn pit_lane_flag(&self, g: &Guest, id: i32) -> Result<u8> {
+        if !(1..=24).contains(&id) {
+            return Err(INVALID);
+        }
+        g.read(self.race.at("pit_lane_limited")? + id as u64)
+    }
     pub(super) fn pit_launch(&self, g: &Guest, id: i32, origin: Option<[f64; 3]>) -> Result<()> {
         if !(1..=24).contains(&id) {
             return Err(INVALID);
