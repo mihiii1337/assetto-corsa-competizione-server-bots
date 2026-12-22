@@ -670,6 +670,7 @@ impl Garage {
                             if game {
                                 if game_status != Some(discovery::Status::Found) {
                                     if primary(ui, "Set up game") {
+                                        discovery::detect(&mut self.prefs);
                                         self.page = Page::Setup;
                                     }
                                 } else if primary(ui, "Start bots") {
