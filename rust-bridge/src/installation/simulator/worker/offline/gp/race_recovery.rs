@@ -1,6 +1,6 @@
 //! Use the worker starter after green. The offline clock runs at 400 steps per second.
 use super::super::super::recovery::Monitor;
-use super::{dist, Instant, Position, Simulator};
+use super::{dist, race_lap::Lap, Instant, Position, Simulator};
 
 #[derive(Default)]
 struct Motion {
@@ -14,6 +14,12 @@ impl Motion {
             self.last = Some(position);
             self.tick = tick;
         }
+    }
+
+    // Use the same 20 s limit as the qualifying test. Allow the starter to
+    // recover a car. After the first timed lap the driver can stop in the pit.
+    fn stalled(&self, tick: u64, lap: &Lap) -> bool {
+        lap.finish.is_none() && self.last.is_some() && tick - self.tick >= 20 * 400
     }
 
     fn stopped(&self, tick: u64) -> bool {
@@ -44,7 +50,7 @@ impl Recovery {
         }
     }
 
-    pub(super) fn step(&mut self, world: &Simulator, tick: u32, green: u32) {
+    pub(super) fn step(&mut self, world: &Simulator, tick: u32, green: u32, laps: &[Lap]) {
         // Keep the monitor schedule through formation. Do not start a car before green.
         if self.monitor.due(world.tick, 0.) && tick >= green {
             let stopped = self
@@ -57,10 +63,16 @@ impl Recovery {
         }
         // The worker checks motion every 30 ms, after it checks the starter.
         if tick >= green && tick % 12 == 0 {
-            for (_, id, motion) in &mut self.cars {
+            assert_eq!(laps.len(), self.cars.len());
+            for ((number, id, motion), lap) in self.cars.iter_mut().zip(laps) {
                 motion.update(
                     world.tick,
                     world.position(*id).expect("Read the race car position"),
+                );
+                assert!(
+                    !motion.stalled(world.tick, lap),
+                    "Car #{number} (ID {id}) stayed within 0.5 m for 20 s on the first race lap. Step {}, position {:?}.",
+                    world.tick, motion.last
                 );
             }
         }
@@ -78,4 +90,28 @@ fn require_half_a_second_without_progress() {
     m.update(1216, [0.51, 0., 0.]);
     assert!(!m.stopped(1216));
     assert!(m.stopped(1416));
+}
+
+#[test]
+fn detect_a_long_stop_only_before_the_first_finish() {
+    let mut motion = Motion::default();
+    let mut lap = Lap::default();
+    assert!(!motion.stalled(10_000, &lap));
+    motion.update(10_000, [0.; 3]);
+    motion.update(17_999, [0.49, 0., 0.]);
+    assert!(!motion.stalled(17_999, &lap));
+    assert!(motion.stalled(18_000, &lap));
+    lap.finish = Some(Default::default());
+    assert!(!motion.stalled(18_000, &lap));
+}
+
+#[test]
+fn restart_the_wait_when_the_car_moves() {
+    let mut motion = Motion::default();
+    let lap = Lap::default();
+    motion.update(120, [0.; 3]);
+    motion.update(8040, [0., 0., 0.51]);
+    assert!(!motion.stalled(8124, &lap));
+    assert!(!motion.stalled(16039, &lap));
+    assert!(motion.stalled(16040, &lap));
 }
