@@ -2,6 +2,8 @@
 //! Supply one folder named after the circuit ID. Keep all files private.
 #[path = "../../checkpoint_json.rs"]
 mod checkpoint_json;
+#[path = "shared/qualifying_pair.rs"]
+mod qualifying_pair;
 #[allow(dead_code)]
 #[path = "../../reference_files.rs"]
 mod reference_files;
@@ -155,6 +157,7 @@ fn check_sources(files: &Files, hashes: &Hashes, track: Circuit) -> io::Result<(
         }
         checkpoints.extend([hashes[&physics].as_str(), hashes[&race].as_str()]);
     }
+    qualifying_pair::check(files, "")?;
     check_compressed(files, track, &checkpoints)
 }
 
