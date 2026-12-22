@@ -444,6 +444,19 @@ mod tests {
         };
         save(&record);
         assert!(want.matches(&path));
+        let mut empty = record.clone();
+        empty["scene"]["brakes"] = json!([]);
+        save(&empty);
+        assert!(!want.matches(&path));
+        empty["identity"]["track"] = json!(Track::Donington);
+        want.identity.track = Track::Donington;
+        save(&empty);
+        assert!(want.matches(&path));
+        empty["scene"].as_object_mut().unwrap().remove("brakes");
+        save(&empty);
+        assert!(!want.matches(&path));
+        want.identity.track = Track::Misano;
+
         let mut measured = record.clone();
         measured["scene"]["lane"] = json!({
            "cacheSHA256":"line", "flag78":1, "length":100.,
@@ -703,8 +716,7 @@ impl SceneKey {
             && [c.routes, c.merge, c.pit_grid, c.surfaces, c.environment]
                 .iter()
                 .all(|x| x.0 > 0)
-            && (1..=65536).contains(&c.brakes.len())
-            && c.brakes.iter().all(|n| n.is_finite() && *n > 0.)
+            && self.identity.track.valid_brake_table(&c.brakes)
             && c.models.len() == 24
             && c.models.iter().all(|(&id, m)| {
                 (1..=24).contains(&id)

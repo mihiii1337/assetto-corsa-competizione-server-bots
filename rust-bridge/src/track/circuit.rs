@@ -60,4 +60,33 @@ impl Circuit {
     pub fn cache(self) -> String {
         format!("{}.private.json.gz", self.id())
     }
+
+    pub fn valid_brake_table(self, values: &[f32]) -> bool {
+        // The game supplies an empty table at Donington.
+        (self == Self::Donington || !values.is_empty())
+            && values.len() <= 65_536
+            && values.iter().all(|v| v.is_finite() && *v > 0.0)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Circuit;
+
+    #[test]
+    fn only_donington_permits_an_empty_brake_table() {
+        for circuit in Circuit::ALL {
+            assert_eq!(
+                circuit.valid_brake_table(&[]),
+                circuit == Circuit::Donington
+            );
+            assert!(circuit.valid_brake_table(&[0.98, 1.0]));
+            for bad in [0.0, -1.0, f32::NAN, f32::INFINITY] {
+                assert!(!circuit.valid_brake_table(&[1.0, bad]));
+            }
+        }
+        let values = vec![1.0; 65_537];
+        assert!(Circuit::Donington.valid_brake_table(&values[..65_536]));
+        assert!(!Circuit::Donington.valid_brake_table(&values));
+    }
 }
