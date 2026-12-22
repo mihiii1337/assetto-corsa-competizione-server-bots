@@ -1,0 +1,147 @@
+//! Exercise every box with a full field and no network traffic.
+use super::super::super::recovery::Monitor;
+use super::*;
+
+struct Departure {
+    id: i32,
+    slot: usize,
+    number: u16,
+    origin: Position,
+    previous: Position,
+    distance: f64,
+    stationary: u32,
+    in_pit: bool,
+    on_track: bool,
+}
+
+impl Departure {
+    fn prepare(world: &mut Simulator, id: i32, slot: usize) -> Self {
+        world.park(id, slot).expect("Assign the pit box");
+        world.set_member(id, true).expect("Activate the car");
+        let origin = world.position(id).unwrap();
+        let number = u16::try_from(world.models[&id]["raceNumber"].as_u64().unwrap()).unwrap();
+        Self {
+            id,
+            slot,
+            number,
+            origin,
+            previous: origin,
+            distance: 0.,
+            stationary: 0,
+            in_pit: false,
+            on_track: false,
+        }
+    }
+
+    fn observe(&mut self, world: &mut Simulator, elapsed: u32) {
+        let mut events = [Crossing::default(); 3];
+        let mut location = 0;
+        world
+            .timing_sample(self.id, &mut events, &mut location)
+            .unwrap();
+        if location == 2 {
+            self.in_pit = true;
+        } else if self.in_pit && location == 1 && self.distance > 50. && !self.on_track {
+            self.on_track = true;
+            eprintln!(
+                "Box {}: car #{} reached the road after {:.2} s",
+                self.slot,
+                self.number,
+                f64::from(elapsed) / 400.
+            );
+        }
+
+        if !elapsed.is_multiple_of(40) {
+            return;
+        }
+        let pos = world.position(self.id).unwrap();
+        let delta = dist(self.previous, pos);
+        assert!(
+            delta < 12. && (pos[1] - self.previous[1]).abs() < 1.5,
+            "Box {}: car #{} moved from {:?} to {pos:?} in 0.1 s",
+            self.slot,
+            self.number,
+            self.previous
+        );
+        self.distance += delta;
+        self.previous = pos;
+        self.stationary = if delta < 0.05 { self.stationary + 1 } else { 0 };
+        assert!(
+            self.stationary < 200,
+            "Box {}: car #{} stopped for 20 s at {pos:?}",
+            self.slot,
+            self.number
+        );
+    }
+
+    fn passed(&self) -> bool {
+        self.on_track
+            && self.distance >= 500.
+            && dist(self.origin, self.previous) > 100.
+            && self.stationary < 5
+    }
+}
+
+#[test]
+#[ignore = "Requires ACC_BOT_TEST_GAME, ACC_BOT_TEST_PROFILE and Windows Hypervisor Platform"]
+fn all_box_departures() {
+    let _guard = OFFLINE_WORLD.lock().unwrap_or_else(|e| e.into_inner());
+    let (root, track) = measured_profile();
+    let mut world = cold_world(&root, track);
+    let ids: Vec<_> = world.drivers.keys().copied().collect();
+    assert_eq!(ids.len(), FIELD);
+    // A twenty-fifth driver would exceed the size of the offline field.
+    for (first, group) in [(1, &ids[..]), (FIELD + 1, &ids[..1])] {
+        let mut cars: Vec<_> = group
+            .iter()
+            .enumerate()
+            .map(|(i, &id)| Departure::prepare(&mut world, id, first + i))
+            .collect();
+        run(&mut world, &mut cars);
+        for car in cars {
+            world.set_member(car.id, false).unwrap();
+        }
+    }
+}
+
+fn run(world: &mut Simulator, cars: &mut [Departure]) {
+    let mut recovery = Monitor::default();
+    let start = Instant::now();
+    let release = |i: usize| 140 + 1200 * i as u32;
+    let end = release(cars.len() - 1) + 90 * 400;
+    for tick in 0..end {
+        for (i, car) in cars.iter().enumerate() {
+            if tick == release(i) {
+                world.depart(car.id).expect("Leave the assigned box");
+            }
+        }
+        world.step().expect("Advance the field");
+        if tick % 4 != 0 {
+            continue;
+        }
+        for (i, car) in cars.iter_mut().enumerate() {
+            if let Some(elapsed) = tick.checked_sub(release(i)) {
+                car.observe(world, elapsed);
+            }
+        }
+        if recovery.due(world.tick, 1.) {
+            recovery.sample(
+                world,
+                cars.iter()
+                    .filter(|c| c.stationary >= 5)
+                    .map(|c| (c.number, c.id, start, 1)),
+            );
+            assert_eq!(recovery.errors, 0);
+        }
+        if cars.iter().all(Departure::passed) {
+            return;
+        }
+    }
+    for c in cars.iter().filter(|car| !car.passed()) {
+        eprintln!(
+            "Box {}: car #{} travelled {:.1} m, pit={}, road={}, last position={:?}",
+            c.slot, c.number, c.distance, c.in_pit, c.on_track, c.previous
+        );
+    }
+    panic!("The field did not clear all assigned pit boxes in time");
+}

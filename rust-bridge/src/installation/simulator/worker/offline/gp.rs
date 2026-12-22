@@ -12,6 +12,8 @@ use std::{
     time::Instant,
 };
 
+mod departures;
+
 const FIELD: usize = 24;
 type Position = [f64; 3];
 
