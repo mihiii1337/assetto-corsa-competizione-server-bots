@@ -12,6 +12,7 @@ use std::sync::{
 use std::thread;
 
 pub(super) mod gearing;
+mod stops;
 mod walls;
 
 pub(super) use offline::layout_name as label;
@@ -404,12 +405,18 @@ impl Panel {
         let (send, changes) = mpsc::sync_channel(1);
         let gearing = self.gearing;
         let mut task = Task::spawn(Kind::Session, move |cancel, report| {
-            if built_in {
-                let data = assetto_corsa_competizione_server_bots::catalog::layout(&config.track)?;
-                config.run_with_layout(&data, cancel, &changes, gearing, report)?;
-            } else {
-                config.run_with_gearing(cancel, &changes, gearing, report)?;
-            }
+            let mut run = stops::Run::new();
+            let data = built_in
+                .then(|| assetto_corsa_competizione_server_bots::catalog::layout(&config.track))
+                .transpose()?;
+            config.run_recorded(
+                data.as_deref(),
+                cancel,
+                &changes,
+                gearing,
+                report,
+                &mut run.record,
+            )?;
             Ok(Outcome::RaceEnd)
         })?;
         task.controls = Some(DriverControls { send, revision: 0 });

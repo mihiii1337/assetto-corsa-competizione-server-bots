@@ -11,7 +11,7 @@ mod pits;
 mod practice;
 pub use practice::{import_measurements, import_practice};
 mod private;
-pub use private::{circuit_files, PrivateSession, RosterChange};
+pub use private::{circuit_files, PrivateSession, RosterChange, SessionRecord};
 mod relay;
 mod replay;
 mod server_track;

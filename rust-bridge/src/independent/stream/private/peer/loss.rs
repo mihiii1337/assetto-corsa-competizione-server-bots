@@ -65,6 +65,15 @@ fn car(slot: u8, kind: u8) -> (Peer, Server) {
 fn run(
     kind: u8,
     count: u8,
+    step: impl FnMut(&mut [Server], &serde_json::Value, &mpsc::Sender<RosterChange>) -> bool,
+) -> io::Result<()> {
+    recorded(kind, count, &mut Default::default(), step)
+}
+
+fn recorded(
+    kind: u8,
+    count: u8,
+    record: &mut crate::independent::SessionRecord,
     mut step: impl FnMut(&mut [Server], &serde_json::Value, &mpsc::Sender<RosterChange>) -> bool,
 ) -> io::Result<()> {
     let course = ClosedCourse::mixed().unwrap();
@@ -84,15 +93,23 @@ fn run(
     let origin = Instant::now();
     thread::scope(|scope| {
         let mut roster = Roster::new(scope, &config, &stop, &rx, 0, origin);
-        PrivateSession::drive(&mut roster, &stop, &course, peers, origin, |row| {
-            assert!(
-                origin.elapsed() < Duration::from_secs(15),
-                "No progress: {row}"
-            );
-            if step(&mut servers, &row, &tx) {
-                stop.store(true, Ordering::Relaxed);
-            }
-        })
+        PrivateSession::drive(
+            &mut roster,
+            &stop,
+            &course,
+            peers,
+            origin,
+            |row| {
+                assert!(
+                    origin.elapsed() < Duration::from_secs(15),
+                    "No progress: {row}"
+                );
+                if step(&mut servers, &row, &tx) {
+                    stop.store(true, Ordering::Relaxed);
+                }
+            },
+            record,
+        )
     })
 }
 
@@ -176,7 +193,8 @@ fn keep_qualifying_with_one_heartbeat_and_two_timeouts() {
 fn stop_on_an_invalid_clock_or_an_empty_message() {
     for frame in [&[1, 0, 40][..], &[0, 0]] {
         let mut sent = false;
-        let err = run(0, 2, |servers, row, _| {
+        let mut record = Default::default();
+        let err = recorded(0, 2, &mut record, |servers, row, _| {
             if !sent && row["phase"] == "open" {
                 servers[1].tcp.write_all(frame).unwrap();
                 sent = true;
@@ -185,6 +203,10 @@ fn stop_on_an_invalid_clock_or_an_empty_message() {
         })
         .unwrap_err();
         assert!(sent && !connection_lost(&err), "{err}");
+        let end = serde_json::to_value(record).unwrap();
+        assert_eq!(end["reason"], "worker-failure");
+        assert_eq!(end["phase"], "open");
+        assert_eq!(end["session"], "practice");
     }
 }
 
@@ -192,7 +214,8 @@ fn stop_on_an_invalid_clock_or_an_empty_message() {
 fn stop_if_the_last_car_or_a_car_on_hold_loses_tcp() {
     for count in [1, 2] {
         let mut closed = false;
-        let error = run(0, count, |servers, row, _| {
+        let mut record = Default::default();
+        let error = recorded(0, count, &mut record, |servers, row, _| {
             if !closed
                 && ((count == 1 && row["phase"] == "open") || (count == 2 && row["tick"] == 0))
             {
@@ -203,6 +226,16 @@ fn stop_if_the_last_car_or_a_car_on_hold_loses_tcp() {
         })
         .unwrap_err();
         assert!(closed && connection_lost(&error), "{error}");
+        let end = serde_json::to_value(record).unwrap();
+        assert_eq!(end["active"], count - 1);
+        assert_eq!(
+            end["reason"],
+            if count == 1 {
+                "all-connections-lost"
+            } else {
+                "connection-loss"
+            }
+        );
     }
 }
 
@@ -588,7 +621,8 @@ fn keep_fifteen_cars_until_the_result_in_extended_overtime() {
         data[28..32].copy_from_slice(&end.to_le_bytes());
         data
     };
-    run(4, 15, |servers, row, _| {
+    let mut record = Default::default();
+    recorded(4, 15, &mut record, |servers, row, _| {
         let tick = row["tick"].as_u64().unwrap_or(0);
         if row["phase"] == "flag" {
             flag.get_or_insert(tick);
@@ -639,6 +673,56 @@ fn keep_fifteen_cars_until_the_result_in_extended_overtime() {
     })
     .unwrap();
     assert_eq!(stage, 6);
+    assert!(record.confirmed());
+    let end = serde_json::to_value(record).unwrap();
+    assert_eq!(end["reason"], "confirmed-finish");
+    assert_eq!(end["active"], 15);
+    assert_eq!(end["phase"], "ended");
+    assert_eq!(end["session"], "race");
+    assert_eq!(
+        end["extendedDeadlineMs"].as_u64().unwrap() - end["firstDeadlineMs"].as_u64().unwrap(),
+        2000
+    );
+}
+
+#[test]
+fn distinguish_manual_stop_from_deadline_without_a_server_result() {
+    for manual in [true, false] {
+        let mut record = Default::default();
+        let mut stage = 0;
+        recorded(4, 2, &mut record, |servers, row, _| {
+            match stage {
+                0 if row["phase"] == "open" => start_race(servers),
+                1 if row["session"] == "race" => {
+                    let mut data = race_clock(6);
+                    data[23..27].copy_from_slice(&4000_f32.to_le_bytes());
+                    data[28..32].copy_from_slice(&4500_f32.to_le_bytes());
+                    for server in servers {
+                        send_frame(server, &data);
+                    }
+                }
+                2 if row["phase"] == "green" && manual => return true,
+                _ => return false,
+            }
+            stage += 1;
+            false
+        })
+        .unwrap();
+        assert!(!record.confirmed());
+        let end = serde_json::to_value(record).unwrap();
+        assert_eq!(
+            end["reason"],
+            if manual {
+                "manual-stop"
+            } else {
+                "local-deadline"
+            }
+        );
+        assert_eq!(end["phase"], if manual { "green" } else { "ended" });
+        assert_eq!(end["active"], 2);
+        assert!(end["firstDeadlineMs"].is_u64());
+        assert!(end["extendedDeadlineMs"].is_null());
+    }
 }
 
 #[test]
@@ -702,7 +786,8 @@ fn keep_racing_after_the_first_driver_and_the_leader_disconnect() {
 #[test]
 fn stop_all_eight_drivers_if_only_motion_packets_arrive() {
     let mut packets = 0;
-    let err = run(4, 8, |servers, row, _| {
+    let mut record = Default::default();
+    let err = recorded(4, 8, &mut record, |servers, row, _| {
         let Some(tick) = row["tick"].as_u64() else {
             return false;
         };
@@ -718,6 +803,10 @@ fn stop_all_eight_drivers_if_only_motion_packets_arrive() {
     })
     .unwrap_err();
     assert!(packets > 10);
+    let end = serde_json::to_value(record).unwrap();
+    assert_eq!(end["heartbeatTimeouts"], 8);
+    assert_eq!(end["active"], 0);
+    assert_eq!(end["reason"], "all-connections-lost");
     assert_eq!(err.kind(), io::ErrorKind::TimedOut);
     let message = diagnostics::timeout_report(&err).unwrap();
     assert!(message.contains("UDP heartbeat"));

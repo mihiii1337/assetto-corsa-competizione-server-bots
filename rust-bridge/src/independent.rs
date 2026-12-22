@@ -32,7 +32,7 @@ pub use order::{assigned_entries, LocalCar};
 pub use stream::{
     check_pit_walls, circuit_files, compile_layout, import_height, import_measurements,
     import_practice, layout_course, layout_outline, measure_pit_walls, read_sectors, run,
-    start_plan, validate_layout, PrivateSession, RosterChange,
+    start_plan, validate_layout, PrivateSession, RosterChange, SessionRecord,
 };
 #[cfg(windows)]
 pub use stream::{record_height, record_layout, record_missing, record_sectors};

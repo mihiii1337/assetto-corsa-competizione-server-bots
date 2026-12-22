@@ -1,9 +1,12 @@
 //! Run one field against a private server. All cars share a clock and road.
 mod peer;
+mod record;
 mod roster;
 use super::*;
 use crate::schedule::Schedule;
 use peer::{Outside, Peer};
+use record::Reason;
+pub use record::SessionRecord;
 use roster::Roster;
 pub use roster::RosterChange;
 use std::{
@@ -56,7 +59,14 @@ impl PrivateSession {
         gearing: Option<server_bots_sim::gearing::Calibration>,
         report: impl FnMut(Value),
     ) -> io::Result<()> {
-        self.run_course(None, stop, changes, gearing, report)
+        self.run_recorded(
+            None,
+            stop,
+            changes,
+            gearing,
+            report,
+            &mut SessionRecord::default(),
+        )
     }
 
     /// Use a compiled circuit without access to the layout folder.
@@ -69,22 +79,32 @@ impl PrivateSession {
         gearing: Option<server_bots_sim::gearing::Calibration>,
         report: impl FnMut(Value),
     ) -> io::Result<()> {
-        if self.timing.is_some() {
-            return Err(io::Error::other(
-                "Use the timing lines in the compiled circuit.",
-            ));
-        }
-        self.run_course(Some(data), stop, changes, gearing, report)
+        self.run_recorded(
+            Some(data),
+            stop,
+            changes,
+            gearing,
+            report,
+            &mut SessionRecord::default(),
+        )
     }
 
-    fn run_course(
+    /// Keep the last group state in memory. Pass None to load a local layout.
+    pub fn run_recorded(
         &self,
         data: Option<&[u8]>,
         stop: &AtomicBool,
         changes: &std::sync::mpsc::Receiver<RosterChange>,
         gearing: Option<server_bots_sim::gearing::Calibration>,
         mut report: impl FnMut(Value),
+        record: &mut SessionRecord,
     ) -> io::Result<()> {
+        *record = SessionRecord::default();
+        if data.is_some() && self.timing.is_some() {
+            return Err(io::Error::other(
+                "Use the timing lines in the compiled circuit.",
+            ));
+        }
         if !(1..=24).contains(&self.count)
             || !crate::valid_server_endpoint(self.host, self.tcp, self.udp)
         {
@@ -117,8 +137,10 @@ impl PrivateSession {
             .as_nanos()
             % 10_000_000_000_000) as u64;
         let mut peers: Vec<Peer> = Vec::with_capacity(usize::from(self.count));
+        record.phase = "connecting";
         for n in 101..101 + u16::from(self.count) {
             if stop.load(Ordering::Relaxed) {
+                record.reason = Reason::ManualStop;
                 return Ok(());
             }
             report(json!({"phase":"Connecting","connected":peers.len()}));
@@ -130,7 +152,10 @@ impl PrivateSession {
                 peers.iter().map(|p| p.car),
                 stop,
             ) {
-                Err(_) if stop.load(Ordering::Relaxed) => return Ok(()),
+                Err(_) if stop.load(Ordering::Relaxed) => {
+                    record.reason = Reason::ManualStop;
+                    return Ok(());
+                }
                 result => result?,
             };
             if peers.iter().any(|p| p.plan != peer.plan) {
@@ -139,6 +164,7 @@ impl PrivateSession {
                 ));
             }
             peers.push(peer);
+            record.active = peers.len();
         }
         let plan = peers[0].plan;
         let course = road
@@ -147,7 +173,7 @@ impl PrivateSession {
         let origin = Instant::now();
         thread::scope(|scope| {
             let mut roster = Roster::new(scope, self, stop, changes, group, origin);
-            Self::drive(&mut roster, stop, &course, peers, origin, report)
+            Self::drive(&mut roster, stop, &course, peers, origin, report, record)
         })
     }
 
@@ -158,6 +184,7 @@ impl PrivateSession {
         mut peers: Vec<Peer>,
         origin: Instant,
         mut report: impl FnMut(Value),
+        record: &mut SessionRecord,
     ) -> io::Result<()> {
         let reports = Reports {
             motion: Some(12),
@@ -173,6 +200,8 @@ impl PrivateSession {
         let mut ping = origin;
         let mut publish = ping;
         let mut waiting = None;
+        record.phase = "waiting";
+        record.active = peers.len();
         report(json!({"phase":"Waiting for the server clock","connected":peers.len()}));
         while !stop.load(Ordering::Relaxed) {
             // For the last batch, wait before reading the sockets. Otherwise
@@ -198,11 +227,18 @@ impl PrivateSession {
                 } = peer::poll_group(&mut peers, heartbeat, origin, &mut outside)?;
                 ready = connected;
                 if !lost.is_empty() {
+                    for (_, error) in &lost {
+                        if peer::timeout_report(error).is_some() {
+                            record.heartbeat_timeouts = record.heartbeat_timeouts.saturating_add(1);
+                        }
+                    }
+                    record.lost(peers.len(), lost.len());
                     if !ready || field.is_none() || lost.len() == peers.len() {
                         return Err(peer::stop_error(lost));
                     }
                     let active = field.as_mut().unwrap();
                     roster.disconnect(&state, active, &mut peers, &mut outside, lost)?;
+                    record.reason = Reason::WorkerFailure;
                     locations.retain(active);
                     publish = Instant::now();
                 }
@@ -216,12 +252,19 @@ impl PrivateSession {
                     peers.iter().map(|p| p.car),
                 )? {
                     roster.status(&mut row);
+                    record.reason = Reason::ConfirmedFinish;
+                    record.phase = "ended";
                     report(row);
                     return Ok(());
                 }
             }
             if ended {
-                break;
+                record.reason = if stop.load(Ordering::Relaxed) {
+                    Reason::ManualStop
+                } else {
+                    Reason::LocalDeadline
+                };
+                return Ok(());
             }
             if heartbeat {
                 ping = Instant::now() + Duration::from_secs(1);
@@ -232,6 +275,7 @@ impl PrivateSession {
             }
             if let Some(active) = field.as_mut() {
                 if roster.poll(&state, active, &mut peers, &mut outside) {
+                    record.active = peers.len();
                     locations.retain(active);
                     publish = Instant::now();
                 }
@@ -256,6 +300,7 @@ impl PrivateSession {
                     (field.as_mut(), peers[0].schedule.as_ref())
                 {
                     worker.apply_overtime(*clock);
+                    record.deadline(worker.session.closing.as_ref());
                 }
             }
             let Response::Once(reply) = handle_input(
@@ -270,12 +315,22 @@ impl PrivateSession {
             else {
                 unreachable!()
             };
+            record.sample(&reply.fields, peers.len());
             if advancing {
                 #[cfg(test)]
                 trials::check_motion_clock(&reply, peers.len(), &state, origin, Instant::now());
-                transmit(&mut peers, &reply)?;
+                transmit(&mut peers, &reply).inspect_err(|e| {
+                    if peer::connection_lost(e) {
+                        record.lost(peers.len(), 1);
+                    }
+                })?;
             }
             let mut row = reply.fields;
+            if !advancing {
+                if let Some(Active::Race(worker)) = field.as_ref() {
+                    record.deadline(worker.session.closing.as_ref());
+                }
+            }
             state.tick = row["tick"].as_u64().unwrap();
             state.finished = row["results"]
                 .as_array()
@@ -300,6 +355,7 @@ impl PrivateSession {
                 wait_for_traffic(&mut field);
             }
         }
+        record.reason = Reason::ManualStop;
         Ok(())
     }
 }
