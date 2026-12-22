@@ -117,7 +117,7 @@ pub(super) fn crosses_change(
         let (px, py) = frame.relative(blend(f, i, d, progress(d / distance)));
         let middle = (px - x) / along;
         let half = length / along.abs();
-        let enter = (middle - half).max(d / 65.);
+        let enter = (middle - half).max(d / super::CRUISE);
         let leave = (middle + half).min(horizon * d / distance);
         if enter > leave {
             return false;

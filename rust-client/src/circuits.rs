@@ -144,6 +144,7 @@ enum Kind {
 
 enum Outcome {
     Message(String),
+    RaceEnd,
     Walls(walls::Report),
     Gearing(Calibration),
 }
@@ -288,6 +289,9 @@ impl Panel {
             if matches!(task.kind, Kind::Import | Kind::Recording) {
                 self.refresh();
             }
+            if task.kind == Kind::Session && self.state.is_object() {
+                self.state["connected"] = 0.into();
+            }
             (self.error, self.message) = match result {
                 _ if stopped && task.kind == Kind::Walls => {
                     (false, "Pit wall check stopped.".into())
@@ -302,6 +306,16 @@ impl Panel {
                 Ok(_) if stopped && task.kind == Kind::Session => {
                     (false, "Session stopped.".into())
                 }
+                // A local deadline also returns Ok. Only a matching order from
+                // the server confirms the race result.
+                Ok(Outcome::RaceEnd) if self.state["serverResults"] == true => (
+                    false,
+                    "The server sent the race results. All bots disconnected.".into(),
+                ),
+                Ok(Outcome::RaceEnd) => (
+                    true,
+                    "The local race clock expired. All bots disconnected without a confirmed result. Check the server results.".into(),
+                ),
                 Ok(Outcome::Message(message)) => (false, message),
                 Ok(Outcome::Gearing(calibration)) => {
                     self.gearing = Some(calibration);
@@ -396,9 +410,7 @@ impl Panel {
             } else {
                 config.run_with_gearing(cancel, &changes, gearing, report)?;
             }
-            Ok(Outcome::Message(
-                "Race complete. All cars disconnected.".into(),
-            ))
+            Ok(Outcome::RaceEnd)
         })?;
         task.controls = Some(DriverControls { send, revision: 0 });
         self.task = Some(task);
@@ -849,8 +861,11 @@ impl Panel {
         if let Some(cars) = self.state["cars"].as_array() {
             let editable = self.can_change() && cars.len() > 1;
             let final_order = self.state["serverResults"] == true;
+            let last_local = !final_order && !self.running();
             if final_order {
                 ui.strong("Server results");
+            } else if last_local {
+                ui.strong("Last local data");
             }
             frame(Color32::WHITE, 12)
                 .stroke(Stroke::new(1_f32, LINE))
@@ -869,7 +884,13 @@ impl Panel {
                                     "Pit box"
                                 },
                                 if final_order { "Position" } else { "Stage" },
-                                if final_order { "Change" } else { "km/h" },
+                                if final_order {
+                                    "Change"
+                                } else if last_local {
+                                    "Last km/h"
+                                } else {
+                                    "km/h"
+                                },
                                 "Laps",
                                 "Best lap",
                             ] {
@@ -1121,6 +1142,69 @@ mod tests {
             assert!(start.elapsed() < Duration::from_secs(5));
             thread::sleep(Duration::from_millis(1));
             panel.poll();
+        }
+    }
+
+    #[test]
+    fn distinguish_a_local_deadline_from_a_confirmed_result() {
+        let prefs: Preferences = serde_json::from_str("{}").unwrap();
+        for confirmed in [false, true] {
+            let mut panel = Panel::new(&prefs);
+            panel.task = Some(
+                Task::spawn(Kind::Session, move |_, report| {
+                    report(serde_json::json!({"session":"race","phase":"ended",
+                    "connected":15,"cars":[{"completed":14}]}));
+                    if confirmed {
+                        report(serde_json::json!({"session":"race","phase":"ended",
+                        "serverResults":true,"connected":0,"cars":[{"position":3}]}));
+                    }
+                    Ok(Outcome::RaceEnd)
+                })
+                .unwrap(),
+            );
+            finish(&mut panel);
+            assert_eq!(panel.state["connected"], 0);
+            assert_eq!(panel.error, !confirmed);
+            if confirmed {
+                assert!(panel.message.contains("server sent"));
+                assert_eq!(panel.state["cars"][0]["position"], 3);
+            } else {
+                assert!(panel.message.contains("without a confirmed result"));
+                assert_eq!(panel.state["cars"][0]["completed"], 14);
+            }
+        }
+    }
+
+    #[test]
+    fn keep_stop_and_connection_errors_separate_from_the_race_deadline() {
+        let prefs: Preferences = serde_json::from_str("{}").unwrap();
+        for stopped in [false, true] {
+            let mut panel = Panel::new(&prefs);
+            panel.task = Some(
+                Task::spawn(Kind::Session, move |_, report| {
+                    report(serde_json::json!({"session":"race","connected":15}));
+                    if stopped {
+                        Ok(Outcome::RaceEnd)
+                    } else {
+                        Err(io::Error::other("Lost the server UDP heartbeat."))
+                    }
+                })
+                .unwrap(),
+            );
+            if stopped {
+                panel.stop();
+            }
+            finish(&mut panel);
+            assert_eq!(panel.state["connected"], 0);
+            assert_eq!(panel.error, !stopped);
+            assert_eq!(
+                panel.message,
+                if stopped {
+                    "Session stopped."
+                } else {
+                    "Lost the server UDP heartbeat."
+                }
+            );
         }
     }
 

@@ -2,6 +2,7 @@
 use super::super::super::recovery::Monitor;
 use super::*;
 
+mod pit_speed;
 mod qualifying;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -20,6 +21,7 @@ struct Departure {
     stationary: u32,
     in_pit: bool,
     on_track: bool,
+    speed: Option<pit_speed::Check>,
     laps: qualifying::Laps,
 }
 
@@ -39,6 +41,7 @@ impl Departure {
             stationary: 0,
             in_pit: false,
             on_track: false,
+            speed: (world.circuit == Circuit::Cota).then(pit_speed::Check::default),
             laps: qualifying::Laps::default(),
         }
     }
@@ -49,6 +52,9 @@ impl Departure {
         let count = world
             .timing_sample(self.id, &mut events, &mut location)
             .unwrap_or_else(|code| panic!("Cannot time car #{}: {code}", self.number));
+        if let Some(check) = &mut self.speed {
+            check.sample(world, self.id, self.slot, self.in_pit, location);
+        }
         if location == 2 {
             self.in_pit = true;
         } else if self.in_pit
@@ -109,6 +115,7 @@ impl Departure {
 
     fn passed(&self) -> bool {
         self.on_track
+            && self.speed.is_none()
             && self.distance >= 500.
             && dist(self.origin, self.previous) > 100.
             && self.stationary < 5
@@ -153,9 +160,29 @@ fn run(world: &mut Simulator, cars: &mut [Departure], goal: Goal) {
         for (i, car) in cars.iter().enumerate() {
             if tick == release(i) {
                 world.depart(car.id).expect("Leave the assigned box");
+                if i == 0 && goal == Goal::Departure && world.circuit == Circuit::Cota {
+                    use crate::installation::simulator::timing::bridge_simulator_timing_reset;
+                    assert!(world.pit_exits.contains_key(&car.id));
+                    assert_eq!(bridge_simulator_timing_reset(world, car.id), 0);
+                    assert!(world.pit_exits.contains_key(&car.id));
+                    let (root, _) = measured_profile();
+                    world.timing(&checkpoint(&root.join("flying"))).unwrap();
+                    assert!(world.pit_exits.contains_key(&car.id));
+                }
             }
         }
         world.step().expect("Advance the field");
+        // The timing sample runs once every four steps. Check each speed
+        // before the timing sample can release the control for the next step.
+        for (i, car) in cars.iter_mut().enumerate() {
+            if tick >= release(i) {
+                if let Some(check) = &mut car.speed {
+                    if check.step(world, car.id, car.slot) {
+                        car.speed = None;
+                    }
+                }
+            }
+        }
         if !lap_sample_due(world.tick) {
             continue;
         }

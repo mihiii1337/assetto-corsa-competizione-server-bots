@@ -14,10 +14,10 @@ fn speed_limits_require_distinct_assigned_slots_and_valid_speeds() {
     let road = Road::new(&LINE, 5.).unwrap();
     let valid =
         |limits: &[(u8, f64)]| PassingField::new(&[1, 11], &LINE, POLE, &road, limits).is_ok();
-    assert!(valid(&[(11, 65.), (1, 20.)]));
+    assert!(valid(&[(11, 80.), (1, 20.)]));
     assert!(!valid(&[(2, 22.)]));
     assert!(!valid(&[(1, 22.), (1, 23.)]));
-    for speed in [19.99, 65.01, f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+    for speed in [19.99, 80.01, f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
         assert!(!valid(&[(11, speed)]), "speed {speed}");
     }
 }
@@ -101,6 +101,29 @@ fn green<'a>(road: &'a Road, slots: &[u8], limits: &[(u8, f64)]) -> PassingField
         field.step(Phase::Formation).unwrap();
     }
     field
+}
+
+#[test]
+fn open_the_throttle_past_65_mps_only_when_the_slot_has_no_lower_target() {
+    let road = Road::new(&LINE, 5.).unwrap();
+    for limits in [&[][..], &[(1, 65.)][..]] {
+        let mut field = green(&road, &[1], limits);
+        let mut peak = 0.0_f64;
+        for _ in 0..28 * HZ {
+            field.step(Phase::Green).unwrap();
+            let speed = field.samples()[0].speed_mps;
+            peak = peak.max(speed);
+            if (65.0..68.0).contains(&speed) {
+                assert_eq!(field.commands()[0].throttle, 1.);
+                assert_eq!(field.commands()[0].brake, 0.);
+            }
+        }
+        if limits.is_empty() {
+            assert!(peak > 68., "{peak}");
+        } else {
+            assert!((64.0..=65.).contains(&peak), "{peak}");
+        }
+    }
 }
 
 #[test]

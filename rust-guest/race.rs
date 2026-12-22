@@ -28,6 +28,8 @@ static mut APPROACH_CONTROLS: [approach::Control; 25] = [approach::Control::NEW;
 // Per owned simulation id: temporary pedal limit and the actual departure
 // point. Server pit numbers and grid ranks are independent of these ids.
 pub static mut pit_launch_limits: [[f64; 4]; 25] = [[0.; 4]; 25];
+#[no_mangle]
+pub static mut pit_lane_limited: [u8; 25] = [0; 25];
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct FormationSpeed {
@@ -56,23 +58,25 @@ pub unsafe extern "C" fn race_limited_controls(
     race_original_controls.unwrap_unchecked()(driver, inputs, dt, request);
     let car = driver.add(0x218).cast::<*mut u8>().read_unaligned();
     let id = car.add(0x5cd0).cast::<i32>().read_unaligned();
-    let launch = if (1..=24).contains(&id) {
+    let mut launch = if (1..=24).contains(&id) {
         pit_launch_limits[id as usize][0]
     } else {
         0.
     };
     let owned = (1..=24).contains(&id);
-    let approach = owned && approach_enabled[id as usize] == 1 && launch <= 0.;
+    let in_lane = owned && pit_lane_limited[id as usize] == 1;
+    let approach = owned && !in_lane && approach_enabled[id as usize] == 1 && launch <= 0.;
     if owned && !approach {
         APPROACH_CONTROLS[id as usize] = approach::Control::NEW;
     }
-    if !approach && race_limit_kmh <= 0. && launch <= 0. {
+    if !in_lane && !approach && race_limit_kmh <= 0. && launch <= 0. {
         return;
     }
     let engine = car.add(0xf48).cast::<*mut u8>().read_unaligned();
     let phase = engine.add(0x21c).cast::<i32>().read_unaligned();
-    let formation = race_limit_kmh > 0. && matches!(phase, 5 | 6);
-    if !approach && !formation && launch <= 0. {
+    // A late arrival can leave a box while other cars form the grid.
+    let formation = !in_lane && race_limit_kmh > 0. && matches!(phase, 5 | 6);
+    if !in_lane && !approach && !formation && launch <= 0. {
         return;
     }
     let chassis = car.add(0xf10).cast::<*mut u8>().read_unaligned();
@@ -86,11 +90,13 @@ pub unsafe extern "C" fn race_limited_controls(
                 delta * delta
             })
             .sum::<f64>();
-        // Let the regular driver take over completely after the initial turn.
-        // Clear the latch so that passing this point later cannot re-arm it.
+        // End the box turn once. Keep the lane limit on the same step.
         if distance2 >= 18. * 18. {
             start[0] = 0.;
-            return;
+            if !in_lane {
+                return;
+            }
+            launch = 0.;
         }
     }
     let velocity = body.add(0x1d8).cast::<f64>();
@@ -125,7 +131,9 @@ pub unsafe extern "C" fn race_limited_controls(
     }
     // A common early pace prevents a wave of catch-up braking at the back
     // when the front rows are still on the original 50 km/h approach.
-    let target = if !formation {
+    let target = if in_lane && launch <= 0. {
+        50.
+    } else if !formation {
         launch
     } else if phase == 5 {
         race_limit_kmh.min(50.)

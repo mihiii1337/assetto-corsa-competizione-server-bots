@@ -429,6 +429,7 @@ impl Simulator {
         self.parked.insert(id);
         if let Some(adapter) = &self.adapters {
             adapter.pit_launch(&self.g, id, None)?;
+            self.pit_exits.remove(&id);
         }
         self.grid_slots.remove(&id);
         if self.timing.is_some() {
@@ -447,6 +448,10 @@ impl Simulator {
         check(bridge_vehicle_depart(self.g.vm, GAME, car, driver))?;
         if let Some(adapter) = &self.adapters {
             adapter.pit_launch(&self.g, id, Some(self.position(id)?))?;
+            if self.circuit == Circuit::Cota && self.timing.is_some() {
+                adapter.pit_lane(&self.g, id, true)?;
+                self.pit_exits.insert(id, Default::default());
+            }
         }
         self.parked.remove(&id);
         Ok(())
@@ -479,9 +484,12 @@ impl Simulator {
     }
     pub(in crate::installation) fn position(&self, id: i32) -> Result<[f64; 3]> {
         let car = self.drivers.get(&id).ok_or(INVALID)?.0;
-        let wrapper = self.g.read::<u64>(car + 0xf10)?;
-        let body = self.g.read::<u64>(wrapper + 8)?;
-        self.g.read(body + 0x138)
+        Self::body_position(&self.g, car)
+    }
+    pub(super) fn body_position(g: &Guest, car: u64) -> Result<[f64; 3]> {
+        let wrapper = g.read::<u64>(car + 0xf10)?;
+        let body = g.read::<u64>(wrapper + 8)?;
+        g.read(body + 0x138)
     }
     pub(in crate::installation) fn motion(
         &self,
