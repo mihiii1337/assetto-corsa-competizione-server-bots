@@ -49,11 +49,14 @@ Build the current driver. Use a private test server with a short formation. The 
 2. Run `driver --start-plan track_id folder`. Use the same ID and folder as for `--server-track`. If the layout needs timing distances, add `--timing start_m first_m second_m` to both commands.
 3. Check the exit code. The command requires one event for the selected circuit. If a check fails, stop the start procedure. If you have more than one car, check that all replies agree.
 4. Read `shortGreen` and `formationM` from the JSON reply. Start the field with `--short-green` and the value of `shortGreen`. Add `formationM` to the [race command](#use-a-server-grid-and-clock). Use the server grid for the slots.
-5. Send the schedule updates to the field. Only the server clock gives green. Calculate a new plan when the circuit changes.
+5. If the reply includes `"staggered":true`, add `--staggered-grid` to the field command. The app does this automatically.
+6. Send the schedule updates to the field. Only the server clock gives green. Calculate a new plan when the circuit changes.
 
 For example, a test circuit has a length of 4,000 m. The formation zone starts at 0.75 of a lap. The green zone starts at 0.9375 and ends at 0.98. The reply is `{"shortGreen":0.9375,"formationM":320.0}`.
 
-The front row starts up to 8% of a lap before the green zone. The calculation uses the 5% margin in the ACCD formation check. If the formation check crosses the finish, the row can start just after the formation marker. The command rejects a front row outside the formation zone. This calculation does not give the positions of the painted grid boxes. Do not use it for a full formation lap.
+On the standard short grid at Circuit of the Americas, the signal is after the timing line. Place the first slot 169.5 m after the formation marker. Keep 14 m between rows. Each even slot is 3 m behind the odd slot in its row. Keep vacant slots in the grid.
+
+For other start plans the front row starts up to 8% of a lap before the green zone. The calculation uses the 5% margin in the ACCD formation check. The command rejects a front row outside the formation zone. The two lanes follow the local circuit line. The calculated positions can differ from the painted grid boxes. Do not use a short start plan for a full formation lap.
 
 ## Read a pit assignment
 

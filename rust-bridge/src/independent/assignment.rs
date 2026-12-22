@@ -79,9 +79,21 @@ impl Assignment {
 pub struct StartPlan {
     pub short_green: f64,
     pub formation_m: f64,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub(super) staggered: bool,
 }
 
 impl StartPlan {
+    /// Apply the short grid and its signal together. Keep the full grid.
+    pub fn apply(self, road: super::ClosedCourse) -> Result<super::ClosedCourse, String> {
+        let course = road.with_short_green(self.short_green)?;
+        Ok(if self.staggered {
+            course.with_staggered_short_grid()
+        } else {
+            course
+        })
+    }
+
     /// Use the local centre line length. The car positions in motion
     /// packets and the formation distance must use the same lap length.
     pub fn read(message: &[u8], expected_track: &str, lap_m: f64) -> Result<Self, String> {
@@ -109,7 +121,18 @@ impl StartPlan {
         } else {
             approach * 0.02
         };
-        let distance = (approach - margin).min(0.08) * lap_m;
+        // On the short COTA grid the formation marker is just behind
+        // the last row. The signal is beyond the timing line. Keep the
+        // same pole for a partial grid. The server still controls green.
+        let staggered = expected_track == "cota"
+            && (0.87..0.89).contains(&start)
+            && (0.04..0.05).contains(&green)
+            && (5300.0..5500.0).contains(&lap_m);
+        let distance = if staggered {
+            approach * lap_m - 169.5
+        } else {
+            (approach - margin).min(0.08) * lap_m
+        };
         if distance < 1. || distance >= lap_m {
             return Err("Check the distance to the start signal.".into());
         }
@@ -132,6 +155,7 @@ impl StartPlan {
         Ok(Self {
             short_green: green.rem_euclid(1.),
             formation_m: distance,
+            staggered,
         })
     }
 }

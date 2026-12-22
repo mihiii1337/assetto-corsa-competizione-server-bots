@@ -35,7 +35,15 @@ impl<'a> PassingField<'a> {
         road: &'a Road,
         limits: &[(u8, f64)],
     ) -> Result<Self, String> {
-        Self::with_gearing(slots, centre, pole_m, road, limits, None)
+        Self::with_gearing(
+            slots,
+            centre,
+            pole_m,
+            road,
+            limits,
+            None,
+            super::GridLayout::Paired,
+        )
     }
 
     pub(crate) fn with_gearing(
@@ -45,8 +53,9 @@ impl<'a> PassingField<'a> {
         road: &'a Road,
         limits: &[(u8, f64)],
         gearing: Option<crate::gearing::Calibration>,
+        layout: super::GridLayout,
     ) -> Result<Self, String> {
-        let field = RollingField::with_gearing(slots, centre, pole_m, road, gearing)?;
+        let field = RollingField::with_gearing(slots, centre, pole_m, road, gearing, layout)?;
         let mut pace = vec![None; slots.len()];
         for &(slot, limit) in limits {
             let i = slots
@@ -163,14 +172,16 @@ impl<'a> PassingField<'a> {
             .circuit
             .filter(|_| self.field.samples().len() < crate::field::MAX_CARS)
             .map(|circuit| {
-                super::schedule::Schedule::new(
+                let mut schedule = super::schedule::Schedule::new(
                     green,
                     circuit,
                     self.field.samples(),
                     &self.field.lanes,
                     short_m,
                     short_signal_m,
-                )
+                );
+                schedule.layout = self.field.layout;
+                schedule
             });
     }
 

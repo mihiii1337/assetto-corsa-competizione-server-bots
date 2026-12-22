@@ -1801,10 +1801,10 @@ impl RollingField {
                         && closing.abs() < 0.5
                         && other.yaw_rate.abs() < 0.08
                         && forward < LANE_SPEED))
-                && self
-                    .positions
-                    .iter()
-                    .any(|p| p.row_m == pos.row_m + ROW_M && p.lane != pos.lane);
+                && self.samples().iter().any(|other| {
+                    let slot = self.samples()[i].slot - 1;
+                    other.slot - 1 == (slot ^ 1) + 2
+                });
 
             // Compare the distance gained along the road with the time
             // for the other car to move half a car width across it.

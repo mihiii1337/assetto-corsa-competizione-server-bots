@@ -162,6 +162,48 @@ fn event(name: &str, zones: [f32; 3]) -> Vec<u8> {
 }
 
 #[test]
+fn the_short_cota_grid_uses_the_marker_across_the_line() {
+    use misano_bridge::independent::StartPlan;
+    use server_bots_sim::race::{AssignedField, ClosedCourse};
+    let mut course = ClosedCourse::mixed().unwrap();
+    let scale = 5400. / course.length_m();
+    let points: Vec<_> = course
+        .outline()
+        .iter()
+        .map(|[x, y]| [x * scale, y * scale])
+        .collect();
+    course = ClosedCourse::from_sector_fractions(&points, 4900., [0.25, 0.67]).unwrap();
+    let length = course.length_m();
+    let mut data = event("cota", [0.88, 0.045, 0.06]);
+    // Replace the track in the outer welcome too.
+    let at = data.windows(12).position(|w| w == b"indianapolis").unwrap();
+    data.splice(at - 2..at + 12, [4, 0, b'c', b'o', b't', b'a']);
+    let p = StartPlan::read(&data, "cota", length).unwrap();
+    assert_eq!(serde_json::to_value(p).unwrap()["staggered"], true);
+    let course = p.apply(course).unwrap();
+    let slots = [24, 2, 1, 5, 18];
+    let field = AssignedField::short_at(&course, &slots, 0, p.formation_m).unwrap();
+    for (car, behind) in field.cars().iter().zip([157., 3., 0., 28., 115.]) {
+        let u = ((car.station_m - course.finish_m()) / length).rem_euclid(1.);
+        assert!((0.88..0.95).contains(&u));
+        assert!(((u - 0.88) * length - (169.5 - behind)).abs() < 0.01);
+    }
+    let full = AssignedField::new(&course, &slots).unwrap();
+    assert!((full.cars()[0].station_m + 99.).abs() < 0.01);
+    assert!(full.cars()[1].station_m.abs() < 0.01);
+    assert!(full.cars()[2].station_m.abs() < 0.01);
+
+    // Keep the default approach for other tracks and custom zones.
+    let other = event("indianapolis", [0.88, 0.045, 0.06]);
+    let normal = StartPlan::read(&other, "indianapolis", length).unwrap();
+    assert!((normal.formation_m - length * 0.08).abs() < 0.01);
+    let mut custom = event("cota", [0.75, 0.95, 0.99]);
+    custom.splice(at - 2..at + 12, [4, 0, b'c', b'o', b't', b'a']);
+    let normal = StartPlan::read(&custom, "cota", length).unwrap();
+    assert!((normal.formation_m - length * 0.08).abs() < 0.01);
+}
+
+#[test]
 fn plan_from_one_event_and_keep_the_assignment_private() {
     let input = event("indianapolis", [0.75, 0.9375, 0.98]);
     let start = misano_bridge::independent::StartPlan::read(&input, "indianapolis", 4000.).unwrap();

@@ -679,7 +679,7 @@ fn course(args: &[OsString]) -> io::Result<(ClosedCourse, Reports)> {
     let usage = || {
         io::Error::new(
             io::ErrorKind::InvalidInput,
-            "Use driver --field [positions.csv crossing_m | --map path | --server-track track_id folder] [--pits path.json | --pit-lane path.json | --pit-drive drive.csv markers.json] [--timing default | --timing start_m first_m second_m] [--timing-frames] [--motion ticks [--location-frames]] [--short-green fraction]. With --server-track, omit all pit options. The driver reads the pit files from the same folder.",
+            "Use driver --field [positions.csv crossing_m | --map path | --server-track track_id folder] [--pits path.json | --pit-lane path.json | --pit-drive drive.csv markers.json] [--timing default | --timing start_m first_m second_m] [--timing-frames] [--motion ticks [--location-frames]] [--short-green fraction [--staggered-grid]]. With --server-track, omit all pit options. The driver reads the pit files from the same folder.",
         )
     };
     let metres = |s: &OsString| {
@@ -697,6 +697,7 @@ fn course(args: &[OsString]) -> io::Result<(ClosedCourse, Reports)> {
             || s == "--map"
             || s == "--server-track"
             || s == "--short-green"
+            || s == "--staggered-grid"
             || s == "--timing-frames"
             || s == "--location-frames"
     };
@@ -713,6 +714,7 @@ fn course(args: &[OsString]) -> io::Result<(ClosedCourse, Reports)> {
     let mut motion = None;
     let mut gates = None;
     let mut short_green = None;
+    let mut staggered = false;
     while !rest.is_empty() {
         rest = match rest {
             [flag, tail @ ..] if flag == "--location-frames" && !location_frames => {
@@ -738,6 +740,10 @@ fn course(args: &[OsString]) -> io::Result<(ClosedCourse, Reports)> {
                     && !option(folder) =>
             {
                 source = Some(Source::ServerTrack(id, folder));
+                tail
+            }
+            [flag, tail @ ..] if flag == "--staggered-grid" && !staggered => {
+                staggered = true;
                 tail
             }
             [flag, fraction, tail @ ..] if flag == "--short-green" && short_green.is_none() => {
@@ -818,6 +824,11 @@ fn course(args: &[OsString]) -> io::Result<(ClosedCourse, Reports)> {
         course = course
             .with_short_green(fraction)
             .map_err(io::Error::other)?;
+        if staggered {
+            course = course.with_staggered_short_grid();
+        }
+    } else if staggered {
+        return Err(usage());
     }
     if let Some(layout) = layout {
         course = match layout {
@@ -885,6 +896,24 @@ mod tests {
     use super::*;
 
     #[test]
+    fn use_the_short_grid_option_only_for_the_short_formation() {
+        let (course, _) = course(&[
+            "--short-green".into(),
+            "0".into(),
+            "--staggered-grid".into(),
+        ])
+        .unwrap();
+        use server_bots_sim::race::AssignedField;
+        let short = AssignedField::short_at(&course, &[1, 2, 3], 0, 250.).unwrap();
+        let full = AssignedField::new(&course, &[1, 2, 3]).unwrap();
+        for (cars, offsets) in [(short.cars(), [0., 3., 14.]), (full.cars(), [0., 0., 9.])] {
+            for (car, offset) in cars.iter().zip(offsets) {
+                assert!((cars[0].station_m - car.station_m - offset).abs() < 0.01);
+            }
+        }
+    }
+
+    #[test]
     fn reject_incomplete_or_repeated_field_arguments_before_opening_a_file() {
         for args in [
             &["--motion"][..],
@@ -893,6 +922,13 @@ mod tests {
             &["--timing-frames", "--timing-frames"],
             &["--map", "--timing-frames"],
             &["--short-green"],
+            &["--staggered-grid"],
+            &[
+                "--short-green",
+                "0.045",
+                "--staggered-grid",
+                "--staggered-grid",
+            ],
             &["--short-green", "NaN"],
             &["--short-green", "-0.1"],
             &["--short-green", "1"],

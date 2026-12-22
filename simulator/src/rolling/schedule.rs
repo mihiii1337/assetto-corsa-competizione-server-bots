@@ -130,6 +130,7 @@ pub(super) struct Report {
 }
 
 pub(super) struct Schedule {
+    pub(super) layout: super::GridLayout,
     pub(super) green: Option<u64>,
     pole_m: f64,
     signal_m: f64,
@@ -194,6 +195,7 @@ impl Schedule {
                 .collect()
         });
         Self {
+            layout: super::GridLayout::Paired,
             green,
             pole_m: signal_m - short_m.unwrap_or(circuit.lap_m),
             signal_m,
@@ -222,8 +224,8 @@ impl Schedule {
             if occupied || self.partners.iter().any(|p| p.slot == slot) {
                 continue;
             }
-            let lane = &lanes[slot % 2];
-            let s = local - (slot / 2) as f64 * ROW_M;
+            let lane = &lanes[self.layout.lane(slot)];
+            let s = local - self.layout.offset(slot);
             let d = lane.distance(s);
             let [x, y] = lane.line.point(d);
             for (car, &number) in traffic.iter().zip(numbers) {
@@ -271,8 +273,8 @@ impl Schedule {
             let speed = car.velocity[0].hypot(car.velocity[1]);
             self.reports[partner.slot] = Some(partner.report(j, speed, step));
             let holds_speed = partner.holds_speed(speed);
-            let row = (partner.slot / 2) as f64 * ROW_M;
-            let lane = &lanes[partner.slot % 2];
+            let row = self.layout.offset(partner.slot);
+            let lane = &lanes[self.layout.lane(partner.slot)];
             let state = State {
                 x_m: car.center[0],
                 y_m: car.center[1],

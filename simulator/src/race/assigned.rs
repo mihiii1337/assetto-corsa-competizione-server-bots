@@ -92,6 +92,7 @@ impl<'a> AssignedField<'a> {
                 slots,
                 &[],
                 course.pole_m + course.length_m() + course.short_signal_m() - m,
+                course.short_grid,
             )?,
             None => course.passing_field(slots)?,
         };
@@ -108,7 +109,11 @@ impl<'a> AssignedField<'a> {
             field,
             short_m,
             front,
-            row_m: f64::from((slot - 1) / 2) * crate::formation::ROW_M,
+            row_m: if short_m.is_some() {
+                course.short_grid.offset(usize::from(slot - 1))
+            } else {
+                f64::from((slot - 1) / 2) * crate::formation::ROW_M
+            },
             clocks: slots
                 .iter()
                 .map(|&slot| LapClock::new(slot, course.gates))
@@ -465,6 +470,34 @@ mod tests {
             assert!(car.motion.speed_mps * 3.6 >= 69.8, "{car:?}");
             let row_m = 9. * f64::from((car.motion.slot - 1) / 2);
             assert!((car.station_m + row_m - course.short_signal_m()).abs() < 2.);
+        }
+    }
+
+    #[test]
+    fn staggered_short_grid_keeps_vacancies_and_waits_for_the_server() {
+        let course = oval()
+            .with_short_green(0.)
+            .unwrap()
+            .with_staggered_short_grid();
+        let mut group = AssignedField::short_at(&course, &[24, 1, 4, 2], 0, 300.).unwrap();
+        let mut single = AssignedField::short_at(&course, &[4], 0, 300.).unwrap();
+        assert_eq!(group.cars()[2], single.cars()[0]);
+        group.await_green();
+        single.await_green();
+        for i in 0..20 * HZ {
+            if i == 18 * HZ {
+                group.confirm_green(0, u64::from(20 * HZ));
+            }
+            for car in group.step(Phase::Formation).unwrap() {
+                assert_eq!((car.crossing, car.completed), (None, 0));
+                assert!(car.motion.speed_mps * 3.6 <= 70.);
+            }
+            single.step(Phase::Formation).unwrap();
+        }
+        assert!(group.cars()[1].station_m > course.finish_m());
+        assert!(single.cars()[0].motion.speed_mps * 3.6 > 69.);
+        for car in group.step(Phase::Green).unwrap() {
+            assert_eq!((car.completed, car.best), (0, None));
         }
     }
 
