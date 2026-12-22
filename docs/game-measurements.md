@@ -109,6 +109,28 @@ cargo test --locked --manifest-path .\rust-bridge\Cargo.toml --lib --profile rel
 
 The commands use your own files. The example path does not indicate support for that circuit.
 
+### Test a compiled circuit
+
+Use this procedure to test the binary input to the portable build. Use one circuit per process. Keep the input folder and the binary file private. Do not use the reduced circuit folder as a full profile.
+
+1. Set `ACC_BOT_TEST_GAME` and the runtime library path as above.
+2. Compile the local reference folder. Use a new output file outside the input folder.
+3. Clear `ACC_BOT_TEST_PROFILE`. Set the pack path and the circuit ID.
+4. Run the test. The driver reads the selected profile from memory. It checks the game installation and the circuit data as it does in the portable build.
+
+```powershell
+cargo run --locked --release --manifest-path .\rust-client\Cargo.toml --example pack_references -- 'D:\Local\references' 'D:\Local\test.bin' 'D:\Games\Assetto Corsa Competizione'
+if ($LASTEXITCODE) { throw 'Cannot compile the local references.' }
+$env:ACC_BOT_TEST_PROFILE = $null
+$env:ACC_BOT_TEST_PACK = 'D:\Local\test.bin'
+$env:ACC_BOT_TEST_PACK_TRACK = 'spa'
+cargo test --locked --manifest-path .\rust-bridge\Cargo.toml --lib --profile release-test measured_race_lap -- --ignored --nocapture --test-threads 1
+```
+
+Use the same two pack variables for `measured_circuit_start`, `measured_circuit_lap`, `all_box_departures` and `full_field_qualifying`. For Misano, use the separate tests below. To use a full profile again, clear both pack variables and set `ACC_BOT_TEST_PROFILE`. Run the launcher setup check separately to verify the executable.
+
+### Check the driving results
+
 Game Engine uses 24 moving cars for its speed check. It then suspends the field and selects a separate driver for each car. This keeps brake and steering commands from the check out of the first pit departure. The worker checks the car and driver pairs before it opens a connection. These tests use the same change of drivers.
 
 - `measured_circuit_start` checks 24 drivers. It assigns pit positions in practice and qualifying. It releases three cars in each session. It starts the field on the grid with one vacant position. The test uses the recorded times for the start commands and the position of the simulated leader for close order. It checks all five modes, movement after green and the 70 km/h limit in close order. It puts the cars back in the pits after the test.
@@ -128,7 +150,7 @@ cargo test --locked --manifest-path .\rust-bridge\Cargo.toml --lib --profile rel
 
 The test releases 24 cars at intervals of three seconds. It then uses one car for box 25. Each car must leave the pit surface, reach the road and travel at least 500 m. Both driving tests require a sample with four loaded tyres off the pit surface and a valid course verdict on the same tick. The box test stops if a car stays still for 20 seconds. The test does not simulate other players at the pit exit.
 
-To check lap times for a full field, use the same local profile. Supply the original local profile folder. A reduced release profile requires the application to load it from the executable.
+To check lap times for a full field, use the same full profile or the compiled circuit.
 
 ```powershell
 cargo test --locked --manifest-path .\rust-bridge\Cargo.toml --lib --profile release-test full_field_qualifying -- --ignored --nocapture

@@ -2,7 +2,7 @@
 use super::*;
 
 #[test]
-#[ignore = "Requires ACC_BOT_TEST_GAME, ACC_BOT_TEST_PROFILE and Windows Hypervisor Platform"]
+#[ignore = "Requires ACC_BOT_TEST_GAME, a local profile or pack and Windows Hypervisor Platform"]
 fn full_field_qualifying() {
     let _guard = OFFLINE_WORLD.lock().unwrap_or_else(|e| e.into_inner());
     let (root, track) = measured_profile();
