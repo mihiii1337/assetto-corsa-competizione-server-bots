@@ -14,6 +14,8 @@ use std::{
 
 mod departures;
 
+use super::super::lap_sample_due;
+
 const FIELD: usize = 24;
 type Position = [f64; 3];
 
@@ -358,12 +360,13 @@ fn measured_circuit_lap() {
     let mut left_pit = false;
     let mut stamps = [None; 2];
     let mut previous_finish = None;
+    assert!(lap_sample_due(world.tick));
     for tick in 0..400 * 600 {
         if tick == 140 {
             world.depart(id).expect("Leave the assigned pit");
         }
         world.step().expect("Advance the car");
-        if tick % 4 != 0 {
+        if !lap_sample_due(world.tick) {
             continue;
         }
         let mut crossings = [Crossing::default(); 3];
@@ -371,21 +374,22 @@ fn measured_circuit_lap() {
         let count = world
             .timing_sample(id, &mut crossings, &mut location)
             .expect("Measure the lap");
-        if tick % 100 == 0 {
+        let elapsed = tick + 1;
+        if elapsed % 100 == 0 {
             let pos = world.position(id).unwrap();
             let moved = dist(pos, last);
             assert!(
                 moved < 32. && pos[1] > -500.,
-                "Unexpected displacement at {pos:.2?} tick {tick}, d={moved}"
+                "Unexpected displacement at {pos:.2?} after {elapsed} steps, d={moved}"
             );
             last = pos;
             distance += moved;
             stationary = if moved < 0.1 { stationary + 1 } else { 0 };
             assert!(stationary < 80, "Car stopped for 20 s at {pos:.2?}");
-            if tick % 4000 == 0 {
+            if elapsed % 4000 == 0 {
                 eprintln!(
                     "t={} s, {distance:.1} m, {pos:.2?}, {:.1} km/h, location {location}",
-                    tick / 400,
+                    elapsed / 400,
                     moved * 14.4
                 );
             }

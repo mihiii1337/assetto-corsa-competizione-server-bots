@@ -113,6 +113,7 @@ fn run(world: &mut Simulator, cars: &mut [Departure]) {
     let start = Instant::now();
     let release = |i: usize| 140 + 1200 * i as u32;
     let end = release(cars.len() - 1) + 90 * 400;
+    assert!(lap_sample_due(world.tick));
     for tick in 0..end {
         for (i, car) in cars.iter().enumerate() {
             if tick == release(i) {
@@ -120,12 +121,12 @@ fn run(world: &mut Simulator, cars: &mut [Departure]) {
             }
         }
         world.step().expect("Advance the field");
-        if tick % 4 != 0 {
+        if !lap_sample_due(world.tick) {
             continue;
         }
         for (i, car) in cars.iter_mut().enumerate() {
             if let Some(elapsed) = tick.checked_sub(release(i)) {
-                car.observe(world, elapsed);
+                car.observe(world, elapsed + 1);
             }
         }
         if recovery.due(world.tick, 1.) {
