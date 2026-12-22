@@ -179,6 +179,28 @@ The report identifies the check that failed. It does not give the cause of the f
 
 These tests use no server. Check a full race lap and the drive back to the pits separately. The tests do not measure the position error against a live player.
 
+### Optional corner approach
+
+A local Game Engine scene can contain one measured braking zone per vehicle model. The zone is optional. If a model has no entry, its driver keeps the original pedal inputs. The pit exit and formation speed controls have priority.
+
+Use the top-level `approaches` object in the scene. Use the decimal vehicle model ID as the key. Do not use a race number, pit number or grid slot. Each value has these fields.
+
+| Field | Value |
+| --- | --- |
+| `version` | 1 |
+| `start`, `end` | Increasing track fractions in the range 0 to 1. The span must be 0.01 to 0.08. Do not cross the finish line. |
+| `entryKmh` | Entry threshold from 120 to 340 km/h. Do not exceed the first reference speed. |
+| `marginKmh` | Speed margin from 0 to 5 km/h below the reference. |
+| `samplesKmh` | 31 speeds at equal distances, including both ends. Use 40 to 360 km/h. Adjacent speeds must differ by 25 km/h or less. The total decrease must be at least 30 km/h. |
+
+Use measurements from valid laps in the same conditions. Update the scene hash in the local profile. Keep the measurements and the profile out of Git.
+
+The control needs a crossing of the timing line and a current road sample. In a race, it also needs the green signal. If a car crosses the line in formation, the control can operate after green on the partial lap. This does not make the partial lap a timed lap.
+
+A car must exceed the entry threshold in the first tenth of the zone. The control can decrease throttle and increase brake demand. It cannot reduce the driver's brake demand. Steering, position and lap validation stay with the existing systems.
+
+Check pit exit, traffic, a second timed lap and a full race with the same profile. A valid first lap alone does not establish that the car can complete a session.
+
 ### Misano
 
 For the Misano driving tests, set `ACC_BOT_TEST_GAME` and the process path as above. Set `ACC_BOT_TEST_SCENE` to your local scene file, `ACC_BOT_TEST_CHECKPOINT` to the numbered physics file for the moving field and `ACC_BOT_TEST_GARAGE` to your garage file. Run one command at a time.

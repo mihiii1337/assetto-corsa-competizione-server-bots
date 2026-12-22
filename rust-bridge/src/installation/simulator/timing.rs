@@ -9,6 +9,46 @@ use crate::{
 use serde_json::Value;
 #[cfg(test)]
 mod limits;
+
+fn approach_allowed(
+    clock: &Clock,
+    tick: u64,
+    formation: Option<crate::schedule::Formation>,
+) -> bool {
+    // A crossing in formation can start the partial lap. After green the
+    // driver needs the first corner control even on this untimed section.
+    clock.eligible_at(tick)
+        && clock.lap_start().is_some()
+        && formation.is_none_or(|f| f.mode == 1 && f.command == 2)
+}
+
+#[test]
+fn enable_the_first_corner_after_green_if_the_field_crossed_in_formation() {
+    use crate::schedule::Formation;
+    let mut clock = Clock::new([0.33, 0.71, 0.99], 100.).unwrap();
+    let mut events = [Crossing::default(); 3];
+    let close = Formation::default().next(3, 20., 0., 0.95, 0.992).unwrap();
+    let green = close.next(4, 30., 0., 0.95, 0.995).unwrap();
+    assert_eq!(close.mode, 6);
+    for (serial, position) in [(1, 0.988), (2, 0.992), (3, 0.995)] {
+        let sample = Sample {
+            serial,
+            position,
+            time: serial as f64 * 10.,
+            reason: 1,
+            ..Sample::default()
+        };
+        assert!(unsafe { bridge_clock_observe(&mut clock, &sample, &mut events) } >= 0);
+        assert!(!approach_allowed(&clock, serial, Some(close)));
+        assert_eq!(approach_allowed(&clock, serial, None), serial >= 2);
+        if serial == 3 {
+            assert!(clock.lap_start().unwrap() < 30);
+            assert!(approach_allowed(&clock, serial, Some(green)));
+            assert!(!approach_allowed(&clock, serial + 1, Some(green)));
+        }
+    }
+}
+
 fn read(path: PathBuf) -> Result<Value> {
     game_json(&crate::reference_files::read(path).map_err(|_| INVALID)?).map_err(|_| INVALID)
 }
@@ -211,6 +251,15 @@ impl Simulator {
             );
             *last = Some(self.tick);
             *location = sample.location;
+            if self.approaches.contains_key(&id) {
+                if let Some(adapter) = &self.adapters {
+                    // A legal sample can have unloaded tyres. The location code
+                    // requires load on all four wheels. Use the current lap sample
+                    // so a brief loss of load cannot cancel the brake request.
+                    let on_lap = approach_allowed(clock, self.tick, self.formation);
+                    adapter.approach(&self.g, id, on_lap)?;
+                }
+            }
             Ok(n as usize)
         }
     }
@@ -245,6 +294,11 @@ pub extern "C" fn bridge_simulator_timing_sample(
 #[no_mangle]
 pub extern "C" fn bridge_simulator_timing_reset(s: &mut Simulator, id: i32) -> i32 {
     status((|| {
+        if s.approaches.contains_key(&id) {
+            if let Some(adapter) = &s.adapters {
+                adapter.approach(&s.g, id, false)?;
+            }
+        }
         let timing = s.timing.as_mut().ok_or(INVALID)?;
         *timing.cars.get_mut(&id).ok_or(INVALID)? = (
             Clock::new(timing.gates, timing.length).ok_or(INVALID)?,

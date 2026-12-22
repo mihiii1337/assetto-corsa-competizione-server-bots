@@ -1,5 +1,6 @@
 //! Freestanding Windows x64 formation adapter for the private single-threaded physics guest.
 #![no_std]
+mod approach;
 use core::{mem::MaybeUninit, ptr};
 
 type Controls = unsafe extern "C" fn(*mut u8, *mut u8, f64, *mut u8);
@@ -18,6 +19,11 @@ pub static mut race_original_controls: Option<Controls> = None;
 pub static mut race_group_rule: Option<Rules> = None;
 #[no_mangle]
 pub static mut race_limit_kmh: f64 = 0.;
+#[no_mangle]
+pub static mut approach_curves: [approach::Reference; 25] = [[0.; approach::WIDTH]; 25];
+#[no_mangle]
+pub static mut approach_enabled: [u8; 25] = [0; 25];
+static mut APPROACH_CONTROLS: [approach::Control; 25] = [approach::Control::NEW; 25];
 #[no_mangle]
 // Per owned simulation id: temporary pedal limit and the actual departure
 // point. Server pit numbers and grid ranks are independent of these ids.
@@ -55,13 +61,18 @@ pub unsafe extern "C" fn race_limited_controls(
     } else {
         0.
     };
-    if race_limit_kmh <= 0. && launch <= 0. {
+    let owned = (1..=24).contains(&id);
+    let approach = owned && approach_enabled[id as usize] == 1 && launch <= 0.;
+    if owned && !approach {
+        APPROACH_CONTROLS[id as usize] = approach::Control::NEW;
+    }
+    if !approach && race_limit_kmh <= 0. && launch <= 0. {
         return;
     }
     let engine = car.add(0xf48).cast::<*mut u8>().read_unaligned();
     let phase = engine.add(0x21c).cast::<i32>().read_unaligned();
     let formation = race_limit_kmh > 0. && matches!(phase, 5 | 6);
-    if !formation && launch <= 0. {
+    if !approach && !formation && launch <= 0. {
         return;
     }
     let chassis = car.add(0xf10).cast::<*mut u8>().read_unaligned();
@@ -90,6 +101,21 @@ pub unsafe extern "C" fn race_limited_controls(
     use core::arch::x86_64::{_mm_cvtsd_f64, _mm_set_sd, _mm_sqrt_sd};
     let squared = _mm_set_sd(v2);
     let kmh = 3.6 * _mm_cvtsd_f64(_mm_sqrt_sd(squared, squared));
+    if approach && !formation && (1..=24).contains(&id) {
+        let throttle = inputs.add(0x14).cast::<f32>();
+        let brake = inputs.add(0x18).cast::<f32>();
+        let u = car.add(0x5ff8).cast::<f32>().read_unaligned();
+        let (t, b) = APPROACH_CONTROLS[id as usize].pedals(
+            &approach_curves[id as usize],
+            u as f64,
+            kmh,
+            throttle.read_unaligned(),
+            brake.read_unaligned(),
+        );
+        throttle.write_unaligned(t);
+        brake.write_unaligned(b);
+        return;
+    }
     let slot = car.add(0x61d8).cast::<u16>().read_unaligned();
     if formation && phase == 6 && (1..=25).contains(&slot) {
         let entry = &mut race_close_speeds[slot as usize - 1];

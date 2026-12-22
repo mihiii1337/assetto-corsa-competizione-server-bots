@@ -195,3 +195,42 @@ fn distinguish_width_from_surface_without_changing_the_verdict() {
     assert_eq!(s.reason, 3);
     assert_eq!(s.limit_reason(), None);
 }
+
+#[test]
+fn keep_road_evidence_with_two_loaded_tyres_and_reject_the_pit_lane() {
+    use crate::clock::{bridge_clock_observe, Clock, Crossing, Sample};
+    let mut road = Course {
+        left: 4.,
+        right: 4.,
+        ..Course::default()
+    };
+    for wheel in &mut road.wheels {
+        wheel.material.address = 1;
+        wheel.material.category = 1;
+        wheel.material.course = 1;
+        wheel.load = 1.;
+    }
+    let mut clock = Clock::new([0.33, 0.71, 0.99], 100.).unwrap();
+    let mut events = [Crossing::default(); 3];
+    for (serial, position) in [(1, 0.988), (2, 0.992), (3, 0.995), (4, 0.998)] {
+        if serial == 3 {
+            road.wheels[2].load = 0.;
+            road.wheels[3].load = 0.;
+        }
+        if serial == 4 {
+            road.wheels[0].material.pit = 1;
+        }
+        let sample = Sample {
+            serial,
+            position,
+            time: serial as f64 * 10.,
+            reason: verdict(&road),
+            ..Sample::default()
+        };
+        assert!(unsafe { bridge_clock_observe(&mut clock, &sample, &mut events) } >= 0);
+        assert_eq!(
+            clock.lap_start().is_some() && clock.eligible_at(serial),
+            matches!(serial, 2 | 3)
+        );
+    }
+}
