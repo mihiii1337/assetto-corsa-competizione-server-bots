@@ -118,6 +118,13 @@ In **Drivers**, read **Reason and lap position**. The percentage gives the posit
 | Missing evidence | The client could not verify the sample. |
 | Timing gap | More than 20 ms elapsed between samples in simulation time. |
 
+A car can lose tyre load at a crest. The Game Engine checks the road before and after a short loss of load. These are the client limits. They do not specify the rules of the game server.
+
+* At least two tyres must carry load at both ends. At least one tyre must carry load in one intermediate sample.
+* All four tyres must report a road surface at each sample. The car centre must stay at least 2 m inside both track limits.
+* The interval must be 60 ms or less and 4 m or less. These limits include both end samples.
+* The car must move forward, up to 1 m per 10 ms sample. A missing sample, a sector line, the finish or a position reset stops this check.
+
 The worker writes the reason, physics tick and track fraction to `lastMeasuredLap.issue` in the car's `status.json` entry. A timing gap also has a duration in milliseconds. Check the entry during the session. A new completed lap replaces it. A new session clears it.
 
 If a Game Engine session fails, select **Open session folder**. Check `worker.log`. To report a problem, give the app version, engine, circuit, session type and steps to reproduce it. Remove identifying information from log extracts.
