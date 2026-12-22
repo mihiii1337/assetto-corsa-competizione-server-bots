@@ -77,7 +77,12 @@ fn checkpoint(folder: &Path) -> PathBuf {
 fn cold_world(root: &Path, track: Circuit) -> Box<Simulator> {
     let game = PathBuf::from(env::var_os("ACC_BOT_TEST_GAME").expect("Set ACC_BOT_TEST_GAME"));
     let baseline = checkpoint(root);
-    let early = checkpoint(&root.join("session-start"));
+    let early = if track == Circuit::Misano {
+        // The worker uses one checkpoint for both garage states on this circuit.
+        baseline.clone()
+    } else {
+        checkpoint(&root.join("session-start"))
+    };
     let rolling = checkpoint(&root.join("flying"));
     let scene = root.join(track.cache());
     let hashes = verify_fixture(
@@ -231,9 +236,29 @@ fn measured_race_lap() {
     check_start(&root, track, order, measured_start::<true>);
 }
 
+#[test]
+#[ignore = "Requires ACC_BOT_TEST_GAME, a packed circuit and Windows Hypervisor Platform"]
+fn packed_circuit_load() {
+    let _guard = OFFLINE_WORLD.lock().unwrap_or_else(|e| e.into_inner());
+    let (root, track) = packed::profile().expect("Select the circuit pack");
+    let start = Instant::now();
+    let world = cold_world(&root, track);
+    let elapsed = start.elapsed();
+    assert_eq!(world.drivers.len(), FIELD);
+    for &id in world.drivers.keys() {
+        let position = world.position(id).expect("Read the initial position");
+        assert!(position.iter().all(|v| v.is_finite()));
+    }
+    eprintln!(
+        "{track:?} prepared {FIELD} cars in {} ms",
+        elapsed.as_millis()
+    );
+}
+
 fn measured_profile() -> (PathBuf, Circuit) {
-    if let Some(profile) = packed::profile() {
-        return profile;
+    if let Some((root, track)) = packed::profile() {
+        assert_ne!(track, Circuit::Misano, "Use the legacy Misano tests");
+        return (root, track);
     }
     let root =
         PathBuf::from(env::var_os("ACC_BOT_TEST_PROFILE").expect("Set ACC_BOT_TEST_PROFILE"));

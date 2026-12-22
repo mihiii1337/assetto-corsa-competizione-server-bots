@@ -119,6 +119,16 @@ impl Guest {
         extra: &[u64],
         budget: usize,
     ) -> Result<()> {
+        self.prepare_call(ints, fp, extra)?;
+        unsafe {
+            check(uc_emu_start(self.vm, target, RETURN, 0, budget))?;
+        }
+        if self.reg_bits(RIP)? != RETURN {
+            return Err(INCOMPLETE);
+        }
+        Ok(())
+    }
+    fn prepare_call(&self, ints: &[u64], fp: &[f64], extra: &[u64]) -> Result<()> {
         self.write(STACK, RETURN)?;
         for (i, arg) in extra.iter().enumerate() {
             self.write(STACK + 0x28 + 8 * i as u64, *arg)?;
@@ -129,14 +139,7 @@ impl Guest {
         for (i, arg) in fp.iter().enumerate() {
             self.reg(XMM0 + i as i32 + 1, &[arg.to_bits(), 0])?;
         }
-        self.reg(RSP, &STACK)?;
-        unsafe {
-            check(uc_emu_start(self.vm, target, RETURN, 0, budget))?;
-        }
-        if self.reg_bits(RIP)? != RETURN {
-            return Err(INCOMPLETE);
-        }
-        Ok(())
+        self.reg(RSP, &STACK)
     }
 }
 

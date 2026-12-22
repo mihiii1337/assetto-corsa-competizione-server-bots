@@ -5,6 +5,7 @@ use serde::Deserialize;
 mod approach;
 pub(crate) mod crossings;
 mod line;
+mod meter;
 pub(crate) mod scene;
 mod surface;
 use serde_json::Value as Json;

@@ -443,7 +443,7 @@ fn open_world(
     scene: &Path,
     expected: &[String; 4],
     mut begin: impl FnMut(&str) -> io::Result<bool>,
-    stopped: impl Fn() -> bool,
+    stopped: fn() -> bool,
 ) -> io::Result<Option<Box<Simulator>>> {
     if !begin("grid")? {
         return Ok(None);
