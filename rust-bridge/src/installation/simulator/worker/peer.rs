@@ -153,6 +153,11 @@ impl Peer {
         Ok(())
     }
     pub fn send(&mut self, bytes: &[u8]) -> io::Result<()> {
+        // Each car has its own clock offset. The server needs the first
+        // heartbeat reply to relate the restored simulation time to its clock.
+        if !self.ready {
+            return self.flush();
+        }
         match self.udp.send(bytes) {
             Ok(_) => {
                 self.seq = self.seq.wrapping_add(1);
@@ -218,28 +223,17 @@ impl Peer {
         observe: bool,
         owned: &[u16],
     ) -> io::Result<()> {
-        if !self.ready && self.heartbeat.elapsed() >= Duration::from_millis(400) {
-            self.register()?;
-        }
-        if self.connected.elapsed() > Duration::from_secs(12)
-            && self.heartbeat.elapsed() > Duration::from_secs(10)
-        {
-            return Err(err("Server heartbeat lost"));
-        }
-        if !self.ready && self.connected.elapsed() > Duration::from_secs(12) {
-            return Err(err("No server heartbeat"));
-        }
         for _ in 0..96 {
             match self.udp.recv(buf) {
                 Ok(n) if n >= 5 && buf[0] == 0x14 => {
-                    self.ready = true;
-                    self.heartbeat = Instant::now();
                     let mut reply = [0u8; 11];
                     reply[0] = 0x16;
                     reply[1..3].copy_from_slice(&self.conn.to_le_bytes());
                     reply[3..7].copy_from_slice(&buf[1..5]);
                     reply[7..].copy_from_slice(&stamp.to_le_bytes());
                     self.udp.send(&reply)?;
+                    self.ready = true;
+                    self.heartbeat = Instant::now();
                 }
                 Ok(n) if observe => {
                     let slice = match &buf[..n] {
@@ -271,6 +265,19 @@ impl Peer {
                 Err(e) => return Err(e),
             }
         }
+        // Check the receive queue before we retry registration or time out.
+        if !self.ready {
+            if self.connected.elapsed() > Duration::from_secs(12) {
+                return Err(err("No server heartbeat"));
+            }
+            if self.heartbeat.elapsed() >= Duration::from_millis(400) {
+                self.register()?;
+            }
+        } else if self.connected.elapsed() > Duration::from_secs(12)
+            && self.heartbeat.elapsed() > Duration::from_secs(10)
+        {
+            return Err(err("Server heartbeat lost"));
+        }
         for _ in 0..8 {
             match self.tcp.read(buf) {
                 Ok(0) => return Err(err("Server disconnected the bot")),
@@ -284,4 +291,67 @@ impl Peer {
         }
         self.flush()
     }
+}
+
+#[test]
+fn send_motion_only_after_the_first_heartbeat_reply() -> io::Result<()> {
+    use std::net::TcpListener;
+    let listener = TcpListener::bind("127.0.0.1:0")?;
+    let tcp = TcpStream::connect(listener.local_addr()?)?;
+    let _server = listener.accept()?;
+    tcp.set_nonblocking(true)?;
+    let server = UdpSocket::bind("127.0.0.1:0")?;
+    let udp = UdpSocket::bind("127.0.0.1:0")?;
+    udp.connect(server.local_addr()?)?;
+    server.connect(udp.local_addr()?)?;
+    server.set_read_timeout(Some(Duration::from_secs(2)))?;
+    udp.set_nonblocking(true)?;
+    let now = Instant::now();
+    let mut peer = Peer {
+        id: 1,
+        car: 1001,
+        pit: 1,
+        grid: None,
+        models: BTreeMap::new(),
+        incoming: BTreeMap::new(),
+        requested: BTreeMap::new(),
+        conn: 2,
+        session: Session::default(),
+        times: Times::default(),
+        seq: 0,
+        release: None,
+        display: 1,
+        tcp,
+        udp,
+        rx: Vec::new(),
+        tx: Vec::new(),
+        location: None,
+        heartbeat: now,
+        connected: now,
+        ready: false,
+        stopped_since: None,
+        last_pos: None,
+    };
+    let mut buf = [0; 64];
+    let motion = [0x1e, 2, 0];
+    peer.send(&motion)?;
+    assert_eq!(peer.seq, 0);
+    peer.heartbeat = now - Duration::from_secs(1);
+    peer.poll(123, &mut buf, false, &[])?;
+    let n = server.recv(&mut buf)?;
+    assert_eq!(&buf[..n], &[0x13, 2, 0]);
+    server.send(&[0x14, 1, 2, 3, 4])?;
+    peer.udp.set_nonblocking(false)?;
+    peer.udp.set_read_timeout(Some(Duration::from_secs(2)))?;
+    peer.udp.peek(&mut buf)?;
+    peer.udp.set_nonblocking(true)?;
+    peer.heartbeat = now - Duration::from_secs(1);
+    peer.poll(456, &mut buf, false, &[])?;
+    let n = server.recv(&mut buf)?;
+    assert_eq!(&buf[..n], &[0x16, 2, 0, 1, 2, 3, 4, 200, 1, 0, 0]);
+    peer.send(&motion)?;
+    assert_eq!(peer.seq, 1);
+    let n = server.recv(&mut buf)?;
+    assert_eq!(&buf[..n], &motion);
+    Ok(())
 }
