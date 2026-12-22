@@ -232,7 +232,7 @@ fn slot_and_side(car: &Value) -> Result<(usize, i32)> {
     }
 }
 
-fn mode(sample: &Value, modes: &mut Vec<Value>) -> Result<()> {
+fn mode(sample: &Value, modes: &mut Vec<Value>) -> Result<Option<i32>> {
     let mut values = BTreeSet::new();
     for car in cars(sample)? {
         match (car.get("mode"), car.get("privateDriverBytes")) {
@@ -254,7 +254,7 @@ fn mode(sample: &Value, modes: &mut Vec<Value>) -> Result<()> {
             modes.push(json!({"mode":m, "timeMs": scalar(&sample["simMs"])?}));
         }
     }
-    Ok(())
+    Ok(values.first().copied())
 }
 fn phase_sequence(blob: &[u8], track: &str) -> Result<(Value, Vec<Value>, Vec<Value>)> {
     let mut samples = observations(blob);
@@ -265,15 +265,31 @@ fn phase_sequence(blob: &[u8], track: &str) -> Result<(Value, Vec<Value>, Vec<Va
     let mut phases = vec![];
     let mut prev = None;
     let initial_remaining = scalar(&first["remainingMs"])?;
+    // On some starts, the drivers return to mode 5 just before green.
+    // Keep the observed transition only if command 2 stays in effect.
+    let mut return_before_green = false;
     for sample in samples {
         let sample = sample?;
         require_track(&sample, track)?;
-        mode(&sample, &mut modes)?;
+        let observed = mode(&sample, &mut modes)?;
         let commands = cars(&sample)?
             .iter()
             .filter(|c| c["id"] != sample["playerId"])
             .map(|c| integer(&c["aiCommand"]))
             .collect::<Result<BTreeSet<_>>>()?;
+        // The race clock updates more often than the driver mode.
+        // Do not apply the last mode to a sample without a mode.
+        if modes.len() == 5 && observed == Some(5) {
+            let remaining = scalar(&sample["remainingMs"])?;
+            if prev != Some((2, false))
+                || commands.len() != 1
+                || !commands.contains(&2)
+                || remaining != initial_remaining
+            {
+                return Err(INVALID);
+            }
+            return_before_green = true;
+        }
         if commands.len() != 1 {
             continue;
         }
@@ -286,10 +302,15 @@ fn phase_sequence(blob: &[u8], track: &str) -> Result<(Value, Vec<Value>, Vec<Va
             prev = Some(key);
         }
     }
+    let expected: &[i64] = if return_before_green {
+        &[1, 2, 5, 6, 5, 1]
+    } else {
+        &[1, 2, 5, 6, 1]
+    };
     if !modes
         .iter()
         .map(|v| v["mode"].as_i64())
-        .eq([1, 2, 5, 6, 1].map(Some))
+        .eq(expected.iter().copied().map(Some))
         || !phases
             .iter()
             .map(|v| (v["command"].as_u64(), v["racing"].as_bool()))
@@ -616,6 +637,50 @@ mod grid_tests {
         assert!(grid_progress(&field, &ids).is_ok());
         field["cars"][0]["u"] = json!(0.249);
         assert!(grid_progress(&field, &ids).is_err());
+    }
+
+    fn start_trace(steps: &[(i32, i32, u32)]) -> Vec<u8> {
+        use flate2::{write::GzEncoder, Compression};
+        use std::io::Write;
+        let mut out = GzEncoder::new(Vec::new(), Compression::fast());
+        for (i, &(mode, command, remaining)) in steps.iter().enumerate() {
+            let mut sample = json!({
+                "track":"monza", "playerId":0, "simMs":100*i, "remainingMs":remaining,
+                "cars":[{"id":0},{"id":1,"aiCommand":command}]
+            });
+            if mode >= 0 { sample["cars"][1]["mode"] = json!(mode); }
+            writeln!(out, "{sample}").unwrap();
+        }
+        out.finish().unwrap()
+    }
+
+    #[test]
+    fn accept_one_return_to_formation_before_green() {
+        let mut steps = vec![
+            (1, 0, 1000), (1, 0, 1000), (2, 3, 1000),
+            (5, 2, 1000), (6, 2, 1000), (1, 2, 900)
+        ];
+        let (_, phases, modes) = phase_sequence(&start_trace(&steps), "monza").unwrap();
+        steps.insert(5, (5, 2, 1000));
+        let (_, observed, drivers) = phase_sequence(&start_trace(&steps), "monza").unwrap();
+        assert_eq!(&observed[..3], &phases[..3]);
+        assert_eq!(observed[3]["timeMs"], 600.0);
+        assert_eq!(&drivers[..4], &modes[..4]);
+        assert_eq!(drivers[4]["mode"], 5);
+        assert_eq!(drivers[5]["mode"], 1);
+        for bad in [(5, 2, 950), (5, 2, 1100), (5, 3, 1000), (2, 2, 1000)] {
+            steps[5] = bad;
+            assert!(phase_sequence(&start_trace(&steps), "monza").is_err());
+        }
+        steps[5] = (5, 2, 1000);
+        steps.insert(6, (-1, 2, 950));
+        assert!(phase_sequence(&start_trace(&steps), "monza").is_ok());
+        let mut late_command = steps.clone();
+        late_command[3].1 = 3;
+        late_command[4].1 = 3;
+        assert!(phase_sequence(&start_trace(&late_command), "monza").is_err());
+        steps[6] = (6, 2, 1000);
+        assert!(phase_sequence(&start_trace(&steps), "monza").is_err());
     }
 
     #[test]
