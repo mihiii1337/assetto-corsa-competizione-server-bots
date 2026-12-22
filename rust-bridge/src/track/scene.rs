@@ -25,7 +25,7 @@ pub(crate) struct Cache {
     identity: Identity,
     scene: Scene,
     #[serde(default)]
-    pub(crate) approaches: BTreeMap<u8, super::approach::Approach>,
+    pub(crate) approaches: BTreeMap<u8, super::approach::Approaches>,
     #[serde(rename = "timingSamples")]
     pub(crate) timing_samples: Option<super::crossings::Measurements>,
     #[serde(rename = "markerSupplement")]
@@ -125,8 +125,7 @@ pub(crate) fn read(
             return Err(INVALID);
         }
     }
-    for (&model, curve) in &approaches {
-        curve.reference()?;
+    for &model in approaches.keys() {
         if !scene
             .models
             .values()

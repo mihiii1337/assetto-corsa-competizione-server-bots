@@ -200,9 +200,9 @@ These tests use no server. Check a full race lap and the drive back to the pits 
 
 ### Optional corner approach
 
-A local Game Engine scene can contain one measured braking zone per vehicle model. The zone is optional. If a model has no entry, its driver keeps the original pedal inputs. The pit exit and formation speed controls have priority.
+A local Game Engine scene can contain up to eight measured braking zones per vehicle model. These zones are optional. If a model has no entry, its driver keeps the original pedal inputs. The pit exit and formation speed controls have priority.
 
-Use the top-level `approaches` object in the scene. Use the decimal vehicle model ID as the key. Do not use a race number, pit number or grid slot. Each value has these fields.
+Use the top-level `approaches` object in the scene. Use the decimal vehicle model ID as the key. Do not use a race number, pit number or grid slot. Supply one object or a list of one to eight objects. Put them in the direction of travel. The start of each subsequent zone must be after the end of the preceding zone. Leave a gap between zones. Each object has these fields.
 
 | Field | Value |
 | --- | --- |
