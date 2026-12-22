@@ -73,8 +73,8 @@ impl Departure {
                         self.number, issue.reason, issue.track_fraction, issue.tick
                     );
                 }
-                self.laps.observe(self.number, self.on_track, event);
             }
+            self.laps.sample(self.number, self.on_track, world.lap_start(self.id), &events[..count]);
         }
         if !elapsed.is_multiple_of(40) {
             return;
