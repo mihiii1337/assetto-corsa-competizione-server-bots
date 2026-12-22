@@ -49,10 +49,7 @@ fn cold_world(root: &Path, track: Circuit) -> Box<Simulator> {
     )
     .expect("Check the circuit profile");
     let mut world =
-        Simulator::for_circuit(&game, track).expect("Open the installed numerical runtime");
-    world
-        .scene_for_profile(&scene, Some(&hashes))
-        .expect("Load the measured scene");
+        super::open_world(&game, track, root, &scene, &hashes).expect("Open the measured world");
     let ids: Vec<_> = world.models.keys().copied().collect();
     assert_eq!(ids.len(), FIELD);
     let mut preflight = crate::installation::simulator::preflight::Preflight::default();
@@ -67,9 +64,6 @@ fn cold_world(root: &Path, track: Circuit) -> Box<Simulator> {
     world
         .profile_garages(&baseline, &early)
         .expect("Resolve the pit starts");
-    world
-        .open_grid(&root.join("race-start"))
-        .expect("Load the race grid");
     world.timing(&rolling).expect("Load the three sector lines");
     world
         .accelerate()

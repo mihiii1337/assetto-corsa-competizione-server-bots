@@ -410,12 +410,28 @@ impl Control {
         Ok(())
     }
 }
+// Read the grid before the simulator builds the surface and the drivers.
+// The scene and race records must come from the same verified profile.
+fn open_world(
+    game: &Path,
+    track: Circuit,
+    profile: &Path,
+    scene: &Path,
+    expected: &[String; 4],
+) -> io::Result<Box<Simulator>> {
+    let grid = crate::race_reference::Grid::open(&profile.join("race-start"), scene, track)
+        .at("race reference")?;
+    let mut world = Simulator::for_circuit(game, track).at("installed game")?;
+    world.scene_for_profile(scene, Some(expected)).at("scene")?;
+    world.race_grid = Some(grid);
+    Ok(world)
+}
+
 fn run(c: Config, data: &Path) -> io::Result<()> {
     let session = c.live_session()?;
     let expected = c.profile.verify(c.track, &c.scene)?;
     status(Some(c.track), json!({"phase":"loading-world"}))?;
-    let mut w = Simulator::for_circuit(&c.game, c.track).at("installed game")?;
-    w.scene_for_profile(&c.scene, Some(&expected)).at("scene")?;
+    let mut w = open_world(&c.game, c.track, &c.profile.directory, &c.scene, &expected)?;
     let mut ids = BTreeMap::new();
     for (&id, m) in &w.models {
         let n = serde_json::from_value::<u16>(m["raceNumber"].clone())?;
@@ -451,8 +467,6 @@ fn run(c: Config, data: &Path) -> io::Result<()> {
     w.restore_field(&c.profile.rolling).at("field restore")?;
     w.profile_garages(&c.profile.baseline, &c.profile.early)
         .at("pit reference")?;
-    w.open_grid(&c.profile.directory.join("race-start"))
-        .at("race reference")?;
     w.timing(&c.profile.rolling).at("timing gates")?;
     w.accelerate().at("Windows Hypervisor Platform")?;
     w.prepare_governor().at("formation controls")?;

@@ -136,6 +136,19 @@ fn both_profiles_support_all_pit_and_race_placements() {
 }
 
 #[test]
+#[ignore = "Requires ACC_BOT_TEST_PROFILE with one complete circuit folder"]
+fn selected_circuit_supports_all_pit_and_race_placements() {
+    let root = path("ACC_BOT_TEST_PROFILE");
+    let circuit = root
+        .file_name()
+        .and_then(|name| name.to_str())
+        .and_then(Circuit::from_id)
+        .expect("Use a circuit ID for the profile directory");
+    let scene = root.join(circuit.cache());
+    check_profiles([(circuit, root, scene)]);
+}
+
+#[test]
 #[ignore = "Requires ACC_BOT_TEST_PROFILES with all 25 private circuit folders"]
 fn all_circuits_support_all_pit_and_race_placements() {
     let profiles = path("ACC_BOT_TEST_PROFILES");

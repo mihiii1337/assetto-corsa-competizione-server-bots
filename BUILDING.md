@@ -168,7 +168,16 @@ Set `ACC_BOT_TEST_GAME` to the full path of the supported game executable. Add t
 cargo test --locked --manifest-path .\rust-bridge\Cargo.toml --lib installed_lines_on_all_circuits -- --ignored --nocapture
 ```
 
-A racing line does not supply the pit lane, the surface, the cars or the grid. To check all assignments, set `ACC_BOT_TEST_PROFILES` to a folder with all 25 full profiles. Run `all_circuits_support_all_pit_and_race_placements` with the same test command. For each available profile, run the launcher with `--setup-game "<game folder>" <id>`. Wait for exit code 0 and check the `profile-ready` result before a private driving test.
+A racing line does not supply the pit lane, the surface, the cars or the grid.
+
+To check one complete profile, set `ACC_BOT_TEST_PROFILE` to the circuit folder. Use the circuit ID as the folder name. Put the scene file in that folder. The test checks 600 pit assignments and 600 grid assignments. It does not start the game or connect to a server.
+
+```powershell
+$env:ACC_BOT_TEST_PROFILE = $env:ACC_BOT_PIT_PROFILE
+cargo test --locked --manifest-path .\rust-bridge\Cargo.toml --lib selected_circuit_supports_all_pit_and_race_placements -- --ignored --nocapture
+```
+
+To check all assignments, set `ACC_BOT_TEST_PROFILES` to a folder with all 25 full profiles. Run `all_circuits_support_all_pit_and_race_placements` with the same test command. For each available profile, run the launcher with `--setup-game "<game folder>" <id>`. Wait for exit code 0 and check the `profile-ready` result before a private driving test.
 
 ## Existing Misano profiles
 
