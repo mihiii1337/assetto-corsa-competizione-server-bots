@@ -360,23 +360,49 @@ mod integration {
     #[test]
     #[ignore = "Requires local game installation and the user's scene"]
     fn external_driver_is_perceived_then_removed() {
+        check_opponent(None);
+    }
+
+    #[test]
+    #[ignore = "Requires the local Misano profile, garage and opponent models"]
+    fn external_driver_after_speed_check() {
+        check_opponent(Some(super::super::preflight::Preflight::default()));
+    }
+
+    fn check_opponent(mut preflight: Option<super::super::preflight::Preflight>) {
+        let _world = super::super::OFFLINE_WORLD
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         let get = |key| PathBuf::from(std::env::var_os(key).unwrap());
         let mut w = Simulator::open(&get("ACC_BOT_TEST_GAME")).unwrap();
         w.scene(&get("ACC_BOT_TEST_SCENE")).unwrap();
         for id in [1, 2, 8] {
-            w.construct_driver(id).unwrap();
+            w.build_driver(id, preflight.as_mut()).unwrap();
         }
         w.restore_field(&get("ACC_BOT_TEST_CHECKPOINT")).unwrap();
+        if preflight.is_some() {
+            w.garage_reference(&get("ACC_BOT_TEST_GARAGE")).unwrap();
+        }
         w.accelerate().unwrap();
         w.prepare_governor().unwrap();
-        for _ in 0..80 {
+        let ticks = if preflight.is_some() { 960 } else { 80 };
+        for _ in 0..ticks {
             w.step().unwrap();
         }
         let stamp = w.epoch.unwrap() + w.tick as f64 * 2.5;
         let record = w.motion(2, 1, 23, 0, stamp.round() as u32).unwrap();
         let mut traffic = Traffic::new(&get("ACC_BOT_TEST_DATA"));
-        w.set_member(2, false).unwrap();
-        w.set_member(8, false).unwrap();
+        if let Some(field) = preflight {
+            field.finish(&mut w).unwrap();
+            for id in [1, 8] {
+                w.park(id, id as usize).unwrap();
+            }
+            w.set_member(1, true).unwrap();
+            w.depart(1).unwrap();
+        } else {
+            w.set_member(2, false).unwrap();
+            w.set_member(8, false).unwrap();
+        }
         let model = w.models[&2]["carModel"].as_u64().unwrap() as u8;
         // The server inserts the two-byte ping after the timestamp on relay.
         // A client motion datagram is not a server body record.

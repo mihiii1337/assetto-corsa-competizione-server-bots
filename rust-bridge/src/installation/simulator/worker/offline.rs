@@ -3,9 +3,7 @@ use super::*;
 
 mod gp;
 
-// The accelerated runtime binds one CPU per process. Do not race two worlds
-// when running these tests with the test harness's default thread count.
-static OFFLINE_WORLD: std::sync::Mutex<()> = std::sync::Mutex::new(());
+use super::super::OFFLINE_WORLD;
 
 fn world() -> Box<Simulator> {
     let get = |key| PathBuf::from(std::env::var_os(key).unwrap());

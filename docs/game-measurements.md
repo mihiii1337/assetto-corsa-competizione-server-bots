@@ -124,6 +124,12 @@ cargo test --locked --manifest-path .\rust-bridge\Cargo.toml --lib --profile rel
 cargo test --locked --manifest-path .\rust-bridge\Cargo.toml --lib --profile release-test local_stalled_pair -- --ignored --nocapture
 ```
 
+For the opponent checks, also set `ACC_BOT_TEST_DATA` to the local data directory that contains `opponent-models`. The first test uses one set of drivers. The second test changes drivers after the speed check. Both tests use three local cars and simulated reports from an opponent. They check the driver view when an opponent joins and leaves. They do not open a network connection.
+
+```powershell
+cargo test --locked --manifest-path .\rust-bridge\Cargo.toml --lib --profile release-test external_driver_ -- --ignored --nocapture --test-threads 1
+```
+
 See [Test coverage](gp-profile.md#test-coverage) for the two-profile position check.
 
 ## Check before you claim support

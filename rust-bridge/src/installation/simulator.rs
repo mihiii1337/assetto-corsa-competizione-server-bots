@@ -14,6 +14,11 @@ mod timing;
 mod traffic;
 pub(super) mod worker;
 
+#[cfg(test)]
+// The accelerated runtime binds one CPU per process. Do not race two worlds
+// when running these tests with the test harness's default thread count.
+static OFFLINE_WORLD: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 #[link(name = "unicorn", kind = "raw-dylib")]
 extern "C" {
     fn uc_open(arch: i32, mode: i32, vm: *mut *mut c_void) -> i32;
