@@ -584,6 +584,9 @@ impl Garage {
             return;
         };
         let mut changed = before != self.prefs.track;
+        if changed {
+            discovery::detect(&mut self.prefs);
+        }
         ui.add_space(6.);
         caption(
             ui,
