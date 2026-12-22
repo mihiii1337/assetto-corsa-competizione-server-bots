@@ -18,6 +18,9 @@ pub(crate) struct Approach {
 impl Approach {
     pub(crate) fn reference(&self) -> Result<Reference> {
         let span = self.end - self.start;
+        // Allow for rounding of decimal speeds before subtraction. The
+        // maximum speed in the input is 360 km/h.
+        const SPEED_ROUNDING: f64 = 360. * f64::EPSILON;
         if self.version != 1
             || !(0.0..1.).contains(&self.start)
             || !(0.0..=1.).contains(&self.end)
@@ -28,11 +31,11 @@ impl Approach {
             || !(0.0..=5.).contains(&self.margin_kmh)
             || !self.samples_kmh.iter().all(|s| (40.0..=360.).contains(s))
             || self.entry_kmh > self.samples_kmh[0]
-            || self.samples_kmh[0] - self.samples_kmh[SAMPLES - 1] < 30.
+            || self.samples_kmh[0] - self.samples_kmh[SAMPLES - 1] < 30. - SPEED_ROUNDING
             || self
                 .samples_kmh
                 .windows(2)
-                .any(|w| (w[1] - w[0]).abs() > 25.)
+                .any(|w| (w[1] - w[0]).abs() > 25. + SPEED_ROUNDING)
         {
             return Err(INVALID);
         }
@@ -46,6 +49,26 @@ impl Approach {
         out[4..].copy_from_slice(&self.samples_kmh);
         Ok(out)
     }
+}
+
+#[test]
+fn accept_exact_decimal_speed_differences_only_within_rounding_error() {
+    let mut a = Approach {
+        version: 1,
+        start: 0.10,
+        end: 0.11,
+        entry_kmh: 120.,
+        margin_kmh: 1.,
+        samples_kmh: std::array::from_fn(|i| (1282 - 10 * i) as f64 / 10.),
+    };
+    assert!(a.reference().is_ok());
+    a.samples_kmh[SAMPLES - 1] = 98.200001;
+    assert!(a.reference().is_err());
+    a.samples_kmh = std::array::from_fn(|i| (1043 - 10 * i) as f64 / 10.);
+    a.samples_kmh[0] = 128.3;
+    assert!(a.reference().is_ok());
+    a.samples_kmh[0] = 128.300001;
+    assert!(a.reference().is_err());
 }
 
 #[test]
