@@ -114,7 +114,7 @@ impl Adapters {
             if !(1..=24).contains(&id) {
                 return Err(INVALID);
             }
-            let stride = std::mem::size_of::<crate::approach::Reference>() as u64;
+            let stride = std::mem::size_of::<crate::approach::Zones>() as u64;
             g.write(race.at("approach_curves")? + stride * id as u64, *reference)?;
         }
         let mut adapter = Self {

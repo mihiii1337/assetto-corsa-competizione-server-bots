@@ -3,10 +3,14 @@
 pub const SAMPLES: usize = 31;
 pub const WIDTH: usize = SAMPLES + 4;
 pub type Reference = [f64; WIDTH];
+pub const MAX_ZONES: usize = 8;
+pub type Zones = [Reference; MAX_ZONES];
+pub const EMPTY: Zones = [[0.; WIDTH]; MAX_ZONES];
 
 // One independent state per driver. No race number or grid rank selects a curve.
 #[derive(Clone, Copy, Default)]
 pub struct Control {
+    zone: usize,
     previous: f64,
     lift: f64,
     brake: f64,
@@ -14,11 +18,36 @@ pub struct Control {
 }
 impl Control {
     pub const NEW: Self = Self {
+        zone: 0,
         previous: 0.,
         lift: 0.,
         brake: 0.,
         active: false,
     };
+
+    pub fn inputs(
+        &mut self,
+        zones: &Zones,
+        fraction: f64,
+        speed: f64,
+        throttle: f32,
+        brake: f32,
+    ) -> (f32, f32) {
+        // The host supplies ordered intervals. A zero scale ends the list.
+        for (zone, curve) in zones.iter().enumerate() {
+            if curve[1] == 0. || fraction < curve[0] {
+                break;
+            }
+            if (fraction - curve[0]) * curve[1] < 30. {
+                if self.zone != zone {
+                    *self = Self { zone, ..Self::NEW };
+                }
+                return self.pedals(curve, fraction, speed, throttle, brake);
+            }
+        }
+        *self = Self::NEW;
+        (throttle, brake)
+    }
 
     pub fn pedals(
         &mut self,
@@ -118,5 +147,46 @@ mod tests {
         assert!(previous.1 > 0.9);
         assert_eq!(driver.pedals(&c, 0.268, 160., 0., 1.), (0., 1.));
         assert_eq!(driver.pedals(&c, 0.269, 0., 0.2, 0.), (0.2, 0.));
+    }
+
+    #[test]
+    fn retain_the_original_control_in_each_zone_and_reset_between_zones() {
+        let mut zones = EMPTY;
+        for (i, c) in zones.iter_mut().enumerate() {
+            *c = example();
+            c[0] = (i + 1) as f64 / 10.;
+        }
+        let mut driver = Control::NEW;
+        for c in &zones {
+            let mut single = Control::NEW;
+            for i in 0..220 {
+                let u = c[0] + i as f64 / 16384.;
+                assert_eq!(
+                    driver.inputs(&zones, u, 170., 1., 0.),
+                    single.pedals(c, u, 170., 1., 0.)
+                );
+            }
+            assert!(driver.brake > 0.9);
+            assert_eq!(driver.inputs(&zones, c[0] + 0.05, 175., 0.8, 0.), (0.8, 0.));
+            assert_eq!(driver.brake, 0.);
+        }
+        assert_eq!(driver.inputs(&EMPTY, 0.2, 150., 0.5, 0.), (0.5, 0.));
+    }
+
+    #[test]
+    fn never_transfer_an_active_brake_to_another_zone() {
+        let mut zones = EMPTY;
+        zones[0] = example();
+        zones[1] = example();
+        zones[1][0] = 0.6;
+        let mut driver = Control::NEW;
+        for i in 0..220 {
+            driver.inputs(&zones, 0.25 + i as f64 / 16384., 180., 1., 0.);
+        }
+        assert!(driver.brake > 0.9);
+        // The next observation skips the gap and the entry window.
+        assert_eq!(driver.inputs(&zones, 0.6135, 180., 1., 0.), (1., 0.));
+        assert_eq!(driver.inputs(&zones, 0.6145, 180., 1., 0.), (1., 0.));
+        assert_eq!(driver.inputs(&zones, f64::NAN, 180., 1., 0.), (1., 0.));
     }
 }

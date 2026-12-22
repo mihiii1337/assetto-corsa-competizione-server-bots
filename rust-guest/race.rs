@@ -20,7 +20,7 @@ pub static mut race_group_rule: Option<Rules> = None;
 #[no_mangle]
 pub static mut race_limit_kmh: f64 = 0.;
 #[no_mangle]
-pub static mut approach_curves: [approach::Reference; 25] = [[0.; approach::WIDTH]; 25];
+pub static mut approach_curves: [approach::Zones; 25] = [approach::EMPTY; 25];
 #[no_mangle]
 pub static mut approach_enabled: [u8; 25] = [0; 25];
 static mut APPROACH_CONTROLS: [approach::Control; 25] = [approach::Control::NEW; 25];
@@ -105,7 +105,7 @@ pub unsafe extern "C" fn race_limited_controls(
         let throttle = inputs.add(0x14).cast::<f32>();
         let brake = inputs.add(0x18).cast::<f32>();
         let u = car.add(0x5ff8).cast::<f32>().read_unaligned();
-        let (t, b) = APPROACH_CONTROLS[id as usize].pedals(
+        let (t, b) = APPROACH_CONTROLS[id as usize].inputs(
             &approach_curves[id as usize],
             u as f64,
             kmh,

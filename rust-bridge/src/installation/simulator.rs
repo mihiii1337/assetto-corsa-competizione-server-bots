@@ -59,7 +59,7 @@ pub struct Simulator {
     timing: Option<timing::Timing>,
     measured_lines: Option<[f64; 3]>,
     marker_supplement: Option<crate::track::crossings::Supplement>,
-    approaches: BTreeMap<i32, crate::approach::Reference>,
+    approaches: BTreeMap<i32, crate::approach::Zones>,
 }
 impl Simulator {
     pub(super) fn open(path: &Path) -> Result<Box<Self>> {
@@ -212,7 +212,7 @@ impl Simulator {
                 let model = u8::try_from(record["carModel"].as_u64().ok_or(INVALID)?)
                     .map_err(|_| INVALID)?;
                 if let Some(curve) = approaches.get(&model) {
-                    self.approaches.insert(id, curve.reference()?);
+                    self.approaches.insert(id, curve.zones());
                 }
             }
         }
