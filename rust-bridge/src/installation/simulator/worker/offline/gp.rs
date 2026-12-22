@@ -13,6 +13,7 @@ use std::{
 };
 
 mod departures;
+mod race_lap;
 
 use super::super::lap_sample_due;
 
@@ -107,6 +108,11 @@ fn pit_position(world: &mut Simulator, id: i32, slot: usize, boxes: &[Position])
     world
         .park(id, slot)
         .expect("Place the car in its assigned box");
+    assert_eq!(
+        world.lap_start(id),
+        None,
+        "Clear the clock when the car parks"
+    );
     world.set_member(id, true).expect("Activate the car");
     let p = sample(world, id);
     assert!(
@@ -165,7 +171,15 @@ fn cold_start_practice_qualifying_and_grid() {
 fn measured_circuit_start() {
     let _guard = OFFLINE_WORLD.lock().unwrap_or_else(|e| e.into_inner());
     let (root, track) = measured_profile();
-    check_start(&root, track, measured_start);
+    check_start(&root, track, measured_start::<false>);
+}
+
+#[test]
+#[ignore = "Requires ACC_BOT_TEST_GAME, ACC_BOT_TEST_PROFILE and Windows Hypervisor Platform"]
+fn measured_race_lap() {
+    let _guard = OFFLINE_WORLD.lock().unwrap_or_else(|e| e.into_inner());
+    let (root, track) = measured_profile();
+    check_start(&root, track, measured_start::<true>);
 }
 
 fn measured_profile() -> (PathBuf, Circuit) {
@@ -257,7 +271,12 @@ fn quick_start(world: &mut Simulator, session: Session, ids: &[i32], grid: &[Pos
     }
 }
 
-fn measured_start(world: &mut Simulator, mut session: Session, ids: &[i32], grid: &[Position]) {
+fn measured_start<const RACE: bool>(
+    world: &mut Simulator,
+    mut session: Session,
+    ids: &[i32],
+    grid: &[Position],
+) {
     let bounds = world
         .race_grid
         .as_ref()
@@ -276,7 +295,12 @@ fn measured_start(world: &mut Simulator, mut session: Session, ids: &[i32], grid
     let mut before = Vec::new();
     let mut previous = grid.to_vec();
     let mut last = None;
-    for tick in 0..(bounds[3] / 2.5).ceil() as u32 + 3200 {
+    let mut laps = [race_lap::Lap::default(); FIELD];
+    let green = (bounds[3] / 2.5).ceil() as u32;
+    let green_at = (world.epoch.unwrap() + world.tick as f64 * 2.5 + bounds[3]).ceil() as i64;
+    let mut after_start = Vec::new();
+    let duration = if RACE { 1200 * 400 } else { 3200 };
+    for tick in 0..green + duration {
         let stamp = f64::from(tick) * 2.5;
         let pole = world.g.read::<f32>(leader + 0x5ff8).unwrap() as f64;
         let phase = session.schedule.phase(stamp);
@@ -298,6 +322,17 @@ fn measured_start(world: &mut Simulator, mut session: Session, ids: &[i32], grid
             before = ids.iter().map(|&id| world.position(id).unwrap()).collect();
         }
         world.step().expect("Advance the start");
+        if RACE && tick + 1 == green + 3200 {
+            after_start = ids.iter().map(|&id| world.position(id).unwrap()).collect();
+        }
+        if RACE && lap_sample_due(world.tick) {
+            for (&id, lap) in ids.iter().zip(&mut laps) {
+                lap.measure(world, id, green_at);
+            }
+            if tick + 1 >= green + 3200 && laps.iter().all(|lap| lap.finish.is_some()) {
+                break;
+            }
+        }
         if tick % 40 == 0 {
             for (i, &id) in ids.iter().enumerate() {
                 let pos = world.position(id).unwrap();
@@ -319,7 +354,19 @@ fn measured_start(world: &mut Simulator, mut session: Session, ids: &[i32], grid
     }
     let mut failures = Vec::new();
     for (i, (&id, old)) in ids.iter().zip(grid.iter().copied()).enumerate() {
-        let pos = sample(world, id);
+        // The long test has already read the clock on each sample tick.
+        let pos = if RACE {
+            let finish = laps[i]
+                .finish
+                .unwrap_or_else(|| panic!("Car {id} did not complete a race lap"));
+            eprintln!(
+                "Car {id}: first race lap {:?} ms, reason {}",
+                finish.splits, finish.reason
+            );
+            after_start[i]
+        } else {
+            sample(world, id)
+        };
         let travel = dist(pos, old);
         let moved = dist(pos, before[i]);
         let slot = world.grid_slots[&id];
@@ -342,6 +389,14 @@ fn measured_start(world: &mut Simulator, mut session: Session, ids: &[i32], grid
         "Check car movement and the formation limit for IDs {failures:?}"
     );
     assert_eq!(modes, [1, 2, 5, 6, 1]);
+    if RACE {
+        let valid = laps
+            .iter()
+            .filter(|lap| lap.finish.is_some_and(|f| f.reason == 1))
+            .count();
+        eprintln!("{valid} of {FIELD} first race laps were valid");
+        assert!(valid > 0, "No valid race lap");
+    }
 }
 
 #[test]
