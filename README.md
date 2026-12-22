@@ -127,6 +127,12 @@ A car can lose tyre load at a crest. The Game Engine checks the road before and 
 * The interval must be 60 ms or less and 4 m or less. These limits include both end samples.
 * The car must move forward, up to 1 m per 10 ms sample. A missing sample, a sector line, the finish or a position reset stops this check.
 
+The Game Engine uses a separate check for one missing tyre surface. It keeps the original observation for the driving controls. It waits for the next sample before it gives a lap result. All these conditions must apply.
+
+* All four tyres carry load at all three samples. Only one tyre has no surface at the middle sample. The other three tyres stay on the same road materials.
+* The samples 10 ms before and 10 ms after show the same road material for each tyre. A failed read or an unknown material cannot pass this check.
+* The car centre stays at least 2 m inside both track limits. The car moves forward by a maximum of 1 m per sample. The interval does not cross a timing line or a position reset.
+
 The worker writes the reason, physics tick and track fraction to `lastMeasuredLap.issue` in the car's `status.json` entry. For a track limit, `reason` stays `Track limits`. The optional `limitCheck` field identifies the first failed check at that tick. A timing gap also has a duration in milliseconds. Check the entry during the session. A new completed lap replaces it. A new session clears it.
 
 If a Game Engine session fails, select **Open session folder**. Check `worker.log`. To report a problem, give the app version, engine, circuit, session type and steps to reproduce it. Remove identifying information from log extracts.

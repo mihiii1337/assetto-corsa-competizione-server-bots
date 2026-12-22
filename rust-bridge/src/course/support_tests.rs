@@ -36,6 +36,7 @@ fn laps(
         change(i, &mut road, &mut s);
         s.reason = verdict(&road);
         road.reason = s.reason;
+        road.has_evidence = u32::from(s.reason != 1);
         let n = support.observe(&mut clock, s, &road, &mut out);
         assert_eq!(clock.eligible_at(s.serial), s.reason == 1);
         for &event in &out[..n] {
@@ -196,4 +197,118 @@ fn close_a_pending_interval_at_the_finish_and_check_the_next_two_laps() {
         }
     });
     assert_eq!(recovered, [(1, None), (1, None)]);
+}
+
+#[test]
+fn keep_three_known_road_contacts_for_one_observation() {
+    for tyre in 0..4 {
+        assert_eq!(
+            lap(|i, road, _| {
+                if i == 170 {
+                    road.wheels[tyre].material = Material::default();
+                }
+            }),
+            (1, None)
+        );
+    }
+}
+
+#[test]
+fn require_identical_road_contacts_and_full_load_at_both_ends() {
+    for at in 169..=171 {
+        for case in 0..7 {
+            let result = lap(|i, road, _| {
+                if i == 170 {
+                    road.wheels[0].material = Material::default();
+                }
+                if i == at {
+                    match case {
+                        0 => road.wheels[3].material.address = 12,
+                        1 => road.wheels[3].load = 0.,
+                        2 => road.offset = 2.01,
+                        3 => road.wheels[3].material.course = 0,
+                        4 => road.wheels[3].material.pit = 1,
+                        5 => road.left = f32::INFINITY,
+                        _ => road.wheels[2].material = Material::default(),
+                    }
+                }
+            });
+            let expected = match case {
+                4 if at != 170 => (5, Some(at)),
+                5 | 6 if at == 169 => (2, Some(at)),
+                _ => (2, Some(170)),
+            };
+            assert_eq!(result, expected, "case {case} at sample {at}");
+        }
+    }
+}
+
+#[test]
+fn reject_an_incomplete_read_even_if_three_contacts_match() {
+    let mut road = Course {
+        left: 4.,
+        right: 4.,
+        reason: 2,
+        ..Course::default()
+    };
+    for w in &mut road.wheels {
+        w.load = 1.;
+        w.material = Material {
+            address: 1,
+            category: 1,
+            course: 1,
+            pit: 0,
+        };
+    }
+    road.wheels[1].material = Material::default();
+    assert!(!road.one_absent_contact([1; 4]));
+    road.has_evidence = 1;
+    assert!(road.one_absent_contact([1; 4]));
+    road.wheels[1].material.pit = 1;
+    assert!(!road.one_absent_contact([1; 4]));
+    road.wheels[1].material.pit = 0;
+    road.wheels[2].load = f32::NAN;
+    assert!(!road.one_absent_contact([1; 4]));
+}
+
+#[test]
+fn do_not_use_a_partial_contact_at_a_gate_or_after_a_break() {
+    for tick in [159, 160, 199, 200, 239, 240, 279, 280] {
+        assert_eq!(
+            lap(|i, road, _| {
+                if i == tick {
+                    road.wheels[0].material = Material::default();
+                }
+            }),
+            (2, Some(tick))
+        );
+    }
+    for tick in [170, 171] {
+        for case in 0..4 {
+            assert_eq!(
+                lap(|i, road, s| {
+                    if i == 170 {
+                        road.wheels[0].material = Material::default();
+                    }
+                    if i == tick {
+                        match case {
+                            0 => s.serial += 1,
+                            1 => s.time += 1.,
+                            2 => s.position -= 0.007,
+                            _ => s.position += 0.007,
+                        }
+                    }
+                }),
+                (2, Some(170))
+            );
+        }
+    }
+    assert_eq!(
+        laps(3, |i, road, _| {
+            if i == 279 {
+                road.wheels[0].material = Material::default();
+            }
+        }),
+        [(2, Some(279)), (2, Some(279)), (1, None)]
+    );
 }
