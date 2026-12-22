@@ -57,6 +57,7 @@ pub struct Simulator {
     pit_reference: Option<checkpoint::Saved>,
     members: Option<membership::Members>,
     timing: Option<timing::Timing>,
+    measured_lines: Option<[f64; 3]>,
 }
 impl Simulator {
     pub(super) fn open(path: &Path) -> Result<Box<Self>> {
@@ -101,6 +102,7 @@ impl Simulator {
             pit_reference: None,
             members: None,
             timing: None,
+            measured_lines: None,
         });
         let pages = unsafe { s.pages.as_mut() }.ok_or(INVALID)?;
         let platform = unsafe { s.platform.as_mut() }.ok_or(INVALID)?;
@@ -196,7 +198,12 @@ impl Simulator {
         // by the caller; retrying the same world could duplicate colliders.
         self.loaded = true;
         let mut b = crate::world::WorldBuilder::new(self.g.vm, GAME, self.heap)?;
-        let scene = crate::track::scene::read(cache, self.circuit, expected)?;
+        let mut scene = crate::track::scene::read(cache, self.circuit, expected)?;
+        self.measured_lines = scene
+            .timing_samples
+            .take()
+            .map(|samples| samples.lines())
+            .transpose()?;
         self.models =
             crate::track::scene::restore(&mut b, &self.game, scene, self.engine, self.track)?;
         self.scene_path = Some(cache.to_owned());

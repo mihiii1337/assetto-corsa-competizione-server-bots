@@ -2,6 +2,7 @@
 //! inside the same offline world that owns the loaded racing line.
 use crate::{check, heap::Heap, status, uc_mem_write, Result, INVALID};
 use serde::Deserialize;
+pub(crate) mod crossings;
 mod line;
 pub(crate) mod scene;
 mod surface;

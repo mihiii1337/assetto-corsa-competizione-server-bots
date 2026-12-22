@@ -154,6 +154,10 @@ $env:ACC_BOT_TEST_CIRCUIT = 'spa'
 cargo test --locked --manifest-path .\rust-bridge\Cargo.toml --lib measured_sector_gates -- --ignored --nocapture
 ```
 
+You can add an optional `timingSamples` field next to `identity` and `scene` in the private scene file. Supply three arrays in sector order. For each line, use the track position at the recorded split time on one valid practice lap per driver. Use 5 to 24 drivers. Use a fraction of a lap from 0 to 1. If the finish line is at the position wrap, use an empty third array.
+
+The simulator uses the median position for each line. The range of each set must not exceed 0.0005 laps. Each median must agree with the lower hundredth in the flying checkpoint. Check the results against separate qualifying and race laps. Without this field, the simulator uses the checkpoint positions.
+
 After you add the scene and race records, create the file list. This command checks the circuit and the checkpoint hashes. It does not replace an existing manifest.
 
 ```powershell

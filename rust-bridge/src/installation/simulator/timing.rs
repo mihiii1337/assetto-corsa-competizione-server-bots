@@ -91,7 +91,8 @@ impl Timing {
             return Err(INVALID);
         }
         let length = g.read::<f64>(manager + 0xf8 + 0x70)?;
-        let gates = gates(path, Some(s.circuit))?;
+        let markers = gates(path, Some(s.circuit))?;
+        let gates = crate::track::crossings::resolve(markers, s.measured_lines)?;
         let [start, end] = g.read::<[u64; 2]>(s.track + 0x10)?;
         let n = end
             .checked_sub(start)
