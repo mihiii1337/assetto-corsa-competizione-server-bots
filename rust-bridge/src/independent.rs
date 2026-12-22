@@ -471,7 +471,26 @@ impl<'a> Worker<'a> {
         }
         for age in 0..ticks {
             let phase = self.next_phase()?;
-            if self.phase == Phase::Formation && phase == Phase::Green {
+            if self.server.is_some() && self.phase == Phase::Formation && phase == Phase::Green {
+                let origin = self.session.start_ms;
+                let green = crate::schedule::relative(self.schedule.bounds[3], f64::from(origin));
+                for c in self.field.take_formation_sectors(green.ceil() as u64) {
+                    if self
+                        .session
+                        .closing
+                        .as_ref()
+                        .is_some_and(|end| !end.accepts(c))
+                    {
+                        continue;
+                    }
+                    if let Some(entry) = self.session.entries.iter().find(|e| e.slot == c.slot) {
+                        self.session.pending_crossings.push(LineReport::new(
+                            entry.number,
+                            origin,
+                            c,
+                        ));
+                    }
+                }
                 if let Some(timing) = &mut self.session.timing {
                     timing.formation_starts(self.field.formation_starts());
                 }

@@ -141,7 +141,19 @@ impl<'a> AssignedField<'a> {
         Ok(())
     }
 
-    /// Supply the measured start of each first sector at the green signal.
+    /// Call before the first green step. A first sector on the last
+    /// formation step counts only if the car crossed at or after green.
+    pub fn take_formation_sectors(&mut self, green_ms: u64) -> Vec<Crossing> {
+        if self.green || !self.formation_timing {
+            return Vec::new();
+        }
+        self.clocks
+            .iter_mut()
+            .filter_map(|clock| clock.take_formation_sector(Some(green_ms)))
+            .collect()
+    }
+
+    /// Supply the measured starts after the check of the last formation step.
     pub fn formation_starts(&self) -> impl Iterator<Item = (u8, u64)> + '_ {
         self.cars
             .iter()
@@ -380,6 +392,9 @@ impl<'a> AssignedField<'a> {
                 // A server grid already has the preceding sample.
                 if !self.green && !self.formation_timing {
                     clock.observe(&self.cars[i].motion, Surface::Road)?;
+                } else if !self.green {
+                    // Discard a sector if the caller did not confirm green.
+                    clock.take_formation_sector(None);
                 }
                 clock.observe(&motion, Surface::Road)?
             } else {
@@ -400,7 +415,11 @@ impl<'a> AssignedField<'a> {
                 station_m,
                 elevation_m,
                 grade,
-                crossing: clock.crossing(),
+                crossing: if phase == Phase::Green {
+                    clock.crossing()
+                } else {
+                    None
+                },
                 lap,
                 best: clock.best(),
                 completed: clock.completed(),
