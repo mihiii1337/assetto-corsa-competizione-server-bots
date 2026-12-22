@@ -22,11 +22,13 @@ pub(super) fn gates(file: &Path, expected: Option<Circuit>) -> Result<[f64; 3]> 
     if expected.is_some_and(|track| track != circuit) {
         return Err(INVALID);
     }
-    let race = load('R')?;
+    measured_gates(&load('R')?, &load('U')?)
+}
+
+fn measured_gates(race: &Value, user: &Value) -> Result<[f64; 3]> {
     if race["officialTiming"]["sectorCount"] != 3 {
         return Err(INVALID);
     }
-    let user = load('U')?;
     let mut points = BTreeMap::new();
     for car in user["cars"].as_array().ok_or(INVALID)? {
         let id = car["carId"].as_i64().ok_or(INVALID)?;
@@ -56,6 +58,16 @@ pub(super) fn gates(file: &Path, expected: Option<Circuit>) -> Result<[f64; 3]> 
         if sector == 2 && (t["armLap"] == true || &t["lapStartTS"] != split) {
             continue;
         }
+        // A finish at the position wrap can have either endpoint in one save.
+        // The clock uses 1.0 for that line. Do not round nearby measurements.
+        let p = if sector == 2 && p == 0.0 {
+            if t["armLap"] != false {
+                return Err(INVALID);
+            }
+            1.0
+        } else {
+            p
+        };
         if values[sector].replace(p).is_some_and(|v| v != p) {
             return Err(INVALID);
         }
@@ -234,4 +246,79 @@ pub unsafe extern "C" fn bridge_timing_lines(
         )
         .map(|v| *out = v),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn observations(finishes: &[f64]) -> (Value, Value) {
+        let mut states = Vec::new();
+        let mut points = Vec::new();
+        for (id, position) in [0.36, 0.68].iter().chain(finishes).enumerate() {
+            let stamp = json!({"isSet": true, "value": 100 + id});
+            states.push(json!({
+                "carId": id,
+                "timingCache": {
+                    "lastSplitTS": stamp, "lapStartTS": stamp, "armLap": false,
+                    "nextSplitId": if id < 2 { id + 1 } else { 0 }
+                }
+            }));
+            points.push(json!({"carId": id, "lastSplitNpos": position}));
+        }
+        points.reverse();
+        (
+            json!({"officialTiming": {"sectorCount": 3}, "carStates": states}),
+            json!({"cars": points}),
+        )
+    }
+
+    #[test]
+    fn accept_both_ends_of_the_same_finish_line() {
+        for finishes in [&[0.0][..], &[0.0, 1.0], &[1.0, 0.0], &[1.0]] {
+            let (race, user) = observations(finishes);
+            assert_eq!(measured_gates(&race, &user).unwrap(), [0.36, 0.68, 1.0]);
+        }
+    }
+
+    #[test]
+    fn preserve_other_finishes_and_reject_conflicting_lines() {
+        let (race, user) = observations(&[0.99]);
+        assert_eq!(measured_gates(&race, &user).unwrap(), [0.36, 0.68, 0.99]);
+        for finishes in [&[0.0, 0.99], &[0.00001, 1.0], &[1.0, 0.99999]] {
+            let (race, user) = observations(finishes);
+            assert!(measured_gates(&race, &user).is_err());
+        }
+    }
+
+    #[test]
+    fn zero_needs_a_confirmed_lap_start() {
+        let (race, user) = observations(&[0.0]);
+        for (field, value) in [
+            ("armLap", json!(true)),
+            ("armLap", Value::Null),
+            ("lapStartTS", json!({"isSet": true, "value": 101})),
+            ("lastSplitTS", json!({"isSet": false, "value": 102})),
+        ] {
+            let mut bad = race.clone();
+            bad["carStates"][2]["timingCache"][field] = value;
+            assert!(measured_gates(&bad, &user).is_err());
+        }
+        let (race, mut user) = observations(&[1.0]);
+        for index in [1, 2] {
+            let old = user["cars"][index]["lastSplitNpos"].take();
+            user["cars"][index]["lastSplitNpos"] = json!(0.0);
+            assert!(measured_gates(&race, &user).is_err());
+            user["cars"][index]["lastSplitNpos"] = old;
+        }
+    }
+
+    #[test]
+    #[ignore = "Set ACC_BOT_TEST_ROLLING to the physics file from a moving qualifying field"]
+    fn read_measured_sector_lines() {
+        let file = PathBuf::from(std::env::var_os("ACC_BOT_TEST_ROLLING").expect("Select a save"));
+        let lines = gates(&file, None).expect("Check the three measured sector lines");
+        eprintln!("Measured sector lines: {lines:?}");
+    }
 }
