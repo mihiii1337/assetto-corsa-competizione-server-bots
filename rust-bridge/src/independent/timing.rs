@@ -62,6 +62,12 @@ impl TimingCollector {
         Self::with_clock(origin, clock, entries)
     }
 
+    // Keep the sector data, counters and current lap for each car.
+    pub(super) fn extend_end(&mut self, end: f64) {
+        self.end_ms = end.ceil() as u32;
+        self.session.schedule.bounds[5] = f64::from(self.origin) + end;
+    }
+
     fn with_clock(origin: u32, clock: Schedule, entries: &[Entry]) -> Self {
         let mut session = Session::default();
         session.update(clock);
@@ -199,6 +205,19 @@ mod tests {
                 invalid,
             },
         )
+    }
+
+    #[test]
+    fn keep_a_partial_lap_across_the_original_race_deadline_and_wrap() {
+        let mut timing = TimingCollector::new(ORIGIN, 10, 100, 300, 450, &[CAR]).unwrap();
+        timing.publish(&[report(CAR, 1, 200, None), report(CAR, 2, 200, None)]);
+        assert_eq!(timing.frames().len(), 2);
+        timing.extend_end(550.);
+        timing.publish(&[report(CAR, 3, 200, None)]);
+        assert_eq!(timing.frames().len(), 1);
+        assert_eq!(timing.stats(CAR).unwrap().laps, 1);
+        timing.publish(&[report(CAR, 1, 500, None)]);
+        assert!(timing.frames().is_empty());
     }
 
     #[test]

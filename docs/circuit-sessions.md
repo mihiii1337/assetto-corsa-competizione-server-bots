@@ -189,11 +189,13 @@ If the server restarts the same session or resets the weekend, check the circuit
 
 Use one group for one race. Start a new group in practice or qualifying for the next event.
 
+During race overtime, the server can move the deadline when the leader finishes. The Native Engine accepts one extension of up to one overtime period. The session and the previous time intervals must stay the same. The cars continue to drive. The app keeps the laps and sector times.
+
 A server can end overtime when all drivers finish. The app reads the final order from the first connection in the group. It checks the session index, session type, car IDs and race numbers. It discards the tables from earlier sessions. When the app gets a matching result, it stops the group. It does not wait for the scheduled deadline.
 
 **Server results** shows your cars in the order from the server. **Grid** gives the starting slot. **Position** includes cars from other groups. **Change** gives the number of places gained (+) or lost (−) from the grid. **Laps** and **Best lap** come from the same result. A blank time mark means that the server supplied no valid best time.
 
-If the local race ends first, the app waits up to two seconds for the result. It sends no more motion or lap messages. If there is no supported result, use the server file to check the order. The last local times do not confirm the finish order. A session change before the local finish without a matching result still causes an error.
+If the local race ends first, the app waits up to two seconds for the result. It sends no more motion or lap messages. If the app cannot confirm the result, it disconnects the bots and shows a warning. **Last local data** shows the last speed and times that the app recorded. Use the server file to check the finish order. A session change before the local finish without a matching result still causes an error.
 
 ### Check the countdown
 
