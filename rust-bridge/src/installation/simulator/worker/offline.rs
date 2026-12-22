@@ -11,8 +11,9 @@ fn world() -> Box<Simulator> {
     let get = |key| PathBuf::from(std::env::var_os(key).unwrap());
     let mut w = Simulator::open(&get("ACC_BOT_TEST_GAME")).unwrap();
     w.scene(&get("ACC_BOT_TEST_SCENE")).unwrap();
+    let mut preflight = crate::installation::simulator::preflight::Preflight::default();
     for id in w.models.keys().copied().collect::<Vec<_>>() {
-        w.construct_driver(id).unwrap();
+        w.build_driver(id, Some(&mut preflight)).unwrap();
     }
     w.restore_field(&get("ACC_BOT_TEST_CHECKPOINT")).unwrap();
     w.garage_reference(&get("ACC_BOT_TEST_GARAGE")).unwrap();
@@ -22,9 +23,7 @@ fn world() -> Box<Simulator> {
     for _ in 0..960 {
         w.step().unwrap();
     }
-    for id in w.drivers.keys().copied().collect::<Vec<_>>() {
-        w.set_member(id, false).unwrap();
-    }
+    preflight.finish(&mut w).expect("Prepare session drivers");
     w
 }
 fn id(w: &Simulator, n: u16) -> i32 {

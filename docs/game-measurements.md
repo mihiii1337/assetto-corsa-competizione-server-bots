@@ -100,6 +100,8 @@ cargo test --locked --manifest-path .\rust-bridge\Cargo.toml --lib --profile rel
 
 The commands use your own files. The example path does not indicate support for that circuit.
 
+Game Engine uses 24 moving cars for its speed check. It then suspends the field and selects a separate driver for each car. This keeps brake and steering commands from the check out of the first pit departure. The worker checks the car and driver pairs before it opens a connection. These tests use the same change of drivers.
+
 - `measured_circuit_start` checks 24 drivers. It assigns pit positions in practice and qualifying. It releases three cars in each session. It starts the field on the grid with one vacant position. The test uses the recorded times for the start commands and the position of the simulated leader for close order. It checks all five modes, movement after green and the 70 km/h limit in close order. It puts the cars back in the pits after the test.
 - `measured_circuit_lap` releases one car from box 2. It checks for a pit exit and a valid lap with three sector times in 600 seconds of simulation time.
 
