@@ -173,7 +173,8 @@ pub(crate) fn create_manager(builder: &mut WorldBuilder, engine: u64, track: u64
     Ok(manager)
 }
 
-// Finish each surface before the next stop check. Never use a partial scene.
+// Check between parts. A large part can also stop during construction.
+// Discard the complete scene after either stop.
 fn load_parts<T>(
     parts: impl IntoIterator<Item = T>,
     stop: impl Fn() -> bool,
