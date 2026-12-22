@@ -21,7 +21,9 @@ impl Approach {
         if self.version != 1
             || !(0.0..1.).contains(&self.start)
             || !(0.0..=1.).contains(&self.end)
-            || !(0.01..=0.08).contains(&span)
+            // Subtracting two fractions can shift an inclusive boundary by
+            // a rounding error. Both inputs are at most one.
+            || !(0.01 - f64::EPSILON..=0.08 + f64::EPSILON).contains(&span)
             || !(120.0..=340.).contains(&self.entry_kmh)
             || !(0.0..=5.).contains(&self.margin_kmh)
             || !self.samples_kmh.iter().all(|s| (40.0..=360.).contains(s))
@@ -57,6 +59,16 @@ fn reject_incomplete_or_abrupt_references() {
         samples_kmh: std::array::from_fn(|i| 200. - i as f64 * 3.),
     };
     assert_eq!(a.reference().unwrap()[WIDTH - 1], 110.);
+    for (start, end) in [(0.10, 0.11), (0.12, 0.20)] {
+        a.start = start;
+        a.end = end;
+        assert!(a.reference().is_ok());
+    }
+    a.end = 0.20000001;
+    assert!(a.reference().is_err());
+    a.end = 0.12999999;
+    assert!(a.reference().is_err());
+    a.start = 0.25;
     a.end = 0.25;
     assert!(a.reference().is_err());
     a.end = 0.28;

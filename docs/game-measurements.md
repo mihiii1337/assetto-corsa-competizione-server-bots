@@ -195,7 +195,9 @@ Use the top-level `approaches` object in the scene. Use the decimal vehicle mode
 
 Use measurements from valid laps in the same conditions. Update the scene hash in the local profile. Keep the measurements and the profile out of Git.
 
-The control needs a timed lap and a current road sample. A car must exceed the entry threshold in the first tenth of the zone. The control can decrease throttle and increase brake demand. It cannot reduce the driver's brake demand. Steering, position and lap validation stay with the existing systems.
+The control needs a crossing of the timing line and a current road sample. In a race, it also needs the green signal. If a car crosses the line in formation, the control can operate after green on the partial lap. This does not make the partial lap a timed lap.
+
+A car must exceed the entry threshold in the first tenth of the zone. The control can decrease throttle and increase brake demand. It cannot reduce the driver's brake demand. Steering, position and lap validation stay with the existing systems.
 
 Check pit exit, traffic, a second timed lap and a full race with the same profile. A valid first lap alone does not establish that the car can complete a session.
 
