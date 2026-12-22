@@ -114,7 +114,7 @@ In **Drivers**, read **Reason and lap position**. The percentage gives the posit
 | --- | --- |
 | Outside the measured width | The centre of the car reached or crossed a measured track boundary. |
 | Fewer than two loaded tyres on the road | At least two tyres carried load. Fewer than two of these tyres touched the road. |
-| Track limits | The report does not identify which of the two checks failed. Version 0.1.1 uses this general message. |
+| Track limits | The report does not identify which of the two checks failed. The published v0.1.1 Windows ZIP uses this general message. |
 | Pit surface | The sample included a pit surface. |
 | Fewer than two loaded tyres | The sample had too few loaded tyres to confirm track contact. |
 | Missing evidence | The client could not verify the sample. |
