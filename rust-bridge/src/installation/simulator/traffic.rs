@@ -393,7 +393,14 @@ mod integration {
         let record = w.motion(2, 1, 23, 0, stamp.round() as u32).unwrap();
         let mut traffic = Traffic::new(&get("ACC_BOT_TEST_DATA"));
         if let Some(field) = preflight {
+            let rolling = w.drivers.clone();
             field.finish(&mut w).unwrap();
+            for (id, (car, original)) in rolling {
+                let (assigned, fresh) = w.drivers[&id];
+                assert_eq!(assigned, car);
+                assert_ne!(fresh, original);
+                assert_eq!(w.g.read::<u64>(car + 0x6230).unwrap(), fresh);
+            }
             for id in [1, 8] {
                 w.park(id, id as usize).unwrap();
             }
