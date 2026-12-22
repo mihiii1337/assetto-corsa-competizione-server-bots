@@ -232,6 +232,32 @@ fn slot_and_side(car: &Value) -> Result<(usize, i32)> {
     }
 }
 
+// The player can qualify ahead of another car. The recording has a
+// stationary body for the player and explicit slot numbers for the AI.
+// Keep an AI car on pole because its movement sets the close order point.
+fn grid_columns(rules: &Value, ids: &[usize], player: usize) -> Result<(Vec<i32>, Value)> {
+    let mut sides = Vec::<i32>::new();
+    let mut body = None;
+    for (index, &id) in ids.iter().enumerate() {
+        let car = cars(rules)?.iter().find(|c| c["id"] == id).ok_or(INVALID)?;
+        let side = if id == player {
+            if body.is_some() || !car["playerGridBody"].is_object() {
+                return Err(INVALID);
+            }
+            body = Some(car["playerGridBody"].clone());
+            1 - sides.last().ok_or(INVALID)?
+        } else {
+            let (slot, side) = slot_and_side(car)?;
+            if slot != index + 1 || !(0..=1).contains(&side) || sides.last() == Some(&side) {
+                return Err(INVALID);
+            }
+            side
+        };
+        sides.push(side);
+    }
+    Ok((sides, body.ok_or(INVALID)?))
+}
+
 fn mode(sample: &Value, modes: &mut Vec<Value>) -> Result<Option<i32>> {
     let mut values = BTreeSet::new();
     for car in cars(sample)? {
@@ -420,37 +446,13 @@ impl Reference {
         }
         let close_order_u = close.filter(|&v| v > 0. && v < 1.).ok_or(INVALID)?;
         let player = integer(&first["playerId"])?;
-        let mut slot_sides = Vec::<i32>::new();
+        let (slot_sides, body) = grid_columns(&first_rules, &ids, player)?;
         let phys = physics
             .get_mut("cars")
             .and_then(Value::as_array_mut)
+            .filter(|cars| cars.len() == 25)
             .ok_or(INVALID)?;
-        if phys.len() != 25 {
-            return Err(INVALID);
-        }
-        for (index, &id) in ids.iter().enumerate() {
-            let c = cars(&first_rules)?
-                .iter()
-                .find(|c| c["id"] == id)
-                .ok_or(INVALID)?;
-            let side = if id == player {
-                if index != 24 || !c["playerGridBody"].is_object() {
-                    return Err(INVALID);
-                }
-                phys.get_mut(id).ok_or(INVALID)?["body"] = c["playerGridBody"].clone();
-                slot_sides[index - 2]
-            } else {
-                let (slot, side) = slot_and_side(c)?;
-                if slot != index + 1 {
-                    return Err(INVALID);
-                }
-                if !(0..=1).contains(&side) || slot_sides.last() == Some(&side) {
-                    return Err(INVALID);
-                }
-                side
-            };
-            slot_sides.push(side);
-        }
+        phys.get_mut(player).ok_or(INVALID)?["body"] = body;
         let states = race
             .get_mut("carStates")
             .and_then(Value::as_array_mut)
@@ -681,6 +683,47 @@ mod grid_tests {
         assert!(phase_sequence(&start_trace(&late_command), "monza").is_err());
         steps[6] = (6, 2, 1000);
         assert!(phase_sequence(&start_trace(&steps), "monza").is_err());
+    }
+
+    #[test]
+    fn use_the_player_grid_body_in_either_column() {
+        let ids = (0..25).rev().collect::<Vec<_>>();
+        for pole in [0, 1] {
+            let sides = (0..25).map(|i| (i + pole) % 2).collect::<Vec<_>>();
+            for place in 1..25 {
+                let player = ids[place];
+                let mut cars = ids.iter().enumerate().map(|(index,&id)|{
+                    if id == player {
+                        json!({"id":id,"playerGridBody":{"marker":id}})
+                    } else {
+                        json!({"id":id,"gridSlot":index+1,"gridSide":sides[index]})
+                    }
+                }).collect::<Vec<_>>();
+                cars.reverse();
+                let (columns, body) = grid_columns(&json!({"cars":cars}), &ids, player).unwrap();
+                assert_eq!(columns, sides);
+                assert_eq!(body["marker"], player);
+            }
+        }
+    }
+
+    #[test]
+    fn reject_inconsistent_measurements_around_the_player() {
+        let mut sample = json!({"cars":[
+            {"id":2,"gridSlot":1,"gridSide":1},
+            {"id":0,"playerGridBody":{}},
+            {"id":1,"gridSlot":3,"gridSide":0}
+        ]});
+        let check = |s: &Value| grid_columns(s, &[2,0,1],0);
+        assert!(check(&sample).is_err());
+        sample["cars"][2]["gridSide"] = json!(1);
+        assert!(check(&sample).is_ok());
+        assert!(grid_columns(&sample, &[0,2,1],0).is_err());
+        sample["cars"][2]["gridSlot"] = json!(2);
+        assert!(check(&sample).is_err());
+        sample["cars"][2]["gridSlot"] = json!(3);
+        sample["cars"][1]["playerGridBody"] = Value::Null;
+        assert!(check(&sample).is_err());
     }
 
     #[test]
