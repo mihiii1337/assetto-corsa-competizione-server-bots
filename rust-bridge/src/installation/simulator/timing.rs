@@ -112,6 +112,16 @@ impl Timing {
     }
 }
 impl Simulator {
+    #[cfg(test)]
+    pub(in crate::installation) fn on_road(&self, id: i32, location: u32) -> bool {
+        location == 1
+            && self
+                .timing
+                .as_ref()
+                .and_then(|t| t.cars.get(&id))
+                .is_some_and(|(clock, _)| clock.eligible_at(self.tick))
+    }
+
     pub(super) fn lap_issue(&self, id: i32, finish: Crossing) -> Option<crate::clock::LapIssue> {
         self.timing.as_ref()?.cars.get(&id)?.0.lap_issue(finish)
     }

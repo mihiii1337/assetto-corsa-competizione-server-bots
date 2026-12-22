@@ -103,6 +103,14 @@ The commands use your own files. The example path does not indicate support for 
 - `measured_circuit_start` checks 24 drivers. It assigns pit positions in practice and qualifying. It releases three cars in each session. It starts the field on the grid with one vacant position. The test uses the recorded times for the start commands and the position of the simulated leader for close order. It checks all five modes, movement after green and the 70 km/h limit in close order. It puts the cars back in the pits after the test.
 - `measured_circuit_lap` releases one car from box 2. It checks for a pit exit and a valid lap with three sector times in 600 seconds of simulation time.
 
+To test all 25 pit boxes, run this command with the same files.
+
+```powershell
+cargo test --locked --manifest-path .\rust-bridge\Cargo.toml --lib --profile release-test all_box_departures -- --ignored --nocapture
+```
+
+The test releases 24 cars at intervals of three seconds. It then uses one car for box 25. Each car must leave the pit surface, reach the road and travel at least 500 m. Both driving tests require a sample with four loaded tyres off the pit surface and a valid course verdict on the same tick. The box test stops if a car stays still for 20 seconds. The test does not simulate other players at the pit exit.
+
 These tests use no server. Check a full race lap and the drive back to the pits separately. The tests do not measure the position error against a live player.
 
 ### Misano
