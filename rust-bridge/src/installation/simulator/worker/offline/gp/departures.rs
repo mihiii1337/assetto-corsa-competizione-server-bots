@@ -20,6 +20,8 @@ struct Departure {
     stationary: u32,
     in_pit: bool,
     on_track: bool,
+    exit_point: Option<Position>,
+    accelerated: bool,
     laps: qualifying::Laps,
 }
 
@@ -39,6 +41,8 @@ impl Departure {
             stationary: 0,
             in_pit: false,
             on_track: false,
+            exit_point: None,
+            accelerated: world.circuit != Circuit::Cota,
             laps: qualifying::Laps::default(),
         }
     }
@@ -49,6 +53,31 @@ impl Departure {
         let count = world
             .timing_sample(self.id, &mut events, &mut location)
             .unwrap_or_else(|code| panic!("Cannot time car #{}: {code}", self.number));
+        if !self.accelerated {
+            let car = world.drivers[&self.id].0;
+            let chassis = world.g.read::<u64>(car + 0xf10).unwrap();
+            let body = world.g.read::<u64>(chassis + 8).unwrap();
+            let v = world.g.read::<[f64; 3]>(body + 0x1d8).unwrap();
+            let kmh = 3.6 * v.iter().map(|x| x * x).sum::<f64>().sqrt();
+            if location != 1 {
+                self.exit_point = None;
+            } else if self.in_pit && self.exit_point.is_none() {
+                self.exit_point = Some(world.position(self.id).unwrap());
+            }
+            let past_line = self
+                .exit_point
+                .is_some_and(|point| dist(point, world.position(self.id).unwrap()) >= 12.);
+            if !past_line {
+                assert!(
+                    kmh <= 50.,
+                    "Box {}: car #{} at {kmh:.3} km/h after {elapsed} steps",
+                    self.slot,
+                    self.number
+                );
+            } else if kmh > 50. {
+                self.accelerated = true;
+            }
+        }
         if location == 2 {
             self.in_pit = true;
         } else if self.in_pit
@@ -109,6 +138,7 @@ impl Departure {
 
     fn passed(&self) -> bool {
         self.on_track
+            && self.accelerated
             && self.distance >= 500.
             && dist(self.origin, self.previous) > 100.
             && self.stationary < 5

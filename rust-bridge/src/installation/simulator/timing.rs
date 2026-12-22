@@ -8,6 +8,7 @@ use crate::{
 };
 use serde_json::Value;
 mod limits;
+mod pit_exit;
 
 fn approach_allowed(
     clock: &Clock,
@@ -143,6 +144,7 @@ struct CarTiming {
     last: Option<u64>,
     support: Support,
     limits: limits::History,
+    exit: Option<pit_exit::Exit>,
 }
 
 impl CarTiming {
@@ -152,6 +154,7 @@ impl CarTiming {
             last: None,
             support: Support::default(),
             limits: limits::History::default(),
+            exit: None,
         })
     }
 }
@@ -163,6 +166,11 @@ pub(super) struct Timing {
     cars: BTreeMap<i32, CarTiming>,
 }
 impl Timing {
+    pub(super) fn start_pit_exit(&mut self, id: i32) -> Result<()> {
+        self.cars.get_mut(&id).ok_or(INVALID)?.exit = Some(pit_exit::Exit::default());
+        Ok(())
+    }
+
     fn new(s: &Simulator, path: &Path) -> Result<Self> {
         let g = &s.g;
         let manager = g.read::<u64>(s.track + 0x80)?;
@@ -243,6 +251,7 @@ impl Simulator {
             last,
             support,
             limits,
+            exit,
         } = timing.cars.get_mut(&id).ok_or(INVALID)?;
         if *last == Some(self.tick) {
             return Err(INVALID);
@@ -274,6 +283,20 @@ impl Simulator {
             limits.record(clock, self.tick, sample.limit_reason(), &out[..n]);
             *last = Some(self.tick);
             *location = sample.location;
+            if let Some(state) = exit {
+                let position = if sample.location == 1 && state.left_box() {
+                    Some(Self::body_position(&self.g, car)?)
+                } else {
+                    None
+                };
+                if state.clear(sample.location, position) {
+                    self.adapters
+                        .as_ref()
+                        .ok_or(INVALID)?
+                        .pit_lane(&self.g, id, false)?;
+                    *exit = None;
+                }
+            }
             if self.approaches.contains_key(&id) {
                 if let Some(adapter) = &self.adapters {
                     // A legal sample can have unloaded tyres. The location code

@@ -159,9 +159,21 @@ impl Adapters {
             u8::from(active),
         )
     }
+    pub(super) fn pit_lane(&self, g: &Guest, id: i32, active: bool) -> Result<()> {
+        if !(1..=24).contains(&id) {
+            return Err(INVALID);
+        }
+        g.write(
+            self.race.at("pit_lane_limited")? + id as u64,
+            u8::from(active),
+        )
+    }
     pub(super) fn pit_launch(&self, g: &Guest, id: i32, origin: Option<[f64; 3]>) -> Result<()> {
         if !(1..=24).contains(&id) {
             return Err(INVALID);
+        }
+        if origin.is_none() {
+            self.pit_lane(g, id, false)?;
         }
         let value = match origin {
             Some([x, y, z]) if x.is_finite() && y.is_finite() && z.is_finite() => [21., x, y, z],
