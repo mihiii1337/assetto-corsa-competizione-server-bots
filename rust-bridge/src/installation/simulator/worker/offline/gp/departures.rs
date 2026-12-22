@@ -64,9 +64,10 @@ impl Departure {
             } else if self.in_pit && self.exit_point.is_none() {
                 self.exit_point = Some(world.position(self.id).unwrap());
             }
-            let past_line = self
-                .exit_point
-                .is_some_and(|point| dist(point, world.position(self.id).unwrap()) >= 12.);
+            let past_line = self.exit_point.is_some_and(|point| {
+                let pos = world.position(self.id).unwrap();
+                (pos[0] - point[0]).hypot(pos[2] - point[2]) >= 12.
+            });
             if !past_line {
                 assert!(
                     kmh <= 50.,
