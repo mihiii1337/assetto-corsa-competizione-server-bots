@@ -6,7 +6,7 @@ Nürburgring GP is experimental in **Game Engine**. The v0.1.1 Windows ZIP inclu
 
 1. Stop the bot session. On **Session**, select **Game Engine**.
 2. Select **Change circuit** and **Nürburgring GP**. If necessary, open **Game setup**. Use **Select game folder** to open the folder that contains `AC2`.
-3. Wait for the offline test with 24 cars. To repeat the test, select **Run setup**.
+3. In the v0.1.1 download, wait for the automatic offline test with 24 cars. In a build from the current source, select **Run setup** only if you want a separate offline test. **Start bots** checks the physics rate before it connects.
 4. Before a private test, check that the server uses `nurburgring`. The `nurburgring_24h` layout needs different data. Check that public lobby registration is off.
 
 The app stores the last selection and the folder path for each circuit separately. The circuit selector is locked while the session runs. Changing the circuit in the app does not change the track on the server.

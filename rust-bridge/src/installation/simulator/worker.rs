@@ -410,6 +410,30 @@ impl Control {
         Ok(())
     }
 }
+// Report time from one monotonic clock. The launcher can miss short stages
+// between polls. The worker log keeps the start time of each stage.
+fn loading_status(stage: &str, car: Option<(usize, usize)>, elapsed: Duration) -> Value {
+    let mut report = json!({"phase":"loading-world","stage":stage,"elapsedMs":elapsed.as_millis()});
+    if let Some((current, total)) = car {
+        report["car"] = json!(current);
+        report["total"] = json!(total);
+    }
+    report
+}
+
+#[test]
+fn distinguish_the_simulated_field_from_connected_drivers() {
+    let report = loading_status("cars", Some((10, 24)), Duration::from_millis(32755));
+    assert_eq!(
+        report,
+        json!({
+            "phase":"loading-world","stage":"cars","elapsedMs":32755,"car":10,"total":24
+        })
+    );
+    let report = loading_status("field", None, Duration::from_secs(58));
+    assert!(report.get("car").is_none() && report.get("total").is_none());
+}
+
 // Read the grid before the simulator builds the surface and the drivers.
 // The scene and race records must come from the same verified profile.
 fn open_world(
@@ -418,13 +442,23 @@ fn open_world(
     profile: &Path,
     scene: &Path,
     expected: &[String; 4],
-) -> io::Result<Box<Simulator>> {
+    mut begin: impl FnMut(&str) -> io::Result<bool>,
+) -> io::Result<Option<Box<Simulator>>> {
+    if !begin("grid")? {
+        return Ok(None);
+    }
     let grid = crate::race_reference::Grid::open(&profile.join("race-start"), scene, track)
         .at("race reference")?;
+    if !begin("engine")? {
+        return Ok(None);
+    }
     let mut world = Simulator::for_circuit(game, track).at("installed game")?;
+    if !begin("circuit")? {
+        return Ok(None);
+    }
     world.scene_for_profile(scene, Some(expected)).at("scene")?;
     world.race_grid = Some(grid);
-    Ok(world)
+    Ok(Some(world))
 }
 
 // Use the completed physics tick. The worker samples the lap clock at 100 Hz.
@@ -501,11 +535,82 @@ fn sample_after_four_completed_physics_steps() {
     assert_eq!(ticks, (964..=1360).step_by(4).collect::<Vec<_>>());
 }
 
+#[derive(Debug, PartialEq)]
+enum StartDecision {
+    Stop,
+    TooSlow,
+    Ready,
+}
+
+fn check_start(
+    hz: f64,
+    stopped: impl Fn() -> bool,
+    prepare: impl FnOnce() -> io::Result<()>,
+) -> io::Result<StartDecision> {
+    if stopped() {
+        return Ok(StartDecision::Stop);
+    }
+    if !hz.is_finite() || hz < 400. {
+        return Ok(StartDecision::TooSlow);
+    }
+    prepare()?;
+    // The operator can cancel while the simulator replaces the test drivers.
+    Ok(if stopped() {
+        StartDecision::Stop
+    } else {
+        StartDecision::Ready
+    })
+}
+
+#[test]
+fn check_for_cancellation_before_and_after_driver_preparation() {
+    use std::cell::Cell;
+    let stop = Cell::new(false);
+    let stopped = || stop.get();
+    let ready = check_start(400., stopped, || Ok(())).unwrap();
+    assert_eq!(ready, StartDecision::Ready);
+    for hz in [399.99, f64::NAN, f64::INFINITY] {
+        assert_eq!(
+            check_start(hz, stopped, || unreachable!()).unwrap(),
+            StartDecision::TooSlow
+        );
+    }
+    let cancelled = check_start(401., stopped, || {
+        stop.set(true);
+        Ok(())
+    })
+    .unwrap();
+    assert_eq!(cancelled, StartDecision::Stop);
+    assert_eq!(
+        check_start(401., stopped, || unreachable!()).unwrap(),
+        StartDecision::Stop
+    );
+}
+
 fn run(c: Config, data: &Path) -> io::Result<()> {
     let session = c.live_session()?;
+    let started = Instant::now();
     let expected = c.profile.verify(c.track, &c.scene)?;
-    status(Some(c.track), json!({"phase":"loading-world"}))?;
-    let mut w = open_world(&c.game, c.track, &c.profile.directory, &c.scene, &expected)?;
+    let begin = |stage: &str, car| -> io::Result<bool> {
+        if stop() {
+            return Ok(false);
+        }
+        let report = loading_status(stage, car, started.elapsed());
+        eprintln!("Startup {report}");
+        status(Some(c.track), report)?;
+        Ok(true)
+    };
+    let Some(mut w) = open_world(
+        &c.game,
+        c.track,
+        &c.profile.directory,
+        &c.scene,
+        &expected,
+        |stage| begin(stage, None),
+    )?
+    else {
+        return finish(c.track);
+    };
     let mut ids = BTreeMap::new();
     for (&id, m) in &w.models {
         let n = serde_json::from_value::<u16>(m["raceNumber"].clone())?;
@@ -531,19 +636,36 @@ fn run(c: Config, data: &Path) -> io::Result<()> {
         return Err(err("Driver profile does not match the scene"));
     }
     let mut preflight = crate::installation::simulator::preflight::Preflight::default();
-    for id in w.models.keys().copied().collect::<Vec<_>>() {
-        if stop() {
+    for (index, id) in w
+        .models
+        .keys()
+        .copied()
+        .collect::<Vec<_>>()
+        .into_iter()
+        .enumerate()
+    {
+        if !begin("cars", Some((index + 1, ids.len())))? {
             return finish(c.track);
         }
         w.build_driver(id, Some(&mut preflight))
             .at("driver construction")?;
     }
+    if !begin("field", None)? {
+        return finish(c.track);
+    }
     w.restore_field(&c.profile.rolling).at("field restore")?;
     w.profile_garages(&c.profile.baseline, &c.profile.early)
         .at("pit reference")?;
     w.timing(&c.profile.rolling).at("timing gates")?;
+    if !begin("physics", None)? {
+        return finish(c.track);
+    }
     w.accelerate().at("Windows Hypervisor Platform")?;
     w.prepare_governor().at("formation controls")?;
+    eprintln!(
+        "Startup physics-preflight at {} ms",
+        started.elapsed().as_millis()
+    );
     status(Some(c.track), json!({"phase":"physics-preflight"}))?;
     for _ in 0..160 {
         w.step().at("warmup")?
@@ -554,16 +676,19 @@ fn run(c: Config, data: &Path) -> io::Result<()> {
     }
     let hz = 800. / start.elapsed().as_secs_f64();
     eprintln!("24-car preflight {hz:.1} Hz");
-    if stop() {
-        return finish(c.track);
+    match check_start(hz, stop, || {
+        preflight.finish(&mut w).at("prepare session drivers")
+    })? {
+        StartDecision::Stop => return finish(c.track),
+        StartDecision::TooSlow => {
+            return status(
+                Some(c.track),
+                json!({"phase":"insufficient-physics-rate","measuredHz":hz,"requiredHz":400}),
+            )
+        }
+        StartDecision::Ready => (),
     }
-    if hz < 400. {
-        return status(
-            Some(c.track),
-            json!({"phase":"insufficient-physics-rate","measuredHz":hz,"requiredHz":400}),
-        );
-    }
-    preflight.finish(&mut w).at("prepare session drivers")?;
+    eprintln!("Startup complete at {} ms", started.elapsed().as_millis());
     // Finish before creating the session command queue or opening a socket.
     let Some(session) = session else {
         return status(

@@ -67,15 +67,19 @@ can include different circuits. Check the source in Change circuit.
 Only circuits marked Built in can run without a local profile folder.
 
 1. Select Session and Game Engine. Select the circuit for your session.
-   If the app finds your game, it starts the check automatically.
+   The app looks for the local files.
 2. If necessary, open Game setup. Use Select game folder to open
-   the folder that contains AC2.
-3. Wait for the offline test with 24 cars. The app does not connect
-   to a server during this test. To repeat the test, select Run setup.
-4. When the check passes, select Go to session. Check the circuit, server
-   IPv4 address, ports, driver password and bot count. Select Start bots.
+   the folder that contains AC2. Select Go to session.
+3. Check the circuit, server IPv4 address, ports, driver password and
+   bot count. Select Start bots.
+4. See Drivers for the current step. The app prepares 24 simulation cars
+   and checks the physics rate. Then it connects the selected bots.
 5. Use Add driver or Remove driver and select a race number. Select Stop
    session to disconnect the group. The server stays online.
+
+To test the installation without a connection, select Game setup and
+Run setup. This optional test closes the simulation when it finishes.
+Start bots loads it again. Skip this test if you want to connect now.
 
 For each circuit without a built-in profile, put your complete profile
 in data/profiles/<id>/ next to Server Bots.exe. Use the server circuit ID
