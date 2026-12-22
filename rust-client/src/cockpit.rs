@@ -560,7 +560,6 @@ impl Garage {
                     self.passwords = Passwords::default();
                     self.feedback("", false);
                     if game {
-                        discovery::detect(&mut self.prefs);
                         if let Some(track) = Track::from_id(&self.circuits.track) {
                             if track != self.prefs.track {
                                 self.state = serde_json::Value::Null;
@@ -568,6 +567,7 @@ impl Garage {
                             }
                             self.prefs.track = track;
                         }
+                        discovery::detect(&mut self.prefs);
                     } else {
                         self.circuits.select(self.prefs.track.id().to_owned());
                     }

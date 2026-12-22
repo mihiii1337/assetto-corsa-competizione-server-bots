@@ -535,6 +535,58 @@ fn sample_after_four_completed_physics_steps() {
     assert_eq!(ticks, (964..=1360).step_by(4).collect::<Vec<_>>());
 }
 
+#[derive(Debug, PartialEq)]
+enum StartDecision {
+    Stop,
+    TooSlow,
+    Ready,
+}
+
+fn check_start(
+    hz: f64,
+    stopped: impl Fn() -> bool,
+    prepare: impl FnOnce() -> io::Result<()>,
+) -> io::Result<StartDecision> {
+    if stopped() {
+        return Ok(StartDecision::Stop);
+    }
+    if !hz.is_finite() || hz < 400. {
+        return Ok(StartDecision::TooSlow);
+    }
+    prepare()?;
+    // The operator can cancel while the simulator replaces the test drivers.
+    Ok(if stopped() {
+        StartDecision::Stop
+    } else {
+        StartDecision::Ready
+    })
+}
+
+#[test]
+fn check_for_cancellation_before_and_after_driver_preparation() {
+    use std::cell::Cell;
+    let stop = Cell::new(false);
+    let stopped = || stop.get();
+    let ready = check_start(400., stopped, || Ok(())).unwrap();
+    assert_eq!(ready, StartDecision::Ready);
+    for hz in [399.99, f64::NAN, f64::INFINITY] {
+        assert_eq!(
+            check_start(hz, stopped, || unreachable!()).unwrap(),
+            StartDecision::TooSlow
+        );
+    }
+    let cancelled = check_start(401., stopped, || {
+        stop.set(true);
+        Ok(())
+    })
+    .unwrap();
+    assert_eq!(cancelled, StartDecision::Stop);
+    assert_eq!(
+        check_start(401., stopped, || unreachable!()).unwrap(),
+        StartDecision::Stop
+    );
+}
+
 fn run(c: Config, data: &Path) -> io::Result<()> {
     let session = c.live_session()?;
     let started = Instant::now();
@@ -624,16 +676,18 @@ fn run(c: Config, data: &Path) -> io::Result<()> {
     }
     let hz = 800. / start.elapsed().as_secs_f64();
     eprintln!("24-car preflight {hz:.1} Hz");
-    if stop() {
-        return finish(c.track);
+    match check_start(hz, stop, || {
+        preflight.finish(&mut w).at("prepare session drivers")
+    })? {
+        StartDecision::Stop => return finish(c.track),
+        StartDecision::TooSlow => {
+            return status(
+                Some(c.track),
+                json!({"phase":"insufficient-physics-rate","measuredHz":hz,"requiredHz":400}),
+            )
+        }
+        StartDecision::Ready => (),
     }
-    if hz < 400. {
-        return status(
-            Some(c.track),
-            json!({"phase":"insufficient-physics-rate","measuredHz":hz,"requiredHz":400}),
-        );
-    }
-    preflight.finish(&mut w).at("prepare session drivers")?;
     eprintln!("Startup complete at {} ms", started.elapsed().as_millis());
     // Finish before creating the session command queue or opening a socket.
     let Some(session) = session else {
