@@ -3,7 +3,7 @@
 use super::*;
 use crate::{
     checkpoint_json::game_json,
-    clock::{bridge_clock_observe, Clock, Crossing, Sample},
+    clock::{support::Support, Clock, Crossing, Sample},
     course::{bridge_course, Course, Material},
 };
 use serde_json::Value;
@@ -24,7 +24,7 @@ fn approach_allowed(
 
 #[test]
 fn enable_the_first_corner_after_green_if_the_field_crossed_in_formation() {
-    use crate::schedule::Formation;
+    use crate::{clock::bridge_clock_observe, schedule::Formation};
     let mut clock = Clock::new([0.33, 0.71, 0.99], 100.).unwrap();
     let mut events = [Crossing::default(); 3];
     let close = Formation::default().next(3, 20., 0., 0.95, 0.992).unwrap();
@@ -145,7 +145,7 @@ pub(super) struct Timing {
     gates: [f64; 3],
     length: f64,
     materials: Vec<Material>,
-    cars: BTreeMap<i32, (Clock, Option<u64>)>,
+    cars: BTreeMap<i32, (Clock, Option<u64>, Support)>,
 }
 impl Timing {
     fn new(s: &Simulator, path: &Path) -> Result<Self> {
@@ -178,7 +178,16 @@ impl Timing {
         let cars = s
             .drivers
             .keys()
-            .map(|id| Ok((*id, (Clock::new(gates, length).ok_or(INVALID)?, None))))
+            .map(|id| {
+                Ok((
+                    *id,
+                    (
+                        Clock::new(gates, length).ok_or(INVALID)?,
+                        None,
+                        Support::default(),
+                    ),
+                ))
+            })
             .collect::<Result<_>>()?;
         Ok(Self {
             #[cfg(test)]
@@ -203,7 +212,7 @@ impl Simulator {
                 .timing
                 .as_ref()
                 .and_then(|t| t.cars.get(&id))
-                .is_some_and(|(clock, _)| clock.eligible_at(self.tick))
+                .is_some_and(|(clock, _, _)| clock.eligible_at(self.tick))
     }
 
     pub(super) fn lap_issue(&self, id: i32, finish: Crossing) -> Option<crate::clock::LapIssue> {
@@ -231,7 +240,7 @@ impl Simulator {
         location: &mut u32,
     ) -> Result<usize> {
         let timing = self.timing.as_mut().ok_or(INVALID)?;
-        let (clock, last) = timing.cars.get_mut(&id).ok_or(INVALID)?;
+        let (clock, last, support) = timing.cars.get_mut(&id).ok_or(INVALID)?;
         if *last == Some(self.tick) {
             return Err(INVALID);
         }
@@ -258,16 +267,13 @@ impl Simulator {
                 reason: sample.reason,
                 gap_ms: 0.,
             };
-            let n = bridge_clock_observe(clock, &s, out);
-            if n < 0 {
-                return Err(n);
-            }
+            let n = support.observe(clock, s, &sample, out);
             #[cfg(test)]
             timing.limits.entry(id).or_default().record(
                 clock,
                 self.tick,
                 sample.limit_reason(),
-                &out[..n as usize],
+                &out[..n],
             );
             *last = Some(self.tick);
             *location = sample.location;
@@ -280,7 +286,7 @@ impl Simulator {
                     adapter.approach(&self.g, id, on_lap)?;
                 }
             }
-            Ok(n as usize)
+            Ok(n)
         }
     }
 }
@@ -323,6 +329,7 @@ pub extern "C" fn bridge_simulator_timing_reset(s: &mut Simulator, id: i32) -> i
         *timing.cars.get_mut(&id).ok_or(INVALID)? = (
             Clock::new(timing.gates, timing.length).ok_or(INVALID)?,
             None,
+            Support::default(),
         );
         Ok(())
     })())

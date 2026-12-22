@@ -2,6 +2,9 @@
 use super::{status, Guest, INVALID};
 use std::ffi::c_void;
 
+#[cfg(test)]
+mod support_tests;
+
 #[repr(C)]
 #[derive(Copy, Clone, Default)]
 pub struct Material {
@@ -33,6 +36,22 @@ pub struct Course {
 
 fn outside_width(s: &Course) -> bool {
     s.offset <= -s.left || s.offset >= s.right
+}
+
+impl Course {
+    pub(crate) fn inside_road(&self) -> bool {
+        matches!(self.reason, 1 | 3)
+            && self.left + self.offset >= 2.
+            && self.right - self.offset >= 2.
+            && self.wheels.iter().all(|wheel| {
+                let m = wheel.material;
+                m.address != 0 && m.category == 1 && m.course == 1 && m.pit == 0
+            })
+    }
+
+    pub(crate) fn has_load(&self) -> bool {
+        self.wheels.iter().any(|wheel| wheel.load > 0.)
+    }
 }
 
 #[cfg(test)]

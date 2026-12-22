@@ -1,6 +1,9 @@
 //! Timing all completed laps, with a separate track-limit verdict.
 use super::INVALID;
 
+#[cfg(feature = "game")]
+pub(crate) mod support;
+
 const ELIGIBLE: u32 = 1;
 const MISSING: u32 = 2;
 const OUTSIDE: u32 = 4;
@@ -134,6 +137,9 @@ impl Clock {
         }
     }
     fn observe(&mut self, s: Sample, events: &mut [Crossing; 3]) -> usize {
+        self.observe_inner(s, events, false)
+    }
+    fn observe_inner(&mut self, s: Sample, events: &mut [Crossing; 3], defer: bool) -> usize {
         let prev = self.previous;
         let had_previous = self.has_previous != 0;
         self.previous = s;
@@ -174,7 +180,9 @@ impl Clock {
             gap_ms: elapsed,
             ..s
         };
-        self.include(s);
+        if !defer {
+            self.include(s);
+        }
         if elapsed > 20. {
             self.include(gap);
         }
