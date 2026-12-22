@@ -5,7 +5,7 @@ use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::BTreeMap,
     fmt,
     fs::{self, File},
     io::{self, BufReader},
@@ -45,19 +45,8 @@ use checkpoint_json::game_json;
 fn json(path: &Path) -> io::Result<Value> {
     game_json(&data(path)?).map_err(|e| bad(format!("{}: {e}", path.display())))
 }
-fn rows<'a>(v: &'a Value, k: &str) -> io::Result<&'a Vec<Value>> {
-    v[k].as_array()
-        .ok_or_else(|| bad(format!("Missing {k} in the checkpoint")))
-}
-fn num(v: &Value, k: &str) -> io::Result<u64> {
-    v[k].as_u64()
-        .ok_or_else(|| bad(format!("Invalid {k} in the profile")))
-}
-fn time(v: &Value, k: &str) -> io::Result<f64> {
-    v[k].as_f64()
-        .filter(|f| f.is_finite())
-        .ok_or_else(|| bad(format!("Invalid {k} in session clock")))
-}
+mod qualifying;
+use qualifying::rows;
 fn physics_file(dir: &Path) -> io::Result<PathBuf> {
     let mut hits = vec![];
     for path in reference_files::list(dir)? {
@@ -111,9 +100,7 @@ pub struct Profile {
 struct Checkpoint {
     path: PathBuf,
     hashes: [String; 2],
-    entrants: BTreeMap<u64, (u64, u64)>,
-    candidates: BTreeMap<u64, u64>,
-    departures: BTreeMap<(u64, u64), f64>,
+    field: qualifying::Field,
 }
 fn check_header(path: &Path, track: Track, session: &str) -> io::Result<()> {
     let head = json(&sibling(path, 'H'))?;
@@ -185,92 +172,11 @@ fn checkpoint(dir: &Path, track: Track) -> io::Result<Checkpoint> {
             "Driver samples do not match the selected circuit and save",
         ));
     }
-    let states = rows(&race, "carStates")?;
-    if rows(&phy, "cars")?.len() != states.len() {
-        return Err(bad("Unequal physical and timing car counts"));
-    }
-    let drivers = driver_doc["cars"]
-        .as_object()
-        .ok_or_else(|| bad("Missing driver samples"))?;
-    let mut entries = BTreeMap::new();
-    for car in rows(&race["officialTiming"], "entryList")? {
-        if entries
-            .insert(
-                num(car, "carId")?,
-                (num(car, "raceNumber")?, num(car, "carModel")?),
-            )
-            .is_some()
-        {
-            return Err(bad("Duplicate car ID in timing roster"));
-        }
-    }
-    let mut entrants = BTreeMap::new();
-    let mut candidates = BTreeMap::new();
-    let cars = rows(&phy, "cars")?;
-    for (key, driver) in drivers {
-        let id = num(driver, "carId")?;
-        let model = num(driver, "carModel")?;
-        let number = num(driver, "raceNumber")?;
-        if key != &id.to_string() || entries.get(&id) != Some(&(number, model)) {
-            return Err(bad("Driver identity differs from its timing entry"));
-        }
-        let physical_car = usize::try_from(id).ok().and_then(|index| cars.get(index));
-        if physical_car.and_then(|car| car.get("ai")).is_none() {
-            return Err(bad(
-                "AI driver is missing from its physical checkpoint slot",
-            ));
-        }
-        entrants.insert(id, (number, model));
-        if let Some(slot) = driver["modelSlot"].as_u64() {
-            if matches!((slot, model), (0, 6) | (1, 8)) {
-                candidates.insert(id, slot);
-            }
-        }
-    }
-    let current = &race["sessionManager"]["currentSession"];
-    let boundary = &current["racePreStartTimeEnd"];
-    if boundary["isSet"] != true || current["sessionDefinition"]["sessionType"] != 4 {
-        return Err(bad("Missing qualifying green boundary"));
-    }
-    let green = time(boundary, "endTimeMS")?;
-    let physics_time = time(&race, "physicsTime")?;
-    let mut commands = BTreeMap::new();
-    for state in states {
-        if commands
-            .insert(num(state, "carId")?, num(state, "aiCommand")?)
-            .is_some()
-        {
-            return Err(bad("Duplicate car ID in qualifying state"));
-        }
-    }
-    let mut departures = BTreeMap::new();
-    let mut delays = BTreeSet::new();
-    for car in rows(&json(&sibling(&path, 'U'))?, "cars")? {
-        let id = num(car, "carId")?;
-        if let Some(entry) = entrants.get(&id) {
-            let strategy = &car["strategy"];
-            let start = time(strategy, "startTimeMs")?;
-            let delay = start - green;
-            if strategy["isStartTimeSet"] != true
-                || !(0.0..1800000.0).contains(&delay)
-                || commands.get(&id) != Some(&(if start <= physics_time { 2 } else { 4 }))
-            {
-                return Err(bad(format!("Invalid qualifying departure for car {id}")));
-            }
-            if departures.insert(*entry, delay).is_some() || !delays.insert(delay.to_bits()) {
-                return Err(bad("Duplicate qualifying departure"));
-            }
-        }
-    }
-    if entrants.len() != 24 || departures.len() != 24 || candidates.is_empty() {
-        return Err(bad("Incomplete qualifying field"));
-    }
+    let field = qualifying::field(&race, &phy, &driver_doc, &json(&sibling(&path, 'U'))?)?;
     Ok(Checkpoint {
         path,
         hashes: [hp, hr],
-        entrants,
-        candidates,
-        departures,
+        field,
     })
 }
 
@@ -358,9 +264,9 @@ mod tests {
         let track = Track::from_id(&std::env::var("ACC_BOT_TEST_CIRCUIT").unwrap()).unwrap();
         let base = checkpoint(&root, track).expect("Stationary qualifying field");
         let flying = checkpoint(&root.join("flying"), track).expect("Moving qualifying field");
-        assert_eq!(base.entrants, flying.entrants);
-        assert_eq!(base.departures, flying.departures);
-        assert_eq!(base.departures.len(), 24);
+        assert_eq!(base.field.entrants, flying.field.entrants);
+        assert_eq!(base.field.departures, flying.field.departures);
+        assert_eq!(base.field.departures.len(), 24);
         assert_ne!(base.hashes, flying.hashes);
         for other in Track::ALL {
             if other != track {
@@ -815,18 +721,7 @@ fn references(runtime: &Path, track: Track) -> io::Result<(Profile, Vec<String>)
     };
     let base = checkpoint(&dir, track)?;
     let flying = checkpoint(&dir.join("flying"), track)?;
-    if base.entrants != flying.entrants || base.departures != flying.departures {
-        return Err(bad(
-            "Checkpoints disagree on the roster or pit departure order",
-        ));
-    }
-    let (&id, &slot) = flying
-        .candidates
-        .iter()
-        .min_by(|(a, _), (b, _)| {
-            base.departures[&flying.entrants[a]].total_cmp(&base.departures[&flying.entrants[b]])
-        })
-        .unwrap();
+    let (id, slot) = base.field.select(&flying.field)?;
     let grid = grid_reference(&dir, track)?;
     let early = match track {
         Track::Misano => base.path.clone(),
@@ -842,6 +737,7 @@ fn references(runtime: &Path, track: Track) -> io::Result<(Profile, Vec<String>)
             car_id: id,
             model_slot: slot,
             departures: base
+                .field
                 .departures
                 .into_iter()
                 .map(|((n, m), d)| (n, m, d))

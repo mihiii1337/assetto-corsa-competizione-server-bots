@@ -1,4 +1,6 @@
 //! Compile one or more complete local profiles. Keep the output private.
+#[path = "../../checkpoint_json.rs"]
+mod checkpoint_json;
 #[allow(dead_code)]
 #[path = "../../reference_files.rs"]
 mod reference_files;
@@ -11,6 +13,8 @@ use std::{
     path::{Path, PathBuf},
 };
 
+#[path = "shared/qualifying_pair.rs"]
+mod qualifying_pair;
 #[path = "shared/inventory.rs"]
 mod shared;
 use shared::{check_directory, checked_metadata, invalid};
@@ -85,6 +89,7 @@ fn main() -> io::Result<()> {
     for (circuit, keys) in sources {
         let track = circuit.id();
         let mut files = shared::read_files(&input, keys)?;
+        qualifying_pair::check(&files, &format!("{track}/"))?;
         let scene = &files[&format!("{track}/{track}.private.json.gz")];
         let reader = flate2::read::MultiGzDecoder::new(&scene[..]).take(512 * 1024 * 1024);
         let metadata: Metadata = serde_json::from_reader(io::BufReader::new(reader))?;
