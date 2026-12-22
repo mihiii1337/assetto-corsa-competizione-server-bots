@@ -36,6 +36,7 @@ fn car(slot: u8, kind: u8) -> (Peer, Server) {
         plan: StartPlan {
             short_green: 100.,
             formation_m: 20.,
+            staggered: false,
         },
         grid: None,
         schedule: Some((Schedule::decode(&frame).unwrap(), frame)),

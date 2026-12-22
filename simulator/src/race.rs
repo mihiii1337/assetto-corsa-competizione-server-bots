@@ -96,7 +96,15 @@ impl<'a> Race<'a> {
         ];
         Self::start(
             slots,
-            PassingField::with_gearing(slots, centre, 140., road, &[(21, 29.)], gearing)?,
+            PassingField::with_gearing(
+                slots,
+                centre,
+                140.,
+                road,
+                &[(21, 29.)],
+                gearing,
+                crate::rolling::GridLayout::Paired,
+            )?,
             FieldTiming::new(slots, road, gates)?,
             Layout::Oval,
         )

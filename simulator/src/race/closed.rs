@@ -9,7 +9,7 @@ use crate::{
     dynamics::HZ,
     elevation::Elevation,
     road::Road,
-    rolling::PassingField,
+    rolling::{GridLayout, PassingField},
     timing::{FieldTiming, Gate},
 };
 
@@ -27,6 +27,7 @@ pub struct ClosedCourse {
     lap_m: f64,
     start_m: f64,
     short_green: Option<f64>,
+    pub(super) short_grid: GridLayout,
     pub(super) signal: Gate,
     pub(super) pole_m: f64,
 }
@@ -185,6 +186,7 @@ impl ClosedCourse {
             lap_m,
             start_m,
             short_green: None,
+            short_grid: GridLayout::Paired,
             signal,
             pole_m,
         })
@@ -296,6 +298,13 @@ impl ClosedCourse {
         Ok(self)
     }
 
+    /// Use 14 m between rows. Place each even slot 3 m behind its partner.
+    /// This setting applies only to a short formation.
+    pub fn with_staggered_short_grid(mut self) -> Self {
+        self.short_grid = GridLayout::Staggered;
+        self
+    }
+
     /// The station of the short signal in the original course coordinates.
     pub(super) fn short_signal_m(&self) -> f64 {
         self.short_green.map_or(0., |f| {
@@ -343,7 +352,7 @@ impl ClosedCourse {
         slots: &[u8],
         limits: &[(u8, f64)],
     ) -> Result<PassingField<'_>, String> {
-        self.place_field(slots, limits, self.pole_m)
+        self.place_field(slots, limits, self.pole_m, GridLayout::Paired)
     }
 
     pub(super) fn place_field(
@@ -351,6 +360,7 @@ impl ClosedCourse {
         slots: &[u8],
         limits: &[(u8, f64)],
         grid_m: f64,
+        layout: GridLayout,
     ) -> Result<PassingField<'_>, String> {
         let mut field = PassingField::with_gearing(
             slots,
@@ -359,6 +369,7 @@ impl ClosedCourse {
             &self.road,
             limits,
             self.gearing,
+            layout,
         )?;
         field.repeat_circuit(self.pole_m, self.lap_m);
         if let Some(profile) = &self.elevation {

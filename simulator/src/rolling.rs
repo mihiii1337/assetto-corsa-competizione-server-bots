@@ -223,7 +223,30 @@ struct Circuit {
     lap_m: f64,
 }
 
+#[derive(Clone, Copy, Default)]
+pub(crate) enum GridLayout {
+    #[default]
+    Paired,
+    Staggered,
+}
+
+impl GridLayout {
+    // Use the zero-based server slot, including any vacant positions.
+    pub(crate) fn offset(self, index: usize) -> f64 {
+        let row = (index / 2) as f64;
+        match self {
+            Self::Paired => row * ROW_M,
+            Self::Staggered => row * 14. + (index % 2) as f64 * 3.,
+        }
+    }
+
+    fn lane(self, index: usize) -> usize {
+        (index % 2) ^ usize::from(matches!(self, Self::Staggered))
+    }
+}
+
 pub struct RollingField {
+    layout: GridLayout,
     field: Field,
     motion: MotionSink,
     positions: Vec<Position>,
@@ -253,7 +276,7 @@ impl RollingField {
         pole_m: f64,
         road: &Road,
     ) -> Result<Self, String> {
-        Self::with_gearing(slots, centre, pole_m, road, None)
+        Self::with_gearing(slots, centre, pole_m, road, None, GridLayout::Paired)
     }
 
     fn with_gearing(
@@ -262,6 +285,7 @@ impl RollingField {
         pole_m: f64,
         road: &Road,
         gearing: Option<crate::gearing::Calibration>,
+        layout: GridLayout,
     ) -> Result<Self, String> {
         let indices: Vec<_> = slots.iter().copied().map(usize::from).collect();
         let mut cars = Formation::new(&indices)?.cars(Start::Standing)?;
@@ -278,8 +302,9 @@ impl RollingField {
             if let Some(calibration) = gearing {
                 car.set_gearing(calibration);
             }
-            let lane = usize::from((slot - 1) % 2);
-            let row_m = f64::from((slot - 1) / 2) * ROW_M;
+            let index = usize::from(slot - 1);
+            let lane = layout.lane(index);
+            let row_m = layout.offset(index);
             let s = pole_m - row_m;
             if s < 0. {
                 return Err(format!("insufficient space behind pole for slot {slot}"));
@@ -314,6 +339,7 @@ impl RollingField {
         }
         let (field, motion) = start_grid(road, slots, cars)?;
         Ok(Self {
+            layout,
             field,
             motion,
             positions,

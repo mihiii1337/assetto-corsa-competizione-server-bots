@@ -344,7 +344,7 @@ fn check_start(course: ClosedCourse, reports: Reports, mut peers: Peers) {
     let plan = first.plan.unwrap();
     let grid = first.grid.clone().unwrap();
     let rows = crate::grid::grid(&grid[1..]).unwrap();
-    let course = course.with_short_green(plan.short_green).unwrap();
+    let course = plan.apply(course).unwrap();
     let mut local = Vec::new();
     for p in peers.values_mut() {
         assert_eq!(p.plan, Some(plan));

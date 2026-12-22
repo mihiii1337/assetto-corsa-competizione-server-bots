@@ -130,6 +130,7 @@ pub(super) struct Report {
 }
 
 pub(super) struct Schedule {
+    pub(super) layout: super::GridLayout,
     pub(super) green: Option<u64>,
     pole_m: f64,
     signal_m: f64,
@@ -194,6 +195,7 @@ impl Schedule {
                 .collect()
         });
         Self {
+            layout: super::GridLayout::Paired,
             green,
             pole_m: signal_m - short_m.unwrap_or(circuit.lap_m),
             signal_m,
@@ -222,8 +224,8 @@ impl Schedule {
             if occupied || self.partners.iter().any(|p| p.slot == slot) {
                 continue;
             }
-            let lane = &lanes[slot % 2];
-            let s = local - (slot / 2) as f64 * ROW_M;
+            let lane = &lanes[self.layout.lane(slot)];
+            let s = local - self.layout.offset(slot);
             let d = lane.distance(s);
             let [x, y] = lane.line.point(d);
             for (car, &number) in traffic.iter().zip(numbers) {
@@ -271,8 +273,8 @@ impl Schedule {
             let speed = car.velocity[0].hypot(car.velocity[1]);
             self.reports[partner.slot] = Some(partner.report(j, speed, step));
             let holds_speed = partner.holds_speed(speed);
-            let row = (partner.slot / 2) as f64 * ROW_M;
-            let lane = &lanes[partner.slot % 2];
+            let row = self.layout.offset(partner.slot);
+            let lane = &lanes[self.layout.lane(partner.slot)];
             let state = State {
                 x_m: car.center[0],
                 y_m: car.center[1],
@@ -400,6 +402,36 @@ mod tests {
             last_speed: None,
             recent_speed: None,
             missing_steps: 0,
+        }
+    }
+
+    #[test]
+    fn match_the_vacant_staggered_slot_on_the_correct_side() {
+        use crate::{
+            driver::CircuitLine,
+            dynamics::Vehicle,
+            formation::OFFSET_M,
+            test_course::{course_with_laps, LAP_M},
+        };
+        let line = CircuitLine::new(&course_with_laps(1., 4)).unwrap();
+        let lanes = [OFFSET_M, -OFFSET_M].map(|m| Lane::new(&line, m).unwrap());
+        let circuit = Circuit {
+            shift_at_m: 140. + 2. * LAP_M,
+            lap_m: LAP_M,
+        };
+        let start = 140. + LAP_M + 60.;
+        for (slot, lane, back) in [(3, 0, 17.), (4, 1, 14.)] {
+            let own = Sample::new(slot, 0, &Vehicle::default()).unwrap();
+            let mut plan = Schedule::new(None, circuit, &[own], &lanes, Some(150.), 210.);
+            plan.layout = super::super::GridLayout::Staggered;
+            let pos = lanes[lane].distance(start - back);
+            let partner = Body {
+                center: lanes[lane].line.point(pos),
+                yaw: lanes[lane].line.heading(pos),
+                ..Vehicle::default().body()
+            };
+            plan.limit(&lanes, &[partner], &[76], start, TrafficStep::Measured(&[]));
+            assert_eq!(plan.partner_report(slot).unwrap().index, 0);
         }
     }
 

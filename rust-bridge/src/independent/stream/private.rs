@@ -167,9 +167,7 @@ impl PrivateSession {
             record.active = peers.len();
         }
         let plan = peers[0].plan;
-        let course = road
-            .with_short_green(plan.short_green)
-            .map_err(io::Error::other)?;
+        let course = plan.apply(road).map_err(io::Error::other)?;
         let origin = Instant::now();
         thread::scope(|scope| {
             let mut roster = Roster::new(scope, self, stop, changes, group, origin);
