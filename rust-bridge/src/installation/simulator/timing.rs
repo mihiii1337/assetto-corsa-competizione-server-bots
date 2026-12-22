@@ -7,6 +7,8 @@ use crate::{
     course::{bridge_course, Course, Material},
 };
 use serde_json::Value;
+#[cfg(test)]
+mod limits;
 fn read(path: PathBuf) -> Result<Value> {
     game_json(&crate::reference_files::read(path).map_err(|_| INVALID)?).map_err(|_| INVALID)
 }
@@ -78,6 +80,8 @@ fn measured_gates(race: &Value, user: &Value) -> Result<[f64; 3]> {
     }
 }
 pub(super) struct Timing {
+    #[cfg(test)]
+    limits: BTreeMap<i32, limits::History>,
     gates: [f64; 3],
     length: f64,
     materials: Vec<Material>,
@@ -117,6 +121,8 @@ impl Timing {
             .map(|id| Ok((*id, (Clock::new(gates, length).ok_or(INVALID)?, None))))
             .collect::<Result<_>>()?;
         Ok(Self {
+            #[cfg(test)]
+            limits: BTreeMap::new(),
             gates,
             length,
             materials: materials.into_values().collect(),
@@ -141,7 +147,14 @@ impl Simulator {
     }
 
     pub(super) fn lap_issue(&self, id: i32, finish: Crossing) -> Option<crate::clock::LapIssue> {
-        self.timing.as_ref()?.cars.get(&id)?.0.lap_issue(finish)
+        let timing = self.timing.as_ref()?;
+        let issue = timing.cars.get(&id)?.0.lap_issue(finish)?;
+        #[cfg(test)]
+        let issue = timing
+            .limits
+            .get(&id)
+            .map_or(issue, |log| log.describe(issue));
+        Some(issue)
     }
 
     pub(in crate::installation) fn timing(&mut self, file: &Path) -> Result<()> {
@@ -189,6 +202,13 @@ impl Simulator {
             if n < 0 {
                 return Err(n);
             }
+            #[cfg(test)]
+            timing.limits.entry(id).or_default().record(
+                clock,
+                self.tick,
+                sample.limit_reason(),
+                &out[..n as usize],
+            );
             *last = Some(self.tick);
             *location = sample.location;
             Ok(n as usize)
