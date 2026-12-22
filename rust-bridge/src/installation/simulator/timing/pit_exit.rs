@@ -1,6 +1,6 @@
 //! Use only the departure from an assigned box. A grid start does not arm this check.
 #[derive(Default)]
-pub(super) struct Exit {
+pub(in crate::installation::simulator) struct Exit {
     saw_lane: bool,
     first_road: Option<[f64; 3]>,
 }

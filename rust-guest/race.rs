@@ -74,7 +74,8 @@ pub unsafe extern "C" fn race_limited_controls(
     }
     let engine = car.add(0xf48).cast::<*mut u8>().read_unaligned();
     let phase = engine.add(0x21c).cast::<i32>().read_unaligned();
-    let formation = race_limit_kmh > 0. && matches!(phase, 5 | 6);
+    // A late arrival can leave a box while other cars form the grid.
+    let formation = !in_lane && race_limit_kmh > 0. && matches!(phase, 5 | 6);
     if !in_lane && !approach && !formation && launch <= 0. {
         return;
     }

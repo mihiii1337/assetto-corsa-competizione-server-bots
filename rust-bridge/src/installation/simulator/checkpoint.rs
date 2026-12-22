@@ -429,6 +429,7 @@ impl Simulator {
         self.parked.insert(id);
         if let Some(adapter) = &self.adapters {
             adapter.pit_launch(&self.g, id, None)?;
+            self.pit_exits.remove(&id);
         }
         self.grid_slots.remove(&id);
         if self.timing.is_some() {
@@ -447,11 +448,9 @@ impl Simulator {
         check(bridge_vehicle_depart(self.g.vm, GAME, car, driver))?;
         if let Some(adapter) = &self.adapters {
             adapter.pit_launch(&self.g, id, Some(self.position(id)?))?;
-            if self.circuit == Circuit::Cota {
-                if let Some(timing) = self.timing.as_mut() {
-                    timing.start_pit_exit(id)?;
-                    adapter.pit_lane(&self.g, id, true)?;
-                }
+            if self.circuit == Circuit::Cota && self.timing.is_some() {
+                adapter.pit_lane(&self.g, id, true)?;
+                self.pit_exits.insert(id, Default::default());
             }
         }
         self.parked.remove(&id);

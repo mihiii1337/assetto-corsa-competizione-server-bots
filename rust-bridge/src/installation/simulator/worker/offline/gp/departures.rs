@@ -183,6 +183,15 @@ fn run(world: &mut Simulator, cars: &mut [Departure], goal: Goal) {
         for (i, car) in cars.iter().enumerate() {
             if tick == release(i) {
                 world.depart(car.id).expect("Leave the assigned box");
+                if i == 0 && goal == Goal::Departure && world.circuit == Circuit::Cota {
+                    use crate::installation::simulator::timing::bridge_simulator_timing_reset;
+                    assert!(world.pit_exits.contains_key(&car.id));
+                    assert_eq!(bridge_simulator_timing_reset(world, car.id), 0);
+                    assert!(world.pit_exits.contains_key(&car.id));
+                    let (root, _) = measured_profile();
+                    world.timing(&checkpoint(&root.join("flying"))).unwrap();
+                    assert!(world.pit_exits.contains_key(&car.id));
+                }
             }
         }
         world.step().expect("Advance the field");
