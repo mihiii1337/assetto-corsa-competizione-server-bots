@@ -122,6 +122,14 @@ cargo test --locked --manifest-path .\rust-bridge\Cargo.toml --lib --profile rel
 
 The test releases 24 cars at intervals of three seconds. It then uses one car for box 25. Each car must leave the pit surface, reach the road and travel at least 500 m. Both driving tests require a sample with four loaded tyres off the pit surface and a valid course verdict on the same tick. The box test stops if a car stays still for 20 seconds. The test does not simulate other players at the pit exit.
 
+To check lap times for a full field, use the same local profile. Supply the original local profile folder. A reduced release profile requires the application to load it from the executable.
+
+```powershell
+cargo test --locked --manifest-path .\rust-bridge\Cargo.toml --lib --profile release-test full_field_qualifying -- --ignored --nocapture
+```
+
+The test releases 24 cars from boxes 1 to 24 at intervals of three seconds. Each car must pass the departure checks and complete a valid lap. The test checks the sector order, the three sector times and the finish time for each valid lap. An invalid lap does not stop the test. The test stops when all cars pass or after 722 seconds of simulation time. The output identifies cars by race number.
+
 These tests use no server. Check a full race lap and the drive back to the pits separately. The tests do not measure the position error against a live player.
 
 ### Misano

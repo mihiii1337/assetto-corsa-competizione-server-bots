@@ -125,6 +125,11 @@ impl Timing {
 }
 impl Simulator {
     #[cfg(test)]
+    pub(in crate::installation) fn lap_start(&self, id: i32) -> Option<i64> {
+        self.timing.as_ref()?.cars.get(&id)?.0.lap_start()
+    }
+
+    #[cfg(test)]
     pub(in crate::installation) fn on_road(&self, id: i32, location: u32) -> bool {
         location == 1
             && self
