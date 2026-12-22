@@ -4,6 +4,16 @@ use super::*;
 #[test]
 #[ignore = "Requires ACC_BOT_TEST_GAME, a local profile or pack and Windows Hypervisor Platform"]
 fn full_field_qualifying() {
+    qualifying_field(Goal::Qualifying);
+}
+
+#[test]
+#[ignore = "Requires ACC_BOT_TEST_GAME, a local profile or pack and Windows Hypervisor Platform"]
+fn repeated_qualifying_laps() {
+    qualifying_field(Goal::RepeatedLaps);
+}
+
+fn qualifying_field(goal: Goal) {
     let _guard = OFFLINE_WORLD.lock().unwrap_or_else(|e| e.into_inner());
     let (root, track) = measured_profile();
     let mut world = cold_world(&root, track);
@@ -14,7 +24,7 @@ fn full_field_qualifying() {
         .enumerate()
         .map(|(i, id)| Departure::prepare(&mut world, id, i + 1))
         .collect();
-    run(&mut world, &mut cars, Goal::Qualifying);
+    run(&mut world, &mut cars, goal);
 }
 
 #[derive(Default)]
@@ -91,6 +101,48 @@ fn report(sector: u32, stamp: i64, splits: [i64; 3]) -> Crossing {
         splits,
         reason: 1,
     }
+}
+
+#[test]
+fn keep_measuring_after_the_first_valid_lap() {
+    let mut laps = Laps::default();
+    laps.sample(7, true, Some(0), &[]);
+    for lap in 1..=3 {
+        let finish = lap * 90;
+        let mut end = report(2, finish, [30; 3]);
+        if lap == 3 {
+            end.reason = 4;
+        }
+        laps.sample(
+            7,
+            true,
+            Some(finish),
+            &[
+                report(0, finish - 60, [30, 0, 0]),
+                report(1, finish - 30, [30, 30, 0]),
+                end,
+            ],
+        );
+        assert!(Goal::Qualifying.reached(&laps));
+        assert_eq!(Goal::RepeatedLaps.reached(&laps), lap == 3);
+    }
+}
+
+#[test]
+fn require_a_valid_time_even_after_three_invalid_laps() {
+    let mut laps = Laps::default();
+    assert!(Goal::Departure.reached(&laps));
+    for lap in 1..=3 {
+        let mut end = report(2, lap * 90, [30; 3]);
+        end.reason = 4;
+        laps.observe(7, true, end);
+    }
+    assert!(!Goal::Qualifying.reached(&laps));
+    assert!(!Goal::RepeatedLaps.reached(&laps));
+    laps.observe(7, true, report(0, 300, [30, 0, 0]));
+    laps.observe(7, true, report(1, 330, [30, 30, 0]));
+    laps.observe(7, true, report(2, 360, [30; 3]));
+    assert!(Goal::RepeatedLaps.reached(&laps));
 }
 
 #[test]

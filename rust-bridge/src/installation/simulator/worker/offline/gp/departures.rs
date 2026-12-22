@@ -9,6 +9,17 @@ mod qualifying;
 enum Goal {
     Departure,
     Qualifying,
+    RepeatedLaps,
+}
+
+impl Goal {
+    fn reached(self, laps: &qualifying::Laps) -> bool {
+        match self {
+            Self::Departure => true,
+            Self::Qualifying => laps.valid,
+            Self::RepeatedLaps => laps.valid && laps.completed >= 3,
+        }
+    }
 }
 
 struct Departure {
@@ -71,8 +82,18 @@ impl Departure {
             );
         }
 
-        if goal == Goal::Qualifying {
+        if goal != Goal::Departure {
             for &event in &events[..count] {
+                if goal == Goal::RepeatedLaps && event.sector == 2 {
+                    eprintln!(
+                        "Car #{}: attempt {}, finish {} ms, sectors {:?}, valid for best: {}",
+                        self.number,
+                        self.laps.completed + 1,
+                        event.stamp,
+                        event.splits,
+                        event.reason == 1
+                    );
+                }
                 if let Some(issue) = world.lap_issue(self.id, event) {
                     eprintln!(
                         "Car #{}: {} at {:.6}, step {}",
@@ -153,6 +174,11 @@ fn run(world: &mut Simulator, cars: &mut [Departure], goal: Goal) {
         Goal::Departure => departure_limit,
         // Include the first 72 seconds. A short circuit can have splits in this interval.
         Goal::Qualifying => lap_limits(world.circuit).qualifying_s * 400,
+        Goal::RepeatedLaps => {
+            // The solo allowance covers two more laps, also on the 24-hour circuit.
+            let limits = lap_limits(world.circuit);
+            (limits.qualifying_s + limits.solo_s) * 400
+        }
     };
     let mut departed = false;
     assert!(lap_sample_due(world.tick));
@@ -201,7 +227,7 @@ fn run(world: &mut Simulator, cars: &mut [Departure], goal: Goal) {
             assert_eq!(recovery.errors, 0);
         }
         departed |= cars.iter().all(Departure::passed);
-        if departed && (goal == Goal::Departure || cars.iter().all(|c| c.laps.valid)) {
+        if departed && cars.iter().all(|c| goal.reached(&c.laps)) {
             return;
         }
         if !departed && tick + 1 >= departure_limit {
@@ -209,11 +235,14 @@ fn run(world: &mut Simulator, cars: &mut [Departure], goal: Goal) {
         }
     }
     if departed {
-        for c in cars.iter().filter(|c| !c.laps.valid) {
+        for c in cars.iter().filter(|c| !goal.reached(&c.laps)) {
             eprintln!(
                 "Car #{}: {} completed laps, {:.1} m, last position={:?}",
                 c.number, c.laps.completed, c.distance, c.previous
             );
+        }
+        if goal == Goal::RepeatedLaps {
+            panic!("Each car must complete three laps and set a valid time in {} s", end / 400);
         }
         panic!("Some cars have no valid time after {} s", end / 400);
     }

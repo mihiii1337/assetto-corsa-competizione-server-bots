@@ -189,6 +189,16 @@ cargo test --locked --manifest-path .\rust-bridge\Cargo.toml --lib --profile rel
 
 The test releases 24 cars from boxes 1 to 24 at intervals of three seconds. Each car must pass the departure checks and complete a valid lap. The test checks the sector order, the three sector times and the finish time for each valid lap. An invalid lap does not stop the test. The test stops when all cars pass or at the time limit in the table. The output identifies cars by race number.
 
+To check for problems after the first valid lap, use the same profile and run this separate test.
+
+```powershell
+cargo test --locked --manifest-path .\rust-bridge\Cargo.toml --lib --profile release-test repeated_qualifying_laps -- --ignored --nocapture
+```
+
+Each car must complete at least three laps and set at least one valid time. The test continues if a car has no valid time after three laps. The time limit is 1,322 seconds of simulation time, or 3,122 seconds on the Nürburgring 24h circuit. The test uses the same pit boxes, release intervals and stop checks as the first test.
+
+For each finish, check the attempt number, the finish timestamp in milliseconds, the three sector times and the validity for the best time. A successful test can include invalid laps. Compare the limit reports for each attempt.
+
 In the offline race and qualifying tests, check the first sample that caused a track limit report.
 
 - `Outside the measured width` means that the lateral offset reached or exceeded a side limit. The width check occurs first.
