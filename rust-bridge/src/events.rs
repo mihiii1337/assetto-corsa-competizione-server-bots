@@ -7,6 +7,30 @@ const QUEUE_VTABLE: u64 = 0x45c4fb8;
 const QUEUE_OFFSET: u64 = 0x48;
 const POP_IMPORT: u64 = 0x3a07118;
 const RAX: i32 = 35;
+const BATCH: u32 = 64;
+
+// Keep the retry flag outside the C interface. A full batch does not tell
+// us if the queue is empty. Check once on the next step in that case.
+#[derive(Default)]
+pub(crate) struct EventPump {
+    pub(crate) state: PhysicsEvents,
+    retry: bool,
+}
+
+impl EventPump {
+    pub(crate) fn step(
+        &mut self,
+        scheduled: bool,
+        clear: impl FnOnce(&mut PhysicsEvents, u32) -> Result<()>,
+    ) -> Result<()> {
+        if scheduled || self.retry {
+            let before = self.state.removed;
+            clear(&mut self.state, BATCH)?;
+            self.retry = self.state.removed - before == u64::from(BATCH);
+        }
+        Ok(())
+    }
+}
 
 #[repr(C)]
 #[derive(Default)]
@@ -45,7 +69,7 @@ pub extern "C" fn bridge_events_init(
 }
 
 fn drain(limit: u32, removed: &mut u64, mut pop: impl FnMut() -> Result<bool>) -> Result<()> {
-    for _ in 0..limit.min(64) {
+    for _ in 0..limit.min(BATCH) {
         if !pop()? {
             break;
         }
@@ -76,6 +100,50 @@ pub extern "C" fn bridge_events_clear(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn retry_full_batches_once_per_step_then_return_to_the_normal_interval() {
+        for (pending, expected) in [
+            (0, vec![(6, 0), (18, 0)]),
+            (63, vec![(6, 63), (18, 0)]),
+            (64, vec![(6, 64), (7, 0), (18, 0)]),
+            (130, vec![(6, 64), (7, 64), (8, 2), (18, 0)]),
+        ] {
+            let mut pump = EventPump::default();
+            let mut left = pending;
+            let mut calls = Vec::new();
+            for tick in 1..=20 {
+                pump.step(tick % 12 == 6, |state, limit| {
+                    let count = limit.min(left);
+                    calls.push((tick, count));
+                    left -= count;
+                    state.removed += u64::from(count);
+                    Ok(())
+                })
+                .unwrap();
+            }
+            assert_eq!(calls, expected);
+            assert_eq!(left, 0);
+        }
+    }
+
+    #[test]
+    fn keep_one_batch_per_step_during_a_long_contact_and_propagate_errors() {
+        let mut pump = EventPump::default();
+        for tick in 6..=42 {
+            let mut calls = 0;
+            pump.step(tick % 12 == 6, |state, limit| {
+                calls += 1;
+                assert_eq!(limit, 64);
+                state.removed += u64::from(limit);
+                Ok(())
+            })
+            .unwrap();
+            assert_eq!(calls, 1);
+        }
+        assert_eq!(pump.step(false, |_, _| Err(INVALID)), Err(INVALID));
+    }
+
     #[test]
     fn bounded_drain_preserves_remaining_contacts_and_partial_error_count() {
         let mut pending = 67u32;
