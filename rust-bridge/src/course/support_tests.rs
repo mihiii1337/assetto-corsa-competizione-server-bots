@@ -1,13 +1,21 @@
 use super::*;
 use crate::clock::{support::Support, Clock, Crossing, Sample};
 
-// One lap at 50 m/s. The gates are at ticks 40, 80 and 120.
+// Drive at 50 m/s. The gates are at ticks 40, 80 and 120.
 // A tick in this fixture is one observation (four physics steps).
-fn lap(mut change: impl FnMut(u64, &mut Course, &mut Sample)) -> (u32, Option<u64>) {
+fn lap(change: impl FnMut(u64, &mut Course, &mut Sample)) -> (u32, Option<u64>) {
+    laps(1, change)[0]
+}
+
+fn laps(
+    count: u64,
+    mut change: impl FnMut(u64, &mut Course, &mut Sample),
+) -> Vec<(u32, Option<u64>)> {
+    let mut results = Vec::new();
     let mut clock = Clock::new([0.25, 0.5, 0.75], 80.).unwrap();
     let mut support = Support::default();
     let mut out = [Crossing::default(); 3];
-    for i in 0..=280 {
+    for i in 0..=120 + count * 160 {
         let mut road = Course {
             left: 4.,
             right: 4.,
@@ -32,16 +40,17 @@ fn lap(mut change: impl FnMut(u64, &mut Course, &mut Sample)) -> (u32, Option<u6
         assert_eq!(clock.eligible_at(s.serial), s.reason == 1);
         for &event in &out[..n] {
             if event.sector == 2 {
-                assert_eq!(i, 280);
+                assert_eq!(i, 280 + results.len() as u64 * 160);
                 assert_eq!(event.splits, [800, 400, 400]);
-                return (
+                results.push((
                     event.reason,
                     clock.lap_issue(event).map(|issue| issue.tick / 4),
-                );
+                ));
             }
         }
     }
-    panic!("Missing finish")
+    assert_eq!(results.len() as u64, count);
+    results
 }
 
 fn unload(road: &mut Course, count: usize) {
@@ -129,7 +138,7 @@ fn keep_the_first_low_sample_at_a_gate_or_a_discontinuity() {
 }
 
 #[test]
-fn keep_earlier_faults_and_do_not_carry_a_pending_interval_to_a_new_lap() {
+fn keep_earlier_faults() {
     for (first, reason) in [(130, 4), (145, 5), (156, 2)] {
         assert_eq!(
             lap(|i, road, _| {
@@ -147,14 +156,6 @@ fn keep_earlier_faults_and_do_not_carry_a_pending_interval_to_a_new_lap() {
             (reason, Some(first))
         );
     }
-    assert_eq!(
-        lap(|i, road, _| {
-            if (117..119).contains(&i) {
-                unload(road, 1);
-            }
-        }),
-        (1, None)
-    );
     assert_eq!(
         lap(|i, road, _| {
             if i == 120 {
@@ -177,4 +178,22 @@ fn check_the_whole_distance_between_supported_samples() {
         }
     });
     assert_eq!(result, (3, Some(170)));
+}
+
+#[test]
+fn close_a_pending_interval_at_the_finish_and_check_the_next_two_laps() {
+    // Sample 279 also belongs to the lap that starts at 280. Keep its
+    // original result, but do not carry the pending interval into that lap.
+    let results = laps(3, |i, road, _| {
+        if matches!(i, 278 | 279) {
+            unload(road, 1);
+        }
+    });
+    assert_eq!(results, [(3, Some(278)), (3, Some(279)), (1, None)]);
+    let recovered = laps(2, |i, road, _| {
+        if matches!(i, 277 | 278) {
+            unload(road, 1);
+        }
+    });
+    assert_eq!(recovered, [(1, None), (1, None)]);
 }
