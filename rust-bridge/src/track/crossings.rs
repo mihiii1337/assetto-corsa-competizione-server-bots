@@ -23,7 +23,8 @@ impl Measurements {
             }
             samples.sort_by(f64::total_cmp);
             let n = samples.len();
-            if samples[n - 1] - samples[0] > 0.0005 {
+            // Allow for rounding at the decimal limit on the unit interval.
+            if samples[n - 1] - samples[0] > 0.0005 + f64::EPSILON {
                 return Err(INVALID);
             }
             lines[i] = (samples[(n - 1) / 2] + samples[n / 2]) / 2.;
@@ -110,5 +111,39 @@ mod tests {
             data[0] = group;
             assert!(Measurements(data).lines().is_err());
         }
+    }
+    #[test]
+    fn accept_the_decimal_limit_and_reject_a_larger_range() {
+        let mut data = samples();
+        data[0] = vec![0.31, 0.3101, 0.3103, 0.3104, 0.3105];
+        assert!(Measurements(data.clone()).lines().is_ok());
+        data[0][4] += 1e-10;
+        assert!(Measurements(data).lines().is_err());
+    }
+
+    #[test]
+    fn read_optional_positions_from_the_scene_file() {
+        use crate::track::scene::Cache;
+        use serde_json::{from_value, json};
+        let mut profile = json!({
+            "identity": {"track":"test", "version":1, "build":"", "line":"",
+                "install":"", "packages":[], "checkpoints":[]},
+            "scene": {
+                "lane":{"cacheSHA256":"", "length":1., "flag78":0},
+                "routes":{}, "merge":{}, "pit_grid":[], "brakes":[],
+                "environment":{"trackArgs":[0,0,0,0], "trackParameters":[0,0,0,0,0,0,0], "engine":{}},
+                "surfaces":[], "models":{}
+            }
+        });
+        assert!(from_value::<Cache>(profile.clone())
+            .unwrap()
+            .timing_samples
+            .is_none());
+        profile["timingSamples"] = json!(samples());
+        let cache: Cache = from_value(profile).unwrap();
+        let lines = cache.timing_samples.unwrap().lines().unwrap();
+        let resolved = resolve([0.31, 0.67, 0.98], Some(lines)).unwrap();
+        assert_eq!(resolved[0], 0.3122);
+        assert_eq!(resolved[2], 0.9825);
     }
 }
