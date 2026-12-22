@@ -432,6 +432,69 @@ fn lap_sample_due(tick: u64) -> bool {
     tick.is_multiple_of(4)
 }
 
+// A heartbeat reports the time of the reply. The last completed physics step
+// can be hundreds of milliseconds old when the server assigns a new grid.
+fn heartbeat_stamp(epoch: f64, first: u64, elapsed: Duration) -> u32 {
+    let now = epoch + first as f64 * 2.5 + elapsed.as_secs_f64() * 1000.;
+    now.round_ties_even() as i64 as u32
+}
+
+// Do not send old positions while the field waits on the grid. The server
+// uses consecutive position timestamps to measure clock drift. A burst of
+// catch-up steps after a grid restore would distort that measurement.
+fn publish_position(
+    formation: Option<crate::schedule::Formation>,
+    mut assigned: impl Iterator<Item = bool>,
+    steps: u64,
+    elapsed: Duration,
+    silence: Duration,
+) -> bool {
+    // Keep the normal send interval within two physics steps of real time.
+    // Do not suppress all updates if a slow host cannot clear the backlog.
+    silence >= Duration::from_secs(1)
+        || elapsed.as_secs_f64() * 400. <= steps as f64 + 2.
+        || !formation.is_some_and(|f| (f.mode, f.command) == (1, 0))
+        || !assigned.all(|on_grid| on_grid)
+}
+
+#[test]
+fn wait_for_current_grid_positions_without_skipping_moving_cars() {
+    let publish = |phase, assigned, steps, ms, gap| {
+        let formation = crate::schedule::Formation::default().next(phase, 0., 1., 0.8, 0.);
+        publish_position(
+            formation,
+            [true, assigned].into_iter(),
+            steps,
+            Duration::from_millis(ms),
+            Duration::from_millis(gap),
+        )
+    };
+    assert!(publish(0, true, 400, 1000, 30));
+    assert!(!publish(0, true, 401, 1437, 437));
+    assert!(!publish(1, true, 490, 1467, 467));
+    assert!(publish(1, false, 490, 1467, 467));
+    assert!(publish(1, true, 600, 1505, 505));
+    assert!(publish(1, true, 700, 2000, 1000));
+    for phase in 2..=8 {
+        assert!(publish(phase, true, 401, 1437, 437));
+    }
+}
+
+#[test]
+fn heartbeat_uses_elapsed_time_during_grid_loading() {
+    let first = 960;
+    let start = 6000.;
+    let stamp = |ms| heartbeat_stamp(start, first, Duration::from_millis(ms));
+    assert_eq!(stamp(1000), 9400);
+    assert_eq!(stamp(1437), 9837);
+    assert_eq!(stamp(1450), 9850);
+    assert_eq!(
+        heartbeat_stamp(start, first + 580, Duration::ZERO),
+        stamp(1450)
+    );
+    assert_eq!(heartbeat_stamp(4294967295., 0, Duration::from_millis(2)), 1);
+}
+
 #[test]
 fn sample_after_four_completed_physics_steps() {
     let ticks: Vec<_> = (961..=1360).filter(|&t| lap_sample_due(t)).collect();
@@ -534,7 +597,8 @@ fn run(c: Config, data: &Path) -> io::Result<()> {
     let mut first = w.tick;
     let mut t0 = Instant::now();
     let mut last_poll = t0 - Duration::from_secs(1);
-    let mut last_send = last_poll;
+    let mut last_send_check = last_poll;
+    let mut last_position = last_poll;
     let mut last_info = last_poll;
     let mut since = t0;
     let mut window = first;
@@ -598,8 +662,8 @@ fn run(c: Config, data: &Path) -> io::Result<()> {
         }
         let network = Instant::now();
         let stamp = w.epoch.unwrap() + w.tick as f64 * 2.5;
-        let publish = now - last_send >= Duration::from_millis(30);
-        if w.tick.is_multiple_of(4) || publish {
+        let send_due = now - last_send_check >= Duration::from_millis(30);
+        if w.tick.is_multiple_of(4) || send_due {
             for n in lost.drain(..) {
                 if let Some(p) = peers.remove(&n) {
                     w.set_member(p.id, false).at("send disconnect")?;
@@ -611,7 +675,7 @@ fn run(c: Config, data: &Path) -> io::Result<()> {
             let primary = peers.keys().next().copied();
             for (&n, p) in peers.iter_mut() {
                 if let Err(e) = p.poll(
-                    stamp.round_ties_even() as i64 as u32,
+                    heartbeat_stamp(w.epoch.unwrap(), first, t0.elapsed()),
                     &mut buf,
                     Some(n) == primary,
                     &owned,
@@ -675,6 +739,14 @@ fn run(c: Config, data: &Path) -> io::Result<()> {
                 }
             }
         }
+        let publish = send_due
+            && publish_position(
+                w.formation,
+                peers.values().map(|p| w.grid_slots.contains_key(&p.id)),
+                w.tick - first,
+                t0.elapsed(),
+                last_position.elapsed(),
+            );
         for (&n, p) in peers.iter_mut() {
             if lap_sample_due(w.tick) && p.release.is_none() {
                 let mut out = [Crossing::default(); 3];
@@ -720,7 +792,10 @@ fn run(c: Config, data: &Path) -> io::Result<()> {
             }
         }
         if publish {
-            last_send = now;
+            last_position = Instant::now();
+        }
+        if send_due {
+            last_send_check = now;
         }
         report.measure("timingAndSend", send);
     }

@@ -62,7 +62,7 @@ impl Recovery {
             assert_eq!(self.monitor.errors, 0, "Cannot check a stopped race car");
         }
         // The worker checks motion every 30 ms, after it checks the starter.
-        if tick >= green && tick % 12 == 0 {
+        if tick >= green && tick.is_multiple_of(12) {
             assert_eq!(laps.len(), self.cars.len());
             for ((number, id, motion), lap) in self.cars.iter_mut().zip(laps) {
                 motion.update(
