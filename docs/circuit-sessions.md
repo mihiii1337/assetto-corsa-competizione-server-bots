@@ -199,7 +199,7 @@ If the local race ends first, the app waits up to two seconds for the result. It
 
 ### Find the cause of a group stop
 
-For **Native Engine**, open `data/native-stops` next to the application. Sort the files by the time of the last change. Open the newest JSON file. The app keeps up to eight records. Each record uses at most 1,024 bytes.
+For **Native Engine** in **Server Bots.exe**, open `data/native-stops` next to the application. For **Circuit Sessions.exe**, open `data/independent/native-stops`. Sort the files by the time of the last change. Open the newest JSON file. Each app keeps up to eight records. Each record uses at most 1,024 bytes.
 
 | `last.reason` | Meaning |
 |---|---|
@@ -210,7 +210,9 @@ For **Native Engine**, open `data/native-stops` next to the application. Sort th
 | `confirmed-finish` | The server sent a matching result. |
 | `local-deadline` | The local race clock expired. The worker did not get a matching result. |
 
-`startedUnixMs` gives the start time in milliseconds since the Unix epoch. `elapsedMs` includes setup. The `last` object gives the session, phase, simulation tick and number of active connections before shutdown. One tick is 2.5 ms. `heartbeatTimeouts` counts the UDP heartbeat timeouts that the worker detected during the run. A timeout cannot identify where the signal was lost.
+`startedUnixMs` gives the start time in milliseconds since the Unix epoch. `elapsedMs` includes setup. The `last` object gives the session, phase, simulation tick and number of active connections before shutdown. One tick is 2.5 ms.
+
+`heartbeatTimeouts` counts timeouts after a car receives its first UDP heartbeat. If a car receives no initial heartbeat, the worker reports a startup error. This error does not increase the count. A timeout cannot identify where the signal was lost.
 
 For a race, compare `firstDeadlineMs` and `extendedDeadlineMs`. Both use milliseconds from the local race start. A null value means that the worker did not record that deadline. Only a matching result sets `serverResults` to true.
 
