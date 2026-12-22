@@ -39,6 +39,7 @@ fn car(slot: u8, kind: u8) -> (Peer, Server) {
         },
         grid: None,
         schedule: Some((Schedule::decode(&frame).unwrap(), frame)),
+        received_clock: false,
         pit_ended: false,
         sequence: 0,
         results: None,
@@ -595,20 +596,27 @@ fn keep_fifteen_cars_until_the_result_in_extended_overtime() {
                     send_frame(server, &clock(6000.));
                 }
             }
-            2 if row["phase"] == "flag" && tick >= 2000 => {
+            // This early change stays in the clock cache until the next
+            // message. It must not become valid when the flag falls.
+            2 if row["phase"] == "green" => {
                 for server in servers {
                     send_frame(server, &clock(7000.));
                 }
             }
-            // The initial clock expires at tick 2400. Send the order only
-            // after the group has advanced beyond that point.
-            3 if tick > 2400 => {
+            3 if row["phase"] == "flag" && tick >= 2200 => {
+                for server in servers {
+                    send_frame(server, &clock(7500.));
+                }
+            }
+            // The first deadline is tick 2400. The rejected deadline is
+            // tick 2800. Only the new message permits a later tick.
+            4 if tick > 2800 => {
                 assert_eq!(row["phase"], "flag");
                 assert_eq!(row["connected"], 15);
                 let order: Vec<_> = (71..=85).rev().collect();
                 send_frame(&mut servers[0], &race_results(&order));
             }
-            4 if row["serverResults"] == true => {
+            5 if row["serverResults"] == true => {
                 assert_eq!(row["cars"].as_array().unwrap().len(), 15);
                 assert_eq!(row["cars"][0]["number"], 85);
                 assert_eq!(row["connected"], 0);
@@ -619,7 +627,7 @@ fn keep_fifteen_cars_until_the_result_in_extended_overtime() {
         false
     })
     .unwrap();
-    assert_eq!(stage, 5);
+    assert_eq!(stage, 6);
 }
 
 #[test]

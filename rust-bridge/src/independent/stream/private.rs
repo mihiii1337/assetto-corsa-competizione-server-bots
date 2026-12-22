@@ -175,6 +175,14 @@ impl PrivateSession {
         let mut waiting = None;
         report(json!({"phase":"Waiting for the server clock","connected":peers.len()}));
         while !stop.load(Ordering::Relaxed) {
+            // For the last batch, wait before reading the sockets. Otherwise
+            // a new deadline can arrive during the wait and go unread when
+            // the local clock stops. Both waits use the same absolute time.
+            if let Some(Active::Race(worker)) = field.as_ref() {
+                if let Some(at) = state.final_poll_at(worker.session.closing.as_ref()) {
+                    thread::sleep(at.saturating_duration_since(Instant::now()));
+                }
+            }
             let heartbeat = Instant::now() >= ping;
             let mut ready = true;
             let ended = state.finished && state.kind == 10;
@@ -243,7 +251,7 @@ impl PrivateSession {
                 break;
             }
             let advancing = cmd["op"] == "advance";
-            if advancing {
+            if advancing && peers[0].received_clock {
                 if let (Some(Active::Race(worker)), Some((clock, _))) =
                     (field.as_mut(), peers[0].schedule.as_ref())
                 {
@@ -344,6 +352,16 @@ struct Run {
     grid: Option<Vec<u8>>,
 }
 impl Run {
+    fn next_batch_at(&self) -> Instant {
+        self.origin.unwrap() + Duration::from_millis((self.tick + 12) * 5 / 2)
+    }
+
+    fn final_poll_at(&self, closing: Option<&Closing>) -> Option<Instant> {
+        let closing = closing?;
+        (!self.finished && closing.phase(self.tick + 12) == Some("ended"))
+            .then(|| self.next_batch_at())
+    }
+
     // The server can close overtime before the local deadline. Use its
     // final standings, including the positions of cars from other groups.
     // Do not replay lap or motion events on this last notification.
@@ -513,7 +531,7 @@ impl Run {
                 ));
             }
         }
-        let target = self.origin.unwrap() + Duration::from_millis((self.tick + 12) * 5 / 2);
+        let target = self.next_batch_at();
         if target.elapsed() > Duration::from_secs(2) {
             return Err(io::Error::other(
                 "The field is more than two seconds behind the server.",
@@ -627,6 +645,28 @@ mod trials {
             pits.advance_with_traffic(1, 100, None).unwrap();
             assert_ne!(pits.field.cars()[0].motion.center, before);
         }
+    }
+
+    #[test]
+    fn poll_at_the_deadline_before_the_last_batch_even_for_a_partial_batch() {
+        let origin = Instant::now();
+        let mut run = Run {
+            origin: Some(origin),
+            tick: 2376,
+            ..Run::default()
+        };
+        let due = origin + Duration::from_secs(6);
+        let full = Closing::with_times(3200., 4000., 6000., true).unwrap();
+        let mut short = Closing::with_times(3200., 4000., 5990., true).unwrap();
+        assert!(run.final_poll_at(Some(&short)).is_none());
+        run.tick += 12;
+        assert_eq!(run.final_poll_at(Some(&short)), Some(due));
+        assert_eq!(run.final_poll_at(Some(&full)), Some(due));
+        assert_eq!(run.next_batch_at(), due);
+        short.extend_end(7000.);
+        assert!(run.final_poll_at(Some(&short)).is_none());
+        run.finished = true;
+        assert!(run.final_poll_at(Some(&full)).is_none());
     }
 
     #[test]

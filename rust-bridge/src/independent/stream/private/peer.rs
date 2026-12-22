@@ -74,6 +74,7 @@ pub(super) struct Peer {
     pub plan: StartPlan,
     pub grid: Option<Vec<u8>>,
     pub schedule: Option<(Schedule, Vec<u8>)>,
+    pub received_clock: bool,
     pub pit_ended: bool,
     pub sequence: u8,
     pub results: Option<(u8, Vec<crate::roster::RaceRow>)>,
@@ -210,6 +211,7 @@ impl Peer {
             plan,
             grid: None,
             schedule: None,
+            received_clock: false,
             pit_ended: false,
             sequence: 0,
             results: None,
@@ -237,6 +239,9 @@ impl Peer {
         origin: Instant,
         mut outside: Option<&mut Outside>,
     ) -> io::Result<bool> {
+        // Only this poll can authorize a change to the overtime deadline.
+        // The cached schedule also serves other purposes between polls.
+        self.received_clock = false;
         // Registration resets the server clock estimator. Stop retries
         // after the first heartbeat. Reply to each later heartbeat below.
         if ping && self.heartbeat.last.is_none() {
@@ -305,6 +310,7 @@ impl Peer {
                         self.pit_ended = false;
                     }
                     self.schedule = (clock.present != 0).then_some((clock, frame));
+                    self.received_clock = self.schedule.is_some();
                 }
                 Err(mpsc::TryRecvError::Empty) => break,
                 Err(_) => {
