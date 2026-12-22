@@ -1,4 +1,4 @@
-//! Keep the cause of a track limit report for offline tests only.
+//! Keep the first failed limit check without changing the lap verdict.
 use crate::clock::{Clock, Crossing, LapIssue};
 
 type Reading = (u64, &'static str);
@@ -33,7 +33,7 @@ impl History {
     pub(super) fn describe(&self, mut issue: LapIssue) -> LapIssue {
         if let Some((tick, reason)) = self.finished {
             if issue.tick == tick && issue.reason == "Track limits" {
-                issue.reason = reason;
+                issue.limit_check = Some(reason);
             }
         }
         issue
@@ -67,9 +67,34 @@ fn match_the_first_limit_on_both_sides_of_the_finish() {
             if let Some(issue) = clock.lap_issue(event) {
                 assert_eq!(event.reason, 4);
                 assert_eq!(issue.reason, "Track limits");
-                reports.push((issue.tick, log.describe(issue).reason));
+                let detail = log.describe(issue);
+                let record = serde_json::to_value(detail).unwrap();
+                assert_eq!(record["reason"], "Track limits");
+                assert_eq!(record["limitCheck"], detail.limit_check.unwrap());
+                assert_eq!(record["tick"], issue.tick);
+                reports.push((issue.tick, detail.limit_check.unwrap()));
             }
         }
     }
     assert_eq!(reports, [(1004, "width"), (1999, "contact")]);
+}
+
+#[test]
+fn omit_the_detail_when_the_step_or_reason_does_not_match() {
+    let log = History {
+        finished: Some((400, "width")),
+        ..History::default()
+    };
+    for (reason, tick) in [("Track limits", 401), ("Pit surface", 400)] {
+        let issue = LapIssue {
+            tick,
+            reason,
+            limit_check: None,
+            track_fraction: 0.25,
+            gap_ms: None,
+        };
+        let record = serde_json::to_value(log.describe(issue)).unwrap();
+        assert_eq!(record["reason"], reason);
+        assert!(record.get("limitCheck").is_none());
+    }
 }

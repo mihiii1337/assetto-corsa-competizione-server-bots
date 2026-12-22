@@ -30,6 +30,14 @@ const VERSION: &str = env!("CARGO_PKG_VERSION");
 fn lap_detail(car: &serde_json::Value) -> Option<String> {
     let issue = &car["lastMeasuredLap"]["issue"];
     let reason = issue["reason"].as_str()?;
+    let reason = if reason == "Track limits" {
+        issue["limitCheck"]
+            .as_str()
+            .filter(|s| !s.is_empty())
+            .unwrap_or(reason)
+    } else {
+        reason
+    };
     let fraction = issue["trackFraction"]
         .as_f64()
         .filter(|f| (0.0..=1.0).contains(f))?;
@@ -856,6 +864,13 @@ mod tests {
         assert_eq!(lap_detail(&car), None);
         car["lastMeasuredLap"]["issue"] = json!({"reason":"Track limits", "trackFraction":0.321});
         assert_eq!(lap_detail(&car).as_deref(), Some("Track limits at 32.1%"));
+        car["lastMeasuredLap"]["issue"]["limitCheck"] = json!("Outside the measured width");
+        assert_eq!(
+            lap_detail(&car).as_deref(),
+            Some("Outside the measured width at 32.1%")
+        );
+        car["lastMeasuredLap"]["issue"]["reason"] = json!("Pit surface");
+        assert_eq!(lap_detail(&car).as_deref(), Some("Pit surface at 32.1%"));
         car["lastMeasuredLap"]["issue"] =
             json!({"reason":"Timing gap", "trackFraction":0.0, "gapMs":30.0});
         assert_eq!(
@@ -875,7 +890,8 @@ mod tests {
             "displayNumberByRaceNumber":{"999":998},
             "lapTimingDiagnostics":{"cars":{"999":{
                 "lastMeasuredLap":{"lapMs":123456,"issue":{
-                    "reason":"Fewer than two loaded tyres","trackFraction":0.999
+                    "reason":"Track limits","trackFraction":0.999,
+                    "limitCheck":"Fewer than two loaded tyres on the road"
                 }},
                 "lastMeasuredVerdict":["Non-best"],
                 "completeMeasuredLaps":3
@@ -900,7 +916,8 @@ mod tests {
                 if let egui::Shape::Text(t) = clipped.shape {
                     let rect = egui::Rect::from_min_size(t.pos, t.galley.size());
                     assert!(clipped.clip_rect.expand(1.).contains_rect(rect), "{rect:?}");
-                    checked |= t.galley.text() == "Fewer than two loaded tyres at 99.9%";
+                    checked |=
+                        t.galley.text() == "Fewer than two loaded tyres on the road at 99.9%";
                 }
             }
         }

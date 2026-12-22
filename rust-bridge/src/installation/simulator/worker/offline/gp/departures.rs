@@ -70,11 +70,19 @@ impl Departure {
                 if let Some(issue) = world.lap_issue(self.id, event) {
                     eprintln!(
                         "Car #{}: {} at {:.6}, step {}",
-                        self.number, issue.reason, issue.track_fraction, issue.tick
+                        self.number,
+                        issue.limit_check.unwrap_or(issue.reason),
+                        issue.track_fraction,
+                        issue.tick
                     );
                 }
             }
-            self.laps.sample(self.number, self.on_track, world.lap_start(self.id), &events[..count]);
+            self.laps.sample(
+                self.number,
+                self.on_track,
+                world.lap_start(self.id),
+                &events[..count],
+            );
         }
         if !elapsed.is_multiple_of(40) {
             return;

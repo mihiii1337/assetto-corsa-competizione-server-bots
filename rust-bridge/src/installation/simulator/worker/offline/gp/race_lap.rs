@@ -22,7 +22,9 @@ impl Lap {
             if let Some(issue) = self.finish.and_then(|event| world.lap_issue(id, event)) {
                 eprintln!(
                     "Car {id}: {} at {:.6}, step {}",
-                    issue.reason, issue.track_fraction, issue.tick
+                    issue.limit_check.unwrap_or(issue.reason),
+                    issue.track_fraction,
+                    issue.tick
                 );
             }
         }
