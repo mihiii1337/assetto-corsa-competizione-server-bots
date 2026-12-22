@@ -38,15 +38,57 @@ fn outside_width(s: &Course) -> bool {
     s.offset <= -s.left || s.offset >= s.right
 }
 
+impl Material {
+    fn is_road(self) -> bool {
+        self.address != 0 && self.category == 1 && self.course == 1 && self.pit == 0
+    }
+}
+
 impl Course {
+    fn valid_width(&self) -> bool {
+        self.left.is_finite()
+            && self.right.is_finite()
+            && self.offset.is_finite()
+            && self.left.min(self.right) > 0.
+    }
+
+    fn clear_of_edges(&self) -> bool {
+        self.left + self.offset >= 2. && self.right - self.offset >= 2.
+    }
+
     pub(crate) fn inside_road(&self) -> bool {
         matches!(self.reason, 1 | 3)
-            && self.left + self.offset >= 2.
-            && self.right - self.offset >= 2.
-            && self.wheels.iter().all(|wheel| {
-                let m = wheel.material;
-                m.address != 0 && m.category == 1 && m.course == 1 && m.pit == 0
-            })
+            && self.clear_of_edges()
+            && self.wheels.iter().all(|wheel| wheel.material.is_road())
+    }
+
+    pub(crate) fn loaded_materials(&self) -> Option<[u64; 4]> {
+        self.wheels
+            .iter()
+            .all(|wheel| wheel.load.is_finite() && wheel.load > 0.)
+            .then(|| self.wheels.map(|wheel| wheel.material.address))
+    }
+
+    // A null contact is distinct from an unknown material or a failed read.
+    // Only a complete observation reaches verdict() and sets has_evidence.
+    pub(crate) fn one_absent_contact(&self, before: [u64; 4]) -> bool {
+        if self.has_evidence == 0
+            || !self.valid_width()
+            || !self.clear_of_edges()
+            || self.loaded_materials().is_none()
+        {
+            return false;
+        }
+        let mut absent = 0;
+        for (wheel, expected) in self.wheels.iter().zip(before) {
+            let m = wheel.material;
+            if m.address == 0 && m.category == 0 && m.course == 0 && m.pit == 0 {
+                absent += 1;
+            } else if !m.is_road() || m.address != expected {
+                return false;
+            }
+        }
+        absent == 1
     }
 
     pub(crate) fn has_load(&self) -> bool {
@@ -67,7 +109,7 @@ impl Course {
 }
 
 fn verdict(s: &Course) -> u32 {
-    if ![s.offset, s.left, s.right].iter().all(|v| v.is_finite()) || s.left.min(s.right) <= 0. {
+    if !s.valid_width() {
         return 2;
     }
     if outside_width(s) {
