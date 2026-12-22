@@ -525,8 +525,7 @@ impl Garage {
     }
 
     fn desk_body(&mut self, ui: &mut Ui) {
-        let mut busy = self.circuits.running() || self.worker.is_some() || self.quitting;
-        let mut setup = false;
+        let busy = self.circuits.running() || self.worker.is_some() || self.quitting;
         if ui.ctx().screen_rect().height() >= 640. {
             ui.horizontal(|ui| {
                 ui.label(RichText::new("Session setup").size(26.).strong());
@@ -551,7 +550,7 @@ impl Garage {
                     &mut cells[1],
                     true,
                     game,
-                    "Installed game   /   Offline setup",
+                    "Installed game   /   Check at start",
                 ) {
                     game = true;
                 }
@@ -561,7 +560,7 @@ impl Garage {
                     self.passwords = Passwords::default();
                     self.feedback("", false);
                     if game {
-                        setup = true;
+                        discovery::detect(&mut self.prefs);
                         if let Some(track) = Track::from_id(&self.circuits.track) {
                             if track != self.prefs.track {
                                 self.state = serde_json::Value::Null;
@@ -585,8 +584,8 @@ impl Garage {
         if let Some(id) = self.circuit_banner(ui, &id, busy) {
             if game {
                 if let Some(track) = Track::from_id(&id) {
-                    setup = true;
                     self.prefs.track = track;
+                    discovery::detect(&mut self.prefs);
                     self.state = serde_json::Value::Null;
                     self.last_run = None;
                     self.feedback("", false);
@@ -596,10 +595,6 @@ impl Garage {
             }
         }
         ui.add_space(5.);
-        if setup && !busy && self.state["phase"] != "profile-ready" {
-            self.check_installation();
-            busy = self.worker.is_some();
-        }
         let game_status = (game && !busy).then(|| discovery::status(&self.prefs));
         frame(WHITE, 17)
             .stroke(Stroke::new(1_f32, LINE))
@@ -611,6 +606,8 @@ impl Garage {
                         let status = if game {
                             if self.checking {
                                 "Testing offline"
+                            } else if busy && self.state["phase"] != "driving" {
+                                "Starting"
                             } else if busy {
                                 "Session in progress"
                             } else if game_status == Some(discovery::Status::Found)
@@ -671,9 +668,7 @@ impl Garage {
                         });
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                             if game {
-                                if game_status != Some(discovery::Status::Found)
-                                    || self.state["setupFailed"] == true
-                                {
+                                if game_status != Some(discovery::Status::Found) {
                                     if primary(ui, "Set up game") {
                                         self.page = Page::Setup;
                                     }
@@ -806,6 +801,63 @@ impl Garage {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn select_game_engine_and_change_circuit_without_starting_setup() {
+        let ctx = egui::Context::default();
+        let logo = ctx.load_texture(
+            "test",
+            egui::ColorImage::new([1, 1], WHITE),
+            Default::default(),
+        );
+        // A request to run the offline check would open Setup for this path.
+        let prefs = Preferences {
+            game_engine: false,
+            game: "missing-game-for-selection-test".into(),
+            ..Default::default()
+        };
+        let mut app = Garage::from_settings(prefs, None, logo);
+        app.page = Page::Session;
+        let mut draw = |events| {
+            ctx.run(
+                egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1100., 850.))),
+                    events,
+                    ..Default::default()
+                },
+                |ctx| app.desk_page(ctx),
+            )
+        };
+        draw(vec![]);
+        // The next circuit button is below the circuit number.
+        for (label, dy) in [("Game Engine", 0.), (" / 25", 37.)] {
+            let pos = draw(vec![])
+                .shapes
+                .into_iter()
+                .find_map(|s| match s.shape {
+                    egui::Shape::Text(t) if t.galley.text().ends_with(label) => {
+                        Some(t.pos + t.galley.size() * 0.5 + vec2(0., dy))
+                    }
+                    _ => None,
+                })
+                .expect("Session control");
+            for pressed in [true, false] {
+                draw(vec![
+                    egui::Event::PointerMoved(pos),
+                    egui::Event::PointerButton {
+                        pos,
+                        button: egui::PointerButton::Primary,
+                        pressed,
+                        modifiers: egui::Modifiers::NONE,
+                    },
+                ]);
+            }
+        }
+        assert!(app.prefs.game_engine && app.desk.game);
+        assert_ne!(app.prefs.track, Track::Misano);
+        assert!(app.page == Page::Session);
+        assert!(!app.checking && app.worker.is_none() && app.last_run.is_none());
+    }
 
     #[test]
     fn each_circuit_has_a_location_and_an_ordered_menu_entry() {

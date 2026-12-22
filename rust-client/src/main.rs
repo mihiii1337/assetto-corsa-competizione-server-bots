@@ -27,6 +27,33 @@ use std::{
 const TITLE: &str = "Assetto Corsa Competizione Server Bots";
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 
+fn load_message(state: &serde_json::Value) -> String {
+    match state["phase"].as_str().unwrap_or_default() {
+        "preparing-game" => "Preparing local session files…",
+        "checking-track" => "Checking the installation and circuit…",
+        "loading-world" => match state["stage"].as_str().unwrap_or_default() {
+            "grid" => "Reading the starting grid…",
+            "engine" => "Starting the Game Engine…",
+            "circuit" => "Loading the circuit and road surfaces…",
+            "cars" => {
+                if let (Some(current), Some(total)) =
+                    (state["car"].as_u64(), state["total"].as_u64())
+                {
+                    return format!("Preparing simulation car {current} of {total}…");
+                }
+                "Preparing the cars…"
+            }
+            "field" => "Preparing the pit boxes and timing lines…",
+            "physics" => "Starting the physics engine…",
+            _ => "Loading the circuit…",
+        },
+        "physics-preflight" => "Checking the physics rate with 24 cars…",
+        "driving" => "Waiting for the first driver update…",
+        _ => "Preparing the session…",
+    }
+    .to_owned()
+}
+
 fn lap_detail(car: &serde_json::Value) -> Option<String> {
     let issue = &car["lastMeasuredLap"]["issue"];
     let reason = issue["reason"].as_str()?;
@@ -297,6 +324,13 @@ impl Garage {
             Err(e) => (Preferences::default(), Some(settings_error(e).to_string())),
         };
         discovery::detect(&mut prefs);
+        Self::from_settings(prefs, settings_warning, logo)
+    }
+    fn from_settings(
+        prefs: Preferences,
+        settings_warning: Option<String>,
+        logo: egui::TextureHandle,
+    ) -> Self {
         Self {
             desk: cockpit::Desk::new(prefs.game_engine),
             page: if env::args_os().nth(1).is_some_and(|arg| arg == "--circuits") {
@@ -417,7 +451,6 @@ impl Garage {
                 if check {
                     discovery::detect(&mut self.prefs);
                     if !self.quitting && (!s.success() || self.state["phase"] != "profile-ready") {
-                        self.state["setupFailed"] = true.into();
                         self.page = Page::Setup;
                     }
                 }
@@ -523,18 +556,23 @@ impl Garage {
         if busy && nums.is_some_and(|a| !a.is_empty()) {
             roster(ui, &self.state, nums.unwrap());
         } else {
-            frame(Color32::WHITE,14).stroke(Stroke::new(1.0_f32,LINE)).show(ui,|ui|{
-            ui.set_min_width(ui.available_width());caption(ui,if busy{"Waiting for the first driver update…"}else{"Connected bots and their lap times appear here when a session is running."});});
+            frame(Color32::WHITE, 14).stroke(Stroke::new(1.0_f32, LINE)).show(ui, |ui| {
+                ui.set_min_width(ui.available_width());
+                if busy {
+                    ui.horizontal(|ui| {
+                        ui.spinner();
+                        caption(ui, &load_message(&self.state));
+                    });
+                } else {
+                    caption(ui, "Connected bots and their lap times appear here when a session is running.");
+                }
+            });
         }
     }
-    fn check_installation(&mut self) {
+    fn select_game(&mut self) {
         self.desk.game = true;
         self.prefs.game_engine = true;
         self.passwords = Passwords::default();
-        self.state = serde_json::Value::Null;
-        self.last_run = None;
-        discovery::detect(&mut self.prefs);
-        self.launch(true);
     }
     fn setup_card(&mut self, ui: &mut egui::Ui) {
         let busy = self.worker.is_some();
@@ -545,7 +583,7 @@ impl Garage {
             self.feedback(bootstrap::INVALID_INDEX, true);
             return;
         };
-        let mut check = before != self.prefs.track;
+        let mut changed = before != self.prefs.track;
         ui.add_space(6.);
         caption(
             ui,
@@ -562,13 +600,12 @@ impl Garage {
                     )
                     .changed()
                 {
-                    self.state = serde_json::Value::Null;
-                    self.feedback("", false);
+                    changed = true;
                 }
                 if smallbtn(ui, "Select game folder") {
                     if let Some(dir) = rfd::FileDialog::new().pick_folder() {
                         self.prefs.game = bootstrap::executable(&dir).display().to_string();
-                        check = true;
+                        changed = true;
                     }
                 }
                 if smallbtn(ui, "Select EXE") {
@@ -577,45 +614,20 @@ impl Garage {
                         .pick_file()
                     {
                         self.prefs.game = p.display().to_string();
-                        check = true;
+                        changed = true;
                     }
                 }
             });
-            ui.add_space(6.);
-            ui.horizontal(|ui| {
-                if primary(ui, "Run setup") {
-                    check = true;
-                }
-                caption(
-                    ui,
-                    "Check local files and run 24 cars offline. This can take a minute.",
-                );
-            });
         });
+        ui.add_space(6.);
         if busy && self.checking {
             ui.horizontal(|ui| {
                 ui.spinner();
-                ui.label(match self.state["phase"].as_str().unwrap_or_default() {
-                    "preparing-game" => "Preparing local session files…",
-                    "checking-track" => "Checking the installation and circuit…",
-                    _ => "Loading the Game Engine and checking the physics rate…",
-                });
+                ui.label(load_message(&self.state));
                 if smallbtn(ui, "Cancel") {
                     self.stop();
                 }
             });
-        } else if !busy
-            && !self.issue
-            && self.state["phase"] == "profile-ready"
-            && primary(ui, "Go to session")
-        {
-            self.page = Page::Session;
-        } else if !busy && self.issue && smallbtn(ui, "Use Native Engine") {
-            self.desk.game = false;
-            self.prefs.game_engine = false;
-            self.circuits.select(self.prefs.track.id().to_owned());
-            self.page = Page::Session;
-            self.feedback("", false);
         }
         ui.add_space(8.);
         caption(
@@ -628,14 +640,43 @@ impl Garage {
         );
         ui.add_enabled_ui(!busy, |ui| {
             ui.collapsing("Advanced", |ui| {
-                self.advanced_setup(ui, &mut check, embedded)
+                self.advanced_setup(ui, &mut changed, embedded)
             });
         });
-        if check && !busy {
-            self.check_installation();
+        if busy {
+            return;
+        }
+        if changed {
+            self.state = serde_json::Value::Null;
+            self.last_run = None;
+            self.feedback("", false);
+        }
+        ui.add_space(6.);
+        let status = discovery::status(&self.prefs);
+        if let Some(message) = status.problem(self.prefs.track) {
+            caption(ui, &message);
+        } else {
+            ui.horizontal_wrapped(|ui| {
+                if primary(ui, "Go to session") {
+                    self.select_game();
+                    self.page = Page::Session;
+                }
+                if smallbtn(ui, "Run setup") {
+                    self.select_game();
+                    self.launch(true);
+                }
+            });
+            caption(ui, "Select Start bots to check the physics and connect. Select Run setup for a separate offline test.");
+        }
+        if (self.issue || status != discovery::Status::Found) && smallbtn(ui, "Use Native Engine") {
+            self.desk.game = false;
+            self.prefs.game_engine = false;
+            self.circuits.select(self.prefs.track.id().to_owned());
+            self.page = Page::Session;
+            self.feedback("", false);
         }
     }
-    fn advanced_setup(&mut self, ui: &mut egui::Ui, check: &mut bool, embedded: bool) {
+    fn advanced_setup(&mut self, ui: &mut egui::Ui, changed: &mut bool, embedded: bool) {
         if !embedded {
             caption(ui, &format!("Put the profile in data/profiles/{}/ for automatic setup or select the folder that contains drivers.private.json.", self.prefs.track.id()));
             ui.horizontal(|ui| {
@@ -644,18 +685,18 @@ impl Garage {
                     .add(egui::TextEdit::singleline(self.prefs.folder_mut()).desired_width(w))
                     .changed()
                 {
-                    self.state = serde_json::Value::Null;
-                    self.feedback("", false);
+                    *changed = true;
                 }
                 if smallbtn(ui, "Choose folder") {
                     if let Some(p) = rfd::FileDialog::new().pick_folder() {
                         *self.prefs.folder_mut() = p.display().to_string();
-                        *check = true;
+                        *changed = true;
                     }
                 }
                 if smallbtn(ui, "Auto") {
                     self.prefs.folder_mut().clear();
-                    *check = true;
+                    discovery::detect(&mut self.prefs);
+                    *changed = true;
                 }
             });
         }
@@ -768,7 +809,7 @@ impl eframe::App for Garage {
                     .auto_shrink([false, false])
                     .show(ui, |ui| {
                         title(ui,"Game setup");
-                        caption(ui,"Select your installation. The app checks the selected circuit automatically.");
+                        caption(ui,"Select your installation. Start bots checks the selected circuit before you connect.");
                         ui.add_space(6.);
                         self.setup(ui);
                         if !self.note.is_empty() {
@@ -922,6 +963,22 @@ mod tests {
             }
         }
         assert!(checked);
+    }
+
+    #[test]
+    fn show_the_current_start_step_before_any_driver_connects() {
+        use serde_json::json;
+        let message =
+            load_message(&json!({"phase":"loading-world","stage":"cars","car":7,"total":24}));
+        assert_eq!(message, "Preparing simulation car 7 of 24…");
+        assert_eq!(
+            load_message(&json!({"phase":"loading-world"})),
+            "Loading the circuit…"
+        );
+        assert_eq!(
+            load_message(&json!({"phase":"physics-preflight"})),
+            "Checking the physics rate with 24 cars…"
+        );
     }
 
     #[test]

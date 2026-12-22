@@ -48,9 +48,13 @@ Stop the bots before you change the engine or circuit. See [session settings, dr
 
 The v0.1.1 Windows ZIP includes a minimized reference cache in `Server Bots.exe` for Misano and experimental Nürburgring GP. You do not need a separate profile folder. Your game installation supplies the executable and racing line. Tests used game version 1.10.4.
 
-1. On **Session**, select **Game Engine** and the circuit. If the app finds your installation, it starts the check automatically.
-2. If necessary, open **Game setup**. Use **Select game folder** to open the folder that contains `AC2`.
-3. Wait for the offline check. The app loads 24 cars and measures the physics rate. It reads the built-in data in memory. It does not create a profile folder or connect to a server. When the check passes, select **Go to session**.
+1. On **Session**, select **Game Engine** and the circuit. The app looks for the local files.
+2. If necessary, open **Game setup**. Use **Select game folder** to open the folder that contains `AC2`. Select **Go to session**.
+3. Check the server settings and select **Start bots**. The app loads the circuit and prepares 24 simulation cars. It measures the physics rate before it connects the selected number of bots. **Drivers** shows the current step.
+
+To test the installation without a server connection, select **Game setup** and **Run setup**. This optional test closes the simulation when it finishes. **Start bots** loads the simulation again. Skip the separate test if you want to connect now.
+
+The v0.1.1 download also runs the offline test when you select the engine or circuit. The steps above apply to the current source.
 
 If you build from source, supply your own records for [Misano](BUILDING.md#existing-misano-profiles) or [Nürburgring GP](docs/gp-profile.md). Under **Advanced**, use **Choose folder** to select the records for that circuit. You can also [include both sets in a private build](BUILDING.md#build-with-local-game-engine-data).
 
