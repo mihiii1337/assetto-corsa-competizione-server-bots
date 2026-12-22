@@ -440,11 +440,13 @@ fn run(c: Config, data: &Path) -> io::Result<()> {
     {
         return Err(err("Driver profile does not match the scene"));
     }
+    let mut preflight = crate::installation::simulator::preflight::Preflight::default();
     for id in w.models.keys().copied().collect::<Vec<_>>() {
         if stop() {
             return finish(c.track);
         }
-        w.construct_driver(id).at("driver construction")?;
+        w.build_driver(id, Some(&mut preflight))
+            .at("driver construction")?;
     }
     w.restore_field(&c.profile.rolling).at("field restore")?;
     w.profile_garages(&c.profile.baseline, &c.profile.early)
@@ -473,6 +475,7 @@ fn run(c: Config, data: &Path) -> io::Result<()> {
             json!({"phase":"insufficient-physics-rate","measuredHz":hz,"requiredHz":400}),
         );
     }
+    preflight.finish(&mut w).at("prepare session drivers")?;
     // Finish before creating the session command queue or opening a socket.
     let Some(session) = session else {
         return status(
@@ -483,9 +486,6 @@ fn run(c: Config, data: &Path) -> io::Result<()> {
             }),
         );
     };
-    for &(id, _) in ids.values() {
-        w.set_member(id, false).at("suspend driver")?
-    }
     let mut order = c.profile.departures.clone();
     order.sort_by(|a, b| a.2.total_cmp(&b.2));
     let mut control = Control {

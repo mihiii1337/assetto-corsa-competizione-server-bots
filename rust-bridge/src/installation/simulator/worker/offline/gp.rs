@@ -55,9 +55,10 @@ fn cold_world(root: &Path, track: Circuit) -> Box<Simulator> {
         .expect("Load the measured scene");
     let ids: Vec<_> = world.models.keys().copied().collect();
     assert_eq!(ids.len(), FIELD);
+    let mut preflight = crate::installation::simulator::preflight::Preflight::default();
     for &id in &ids {
         world
-            .construct_driver(id)
+            .build_driver(id, Some(&mut preflight))
             .unwrap_or_else(|code| panic!("Cannot construct driver {id}: {code}"));
     }
     world
@@ -88,11 +89,9 @@ fn cold_world(root: &Path, track: Circuit) -> Box<Simulator> {
         "{track:?} preflight with {FIELD} cars reached {:.1} Hz",
         800. / start.elapsed().as_secs_f64()
     );
-    for id in ids {
-        world
-            .set_member(id, false)
-            .expect("Suspend the rolling field");
-    }
+    preflight
+        .finish(&mut world)
+        .expect("Prepare session drivers");
     world
 }
 

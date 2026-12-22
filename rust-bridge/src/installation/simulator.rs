@@ -9,6 +9,7 @@ mod adapters;
 mod checkpoint;
 mod grid;
 mod membership;
+mod preflight;
 mod timing;
 mod traffic;
 pub(super) mod worker;
@@ -197,6 +198,13 @@ impl Simulator {
         Ok(())
     }
     pub(super) fn construct_driver(&mut self, id: i32) -> Result<()> {
+        self.build_driver(id, None)
+    }
+    fn build_driver(
+        &mut self,
+        id: i32,
+        preflight: Option<&mut preflight::Preflight>,
+    ) -> Result<()> {
         if self.drivers.contains_key(&id) {
             return Err(INVALID);
         }
@@ -234,6 +242,12 @@ impl Simulator {
         b.mechanics(car, &operating)?;
         let driver = b.allocate(0x2000)?;
         b.driver(car, driver)?;
+        if let Some(field) = preflight {
+            // Construct both drivers before the car starts to use either one.
+            let fresh = b.allocate(0x2000)?;
+            b.driver(car, fresh)?;
+            field.reserve(id, car, fresh)?;
+        }
         self.g.write(car + 0x6230, driver)?;
         self.parameters.insert(id, params);
         self.drivers.insert(id, (car, driver));
