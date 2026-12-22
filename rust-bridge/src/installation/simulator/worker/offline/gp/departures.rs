@@ -137,7 +137,7 @@ fn run(world: &mut Simulator, cars: &mut [Departure], goal: Goal) {
     let end = match goal {
         Goal::Departure => departure_limit,
         // Include the first 72 seconds. A short circuit can have splits in this interval.
-        Goal::Qualifying => (72 + 650) * 400,
+        Goal::Qualifying => lap_limits(world.circuit).qualifying_s * 400,
     };
     let mut departed = false;
     assert!(lap_sample_due(world.tick));
@@ -180,7 +180,7 @@ fn run(world: &mut Simulator, cars: &mut [Departure], goal: Goal) {
                 c.number, c.laps.completed, c.distance, c.previous
             );
         }
-        panic!("Some cars have no valid time after 722 s");
+        panic!("Some cars have no valid time after {} s", end / 400);
     }
     for c in cars.iter().filter(|car| !car.passed()) {
         eprintln!(

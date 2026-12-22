@@ -22,6 +22,42 @@ use super::super::lap_sample_due;
 const FIELD: usize = 24;
 type Position = [f64; 3];
 
+// Include an out lap and a timed lap. The race clock starts at green.
+// The grid can be beyond the timing line when the cars get the green signal.
+#[derive(Debug, PartialEq, Eq)]
+struct LapLimits {
+    solo_s: u32,
+    qualifying_s: u32,
+    race_s: u32,
+}
+
+fn lap_limits(track: Circuit) -> LapLimits {
+    let solo_s = if track == Circuit::Nurburgring24h {
+        1500
+    } else {
+        600
+    };
+    LapLimits {
+        solo_s,
+        // Keep 72 s for the releases and 50 s for traffic.
+        qualifying_s: 72 + solo_s + 50,
+        race_s: solo_s.max(1200),
+    }
+}
+
+#[test]
+fn allow_two_long_laps_only_on_the_24_hour_circuit() {
+    for track in Circuit::ALL {
+        let limits = lap_limits(track);
+        let times = (limits.solo_s, limits.qualifying_s, limits.race_s);
+        if track == Circuit::Nurburgring24h {
+            assert_eq!(times, (1500, 1622, 1500));
+        } else {
+            assert_eq!(times, (600, 722, 1200), "{track:?}");
+        }
+    }
+}
+
 fn checkpoint(folder: &Path) -> PathBuf {
     let mut files = reference_files::list(folder.join("checkpoint"))
         .expect("Read the checkpoint folder")
@@ -389,7 +425,11 @@ fn measured_start<const RACE: bool>(
     let green = (bounds[3] / 2.5).ceil() as u32;
     let green_at = (world.epoch.unwrap() + world.tick as f64 * 2.5 + bounds[3]).ceil() as i64;
     let mut after_start = Vec::new();
-    let duration = if RACE { 1200 * 400 } else { 3200 };
+    let duration = if RACE {
+        lap_limits(world.circuit).race_s * 400
+    } else {
+        3200
+    };
     for tick in 0..green + duration {
         let stamp = f64::from(tick) * 2.5;
         let pole = world.g.read::<f32>(leader + 0x5ff8).unwrap() as f64;
@@ -520,7 +560,8 @@ fn measured_circuit_lap() {
     let mut stamps = [None; 2];
     let mut previous_finish = None;
     assert!(lap_sample_due(world.tick));
-    for tick in 0..400 * 600 {
+    let limit = lap_limits(track).solo_s;
+    for tick in 0..400 * limit {
         if tick == 140 {
             world.depart(id).expect("Leave the assigned pit");
         }
@@ -586,5 +627,5 @@ fn measured_circuit_lap() {
             }
         }
     }
-    panic!("No valid lap in 600 s");
+    panic!("No valid lap in {limit} s");
 }
