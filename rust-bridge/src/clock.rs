@@ -19,6 +19,8 @@ fn invalid(reason: u32) -> bool {
 #[serde(rename_all = "camelCase")]
 pub(crate) struct LapIssue {
     pub(crate) reason: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) limit_check: Option<&'static str>,
     pub(crate) tick: u64,
     pub(crate) track_fraction: f64,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -63,7 +65,7 @@ pub struct Clock {
 }
 
 impl Clock {
-    #[cfg(test)]
+    #[cfg(feature = "game")]
     pub(crate) fn pending_limit_tick(&self) -> Option<u64> {
         (self.count != 0 && self.first_invalid.reason == OUTSIDE)
             .then_some(self.first_invalid.serial)
@@ -105,6 +107,7 @@ impl Clock {
         };
         Some(LapIssue {
             reason,
+            limit_check: None,
             tick: first.serial,
             track_fraction: first.position,
             gap_ms: (first.reason == GAP).then_some(first.gap_ms),

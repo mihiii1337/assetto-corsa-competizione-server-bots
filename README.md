@@ -112,7 +112,9 @@ In **Drivers**, read **Reason and lap position**. The percentage gives the posit
 
 | Reason | Observation |
 | --- | --- |
-| Track limits | The car reached a track boundary, or fewer than two loaded tyres were on a legal surface while at least two carried load. |
+| Outside the measured width | The centre of the car reached or crossed a measured track boundary. |
+| Fewer than two loaded tyres on the road | At least two tyres carried load. Fewer than two of these tyres touched the road. |
+| Track limits | The report does not identify which of the two checks failed. The published v0.1.1 Windows ZIP uses this general message. |
 | Pit surface | The sample included a pit surface. |
 | Fewer than two loaded tyres | The sample had too few loaded tyres to confirm track contact. |
 | Missing evidence | The client could not verify the sample. |
@@ -125,7 +127,7 @@ A car can lose tyre load at a crest. The Game Engine checks the road before and 
 * The interval must be 60 ms or less and 4 m or less. These limits include both end samples.
 * The car must move forward, up to 1 m per 10 ms sample. A missing sample, a sector line, the finish or a position reset stops this check.
 
-The worker writes the reason, physics tick and track fraction to `lastMeasuredLap.issue` in the car's `status.json` entry. A timing gap also has a duration in milliseconds. Check the entry during the session. A new completed lap replaces it. A new session clears it.
+The worker writes the reason, physics tick and track fraction to `lastMeasuredLap.issue` in the car's `status.json` entry. For a track limit, `reason` stays `Track limits`. The optional `limitCheck` field identifies the first failed check at that tick. A timing gap also has a duration in milliseconds. Check the entry during the session. A new completed lap replaces it. A new session clears it.
 
 If a Game Engine session fails, select **Open session folder**. Check `worker.log`. To report a problem, give the app version, engine, circuit, session type and steps to reproduce it. Remove identifying information from log extracts.
 

@@ -7,7 +7,6 @@ use crate::{
     course::{bridge_course, Course, Material},
 };
 use serde_json::Value;
-#[cfg(test)]
 mod limits;
 
 fn approach_allowed(
@@ -139,13 +138,29 @@ fn checkpoint_gates(
         _ => Err(INVALID),
     }
 }
+struct CarTiming {
+    clock: Clock,
+    last: Option<u64>,
+    support: Support,
+    limits: limits::History,
+}
+
+impl CarTiming {
+    fn new(gates: [f64; 3], length: f64) -> Result<Self> {
+        Ok(Self {
+            clock: Clock::new(gates, length).ok_or(INVALID)?,
+            last: None,
+            support: Support::default(),
+            limits: limits::History::default(),
+        })
+    }
+}
+
 pub(super) struct Timing {
-    #[cfg(test)]
-    limits: BTreeMap<i32, limits::History>,
     gates: [f64; 3],
     length: f64,
     materials: Vec<Material>,
-    cars: BTreeMap<i32, (Clock, Option<u64>, Support)>,
+    cars: BTreeMap<i32, CarTiming>,
 }
 impl Timing {
     fn new(s: &Simulator, path: &Path) -> Result<Self> {
@@ -178,20 +193,9 @@ impl Timing {
         let cars = s
             .drivers
             .keys()
-            .map(|id| {
-                Ok((
-                    *id,
-                    (
-                        Clock::new(gates, length).ok_or(INVALID)?,
-                        None,
-                        Support::default(),
-                    ),
-                ))
-            })
+            .map(|id| Ok((*id, CarTiming::new(gates, length)?)))
             .collect::<Result<_>>()?;
         Ok(Self {
-            #[cfg(test)]
-            limits: BTreeMap::new(),
             gates,
             length,
             materials: materials.into_values().collect(),
@@ -202,7 +206,7 @@ impl Timing {
 impl Simulator {
     #[cfg(test)]
     pub(in crate::installation) fn lap_start(&self, id: i32) -> Option<i64> {
-        self.timing.as_ref()?.cars.get(&id)?.0.lap_start()
+        self.timing.as_ref()?.cars.get(&id)?.clock.lap_start()
     }
 
     #[cfg(test)]
@@ -212,18 +216,12 @@ impl Simulator {
                 .timing
                 .as_ref()
                 .and_then(|t| t.cars.get(&id))
-                .is_some_and(|(clock, _, _)| clock.eligible_at(self.tick))
+                .is_some_and(|car| car.clock.eligible_at(self.tick))
     }
 
     pub(super) fn lap_issue(&self, id: i32, finish: Crossing) -> Option<crate::clock::LapIssue> {
-        let timing = self.timing.as_ref()?;
-        let issue = timing.cars.get(&id)?.0.lap_issue(finish)?;
-        #[cfg(test)]
-        let issue = timing
-            .limits
-            .get(&id)
-            .map_or(issue, |log| log.describe(issue));
-        Some(issue)
+        let car = self.timing.as_ref()?.cars.get(&id)?;
+        Some(car.limits.describe(car.clock.lap_issue(finish)?))
     }
 
     pub(in crate::installation) fn timing(&mut self, file: &Path) -> Result<()> {
@@ -240,7 +238,12 @@ impl Simulator {
         location: &mut u32,
     ) -> Result<usize> {
         let timing = self.timing.as_mut().ok_or(INVALID)?;
-        let (clock, last, support) = timing.cars.get_mut(&id).ok_or(INVALID)?;
+        let CarTiming {
+            clock,
+            last,
+            support,
+            limits,
+        } = timing.cars.get_mut(&id).ok_or(INVALID)?;
         if *last == Some(self.tick) {
             return Err(INVALID);
         }
@@ -268,13 +271,7 @@ impl Simulator {
                 gap_ms: 0.,
             };
             let n = support.observe(clock, s, &sample, out);
-            #[cfg(test)]
-            timing.limits.entry(id).or_default().record(
-                clock,
-                self.tick,
-                sample.limit_reason(),
-                &out[..n],
-            );
+            limits.record(clock, self.tick, sample.limit_reason(), &out[..n]);
             *last = Some(self.tick);
             *location = sample.location;
             if self.approaches.contains_key(&id) {
@@ -326,11 +323,7 @@ pub extern "C" fn bridge_simulator_timing_reset(s: &mut Simulator, id: i32) -> i
             }
         }
         let timing = s.timing.as_mut().ok_or(INVALID)?;
-        *timing.cars.get_mut(&id).ok_or(INVALID)? = (
-            Clock::new(timing.gates, timing.length).ok_or(INVALID)?,
-            None,
-            Support::default(),
-        );
+        *timing.cars.get_mut(&id).ok_or(INVALID)? = CarTiming::new(timing.gates, timing.length)?;
         Ok(())
     })())
 }

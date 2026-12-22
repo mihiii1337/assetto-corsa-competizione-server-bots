@@ -54,7 +54,6 @@ impl Course {
     }
 }
 
-#[cfg(test)]
 impl Course {
     pub(crate) fn limit_reason(&self) -> Option<&'static str> {
         (self.reason == 4).then(|| {
