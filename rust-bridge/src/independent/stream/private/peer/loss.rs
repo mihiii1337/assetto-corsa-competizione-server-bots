@@ -581,6 +581,7 @@ fn keep_the_other_23_cars_on_the_same_grid_after_a_race_timeout() {
 #[test]
 fn keep_fifteen_cars_until_the_result_in_extended_overtime() {
     let mut stage = 0;
+    let mut flag = None;
     let clock = |end: f32| {
         let mut data = race_clock(6);
         data[23..27].copy_from_slice(&4000_f32.to_le_bytes());
@@ -589,8 +590,16 @@ fn keep_fifteen_cars_until_the_result_in_extended_overtime() {
     };
     run(4, 15, |servers, row, _| {
         let tick = row["tick"].as_u64().unwrap_or(0);
+        if row["phase"] == "flag" {
+            flag.get_or_insert(tick);
+        }
         match stage {
-            0 if row["phase"] == "open" => start_race(servers),
+            0 if row["phase"] == "open" => {
+                // The server clock starts before the grid arrives. A late
+                // grid reduces the number of local ticks before the flag.
+                thread::sleep(Duration::from_millis(430));
+                start_race(servers);
+            }
             1 if row["session"] == "race" => {
                 for server in servers {
                     send_frame(server, &clock(6000.));
@@ -603,14 +612,16 @@ fn keep_fifteen_cars_until_the_result_in_extended_overtime() {
                     send_frame(server, &clock(7000.));
                 }
             }
-            3 if row["phase"] == "flag" && tick >= 2200 => {
+            3 if flag.is_some_and(|at| tick >= at + 400) => {
+                assert_eq!(row["phase"], "flag");
                 for server in servers {
-                    send_frame(server, &clock(7500.));
+                    send_frame(server, &clock(8000.));
                 }
             }
-            // The first deadline is tick 2400. The rejected deadline is
-            // tick 2800. Only the new message permits a later tick.
-            4 if tick > 2800 => {
+            // Measure from the first flag report. The original deadline
+            // is two seconds after the flag. The early message gives
+            // three seconds. Only the new message gives four seconds.
+            4 if flag.is_some_and(|at| tick > at + 1200) => {
                 assert_eq!(row["phase"], "flag");
                 assert_eq!(row["connected"], 15);
                 let order: Vec<_> = (71..=85).rev().collect();
