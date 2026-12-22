@@ -569,10 +569,12 @@ impl Garage {
             });
         }
     }
-    fn select_game(&mut self) {
-        self.desk.game = true;
-        self.prefs.game_engine = true;
-        self.passwords = Passwords::default();
+    fn select_engine(&mut self, game: bool) {
+        if self.desk.game != game {
+            self.passwords = Passwords::default();
+        }
+        self.desk.game = game;
+        self.prefs.game_engine = game;
     }
     fn setup_card(&mut self, ui: &mut egui::Ui) {
         let busy = self.worker.is_some();
@@ -661,19 +663,18 @@ impl Garage {
         } else {
             ui.horizontal_wrapped(|ui| {
                 if primary(ui, "Go to session") {
-                    self.select_game();
+                    self.select_engine(true);
                     self.page = Page::Session;
                 }
                 if smallbtn(ui, "Run setup") {
-                    self.select_game();
+                    self.select_engine(true);
                     self.launch(true);
                 }
             });
             caption(ui, "Select Start bots to check the physics and connect. Select Run setup for a separate offline test.");
         }
         if (self.issue || status != discovery::Status::Found) && smallbtn(ui, "Use Native Engine") {
-            self.desk.game = false;
-            self.prefs.game_engine = false;
+            self.select_engine(false);
             self.circuits.select(self.prefs.track.id().to_owned());
             self.page = Page::Session;
             self.feedback("", false);

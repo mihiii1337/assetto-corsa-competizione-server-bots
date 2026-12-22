@@ -555,9 +555,7 @@ impl Garage {
                     game = true;
                 }
                 if game != self.desk.game {
-                    self.desk.game = game;
-                    self.prefs.game_engine = game;
-                    self.passwords = Passwords::default();
+                    self.select_engine(game);
                     self.feedback("", false);
                     if game {
                         if let Some(track) = Track::from_id(&self.circuits.track) {
@@ -802,6 +800,27 @@ impl Garage {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn retain_the_password_on_return_to_the_same_engine_only() {
+        let ctx = egui::Context::default();
+        let logo = ctx.load_texture(
+            "test",
+            egui::ColorImage::new([1, 1], WHITE),
+            Default::default(),
+        );
+        let mut app = Garage::from_settings(Preferences::default(), None, logo);
+        app.select_engine(true);
+        app.passwords.garage = "local test".into();
+        app.select_engine(true);
+        assert_eq!(app.passwords.garage, "local test");
+        app.select_engine(false);
+        assert!(app.passwords.garage.is_empty());
+        app.passwords.circuit = "local test".into();
+        app.select_engine(true);
+        assert!(app.passwords.circuit.is_empty());
+        assert!(app.prefs.game_engine && app.desk.game);
+    }
 
     #[test]
     fn select_game_engine_and_change_circuit_without_starting_setup() {
