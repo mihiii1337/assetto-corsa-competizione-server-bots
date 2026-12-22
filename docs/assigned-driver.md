@@ -392,7 +392,7 @@ Supply the countdown start and release first. The next times are the formation m
 
 The first release time stays fixed. Each update must keep the same session index and previous time intervals. The driver allows for rounding and a common clock shift. Each interval must agree with all earlier readings within their precision.
 
-Allow at least one second from release to green. Give green within one hour of entry. Until then the cars stay in formation after release. A late green applies on the next step. The driver rejects a new finish window if the flag time has passed.
+Allow at least one second from release to green. Give green within one hour of entry. Until then the cars stay in formation after release. If the driver knows the green time during a step, it compares the sector time with that time. A late green applies on the next step. The driver does not send a sector that ended before it received the green time. The driver rejects a new finish window if the flag time has passed.
 
 Try this example on Mixed.
 
@@ -837,7 +837,9 @@ A successful reply has `ok: true`, `session`, `epoch`, `tick`, `stampMs`, `phase
 
 Each car has a number, slot, position, speed, heading, wheel angles, engine speed, gear and control inputs. The distance `stationM` includes previous laps. The full formation signal is the origin for `stationM` and `heightM`. Rear rows start at negative distances on the full grid. With `--short-green`, a short grid can start at positive distances. The grade is the rise per horizontal metre.
 
-In a race, only laps after green count. A car has a `completed` count and a `bestMs` value. This value is null until the first valid lap. Each lap event includes the number, slot, three sector times, elapsed time and validity. The `finishMs` value is the time from session entry. It includes the hold and does not wrap.
+For a local `grid` command, the first timed lap starts at or after green. On a server grid, a car can cross the start line after release and before green. The driver keeps this start time if the first sector ends at or after green. Each car uses its own clock. A formation lap does not increase the lap count.
+
+A car has a `completed` count and a `bestMs` value. This value is null until the first valid lap. Each lap event includes the number, slot, three sector times, elapsed time and validity. The `finishMs` value is the time from session entry. It includes the hold and does not wrap.
 
 An invalid command returns `ok: false` and an error message. It leaves the clock and cars unchanged. A simulation error stops the current session. Send `grid`, `race`, `pits` or `pitclock` with a higher epoch to start again.
 

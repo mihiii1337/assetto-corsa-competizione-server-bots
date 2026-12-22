@@ -109,6 +109,14 @@ impl TimingCollector {
         }
     }
 
+    pub(super) fn formation_starts(&mut self, starts: impl Iterator<Item = (u8, u64)>) {
+        for (slot, ms) in starts {
+            if let Some((_, times)) = self.occupants.iter_mut().find(|(e, _)| e.slot == slot) {
+                times.remember_start(&self.session, i64::from(self.origin) + ms as i64);
+            }
+        }
+    }
+
     pub(super) fn publish(&mut self, reports: &[LineReport]) {
         self.frames.clear();
         let closed = Session::default();

@@ -38,7 +38,7 @@ pub struct AssignedCar {
 }
 
 /// A set of drivers on a repeating circuit. Formation and racing
-/// use the same vehicles and routes. Only green laps count for timing.
+/// use the same vehicles and routes. Only sectors after green can count.
 pub struct AssignedField<'a> {
     course: &'a ClosedCourse,
     field: PassingField<'a>,
@@ -49,6 +49,7 @@ pub struct AssignedField<'a> {
     cars: Vec<AssignedCar>,
     next: Vec<AssignedCar>,
     green: bool,
+    formation_timing: bool,
     stopped: bool,
 }
 
@@ -121,10 +122,48 @@ impl<'a> AssignedField<'a> {
             cars: Vec::with_capacity(slots.len()),
             next: Vec::with_capacity(slots.len()),
             green: false,
+            formation_timing: false,
             stopped: false,
         };
         assigned.publish(Phase::Hold)?;
         Ok(assigned)
+    }
+
+    /// Enable the server start rule on a fresh grid. Keep a start line
+    /// crossing before green only if the first sector ends at or after green.
+    pub fn enable_formation_timing(&mut self) -> Result<(), String> {
+        if !self.green && !self.formation_timing {
+            for (clock, car) in self.clocks.iter_mut().zip(&self.cars) {
+                clock.observe_formation(&car.motion)?;
+            }
+            self.formation_timing = true;
+        }
+        Ok(())
+    }
+
+    /// Call before the first green step. A first sector on the last
+    /// formation step counts only if the car crossed at or after green.
+    pub fn take_formation_sectors(&mut self, green_ms: u64) -> Vec<Crossing> {
+        if self.green || !self.formation_timing {
+            return Vec::new();
+        }
+        self.clocks
+            .iter_mut()
+            .filter_map(|clock| clock.take_formation_sector(Some(green_ms)))
+            .collect()
+    }
+
+    /// Supply the measured starts after the check of the last formation step.
+    pub fn formation_starts(&self) -> impl Iterator<Item = (u8, u64)> + '_ {
+        self.cars
+            .iter()
+            .zip(&self.clocks)
+            .filter_map(|(car, clock)| {
+                if self.green {
+                    return None;
+                }
+                Some((car.motion.slot, clock.start_ms()?))
+            })
     }
 
     /// Identify the other cars on a partial grid. Adjust the pace for
@@ -149,6 +188,13 @@ impl<'a> AssignedField<'a> {
     /// Update the pace after `await_green`. Keep the other cars' original
     /// slots and speed measurements. The caller still sets the phase.
     pub fn confirm_green(&mut self, release_tick: u64, green_tick: u64) {
+        // The driver did not know the green time on the previous step.
+        // Keep a measured start, but do not replay a completed sector.
+        if self.formation_timing && !self.green {
+            for clock in &mut self.clocks {
+                clock.take_formation_sector(None);
+            }
+        }
         self.field
             .update_green(self.pace_deadline(release_tick, green_tick));
     }
@@ -349,13 +395,19 @@ impl<'a> AssignedField<'a> {
             let motion = self.field.samples()[i];
             let lap = if phase == Phase::Green {
                 // PassingField checks all four wheels on every step.
-                // Use the last formation pose only as a baseline so a
-                // crossing on the first green step can start a lap.
-                if !self.green {
+                // A local preview needs a baseline for the first step.
+                // A server grid already has the preceding sample.
+                if !self.green && !self.formation_timing {
                     clock.observe(&self.cars[i].motion, Surface::Road)?;
+                } else if !self.green {
+                    // Discard a sector if the caller did not confirm green.
+                    clock.take_formation_sector(None);
                 }
                 clock.observe(&motion, Surface::Road)?
             } else {
+                if self.formation_timing {
+                    clock.observe_formation(&motion)?;
+                }
                 None
             };
             let station_m = self.field.station(i) - origin_m;
@@ -370,7 +422,11 @@ impl<'a> AssignedField<'a> {
                 station_m,
                 elevation_m,
                 grade,
-                crossing: clock.crossing(),
+                crossing: if phase == Phase::Green {
+                    clock.crossing()
+                } else {
+                    None
+                },
                 lap,
                 best: clock.best(),
                 completed: clock.completed(),
@@ -645,6 +701,44 @@ mod tests {
             }
             assert_eq!((car.best, car.completed), (None, 0));
             before = car;
+        }
+    }
+
+    #[test]
+    fn server_timing_drops_complete_formation_sectors_and_keeps_the_final_start() {
+        let course = oval();
+        let mut field = AssignedField::new(&course, &[24, 3]).unwrap();
+        field.enable_formation_timing().unwrap();
+        let lap = course.length_m();
+        while field.cars()[1].station_m < lap + 120. {
+            let cars = field.step(Phase::Formation).unwrap();
+            for car in cars {
+                assert!(car.lap.is_none() && car.crossing.is_none() && car.best.is_none());
+                assert_eq!(car.completed, 0);
+            }
+            if (700.0..lap).contains(&cars[1].station_m) {
+                assert!(field.formation_starts().next().is_none());
+            }
+            assert!(field.tick() < course.limit_ticks());
+        }
+        let starts: Vec<_> = field.formation_starts().collect();
+        assert_eq!(starts.len(), 1);
+        assert_eq!(starts[0].0, 3);
+        let green = crate::race::time_ms(field.tick());
+        let mut done = [false; 2];
+        while done.contains(&false) {
+            for (i, car) in field.step(Phase::Green).unwrap().iter().enumerate() {
+                if let Some(lap) = car.lap {
+                    if i == 0 {
+                        assert!(lap.start_ms > green);
+                    } else {
+                        assert_eq!(lap.start_ms, starts[0].1);
+                        assert!(lap.start_ms < green);
+                    }
+                    done[i] = true;
+                }
+            }
+            assert!(field.tick() < course.limit_ticks());
         }
     }
 

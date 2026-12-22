@@ -15,8 +15,8 @@ fn approach_allowed(
     tick: u64,
     formation: Option<crate::schedule::Formation>,
 ) -> bool {
-    // A crossing in formation can start the partial lap. After green the
-    // driver needs the first corner control even on this untimed section.
+    // Enable the first corner control after green even if the car
+    // crossed the timing line during formation.
     clock.eligible_at(tick)
         && clock.lap_start().is_some()
         && formation.is_none_or(|f| f.mode == 1 && f.command == 2)
@@ -205,7 +205,6 @@ impl Timing {
     }
 }
 impl Simulator {
-    #[cfg(test)]
     pub(in crate::installation) fn lap_start(&self, id: i32) -> Option<i64> {
         self.timing.as_ref()?.cars.get(&id)?.clock.lap_start()
     }

@@ -131,9 +131,10 @@ impl Peer {
         self.tx.extend_from_slice(&stamp.to_le_bytes());
         self.tx.push(255);
     }
-    pub fn sample(&mut self, c: crate::clock::Crossing) {
+    pub fn sample(&mut self, c: crate::clock::Crossing, start: Option<i64>) {
         if self.session.schedule.kind != 10 || self.grid.is_some() {
-            self.times.crossing(&self.session, c, &mut self.tx);
+            self.times
+                .clock_crossing(&self.session, c, start, &mut self.tx);
         }
     }
     pub fn flush(&mut self) -> io::Result<()> {

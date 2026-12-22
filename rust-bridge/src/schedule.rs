@@ -256,6 +256,17 @@ pub extern "C" fn bridge_submission(
     next: &mut Submission,
     bytes: &mut [u8; 29],
 ) -> u32 {
+    measured_submission(session, prev, c, next, bytes, None)
+}
+
+pub(crate) fn measured_submission(
+    session: &Session,
+    prev: &Submission,
+    c: &Crossing,
+    next: &mut Submission,
+    bytes: &mut [u8; 29],
+    formation_start: Option<i64>,
+) -> u32 {
     *next = *prev;
     if next.epoch != session.epoch || next.started == 0 {
         *next = Submission {
@@ -277,10 +288,22 @@ pub extern "C" fn bridge_submission(
     let Some(start) = c.stamp.checked_sub(i64::from(c.millis)) else {
         return 0;
     };
+    // A car can cross the line between release and green. The first
+    // sector must still end at or after green. Require an exact match
+    // with the car's own measured crossing for both sector one and finish.
+    let accepts_start = || {
+        let s = &session.schedule;
+        session.accepts(c.stamp as f64, Some(start as f64), race)
+            || (race
+                && formation_start == Some(start)
+                && s.present & 2 != 0
+                && relative(start as f64, s.bounds[1]) >= 0.
+                && relative(start as f64, s.bounds[3]) < 0.)
+    };
     let size = match c.index {
         0 => {
             next.count = 0;
-            if !session.accepts(c.stamp as f64, Some(start as f64), race) {
+            if !accepts_start() {
                 return 0;
             }
             next.first = c.millis;
@@ -305,7 +328,7 @@ pub extern "C" fn bridge_submission(
                 || next.second != b
                 || Some(next.stamp) != c.stamp.checked_sub(i64::from(d))
                 || i64::from(a) + i64::from(b) + i64::from(d) != i64::from(c.millis)
-                || !session.accepts(c.stamp as f64, Some(start as f64), race)
+                || !accepts_start()
             {
                 return 0;
             }

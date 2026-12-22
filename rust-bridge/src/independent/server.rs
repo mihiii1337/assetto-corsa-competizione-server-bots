@@ -244,6 +244,7 @@ impl<'a> Worker<'a> {
         let (clock, intervals) = read_clock(schedule, start_ms, formation_m, None)?;
         let closing = limits(clock, start_ms)?;
         let mut worker = Self::build(course, cars, epoch, start_ms, phases(clock), formation_m)?;
+        worker.field.enable_formation_timing()?;
         worker.session.confirm_timing(clock, closing);
         worker.server = Some(ServerRace {
             local,

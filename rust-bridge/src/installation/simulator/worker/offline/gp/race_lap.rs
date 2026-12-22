@@ -1,5 +1,6 @@
-//! Check the first complete timed lap that starts at or after green.
+//! Check the first complete timed lap with all three sectors at or after green.
 use super::{Crossing, Simulator};
+use crate::{schedule::Session, submission::Times};
 
 #[derive(Default, Clone, Copy)]
 pub(super) struct Lap {
@@ -9,17 +10,37 @@ pub(super) struct Lap {
 }
 
 impl Lap {
-    pub(super) fn measure(&mut self, world: &mut Simulator, id: i32, green: i64) {
+    pub(super) fn measure(
+        &mut self,
+        world: &mut Simulator,
+        id: i32,
+        session: &Session,
+        times: &mut Times,
+    ) {
+        if self.finish.is_some() {
+            return;
+        }
+        let green = session.schedule.bounds[3].ceil() as i64;
         let mut events = [Crossing::default(); 3];
         let mut location = 0;
         let n = world
             .timing_sample(id, &mut events, &mut location)
             .expect("Read the race clock");
         assert!(location <= 2);
-        let pending = self.finish.is_none();
-        self.observe(world.lap_start(id), green, &events[..n]);
-        if pending {
-            if let Some(issue) = self.finish.and_then(|event| world.lap_issue(id, event)) {
+        let start = world.lap_start(id);
+        let mut frames = Vec::new();
+        for &event in &events[..n] {
+            times.clock_crossing(session, event, start, &mut frames);
+            if event.stamp < green {
+                assert!(frames.is_empty());
+            }
+        }
+        self.observe(start, green, &events[..n]);
+        if let Some(finish) = self.finish {
+            assert_eq!((times.sectors, times.laps), (3, 1), "Car {id}");
+            assert_eq!(times.eligible, u32::from(finish.reason == 1));
+            assert_eq!(times.last.map(i64::from), Some(finish.splits.iter().sum()));
+            if let Some(issue) = world.lap_issue(id, finish) {
                 eprintln!(
                     "Car {id}: {} at {:.6}, step {}",
                     issue.limit_check.unwrap_or(issue.reason),
@@ -33,7 +54,12 @@ impl Lap {
     fn observe(&mut self, current: Option<i64>, green: i64, events: &[Crossing]) {
         for &event in events {
             if event.sector < 2 {
-                if self.start.is_some_and(|s| s >= green) && self.finish.is_none() {
+                if self.start.is_some_and(|s| {
+                    s >= green
+                        || (event.sector == 0 && event.stamp >= green)
+                        || self.sectors[0].is_some()
+                }) && self.finish.is_none()
+                {
                     assert_eq!(
                         self.sectors.iter().flatten().count(),
                         event.sector as usize,
@@ -44,7 +70,10 @@ impl Lap {
                 continue;
             }
             assert_eq!(event.sector, 2);
-            if let Some(start) = self.start.filter(|&s| s >= green && self.finish.is_none()) {
+            if let Some(start) = self
+                .start
+                .filter(|&s| (s >= green || self.sectors[0].is_some()) && self.finish.is_none())
+            {
                 let [a, b] = self.sectors.map(|v| v.expect("Missing race sector"));
                 let parts = [a.stamp - start, b.stamp - a.stamp, event.stamp - b.stamp];
                 assert!(parts.iter().all(|&v| v > 0));
@@ -82,6 +111,16 @@ mod tests {
                 splits,
             }
         })
+    }
+
+    #[test]
+    fn keep_a_start_before_green_only_if_sector_one_ends_at_or_after_green() {
+        for green in [105, 110, 115] {
+            let mut lap = Lap::default();
+            lap.observe(Some(100), green, &[]);
+            lap.observe(Some(130), green, &reports(1));
+            assert_eq!(lap.finish.is_some(), green <= 110);
+        }
     }
 
     #[test]

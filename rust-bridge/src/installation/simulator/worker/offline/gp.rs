@@ -22,7 +22,7 @@ use super::super::lap_sample_due;
 const FIELD: usize = 24;
 type Position = [f64; 3];
 
-// Include an out lap and a timed lap. The race clock starts at green.
+// Allow for an out lap and a timed lap.
 // The grid can be beyond the timing line when the cars get the green signal.
 #[derive(Debug, PartialEq, Eq)]
 struct LapLimits {
@@ -424,13 +424,24 @@ fn measured_start<const RACE: bool>(
     let mut laps = [race_lap::Lap::default(); FIELD];
     let mut recovery = RACE.then(|| race_recovery::Recovery::new(world, ids));
     let green = (bounds[3] / 2.5).ceil() as u32;
-    let green_at = (world.epoch.unwrap() + world.tick as f64 * 2.5 + bounds[3]).ceil() as i64;
+    let origin = world.epoch.unwrap() + world.tick as f64 * 2.5;
+    let mut timing = Session::default();
+    let mut times: [crate::submission::Times; FIELD] = std::array::from_fn(|_| Default::default());
     let mut after_start = Vec::new();
     let duration = if RACE {
         lap_limits(world.circuit).race_s * 400
     } else {
         3200
     };
+    // Align the local race schedule with the clock on each car.
+    let mut schedule = session.schedule;
+    for stamp in &mut schedule.bounds[..4] {
+        *stamp += origin;
+    }
+    schedule.bounds[4] = schedule.bounds[3] + f64::from(duration) * 2.5 + 1000.;
+    schedule.bounds[5] = schedule.bounds[4];
+    schedule.present = 63;
+    timing.update(schedule);
     for tick in 0..green + duration {
         let stamp = f64::from(tick) * 2.5;
         let pole = world.g.read::<f32>(leader + 0x5ff8).unwrap() as f64;
@@ -466,8 +477,8 @@ fn measured_start<const RACE: bool>(
             after_start = ids.iter().map(|&id| world.position(id).unwrap()).collect();
         }
         if RACE && lap_sample_due(world.tick) {
-            for (&id, lap) in ids.iter().zip(&mut laps) {
-                lap.measure(world, id, green_at);
+            for ((&id, lap), clock) in ids.iter().zip(&mut laps).zip(&mut times) {
+                lap.measure(world, id, &timing, clock);
             }
             if tick + 1 >= green + 3200 && laps.iter().all(|lap| lap.finish.is_some()) {
                 break;
@@ -504,8 +515,10 @@ fn measured_start<const RACE: bool>(
                 .finish
                 .unwrap_or_else(|| panic!("Car {id} did not complete a race lap"));
             eprintln!(
-                "Car {id}: first race lap {:?} ms, reason {}",
-                finish.splits, finish.reason
+                "Car {id}: first race lap {:?} ms, reason {}, finish {} ms after green",
+                finish.splits,
+                finish.reason,
+                finish.stamp - timing.schedule.bounds[3].ceil() as i64
             );
             after_start[i]
         } else {
