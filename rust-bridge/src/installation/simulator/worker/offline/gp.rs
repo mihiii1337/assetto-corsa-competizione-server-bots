@@ -13,6 +13,7 @@ use std::{
 };
 
 mod departures;
+mod packed;
 mod race_lap;
 mod race_recovery;
 
@@ -168,7 +169,7 @@ fn cold_start_practice_qualifying_and_grid() {
 }
 
 #[test]
-#[ignore = "Requires ACC_BOT_TEST_GAME, ACC_BOT_TEST_PROFILE and Windows Hypervisor Platform"]
+#[ignore = "Requires ACC_BOT_TEST_GAME, a local profile or pack and Windows Hypervisor Platform"]
 fn measured_circuit_start() {
     let _guard = OFFLINE_WORLD.lock().unwrap_or_else(|e| e.into_inner());
     let (root, track) = measured_profile();
@@ -176,7 +177,7 @@ fn measured_circuit_start() {
 }
 
 #[test]
-#[ignore = "Requires ACC_BOT_TEST_GAME, ACC_BOT_TEST_PROFILE and Windows Hypervisor Platform"]
+#[ignore = "Requires ACC_BOT_TEST_GAME, a local profile or pack and Windows Hypervisor Platform"]
 fn measured_race_lap() {
     let _guard = OFFLINE_WORLD.lock().unwrap_or_else(|e| e.into_inner());
     let (root, track) = measured_profile();
@@ -184,6 +185,9 @@ fn measured_race_lap() {
 }
 
 fn measured_profile() -> (PathBuf, Circuit) {
+    if let Some(profile) = packed::profile() {
+        return profile;
+    }
     let root =
         PathBuf::from(env::var_os("ACC_BOT_TEST_PROFILE").expect("Set ACC_BOT_TEST_PROFILE"));
     let track = root
@@ -405,7 +409,7 @@ fn measured_start<const RACE: bool>(
 }
 
 #[test]
-#[ignore = "Requires ACC_BOT_TEST_GAME, ACC_BOT_TEST_PROFILE and Windows Hypervisor Platform"]
+#[ignore = "Requires ACC_BOT_TEST_GAME, a local profile or pack and Windows Hypervisor Platform"]
 fn measured_circuit_lap() {
     let _guard = OFFLINE_WORLD.lock().unwrap_or_else(|e| e.into_inner());
     let (root, track) = measured_profile();
