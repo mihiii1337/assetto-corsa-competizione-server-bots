@@ -103,4 +103,27 @@ mod tests {
             assert!(check(&files, prefix).is_err());
         }
     }
+
+    #[test]
+    fn accept_equal_times_but_reject_a_repeated_driver() {
+        let mut files = BTreeMap::new();
+        for dir in ["", "flying/"] {
+            sample(&mut files, dir, 10.0, 0.0, false);
+            let path = format!("{dir}checkpoint/3U.json");
+            let mut data: serde_json::Value = serde_json::from_slice(&files[&path]).unwrap();
+            data["cars"][0]["strategy"]["startTimeMs"] =
+                data["cars"][1]["strategy"]["startTimeMs"].clone();
+            files.insert(path, serde_json::to_vec(&data).unwrap());
+        }
+        check(&files, "").unwrap();
+        let data = files.get_mut("flying/checkpoint/3U.json").unwrap();
+        let mut doc: serde_json::Value = serde_json::from_slice(data).unwrap();
+        let cars = doc["cars"].as_array_mut().unwrap();
+        cars.push(cars[0].clone());
+        *data = serde_json::to_vec(&doc).unwrap();
+        assert!(check(&files, "")
+            .unwrap_err()
+            .to_string()
+            .contains("Duplicate race number"));
+    }
 }

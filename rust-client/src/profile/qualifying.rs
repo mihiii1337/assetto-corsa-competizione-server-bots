@@ -23,8 +23,12 @@ impl Field {
             .candidates
             .iter()
             .min_by(|(a, _), (b, _)| {
-                self.departures[&flying.entrants[a]]
-                    .total_cmp(&self.departures[&flying.entrants[b]])
+                // The worker receives entries in race number order and sorts by time.
+                let left = flying.entrants[a];
+                let right = flying.entrants[b];
+                self.departures[&left]
+                    .total_cmp(&self.departures[&right])
+                    .then_with(|| left.cmp(&right))
             })
             .map(|(&id, &slot)| (id, slot))
             .ok_or_else(|| bad("Missing qualifying driver."))
@@ -110,7 +114,7 @@ pub(super) fn field(
         }
     }
     let mut departures = BTreeMap::new();
-    let mut delays = BTreeSet::new();
+    let mut numbers = BTreeSet::new();
     for car in rows(strategies, "cars")? {
         let id = num(car, "carId")?;
         if let Some(entry) = entrants.get(&id) {
@@ -123,9 +127,11 @@ pub(super) fn field(
             {
                 return Err(bad(format!("Invalid qualifying departure for car {id}")));
             }
-            if departures.insert(*entry, delay).is_some() || !delays.insert(delay.to_bits()) {
-                return Err(bad("Duplicate qualifying departure"));
+            // Different drivers can get the same release time in one session.
+            if !numbers.insert(entry.0) {
+                return Err(bad("Duplicate race number in qualifying departures"));
             }
+            departures.insert(*entry, delay);
         }
     }
     if entrants.len() != 24 || departures.len() != 24 || candidates.is_empty() {
@@ -136,4 +142,19 @@ pub(super) fn field(
         candidates,
         departures,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn break_a_tie_by_race_number_instead_of_car_id() {
+        let field = Field {
+            entrants: BTreeMap::from([(1, (31, 6)), (2, (23, 8)), (3, (4, 8))]),
+            candidates: BTreeMap::from([(1, 0), (2, 1), (3, 1)]),
+            departures: BTreeMap::from([((31, 6), 10.), ((23, 8), 10.), ((4, 8), 11.)]),
+        };
+        assert_eq!(field.select(&field).unwrap(), (2, 1));
+    }
 }
