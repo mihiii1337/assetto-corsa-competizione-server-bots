@@ -82,6 +82,18 @@ pub(crate) struct StartingCar<'a> {
     pub side: i32,
 }
 impl Grid {
+    #[cfg(test)]
+    pub(crate) fn measured_schedule(&self) -> Result<[f64; 4]> {
+        let r = &self.reference;
+        let time = |v: &Value| scalar(&v["timeMs"]);
+        let start = time(&r.phases[0])?;
+        Ok([
+            0.,
+            time(&r.phases[1])? - start,
+            time(&r.modes[2])? - start,
+            time(&r.phases[3])? - start,
+        ])
+    }
     pub(crate) fn release_parameters(&self) -> Result<(f64, f64)> {
         let phases = &self.reference.phases;
         Ok((

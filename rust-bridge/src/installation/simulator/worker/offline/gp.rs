@@ -1,4 +1,4 @@
-//! Opt-in cold start with the prepared Nürburgring GP profile.
+//! Opt-in cold start with a prepared local circuit profile.
 //! The test runs the numerical world locally. It creates no peers or sockets.
 use super::{dist, verify_fixture, Circuit, Crossing, Simulator, OFFLINE_WORLD};
 use crate::{
@@ -31,13 +31,12 @@ fn checkpoint(folder: &Path) -> PathBuf {
     file
 }
 
-fn cold_world(root: &Path) -> Box<Simulator> {
+fn cold_world(root: &Path, track: Circuit) -> Box<Simulator> {
     let game = PathBuf::from(env::var_os("ACC_BOT_TEST_GAME").expect("Set ACC_BOT_TEST_GAME"));
     let baseline = checkpoint(root);
     let early = checkpoint(&root.join("session-start"));
     let rolling = checkpoint(&root.join("flying"));
-    let scene = root.join("nurburgring.private.json.gz");
-    let track = Circuit::Nurburgring;
+    let scene = root.join(track.cache());
     let hashes = verify_fixture(
         track,
         root.to_owned(),
@@ -46,18 +45,18 @@ fn cold_world(root: &Path) -> Box<Simulator> {
         rolling.clone(),
         &scene,
     )
-    .expect("Check the GP profile");
+    .expect("Check the circuit profile");
     let mut world =
         Simulator::for_circuit(&game, track).expect("Open the installed numerical runtime");
     world
         .scene_for_profile(&scene, Some(&hashes))
-        .expect("Load the measured GP scene");
+        .expect("Load the measured scene");
     let ids: Vec<_> = world.models.keys().copied().collect();
     assert_eq!(ids.len(), FIELD);
     for &id in &ids {
         world
             .construct_driver(id)
-            .expect("Construct all GP drivers");
+            .unwrap_or_else(|code| panic!("Cannot construct driver {id}: {code}"));
     }
     world
         .restore_field(&rolling)
@@ -84,7 +83,7 @@ fn cold_world(root: &Path) -> Box<Simulator> {
     }
     // Host load can change the measured rate. Only the live worker enforces a minimum.
     eprintln!(
-        "GP preflight with {FIELD} cars reached {:.1} Hz",
+        "{track:?} preflight with {FIELD} cars reached {:.1} Hz",
         800. / start.elapsed().as_secs_f64()
     );
     for id in ids {
@@ -161,7 +160,37 @@ fn cold_start_practice_qualifying_and_grid() {
     let _guard = OFFLINE_WORLD.lock().unwrap_or_else(|e| e.into_inner());
     let root =
         PathBuf::from(env::var_os("ACC_BOT_TEST_GP_PROFILE").expect("Set ACC_BOT_TEST_GP_PROFILE"));
-    let mut world = cold_world(&root);
+    check_start(&root, Circuit::Nurburgring, quick_start);
+}
+
+#[test]
+#[ignore = "Requires ACC_BOT_TEST_GAME, ACC_BOT_TEST_PROFILE and Windows Hypervisor Platform"]
+fn measured_circuit_start() {
+    let _guard = OFFLINE_WORLD.lock().unwrap_or_else(|e| e.into_inner());
+    let (root, track) = measured_profile();
+    check_start(&root, track, measured_start);
+}
+
+fn measured_profile() -> (PathBuf, Circuit) {
+    let root =
+        PathBuf::from(env::var_os("ACC_BOT_TEST_PROFILE").expect("Set ACC_BOT_TEST_PROFILE"));
+    let track = root
+        .file_name()
+        .and_then(|s| s.to_str())
+        .and_then(Circuit::from_id)
+        .expect("Use a circuit ID for the profile directory");
+    assert_ne!(
+        track,
+        Circuit::Misano,
+        "Use the Misano tests for the legacy pit profile"
+    );
+    (root, track)
+}
+
+type StartTest = fn(&mut Simulator, Session, &[i32], &[Position]);
+
+fn check_start(root: &Path, track: Circuit, test: StartTest) {
+    let mut world = cold_world(root, track);
     let ids: Vec<_> = world.drivers.keys().copied().collect();
     assert_eq!(ids.len(), FIELD);
     let index: Value = serde_json::from_slice(
@@ -200,6 +229,14 @@ fn cold_start_practice_qualifying_and_grid() {
         assert!(grid.iter().all(|&q| dist(p, q) > 2.));
         grid.push(p);
     }
+    test(&mut world, session, &ids, &grid);
+    world.end_grid().expect("End the race");
+    for (i, &id) in ids.iter().enumerate() {
+        pit_position(&mut world, id, i + 1, &boxes);
+    }
+}
+
+fn quick_start(world: &mut Simulator, session: Session, ids: &[i32], grid: &[Position]) {
     // Exercise hold, release, close order and green without waiting on a server clock.
     for (stamp, pole, ticks) in [
         (1000., 0.8, 0),
@@ -215,14 +252,181 @@ fn cold_start_practice_qualifying_and_grid() {
             world.step().expect("Advance the start");
         }
     }
-    for (&id, old) in ids.iter().zip(grid) {
+    for (&id, old) in ids.iter().zip(grid.iter().copied()) {
         assert!(
-            dist(sample(&mut world, id), old) > 1.,
+            dist(sample(world, id), old) > 1.,
             "A car did not start after green"
         );
     }
-    world.end_grid().expect("End the race");
-    for (i, &id) in ids.iter().enumerate() {
-        pit_position(&mut world, id, i + 1, &boxes);
+}
+
+fn measured_start(world: &mut Simulator, mut session: Session, ids: &[i32], grid: &[Position]) {
+    let bounds = world
+        .race_grid
+        .as_ref()
+        .unwrap()
+        .measured_schedule()
+        .unwrap();
+    assert!(bounds.windows(2).all(|v| v[0] < v[1]) && bounds[3] < 300_000.);
+    session.schedule.bounds[..4].copy_from_slice(&bounds);
+    session.schedule.present = 15;
+    let adapter = world.adapters.as_ref().unwrap();
+    adapter.limit(&world.g, 70.).unwrap();
+    let limit_data = adapter.close_data().unwrap();
+    world.g.write(limit_data, [0u8; 600]).unwrap();
+    let leader = world.drivers[&ids[0]].0;
+    let mut modes = Vec::new();
+    let mut before = Vec::new();
+    let mut previous = grid.to_vec();
+    let mut last = None;
+    for tick in 0..(bounds[3] / 2.5).ceil() as u32 + 3200 {
+        let stamp = f64::from(tick) * 2.5;
+        let pole = world.g.read::<f32>(leader + 0x5ff8).unwrap() as f64;
+        let phase = session.schedule.phase(stamp);
+        world
+            .start_phase(phase, stamp, pole)
+            .expect("Update formation");
+        let cmd = world.formation.unwrap();
+        if last != Some((cmd.mode, cmd.command)) {
+            eprintln!(
+                "t={stamp} pole={pole} mode={} command={}",
+                cmd.mode, cmd.command
+            );
+            last = Some((cmd.mode, cmd.command));
+        }
+        if modes.last() != Some(&cmd.mode) {
+            modes.push(cmd.mode);
+        }
+        if phase == 4 && before.is_empty() {
+            before = ids.iter().map(|&id| world.position(id).unwrap()).collect();
+        }
+        world.step().expect("Advance the start");
+        if tick % 40 == 0 {
+            for (i, &id) in ids.iter().enumerate() {
+                let pos = world.position(id).unwrap();
+                let old = previous[i];
+                assert!(
+                    (pos[1] - old[1]).abs() < 1.5 && dist(pos, old) < 12.,
+                    "Discontinuity at t={stamp}, id={id}, from {old:.2?} to {pos:.2?}"
+                );
+                previous[i] = pos;
+            }
+            if tick % 2000 == 0 {
+                eprintln!(
+                    "time {stamp}, pole u={pole:.5}, front {:?}, rear {:?}",
+                    previous[0],
+                    previous[FIELD - 1]
+                );
+            }
+        }
     }
+    let mut failures = Vec::new();
+    for (i, (&id, old)) in ids.iter().zip(grid.iter().copied()).enumerate() {
+        let pos = sample(world, id);
+        let travel = dist(pos, old);
+        let moved = dist(pos, before[i]);
+        let slot = world.grid_slots[&id];
+        let ptr = limit_data + 24 * (slot as u64 - 1);
+        let peak = world.g.read::<f64>(ptr + 16).unwrap();
+        eprintln!("id={id} slot={slot} distance={travel:.1} since green={moved:.1} peak={peak:.2} at {pos:.2?}");
+        let ticks = world.g.read::<u64>(ptr).unwrap();
+        if !moved.is_finite()
+            || moved <= 1.
+            || !travel.is_finite()
+            || travel < 5.
+            || ticks == 0
+            || !(0.0 < peak && peak <= 70.)
+        {
+            failures.push(id);
+        }
+    }
+    assert!(
+        failures.is_empty(),
+        "Check car movement and the formation limit for IDs {failures:?}"
+    );
+    assert_eq!(modes, [1, 2, 5, 6, 1]);
+}
+
+#[test]
+#[ignore = "Requires ACC_BOT_TEST_GAME, ACC_BOT_TEST_PROFILE and Windows Hypervisor Platform"]
+fn measured_circuit_lap() {
+    let _guard = OFFLINE_WORLD.lock().unwrap_or_else(|e| e.into_inner());
+    let (root, track) = measured_profile();
+    let mut world = cold_world(&root, track);
+    let id = *world.drivers.keys().next().unwrap();
+    world.park(id, 2).expect("Park in the assigned box");
+    world.set_member(id, true).expect("Activate the car");
+    let mut last = world.position(id).unwrap();
+    let mut stationary = 0;
+    let mut distance = 0.;
+    let mut in_pit = false;
+    let mut left_pit = false;
+    let mut stamps = [None; 2];
+    let mut previous_finish = None;
+    for tick in 0..400 * 600 {
+        if tick == 140 {
+            world.depart(id).expect("Leave the assigned pit");
+        }
+        world.step().expect("Advance the car");
+        if tick % 4 != 0 {
+            continue;
+        }
+        let mut crossings = [Crossing::default(); 3];
+        let mut location = 0;
+        let count = world
+            .timing_sample(id, &mut crossings, &mut location)
+            .expect("Measure the lap");
+        if tick % 100 == 0 {
+            let pos = world.position(id).unwrap();
+            let moved = dist(pos, last);
+            assert!(
+                moved < 32. && pos[1] > -500.,
+                "Unexpected displacement at {pos:.2?} tick {tick}, d={moved}"
+            );
+            last = pos;
+            distance += moved;
+            stationary = if moved < 0.1 { stationary + 1 } else { 0 };
+            assert!(stationary < 80, "Car stopped for 20 s at {pos:.2?}");
+            if tick % 4000 == 0 {
+                eprintln!(
+                    "t={} s, {distance:.1} m, {pos:.2?}, {:.1} km/h, location {location}",
+                    tick / 400,
+                    moved * 14.4
+                );
+            }
+        }
+        if location == 2 {
+            in_pit = true;
+        }
+        if location == 1 && in_pit {
+            left_pit = true;
+        }
+        for c in &crossings[..count] {
+            eprintln!(
+                "sector {} reason {} splits {:?}",
+                c.sector, c.reason, c.splits
+            );
+            if c.sector < 2 {
+                stamps[c.sector as usize] = Some(*c);
+            }
+            if c.sector == 2 && c.reason == 1 {
+                let [first, second] = stamps.map(|split| split.expect("Missing sector report"));
+                assert_eq!(first.splits[0], c.splits[0]);
+                assert_eq!(second.splits[..2], c.splits[..2]);
+                if let Some(start) = previous_finish {
+                    assert_eq!(first.stamp - start, c.splits[0]);
+                }
+                assert_eq!(second.stamp - first.stamp, c.splits[1]);
+                assert_eq!(c.stamp - second.stamp, c.splits[2]);
+                eprintln!("Lap time {} ms", c.splits.iter().sum::<i64>());
+                assert!(left_pit && c.splits.iter().all(|&t| t > 0));
+                return;
+            }
+            if c.sector == 2 {
+                previous_finish = Some(c.stamp);
+                stamps = [None; 2];
+            }
+        }
+    }
+    panic!("No valid lap in 600 s");
 }
