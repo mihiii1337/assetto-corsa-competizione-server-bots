@@ -165,7 +165,7 @@ fn cold_start_practice_qualifying_and_grid() {
     let _guard = OFFLINE_WORLD.lock().unwrap_or_else(|e| e.into_inner());
     let root =
         PathBuf::from(env::var_os("ACC_BOT_TEST_GP_PROFILE").expect("Set ACC_BOT_TEST_GP_PROFILE"));
-    check_start(&root, Circuit::Nurburgring, quick_start);
+    check_start(&root, Circuit::Nurburgring, Order::Assigned, quick_start);
 }
 
 #[test]
@@ -173,7 +173,15 @@ fn cold_start_practice_qualifying_and_grid() {
 fn measured_circuit_start() {
     let _guard = OFFLINE_WORLD.lock().unwrap_or_else(|e| e.into_inner());
     let (root, track) = measured_profile();
-    check_start(&root, track, measured_start::<false>);
+    check_start(&root, track, Order::Assigned, measured_start::<false>);
+}
+
+#[test]
+#[ignore = "Requires ACC_BOT_TEST_GAME, a local profile or pack and Windows Hypervisor Platform"]
+fn recorded_circuit_start() {
+    let _guard = OFFLINE_WORLD.lock().unwrap_or_else(|e| e.into_inner());
+    let (root, track) = measured_profile();
+    check_start(&root, track, Order::Recorded, measured_start::<false>);
 }
 
 #[test]
@@ -181,7 +189,7 @@ fn measured_circuit_start() {
 fn measured_race_lap() {
     let _guard = OFFLINE_WORLD.lock().unwrap_or_else(|e| e.into_inner());
     let (root, track) = measured_profile();
-    check_start(&root, track, measured_start::<true>);
+    check_start(&root, track, Order::Assigned, measured_start::<true>);
 }
 
 fn measured_profile() -> (PathBuf, Circuit) {
@@ -205,7 +213,43 @@ fn measured_profile() -> (PathBuf, Circuit) {
 
 type StartTest = fn(&mut Simulator, Session, &[i32], &[Position]);
 
-fn check_start(root: &Path, track: Circuit, test: StartTest) {
+enum Order {
+    Assigned,
+    Recorded,
+}
+
+fn recorded_slots(order: &[[usize; 2]], field: &[[usize; 2]]) -> Option<Vec<usize>> {
+    if order.len() != field.len() + 1 {
+        return None;
+    }
+    let mut used = vec![false; order.len()];
+    let mut slots = Vec::with_capacity(field.len());
+    for car in field {
+        let mut matches = order.iter().enumerate().filter(|(_, key)| *key == car);
+        let (i, _) = matches.next()?;
+        if used[i] || matches.next().is_some() {
+            return None;
+        }
+        used[i] = true;
+        slots.push(i + 1);
+    }
+    // The formation test needs a pole car for the change to close order.
+    used[0].then_some(slots)
+}
+
+#[test]
+fn match_recorded_slots_by_number_and_model() {
+    let order = [[5, 2], [8, 3], [5, 3]];
+    assert_eq!(recorded_slots(&order, &[[5, 3], [5, 2]]), Some(vec![3, 1]));
+    assert_eq!(recorded_slots(&order, &[[5, 2], [8, 3]]), Some(vec![1, 2]));
+    assert_eq!(recorded_slots(&order, &[[5, 2], [8, 4]]), None);
+    assert_eq!(recorded_slots(&order, &[[5, 2], [5, 2]]), None);
+    assert_eq!(recorded_slots(&order, &[[8, 3], [5, 3]]), None);
+    assert_eq!(recorded_slots(&order, &[[5, 2]]), None);
+    assert_eq!(recorded_slots(&[[5, 2], [5, 2]], &[[5, 2]]), None);
+}
+
+fn check_start(root: &Path, track: Circuit, order: Order, test: StartTest) {
     let mut world = cold_world(root, track);
     let ids: Vec<_> = world.drivers.keys().copied().collect();
     assert_eq!(ids.len(), FIELD);
@@ -235,9 +279,26 @@ fn check_start(root: &Path, track: Circuit, test: StartTest) {
             pit_session(&mut world, &ids, &boxes, kind == 0);
         }
     }
+    let slots: Vec<_> = match order {
+        Order::Assigned => (1..FIELD).chain([FIELD + 1]).collect(),
+        Order::Recorded => {
+            let grid = world.race_grid.as_ref().unwrap();
+            let field: Vec<_> = ids
+                .iter()
+                .map(|id| {
+                    let row = &world.models[id];
+                    [
+                        row["raceNumber"].as_u64().unwrap() as usize,
+                        row["carModel"].as_u64().unwrap() as usize,
+                    ]
+                })
+                .collect();
+            recorded_slots(grid.recorded_order(), &field)
+                .expect("Use a complete field with a unique slot per driver and a car on pole")
+        }
+    };
     let mut grid = Vec::with_capacity(FIELD);
-    for (i, &id) in ids.iter().enumerate() {
-        let slot = if i + 1 == FIELD { FIELD + 1 } else { i + 1 };
+    for (&id, slot) in ids.iter().zip(slots) {
         world
             .place_on_grid(id, slot)
             .expect("Place the car on the grid");
@@ -276,6 +337,24 @@ fn quick_start(world: &mut Simulator, session: Session, ids: &[i32], grid: &[Pos
     }
 }
 
+// Offline regression criteria. Do not use these thresholds to control a car.
+fn formation_pace(peak_kmh: f64, last_two_seconds_m: f64) -> bool {
+    (60.0..=70.0).contains(&peak_kmh)
+        && last_two_seconds_m.is_finite()
+        && last_two_seconds_m >= 20.0
+}
+
+#[test]
+fn check_speed_and_movement_before_green() {
+    assert!(formation_pace(60., 20.));
+    assert!(formation_pace(70., 38.));
+    assert!(!formation_pace(70.01, 38.));
+    assert!(!formation_pace(16.77, 25.));
+    assert!(!formation_pace(69., 0.4));
+    assert!(!formation_pace(f64::NAN, 30.));
+    assert!(!formation_pace(69., f64::INFINITY));
+}
+
 fn measured_start<const RACE: bool>(
     world: &mut Simulator,
     mut session: Session,
@@ -295,7 +374,12 @@ fn measured_start<const RACE: bool>(
     adapter.limit(&world.g, 70.).unwrap();
     let limit_data = adapter.close_data().unwrap();
     world.g.write(limit_data, [0u8; 600]).unwrap();
-    let leader = world.drivers[&ids[0]].0;
+    let front = ids.iter().position(|id| world.grid_slots[id] == 1).unwrap();
+    let rear = (0..ids.len())
+        .max_by_key(|&i| world.grid_slots[&ids[i]])
+        .unwrap();
+    let leader = world.drivers[&ids[front]].0;
+    let mut approach = Vec::new();
     let mut modes = Vec::new();
     let mut before = Vec::new();
     let mut previous = grid.to_vec();
@@ -323,6 +407,12 @@ fn measured_start<const RACE: bool>(
         }
         if modes.last() != Some(&cmd.mode) {
             modes.push(cmd.mode);
+        }
+        if tick + 800 == green {
+            approach = ids
+                .iter()
+                .map(|&id| world.position(id).unwrap())
+                .collect::<Vec<_>>();
         }
         if phase == 4 && before.is_empty() {
             before = ids.iter().map(|&id| world.position(id).unwrap()).collect();
@@ -355,12 +445,16 @@ fn measured_start<const RACE: bool>(
             if tick % 2000 == 0 {
                 eprintln!(
                     "time {stamp}, pole u={pole:.5}, front {:?}, rear {:?}",
-                    previous[0],
-                    previous[FIELD - 1]
+                    previous[front], previous[rear]
                 );
             }
         }
     }
+    assert_eq!(
+        approach.len(),
+        FIELD,
+        "The formation must take at least two seconds"
+    );
     let mut failures = Vec::new();
     for (i, (&id, old)) in ids.iter().zip(grid.iter().copied()).enumerate() {
         // The long test has already read the clock on each sample tick.
@@ -381,21 +475,22 @@ fn measured_start<const RACE: bool>(
         let slot = world.grid_slots[&id];
         let ptr = limit_data + 24 * (slot as u64 - 1);
         let peak = world.g.read::<f64>(ptr + 16).unwrap();
-        eprintln!("id={id} slot={slot} distance={travel:.1} since green={moved:.1} peak={peak:.2} at {pos:.2?}");
+        let approach_m = dist(before[i], approach[i]);
+        eprintln!("id={id} slot={slot} distance={travel:.1} since green={moved:.1} peak={peak:.2} last2s={approach_m:.1} at {pos:.2?}");
         let ticks = world.g.read::<u64>(ptr).unwrap();
         if !moved.is_finite()
             || moved <= 1.
             || !travel.is_finite()
             || travel < 5.
             || ticks == 0
-            || !(0.0 < peak && peak <= 70.)
+            || !formation_pace(peak, approach_m)
         {
             failures.push(id);
         }
     }
     assert!(
         failures.is_empty(),
-        "Check car movement and the formation limit for IDs {failures:?}"
+        "Check car movement, approach distance and formation speed for IDs {failures:?}"
     );
     assert_eq!(modes, [1, 2, 5, 6, 1]);
     if RACE {

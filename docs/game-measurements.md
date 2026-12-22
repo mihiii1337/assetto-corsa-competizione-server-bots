@@ -127,14 +127,17 @@ $env:ACC_BOT_TEST_PACK_TRACK = 'spa'
 cargo test --locked --manifest-path .\rust-bridge\Cargo.toml --lib --profile release-test measured_race_lap -- --ignored --nocapture --test-threads 1
 ```
 
-Use the same two pack variables for `measured_circuit_start`, `measured_circuit_lap`, `all_box_departures` and `full_field_qualifying`. For Misano, use the separate tests below. To use a full profile again, clear both pack variables and set `ACC_BOT_TEST_PROFILE`. Run the launcher setup check separately to verify the executable.
+Use the same two pack variables for `measured_circuit_start`, `recorded_circuit_start`, `measured_circuit_lap`, `all_box_departures` and `full_field_qualifying`. For Misano, use the separate tests below. To use a full profile again, clear both pack variables and set `ACC_BOT_TEST_PROFILE`. Run the launcher setup check separately to verify the executable.
 
 ### Check the driving results
 
 Game Engine uses 24 moving cars for its speed check. It then suspends the field and selects a separate driver for each car. This keeps brake and steering commands from the check out of the first pit departure. The worker checks the car and driver pairs before it opens a connection. These tests use the same change of drivers.
 
 - `measured_circuit_start` checks 24 drivers. It assigns pit positions in practice and qualifying. It releases three cars in each session. It starts the field on the grid with one vacant position. The test uses the recorded times for the start commands and the position of the simulated leader for close order. It checks all five modes, movement after green and the 70 km/h limit in close order. It puts the cars back in the pits after the test.
+- `recorded_circuit_start` repeats the start test with the grid order from the local recording. It matches the race number and the car model. The test requires a simulated driver on pole. Compare the two tests to find problems that occur only with some grid assignments. The server still assigns the positions in an online session.
 - `measured_circuit_lap` releases one car from box 2. It checks for a pit exit and a valid lap with three sector times in 600 seconds of simulation time.
+
+For both start tests, check the output for each car. The maximum speed in close order (`peak`) must be between 60 and 70 km/h, inclusive. The distance between the positions two seconds before green and at green (`last2s`) must be at least 20 m. The second check can detect a car that stops after it reaches the target speed. These limits apply to the offline tests only.
 
 To check the first timed race lap for each of the 24 cars, use the same profile. The test includes the start checks. Each car must complete a lap that starts at or after green. The test compares all three sector times with the crossing times. It keeps the first complete lap, even if it is invalid. At least one car must have a valid lap. The test then ends the grid session and checks each assigned pit position. It does not test the drive into the pits.
 

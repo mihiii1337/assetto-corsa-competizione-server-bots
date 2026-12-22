@@ -83,6 +83,10 @@ pub(crate) struct StartingCar<'a> {
 }
 impl Grid {
     #[cfg(test)]
+    pub(crate) fn recorded_order(&self) -> &[[usize; 2]] {
+        &self.reference.order
+    }
+    #[cfg(test)]
     pub(crate) fn measured_schedule(&self) -> Result<[f64; 4]> {
         let r = &self.reference;
         let time = |v: &Value| scalar(&v["timeMs"]);
