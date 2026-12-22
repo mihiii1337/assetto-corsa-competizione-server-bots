@@ -135,7 +135,16 @@ Game Engine uses 24 moving cars for its speed check. It then suspends the field 
 
 - `measured_circuit_start` checks 24 drivers. It assigns pit positions in practice and qualifying. It releases three cars in each session. It starts the field on the grid with one vacant position. The test uses the recorded times for the start commands and the position of the simulated leader for close order. It checks all five modes, movement after green and the 70 km/h limit in close order. It puts the cars back in the pits after the test.
 - `recorded_circuit_start` repeats the start test with the grid order from the local recording. It matches the race number and the car model. The test requires a simulated driver on pole. Compare the two tests to find problems that occur only with some grid assignments. The server still assigns the positions in an online session.
-- `measured_circuit_lap` releases one car from box 2. It checks for a pit exit and a valid lap with three sector times in 600 seconds of simulation time.
+- `measured_circuit_lap` releases one car from box 2. It checks for a pit exit and a valid lap with three sector times within the time limit in the table.
+
+Use these limits in seconds of simulation time. The single-car and qualifying tests include the lap out of the pits. The race limit starts at green. A car can be past the timing line at green and need nearly two laps to complete a timed lap.
+
+| Circuit | Single car | Qualifying | Race after green |
+| --- | ---: | ---: | ---: |
+| Nürburgring 24h | 1,500 | 1,622 | 1,500 |
+| All other circuits in these tests, including Nürburgring GP | 600 | 722 | 1,200 |
+
+The pit departure and stationary car checks have the same limits on all circuits. The table gives test limits only. It does not show which circuits are available in the release.
 
 For both start tests, check the output for each car. The maximum speed in close order (`peak`) must be between 60 and 70 km/h, inclusive. The distance between the positions two seconds before green and at green (`last2s`) must be at least 20 m. The second check can detect a car that stops after it reaches the target speed. These limits apply to the offline tests only.
 
@@ -159,7 +168,7 @@ To check lap times for a full field, use the same full profile or the compiled c
 cargo test --locked --manifest-path .\rust-bridge\Cargo.toml --lib --profile release-test full_field_qualifying -- --ignored --nocapture
 ```
 
-The test releases 24 cars from boxes 1 to 24 at intervals of three seconds. Each car must pass the departure checks and complete a valid lap. The test checks the sector order, the three sector times and the finish time for each valid lap. An invalid lap does not stop the test. The test stops when all cars pass or after 722 seconds of simulation time. The output identifies cars by race number.
+The test releases 24 cars from boxes 1 to 24 at intervals of three seconds. Each car must pass the departure checks and complete a valid lap. The test checks the sector order, the three sector times and the finish time for each valid lap. An invalid lap does not stop the test. The test stops when all cars pass or at the time limit in the table. The output identifies cars by race number.
 
 These tests use no server. Check a full race lap and the drive back to the pits separately. The tests do not measure the position error against a live player.
 
