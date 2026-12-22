@@ -14,6 +14,17 @@ fn invalid(reason: u32) -> bool {
     matches!(reason, OUTSIDE | PIT)
 }
 
+/// Distances from the car centre to the two measured limits at one tick.
+/// A negative distance indicates an excess. Only loaded tyres count.
+#[derive(Clone, Copy, Debug, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct LimitSample {
+    pub(crate) left_margin_m: f64,
+    pub(crate) right_margin_m: f64,
+    pub(crate) loaded_tyres: u8,
+    pub(crate) road_tyres: u8,
+}
+
 /// First observation that determined the final lap result. No game identifiers.
 #[derive(Clone, Copy, Debug, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -21,6 +32,8 @@ pub(crate) struct LapIssue {
     pub(crate) reason: &'static str,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) limit_check: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) limit_sample: Option<LimitSample>,
     pub(crate) tick: u64,
     pub(crate) track_fraction: f64,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -108,6 +121,7 @@ impl Clock {
         Some(LapIssue {
             reason,
             limit_check: None,
+            limit_sample: None,
             tick: first.serial,
             track_fraction: first.position,
             gap_ms: (first.reason == GAP).then_some(first.gap_ms),

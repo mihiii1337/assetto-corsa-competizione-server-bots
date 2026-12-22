@@ -206,6 +206,10 @@ In the offline race and qualifying tests, check the first sample that caused a t
 
 The report identifies the check that failed. It does not give the cause of the failure. The tests use the same lap rules as the application.
 
+For the Game Engine, read `lastMeasuredLap.issue.limitSample` in the car entry in `status.json`. In the offline race and qualifying tests, look for `First limit sample`. This optional record uses the same physics tick as the first failed track limit check. Compare `loadedTyres` with `roadTyres`. The second count includes only loaded tyres on the road. The distances `leftMarginM` and `rightMarginM` are in metres. A negative value puts the centre of the car beyond that limit. Zero puts the centre on the limit.
+
+For example, a car can exceed the right limit with four loaded tyres on the road. Another car can stay between the two limits with all four tyres off the road. Keep these cases separate. If the sample is absent, do not assume that the tyre count was zero. These measurements do not change the lap result.
+
 These tests use no server. Check a full race lap and the drive back to the pits separately. The tests do not measure the position error against a live player.
 
 ### Optional corner approach

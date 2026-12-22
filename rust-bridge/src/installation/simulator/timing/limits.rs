@@ -1,7 +1,7 @@
 //! Keep the first failed limit check without changing the lap verdict.
-use crate::clock::{Clock, Crossing, LapIssue};
+use crate::clock::{Clock, Crossing, LapIssue, LimitSample};
 
-type Reading = (u64, &'static str);
+type Reading = (u64, &'static str, Option<LimitSample>);
 
 #[derive(Default)]
 pub(super) struct History {
@@ -16,9 +16,10 @@ impl History {
         clock: &Clock,
         tick: u64,
         limit: Option<&'static str>,
+        sample: Option<LimitSample>,
         events: &[Crossing],
     ) {
-        let current = limit.map(|reason| (tick, reason));
+        let current = limit.map(|reason| (tick, reason, sample));
         // A crossing can use the same sample for both laps. Match the clock's
         // exact tick before we replace either of the old readings.
         let readings = [self.active, self.previous, current];
@@ -31,9 +32,10 @@ impl History {
     }
 
     pub(super) fn describe(&self, mut issue: LapIssue) -> LapIssue {
-        if let Some((tick, reason)) = self.finished {
+        if let Some((tick, reason, sample)) = self.finished {
             if issue.tick == tick && issue.reason == "Track limits" {
                 issue.limit_check = Some(reason);
+                issue.limit_sample = sample;
             }
         }
         issue
@@ -62,7 +64,13 @@ fn match_the_first_limit_on_both_sides_of_the_finish() {
         let mut out = [Crossing::default(); 3];
         let n = unsafe { bridge_clock_observe(&mut clock, &sample, &mut out) };
         let events = &out[..n as usize];
-        log.record(&clock, serial, limit, events);
+        let contact = limit.map(|_| LimitSample {
+            left_margin_m: serial as f64 / 1000.,
+            right_margin_m: 0.,
+            loaded_tyres: 4,
+            road_tyres: 1,
+        });
+        log.record(&clock, serial, limit, contact, events);
         for &event in events {
             if let Some(issue) = clock.lap_issue(event) {
                 assert_eq!(event.reason, 4);
@@ -71,6 +79,12 @@ fn match_the_first_limit_on_both_sides_of_the_finish() {
                 let record = serde_json::to_value(detail).unwrap();
                 assert_eq!(record["reason"], "Track limits");
                 assert_eq!(record["limitCheck"], detail.limit_check.unwrap());
+                assert_eq!(
+                    record["limitSample"]["leftMarginM"],
+                    issue.tick as f64 / 1000.
+                );
+                assert_eq!(record["limitSample"]["loadedTyres"], 4);
+                assert_eq!(record["limitSample"]["roadTyres"], 1);
                 assert_eq!(record["tick"], issue.tick);
                 reports.push((issue.tick, detail.limit_check.unwrap()));
             }
@@ -82,7 +96,16 @@ fn match_the_first_limit_on_both_sides_of_the_finish() {
 #[test]
 fn omit_the_detail_when_the_step_or_reason_does_not_match() {
     let log = History {
-        finished: Some((400, "width")),
+        finished: Some((
+            400,
+            "width",
+            Some(LimitSample {
+                left_margin_m: 1.,
+                right_margin_m: -0.5,
+                loaded_tyres: 4,
+                road_tyres: 4,
+            }),
+        )),
         ..History::default()
     };
     for (reason, tick) in [("Track limits", 401), ("Pit surface", 400)] {
@@ -90,11 +113,13 @@ fn omit_the_detail_when_the_step_or_reason_does_not_match() {
             tick,
             reason,
             limit_check: None,
+            limit_sample: None,
             track_fraction: 0.25,
             gap_ms: None,
         };
         let record = serde_json::to_value(log.describe(issue)).unwrap();
         assert_eq!(record["reason"], reason);
         assert!(record.get("limitCheck").is_none());
+        assert!(record.get("limitSample").is_none());
     }
 }

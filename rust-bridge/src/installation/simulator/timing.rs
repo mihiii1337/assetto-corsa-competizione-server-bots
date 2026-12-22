@@ -271,7 +271,13 @@ impl Simulator {
                 gap_ms: 0.,
             };
             let n = support.observe(clock, s, &sample, out);
-            limits.record(clock, self.tick, sample.limit_reason(), &out[..n]);
+            limits.record(
+                clock,
+                self.tick,
+                sample.limit_reason(),
+                sample.limit_sample(),
+                &out[..n],
+            );
             *last = Some(self.tick);
             *location = sample.location;
             if let Some(state) = self.pit_exits.get_mut(&id) {
