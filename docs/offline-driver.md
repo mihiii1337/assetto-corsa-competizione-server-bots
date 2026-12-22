@@ -24,7 +24,7 @@ The controller measures row spacing along the centre line. It subtracts the effe
 
 ## Pass on a straight
 
-Use [PassingField](../simulator/src/rolling/passing.rs) to let cars change lanes after green. Give it the same slots, centre line, pole distance and road as a rolling field. Also give it a list of optional speed targets by slot. Each target must be between 20 and 65 m/s. A slot without a target uses 65 m/s. Braking for traffic and bends still has priority.
+Use [PassingField](../simulator/src/rolling/passing.rs) to let cars change lanes after green. Give it the same slots, centre line, pole distance and road as a rolling field. Also give it a list of optional speed targets by slot. Each target must be between 20 and 80 m/s. A slot without a target uses 80 m/s. Braking for traffic and bends still has priority.
 
 The planner checks traffic ten times per second. The driver continues to control the car at 400 Hz. The car must gain at least 1 m/s on the leader or follow it at a steady pace. Its speed target must exceed the measured speed of the leader by at least 8 m/s.
 
@@ -115,7 +115,7 @@ On the circuit, the driver uses the lowest speed target from the current point t
 
 The steering controller looks ahead by 3 m plus the distance the car travels in 0.65 seconds. Between 16.5 and 21.5 m/s on the circuit, it gradually reduces this time to 0.55 seconds and increases the steering response. This helps the car change direction between short bends.
 
-The speed targets are at most 5.5 m/s through the first 18 m or the merge, whichever comes later. The limit then increases to 16.5 m/s in the lane and 65 m/s on the circuit. The driver stops the test if the car moves more than 2 m from the local path. The [lap clock](offline-timing.md) checks road limits separately.
+The speed targets are at most 5.5 m/s through the first 18 m or the merge, whichever comes later. The limit then increases to 16.5 m/s in the lane and 80 m/s on the circuit. The driver stops the test if the car moves more than 2 m from the local path. The [lap clock](offline-timing.md) checks road limits separately.
 
 ## Repeat the tests
 
