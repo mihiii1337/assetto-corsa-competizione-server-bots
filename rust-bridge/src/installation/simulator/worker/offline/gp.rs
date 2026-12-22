@@ -325,7 +325,7 @@ fn measured_start<const RACE: bool>(
         }
         world.step().expect("Advance the start");
         if let Some(monitor) = &mut recovery {
-            monitor.step(world, tick, green);
+            monitor.step(world, tick, green, &laps);
         }
         if RACE && tick + 1 == green + 3200 {
             after_start = ids.iter().map(|&id| world.position(id).unwrap()).collect();
