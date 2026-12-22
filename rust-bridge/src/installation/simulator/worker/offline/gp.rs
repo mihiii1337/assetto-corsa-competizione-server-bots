@@ -14,6 +14,7 @@ use std::{
 
 mod departures;
 mod race_lap;
+mod race_recovery;
 
 use super::super::lap_sample_due;
 
@@ -296,6 +297,7 @@ fn measured_start<const RACE: bool>(
     let mut previous = grid.to_vec();
     let mut last = None;
     let mut laps = [race_lap::Lap::default(); FIELD];
+    let mut recovery = RACE.then(|| race_recovery::Recovery::new(world, ids));
     let green = (bounds[3] / 2.5).ceil() as u32;
     let green_at = (world.epoch.unwrap() + world.tick as f64 * 2.5 + bounds[3]).ceil() as i64;
     let mut after_start = Vec::new();
@@ -322,6 +324,9 @@ fn measured_start<const RACE: bool>(
             before = ids.iter().map(|&id| world.position(id).unwrap()).collect();
         }
         world.step().expect("Advance the start");
+        if let Some(monitor) = &mut recovery {
+            monitor.step(world, tick, green);
+        }
         if RACE && tick + 1 == green + 3200 {
             after_start = ids.iter().map(|&id| world.position(id).unwrap()).collect();
         }
