@@ -97,6 +97,36 @@ impl Course {
 }
 
 impl Course {
+    // The width check can fail before the verdict checks the tyres.
+    // Do not report an unknown contact as a tyre outside the road.
+    pub(crate) fn limit_sample(&self) -> Option<crate::clock::LimitSample> {
+        if self.reason != 4 || !self.valid_width() {
+            return None;
+        }
+        let mut loaded = 0;
+        let mut road = 0;
+        for w in self.wheels {
+            if !w.load.is_finite() || w.load < 0. {
+                return None;
+            }
+            if w.load == 0. {
+                continue;
+            }
+            let m = w.material;
+            if m.address == 0 || !matches!(m.category, 1 | 2) || m.course > 1 || m.pit != 0 {
+                return None;
+            }
+            loaded += 1;
+            road += u8::from(m.is_road());
+        }
+        Some(crate::clock::LimitSample {
+            left_margin_m: f64::from(self.left) + f64::from(self.offset),
+            right_margin_m: f64::from(self.right) - f64::from(self.offset),
+            loaded_tyres: loaded,
+            road_tyres: road,
+        })
+    }
+
     pub(crate) fn limit_reason(&self) -> Option<&'static str> {
         (self.reason == 4).then(|| {
             if outside_width(self) {
@@ -216,6 +246,53 @@ pub unsafe extern "C" fn bridge_course(
         s.has_evidence = u32::from(s.reason != 1);
         Ok(())
     })())
+}
+
+#[test]
+fn keep_width_and_contact_evidence_separate() {
+    let mut s = Course {
+        offset: 5.5,
+        left: 4.,
+        right: 5.,
+        wheels: [Wheel {
+            load: 1.,
+            material: Material {
+                address: 1,
+                category: 1,
+                course: 1,
+                pit: 0,
+            },
+        }; 4],
+        ..Course::default()
+    };
+    s.reason = verdict(&s);
+    let width = s.limit_sample().unwrap();
+    assert_eq!((width.left_margin_m, width.right_margin_m), (9.5, -0.5));
+    assert_eq!((width.loaded_tyres, width.road_tyres), (4, 4));
+    s.offset = -4.;
+    s.wheels[0].load = 0.;
+    let edge = s.limit_sample().unwrap();
+    assert_eq!(
+        (edge.left_margin_m, edge.loaded_tyres, edge.road_tyres),
+        (0., 3, 3)
+    );
+    for wheel in &mut s.wheels {
+        wheel.material.course = 0;
+    }
+    s.offset = 0.;
+    s.reason = verdict(&s);
+    let off = s.limit_sample().unwrap();
+    assert_eq!((off.left_margin_m, off.right_margin_m), (4., 5.));
+    assert_eq!((off.loaded_tyres, off.road_tyres), (3, 0));
+    s.offset = 6.;
+    s.wheels[1].material.address = 0;
+    assert!(s.limit_sample().is_none());
+    s.wheels[1].material.address = 1;
+    s.wheels[1].material.pit = 1;
+    assert!(s.limit_sample().is_none());
+    s.wheels[1].material.pit = 0;
+    s.wheels[1].load = f32::NAN;
+    assert!(s.limit_sample().is_none());
 }
 
 #[test]

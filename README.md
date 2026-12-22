@@ -124,6 +124,8 @@ In **Drivers**, read **Reason and lap position**. The percentage gives the posit
 | Missing evidence | The client could not verify the sample. |
 | Timing gap | More than 20 ms elapsed between samples in simulation time. |
 
+In a build from this branch, move the pointer over a track limit message in the driver list. If the first failed check has complete tyre data, the box shows the number of loaded tyres and the number of these tyres on the road. It also shows the distance from the car centre to each measured limit. These values apply to one sample. They do not show the maximum distance during the incident.
+
 A car can lose tyre load at a crest. The Game Engine checks the road before and after a short loss of load. These are the client limits. They do not specify the rules of the game server.
 
 * At least two tyres must carry load at both ends. At least one tyre must carry load in one intermediate sample.

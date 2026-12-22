@@ -75,6 +75,41 @@ fn lap_detail(car: &serde_json::Value) -> Option<String> {
     Some(format!("{reason}{gap} at {:.1}%", fraction * 100.))
 }
 
+fn limit_detail(car: &serde_json::Value) -> Option<String> {
+    let issue = &car["lastMeasuredLap"]["issue"];
+    if issue["reason"] != "Track limits" {
+        return None;
+    }
+    let sample = &issue["limitSample"];
+    let loaded = sample["loadedTyres"].as_u64()?;
+    let road = sample["roadTyres"].as_u64()?;
+    if loaded > 4 || road > loaded {
+        return None;
+    }
+    let margin = |key: &str| {
+        let metres = sample[key].as_f64()?;
+        let mm = metres.abs() * 1000.;
+        let distance = if mm < 1. {
+            "less than 1 mm".to_string()
+        } else if mm >= 1000. {
+            format!("{:.2} m", metres.abs())
+        } else {
+            format!("{mm:.0} mm")
+        };
+        Some(if metres == 0. {
+            "at the limit".to_string()
+        } else if metres < 0. {
+            format!("{distance} beyond the limit")
+        } else {
+            format!("{distance} inside the limit")
+        })
+    };
+    Some(format!(
+        "First failed check\nLoaded tyres: {loaded} of 4\nLoaded tyres on the road: {road}\n\nCar centre\nLeft: {}\nRight: {}",
+        margin("leftMarginM")?, margin("rightMarginM")?
+    ))
+}
+
 fn roster(ui: &mut egui::Ui, state: &serde_json::Value, nums: &[serde_json::Value]) {
     egui::Grid::new("roster")
         .striped(true)
@@ -112,7 +147,16 @@ fn roster(ui: &mut egui::Ui, state: &serde_json::Value, nums: &[serde_json::Valu
                         .unwrap_or(0)
                         .to_string(),
                 );
-                ui.label(lap_detail(car).as_deref().unwrap_or("—"));
+                if let Some(reason) = lap_detail(car) {
+                    let response = ui.label(reason);
+                    if let Some(detail) = limit_detail(car) {
+                        response
+                            .on_hover_cursor(egui::CursorIcon::Help)
+                            .on_hover_text(detail);
+                    }
+                } else {
+                    ui.label("—");
+                }
                 ui.end_row();
             }
         });
@@ -926,6 +970,35 @@ mod tests {
         assert_eq!(lap_detail(&car), None);
         car["lastMeasuredLap"]["issue"] = json!(null);
         assert_eq!(lap_detail(&car), None);
+    }
+
+    #[test]
+    fn show_contact_and_width_only_for_a_complete_limit_sample() {
+        use serde_json::json;
+        let mut car = json!({"lastMeasuredLap":{"issue":{
+            "reason":"Track limits","limitSample":{
+                "leftMarginM":10.25,"rightMarginM":-0.125,
+                "loadedTyres":4,"roadTyres":4
+            }
+        }}});
+        let description = limit_detail(&car).unwrap();
+        assert!(description.contains("Loaded tyres on the road: 4"));
+        assert!(description.contains("Left: 10.25 m inside the limit"));
+        assert!(description.contains("Right: 125 mm beyond the limit"));
+        car["lastMeasuredLap"]["issue"]["limitSample"] = json!({
+            "leftMarginM":0.0,"rightMarginM":0.0003,"loadedTyres":3,"roadTyres":0
+        });
+        let description = limit_detail(&car).unwrap();
+        assert!(description.contains("Left: at the limit"));
+        assert!(description.contains("Right: less than 1 mm inside the limit"));
+        assert!(description.contains("Loaded tyres on the road: 0"));
+        car["lastMeasuredLap"]["issue"]["reason"] = json!("Pit surface");
+        assert!(limit_detail(&car).is_none());
+        car["lastMeasuredLap"]["issue"]["reason"] = json!("Track limits");
+        car["lastMeasuredLap"]["issue"]["limitSample"]["roadTyres"] = json!(4);
+        assert!(limit_detail(&car).is_none());
+        car["lastMeasuredLap"]["issue"]["limitSample"] = json!(null);
+        assert!(limit_detail(&car).is_none());
     }
 
     #[test]
