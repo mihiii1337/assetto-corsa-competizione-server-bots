@@ -55,7 +55,16 @@ The tool writes a new gzip file with a JSON report and a list of tiles. Each til
 
 Use `mode` for a measured driver mode. Use `gridSlot` and `gridSide` together for each AI car in the first formation sample. Do not mix those values with the older fields for the same car. Keep the original position for each car. If the grid crosses position zero, the next car can have a higher position value. The check uses the qualifying order and requires the grid to occupy less than half a lap.
 
-Set the test path as described in [BUILDING.md](../BUILDING.md#check-the-installed-circuits). Select the race folder and the circuit ID.
+Set the test path as described in [BUILDING.md](../BUILDING.md#check-the-installed-circuits). Select the P file from the moving field. Keep the H, R and U files in the same folder. Use the same number for all four files.
+
+```powershell
+$env:ACC_BOT_TEST_ROLLING = 'D:\Local\profiles\zolder\flying\checkpoint\3P.json'
+cargo test --locked --manifest-path .\rust-bridge\Cargo.toml --lib read_measured_sector_lines -- --ignored --nocapture
+```
+
+The test shows three positions as fractions of a lap. At the end of the racing line, two cars can report the same finish as 0 and 1. The reader uses 1 for a confirmed finish at 0. The split time must equal the lap start time and `armLap` must be false. The reader does not round other positions.
+
+Select the race folder and the circuit ID.
 
 ```powershell
 $env:ACC_BOT_TEST_RACE = 'D:\Local\profiles\spa\race-start'
