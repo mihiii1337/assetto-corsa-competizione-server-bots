@@ -1,0 +1,187 @@
+//! Monitor the fixed local field from grid placement to green.
+use super::{Simulator, FIELD};
+use std::collections::BTreeMap;
+
+// Layout of Graph in rust-guest/field.rs. The contact matrix has 64 columns.
+const OTHER_COUNT: u64 = 28;
+const OWN: u64 = 32;
+const OTHER: u64 = OWN + 64 * 8;
+const ROW_BYTES: u64 = 64 * 4;
+
+#[derive(Default, Debug, PartialEq)]
+struct Contact {
+    first: u32,
+    last: u32,
+    steps: u32,
+}
+
+impl Contact {
+    fn step(&mut self, tick: u32) {
+        if self.steps == 0 {
+            self.first = tick;
+        }
+        if self.steps == 0 || self.last != tick {
+            self.steps += 1;
+            self.last = tick;
+        }
+    }
+}
+
+#[derive(Default)]
+pub(super) struct Check {
+    base: u64,
+    bodies: [u64; FIELD],
+    ids: [i32; FIELD],
+    counters: [u64; 2],
+    previous: [[u32; FIELD]; FIELD],
+    pairs: BTreeMap<(usize, usize), Contact>,
+}
+
+impl Check {
+    pub(super) fn start(world: &Simulator) -> Self {
+        let adapter = world.adapters.as_ref().unwrap();
+        let g = &world.g;
+        assert_eq!(adapter.roster_counts(g).unwrap(), [FIELD as u32, 0]);
+        let base = adapter.contact_base();
+        let graph = adapter.contact_graph();
+        let bodies = g.read::<[u64; FIELD]>(graph + OWN).unwrap();
+        assert_eq!(g.read::<[u64; FIELD]>(graph + OTHER).unwrap(), [0; FIELD]);
+        let mut ids = [0; FIELD];
+        for (i, body) in bodies.iter().enumerate() {
+            assert_ne!(*body, 0);
+            assert!(!bodies[..i].contains(body));
+            ids[i] = world
+                .drivers
+                .iter()
+                .find_map(|(&id, &(car, _))| {
+                    let wrapper = g.read::<u64>(car + 0xf10).unwrap();
+                    (g.read::<u64>(wrapper + 8).unwrap() == *body).then_some(id)
+                })
+                .expect("Match the contact body to a local driver");
+        }
+        let counters = g.read::<[u64; 2]>(base).unwrap();
+        assert_eq!(counters, [0; 2]);
+        // Use the local bodies on both axes of the guest contact graph.
+        // This changes only the observer. The driver roster stays the same.
+        g.write(graph + OTHER, bodies).unwrap();
+        g.write(graph + OTHER_COUNT, FIELD as u32).unwrap();
+        Self {
+            base,
+            bodies,
+            ids,
+            counters,
+            ..Self::default()
+        }
+    }
+
+    pub(super) fn observe(&mut self, world: &Simulator, tick: u32) {
+        let g = &world.g;
+        let [changes, scans] = g.read::<[u64; 2]>(self.base).unwrap();
+        let [last, previous_scans] = self.counters;
+        assert!(scans > previous_scans, "No contact scan at step {tick}");
+        self.counters = [changes, scans];
+        if changes == last {
+            return;
+        }
+        let base = self.base;
+        self.update(tick, changes.checked_sub(last).unwrap(), |i| {
+            g.read::<[u32; FIELD]>(base + 20 + ROW_BYTES * i as u64)
+                .unwrap()
+        });
+    }
+
+    fn update(&mut self, tick: u32, changes: u64, mut read: impl FnMut(usize) -> [u32; FIELD]) {
+        let mut delta = 0u64;
+        for (i, row) in self.previous.iter_mut().enumerate() {
+            let next = read(i);
+            for (j, &value) in next.iter().enumerate() {
+                if value != row[j] {
+                    assert_ne!(i, j);
+                    delta += u64::from(value.checked_sub(row[j]).unwrap());
+                    self.pairs
+                        .entry((i.min(j), i.max(j)))
+                        .or_default()
+                        .step(tick);
+                }
+            }
+            *row = next;
+        }
+        assert_eq!(
+            delta, changes,
+            "Contact count does not match the local field"
+        );
+    }
+
+    pub(super) fn stop(&self, world: &Simulator) {
+        let g = &world.g;
+        let adapter = world.adapters.as_ref().unwrap();
+        let graph = adapter.contact_graph();
+        let base = self.base;
+        assert_eq!(adapter.roster_counts(g).unwrap(), [FIELD as u32; 2]);
+        assert_eq!(g.read::<[u64; FIELD]>(graph + OTHER).unwrap(), self.bodies);
+        assert_eq!(g.read::<[u64; FIELD]>(graph + OWN).unwrap(), self.bodies);
+        assert_eq!(g.read::<u32>(base + 16).unwrap(), 0);
+        g.write(graph + OTHER_COUNT, 0u32).unwrap();
+        g.write(graph + OTHER, [0u64; FIELD]).unwrap();
+        g.write(base, [0u64; 2]).unwrap();
+        g.write(base + 20, [0u32; 4096]).unwrap();
+        let describe = |i: usize| {
+            let id = self.ids[i];
+            format!(
+                "#{} (ID {id}, slot {})",
+                world.models[&id]["raceNumber"], world.grid_slots[&id]
+            )
+        };
+        for (&(i, j), c) in &self.pairs {
+            eprintln!(
+                "Formation contact: {} and {}, steps {} to {}, {} steps with contact",
+                describe(i),
+                describe(j),
+                c.first,
+                c.last,
+                c.steps
+            );
+        }
+        eprintln!("Before green: {} pairs with contact", self.pairs.len());
+    }
+
+    pub(super) fn check(&self) {
+        assert!(self.pairs.is_empty(), "Check the contacts before green");
+    }
+}
+
+#[test]
+fn count_one_step_per_pair_even_with_multiple_joints() {
+    let mut c = Check::default();
+    let mut counts = [[0; FIELD]; FIELD];
+    for tick in [0, 1, 8] {
+        counts[2][6] += 3;
+        counts[6][2] += 3;
+        c.update(tick, 6, |i| counts[i]);
+    }
+    counts[23][0] = 1;
+    c.update(10, 1, |i| counts[i]);
+    assert_eq!(c.pairs.len(), 2);
+    assert_eq!(
+        c.pairs[&(2, 6)],
+        Contact {
+            first: 0,
+            last: 8,
+            steps: 3
+        }
+    );
+    assert_eq!(
+        c.pairs[&(0, 23)],
+        Contact {
+            first: 10,
+            last: 10,
+            steps: 1
+        }
+    );
+}
+
+#[test]
+#[should_panic(expected = "Contact count does not match the local field")]
+fn reject_incomplete_contact_data() {
+    Check::default().update(5, 1, |_| [0; FIELD]);
+}
