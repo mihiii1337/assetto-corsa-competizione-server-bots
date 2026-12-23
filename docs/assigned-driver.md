@@ -759,7 +759,7 @@ The driver can prepare for the second check or for a fast crossing on a straight
 | Level | More than 6 m |
 | 6 m ahead | More than 9 m |
 
-If the inside car stops its move, do not immediately steer back towards the outside car. Keep the 0.06 m offset only for an active pair correction with the same outside car. Both reports must be available. The inside car must be behind the local car with no overlap along the road. Check the side clearance for the next 0.5 s. Allow for rotation of the inside car. Require more than 0.30 m between parallel sides and more than 0.12 m between the projected corners. Keep the original time of the pair correction.
+If the inside car stops its move, do not immediately steer back towards the outside car. Keep the 0.06 m offset only for an active pair correction with the same outside car. Both reports must be available. The inside car must be behind the local car with no overlap along the road. For the next 0.5 s, calculate the side clearance with the local car at the lane centre. Allow for rotation of the inside car. At this reference position, require more than 0.30 m between parallel sides and more than 0.12 m between the projected corners. A steering offset towards the inside car decreases the actual clearance. Keep the original time of the pair correction.
 
 If the inside report stops during this correction, the driver can keep its speed for up to 0.1 s after the last check of both cars. This request changes only the instruction to wait for the rear row. The same outside car must continue on a parallel path more than 6 m behind. Its side clearance must be less than 0.30 m. Check the speed range again on each step. Do not cancel a brake input. A report from the outside car alone cannot extend the time limit.
 
