@@ -276,6 +276,22 @@ cargo test --locked --manifest-path .\rust-bridge\Cargo.toml --lib --profile rel
 
 See [Test coverage](gp-profile.md#test-coverage) for the two-profile position check.
 
+## Compare the starting slots in the Game Engine
+
+During the start, save a copy of the local `status.json` file. Use a report with `phase` set to `driving`. The next report replaces this file. Record the game display and the server order at the same time.
+
+Find the local race number in `raceFormation.cars`. Use `displayNumberByRaceNumber` to identify the car on the display.
+
+| Field | Meaning |
+| --- | --- |
+| `welcomeType` | Start procedure in the server welcome for this connection. Zero is a procedure code. Check the formation length separately. |
+| `assignedSlot` | Grid slot from the server that the driver holds in memory. |
+| `placedSlot` | Slot that the simulator used to place the car. The first slot is 1. This value does not track the position of a moving car. |
+| `greenMs` | Start signal time from a valid race schedule for this car. |
+| `lapStartMs` | Current lap start on the local clock for a car with a placement. This value can change at the next crossing. |
+
+A null value means that the field is unavailable. The two slots can differ during a grid change. Compare successive reports. Use `raceFormation.clockMs` for the simulation time in milliseconds. The local lap start can occur before the start signal. The server supplies the official lap count.
+
 ## Check before you claim support
 
 - [ ] Check the [profile inputs](gp-profile.md#required-local-data) and file hashes. The loader also needs surface properties, racing line and pit route metadata, a pit search grid, braking factors, environment values and vehicle model records. Leave the layout unverified if an input has no independent source.

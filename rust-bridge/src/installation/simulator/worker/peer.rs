@@ -18,6 +18,7 @@ pub(super) struct Peer {
     pub car: u16,
     pub pit: usize,
     pub grid: Option<usize>,
+    welcome_type: u8,
     pub models: BTreeMap<u16, u8>,
     pub incoming: BTreeMap<u16, [u8; 63]>,
     requested: BTreeMap<u16, Instant>,
@@ -86,6 +87,7 @@ impl Peer {
             pit,
             display: own.number,
             grid: None,
+            welcome_type: w.formation_type,
             models: w.spawns.iter().map(|(&k, m)| (k, m.model)).collect(),
             incoming: BTreeMap::new(),
             requested: BTreeMap::new(),
@@ -110,6 +112,19 @@ impl Peer {
         p.flush()?;
         p.register()?;
         Ok(p)
+    }
+    /// The server can change the assignment before the simulator places the car.
+    /// Keep both values. Do not copy a qualifying lap start to the race report.
+    pub(super) fn formation_report(&self, placed: Option<usize>, lap_start: Option<i64>) -> Value {
+        let schedule = &self.session.schedule;
+        let green = (self.session.valid != 0 && schedule.kind == 10).then_some(schedule.bounds[3]);
+        json!({
+            "welcomeType": self.welcome_type,
+            "assignedSlot": self.grid,
+            "placedSlot": placed,
+            "greenMs": green,
+            "lapStartMs": placed.and(lap_start),
+        })
     }
     fn register(&mut self) -> io::Result<()> {
         let [a, b] = self.conn.to_le_bytes();
@@ -336,6 +351,7 @@ fn local_pair() -> io::Result<(Peer, UdpSocket, TcpStream)> {
         car: 1001,
         pit: 1,
         grid: None,
+        welcome_type: 0,
         models: BTreeMap::new(),
         incoming: BTreeMap::new(),
         requested: BTreeMap::new(),
@@ -366,6 +382,50 @@ fn wait_for_packet(udp: &UdpSocket) -> io::Result<()> {
     udp.set_read_timeout(Some(Duration::from_secs(2)))?;
     udp.peek(&mut [0; 128])?;
     udp.set_nonblocking(true)
+}
+
+#[test]
+fn report_the_received_grid_separately_from_local_placement() -> io::Result<()> {
+    let (mut peer, _server, _control) = local_pair()?;
+    let mut schedule = Schedule {
+        kind: 4,
+        present: 0x3f,
+        ..Schedule::default()
+    };
+    schedule.bounds[3..6].copy_from_slice(&[1000., 2000., 3000.]);
+    peer.session.update(schedule);
+    assert_eq!(
+        peer.formation_report(None, Some(900)),
+        json!({"welcomeType":0,"assignedSlot":null,"placedSlot":null,
+               "greenMs":null,"lapStartMs":null})
+    );
+    peer.welcome_type = 3;
+    // The local car is second on the server grid and first in the pit lane.
+    let [a, b] = peer.car.to_le_bytes();
+    peer.rx.extend_from_slice(&[18, 0, 0x3f, 2, 41, 0, 3, 1, 2, 3, 4, 5, a, b, 9, 11, 12, 13, 14, 2]);
+    peer.parse()?;
+    schedule.kind = 10;
+    schedule.present = 7;
+    peer.session.update(schedule);
+    assert_eq!(
+        peer.formation_report(Some(4), None),
+        json!({"welcomeType":3,"assignedSlot":2,"placedSlot":4,
+               "greenMs":null,"lapStartMs":null})
+    );
+    schedule.present = 0x3f;
+    peer.session.update(schedule);
+    assert_eq!(
+        peer.formation_report(Some(2), Some(950)),
+        json!({"welcomeType":3,"assignedSlot":2,"placedSlot":2,
+               "greenMs":1000.0,"lapStartMs":950})
+    );
+    peer.session.reset(true);
+    peer.rx.extend_from_slice(&[2, 0, 0x3f, 0]);
+    peer.parse()?;
+    let report = peer.formation_report(None, None);
+    assert_eq!(report["assignedSlot"], Value::Null);
+    assert_eq!(report["greenMs"], Value::Null);
+    Ok(())
 }
 
 #[test]
