@@ -16,8 +16,8 @@ impl Goal {
     fn reached(self, laps: &qualifying::Laps) -> bool {
         match self {
             Self::Departure => true,
-            Self::Qualifying => laps.valid,
-            Self::RepeatedLaps => laps.valid && laps.completed >= 3,
+            Self::Qualifying => laps.best_ms.is_some(),
+            Self::RepeatedLaps => laps.best_ms.is_some() && laps.completed >= 3,
         }
     }
 }
