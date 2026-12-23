@@ -354,8 +354,12 @@ fn reverse_test(
         let mut out = [Crossing::default(); 3];
         let count = support.observe(&mut clock, sample, &road, || body, &mut out);
         events.extend_from_slice(&out[..count]);
+        if support.first_reset.is_some() {
+            assert_eq!(i, 114, "The clock must stop at the changed position");
+            return (events, true);
+        }
     }
-    (events, support.first_reset.is_some())
+    (events, false)
 }
 
 #[test]
