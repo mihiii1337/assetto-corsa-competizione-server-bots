@@ -9,7 +9,7 @@ use crate::driver::{
     room_for_tail, CROSSING_TIME_S, FAST_PASS_MPS, LANE_SPEED, PARALLEL_CLEARANCE_M,
 };
 
-const ROOM_M: f64 = 0.06;
+pub(super) const ROOM_M: f64 = 0.06;
 const STEER_S: f64 = 0.30;
 const PREVIEW_S: f64 = 0.5;
 const PARALLEL: f64 = 1e-6;
@@ -116,8 +116,9 @@ impl Approach {
         }
         if !in_position {
             // Check beyond the usual preview before the first input.
-            // Allow for one report interval of speed loss.
-            let time = (turn_gap + self.gap + COAST_MARGIN_MPS * REPORT_S) / -self.gain;
+            // Allow for a change of one steering offset during the
+            // first input and one report interval of speed loss.
+            let time = (turn_gap + ROOM_M + self.gap + COAST_MARGIN_MPS * REPORT_S) / -self.gain;
             if self.gap + self.gain * REPORT_S <= -length
                 || self.inside - self.closing * time <= self.width + 0.30
             {
@@ -129,14 +130,33 @@ impl Approach {
         lead(-STOP_GAP_M) > length + 0.30 && lead(0.) > STOP_GAP_M && lead(STOP_GAP_M) > ROW_M
     }
 
+    // On a straight we control our own steering. Use the current
+    // projection plus one steering offset and the corner travel at
+    // the current yaw rate. Keep the full radius for the other car.
+    fn straight_gap(&self, local: &Body, other: &Body, heading: f64) -> f64 {
+        let full = turn_clearance(local, other);
+        if self.gain >= 0. {
+            return full;
+        }
+        let radius = local.half_length.hypot(local.half_width);
+        let time = ((full + self.gap + COAST_MARGIN_MPS * REPORT_S) / -self.gain).max(PREVIEW_S);
+        let swing = radius * local.yaw_rate.abs() * time;
+        let extent = local.extent_along(heading) + ROOM_M + swing;
+        full - (radius - extent).max(0.)
+    }
+
     // A slower car can move towards the lane as it falls behind.
     // Check the side gap until the two cars can turn without contact.
     // Use the full preview if they do not separate in that time.
     fn clears_behind(&self, local: &Body, other: &Body, heading: f64) -> bool {
+        self.clears_to(local, other, heading, turn_clearance(local, other))
+    }
+
+    fn clears_to(&self, local: &Body, other: &Body, heading: f64, clearance: f64) -> bool {
         if self.gap >= 0. || self.inside <= 0. || self.gain > 0. || self.closing <= PARALLEL {
             return false;
         }
-        let remaining = self.gap + turn_clearance(local, other);
+        let remaining = self.gap + clearance;
         if remaining < 0. {
             return true;
         }
@@ -304,17 +324,19 @@ impl RollingField {
                                 && (pos.side_pass == Some(numbers[1 - index])
                                     || (report.measured && report.entry_turn.rate_rps == 0.))
                         })
-                    && a.clears_behind(&car.body(), other, heading)
                 {
                     let outside = relative(&traffic[1 - index]);
-                    let length = car.body().half_length + other.half_length;
-                    if a.opens_gap_before(&outside, speed, length) {
-                        continue;
-                    }
+                    let local = car.body();
+                    let length = local.half_length + other.half_length;
                     let active = pos.side_pass == Some(numbers[1 - index]);
-                    if a.can_prepare_gap(&outside, speed, length, active, crossing) {
-                        prepare_gap = true;
-                        continue;
+                    if a.clears_behind(&local, other, heading) {
+                        if a.opens_gap_before(&outside, speed, length) {
+                            continue;
+                        }
+                        if a.can_prepare_gap(&outside, speed, length, active, crossing) {
+                            prepare_gap = true;
+                            continue;
+                        }
                     }
                     // When both reports return, use the actual offset.
                     // The previous steering target can be out of date.
@@ -325,14 +347,10 @@ impl RollingField {
                         speed + outside.gain,
                         -outside.inside - outside.width + offset,
                     );
+                    let clearance = a.straight_gap(&local, other, heading);
                     if !crossing
-                        && a.clears_during_pass(
-                            &outside,
-                            speed,
-                            length,
-                            turn_clearance(&car.body(), other),
-                            active || room,
-                        )
+                        && a.clears_to(&local, other, heading, clearance)
+                        && a.clears_during_pass(&outside, speed, length, clearance, active || room)
                     {
                         prepare_gap = true;
                         pair_tick = Some(self.samples()[i].tick);
@@ -667,6 +685,40 @@ mod tests {
         outside.gap = -14.9;
         outside.gain = FAST_PASS_MPS;
         assert!(!check(&inside, &outside));
+    }
+
+    #[test]
+    fn reserve_the_full_radius_for_the_other_car_on_a_straight() {
+        let local = crate::dynamics::Vehicle::default().body();
+        let a = Approach {
+            gap: -3.6,
+            inside: 2.67,
+            gain: -4.,
+            closing: 0.8,
+            width: 2.,
+        };
+        for angle in [0., 0.25, -0.4] {
+            let other = Body {
+                yaw: angle,
+                ..local
+            };
+            let gap = a.straight_gap(&local, &other, 0.);
+            // Local projection 2.4 m, offset 0.06 m, other radius
+            // 2.6 m and clearance 0.30 m.
+            assert!((gap - 5.36).abs() < 1e-9);
+            assert_eq!(a.clears_to(&local, &other, 0., gap), angle == 0.);
+            assert!(!a.clears_behind(&local, &other, 0.));
+            for rate in [-0.2, 0.2] {
+                let turning = Body {
+                    yaw_rate: rate,
+                    ..local
+                };
+                assert_eq!(
+                    a.straight_gap(&turning, &other, 0.),
+                    turn_clearance(&turning, &other)
+                );
+            }
+        }
     }
 
     #[test]

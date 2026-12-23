@@ -3314,6 +3314,15 @@ fn keep_space_for_both_cars_when_the_stop_gap_opens_during_the_pass() {
             (15.2, 4, 1, 0, 600..640, 0..0, (955, 0.08)),
             (15.25, 4, 1, 28, 600..640, 0..0, (1075, 0.41)),
             (15.295, 4, 1, 0, 0..0, 645..685, (1075, 0.41)),
+            // The tail can clear between reports. The inside car
+            // starts to straighten at step 741. Check a report loss
+            // that includes this step and a loss just before it.
+            (15.3, 40, 4, 28, 0..0, 0..0, (1075, 0.41)),
+            (15.35, 1, 0, 0, 0..0, 0..0, (835, 0.08)),
+            (15.35, 4, 1, 0, 0..0, 675..715, (955, 0.08)),
+            (15.35, 4, 1, 0, 0..0, 705..745, (955, 0.08)),
+            (15.35, 4, 1, 28, 705..745, 0..0, (955, 0.08)),
+            (15.35, 4, 1, 28, 0..0, 737..777, (955, 0.08)),
         ] {
             let change = (0.475917, 0.967579, speed, 0.822678);
             let mut field = AssignedField::new(&course, &[slot, 3, 4]).unwrap();
