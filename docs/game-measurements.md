@@ -321,6 +321,8 @@ Read `lapTimingDiagnostics.cars` for the same local race number. The Game Engine
 - Read `cause`. The clock checks for an invalid sample, a time interval outside the limits, a large change in position, a backward crossing or an unexpected timing line.
 - Compare `previousMs` and `currentMs` with the simulation clock. Compare `previousFraction` and `currentFraction` with the positions on the circuit. A nonfinite value is null.
 
+The circuit position can remain constant while the car moves backwards. After a small reverse step, the Game Engine can keep the clock if the position stays constant for 100 to 300 ms. The check requires a sample every 10 ms, continuous body movement and four loaded tyres on the road. The decrease in circuit position must not exceed 3.1 m or the measured horizontal displacement. A backward crossing of a timing line still stops the clock. The check cannot add a sector or change an invalid lap to a valid lap.
+
 The record identifies the check that stopped the clock. It does not identify the cause of a change in vehicle position. Do not combine sector times from different attempts.
 
 ## Check before you claim support

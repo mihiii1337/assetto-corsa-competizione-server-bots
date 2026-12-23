@@ -1,7 +1,9 @@
-//! Check a brief loss of load or one absent tyre surface between road samples.
+//! Check wheel contact and body movement between timing samples.
 //! Only the installed simulator supplies the required wheel observations.
 use super::{Clock, Crossing, Sample, ELIGIBLE, MISSING};
 use crate::course::Course;
+
+mod reverse;
 
 const LOW_LOAD: u32 = 3;
 
@@ -9,6 +11,7 @@ const LOW_LOAD: u32 = 3;
 pub(crate) struct Support {
     pub(crate) first_reset: Option<Reset>,
     on_road: bool,
+    reverse: Option<reverse::Motion>,
     pending: Option<Interval>,
     last_road: Option<[u64; 4]>,
     pending_surface: Option<[u64; 4]>,
@@ -39,6 +42,7 @@ impl Support {
         clock: &mut Clock,
         s: Sample,
         course: &Course,
+        body: impl FnOnce() -> Option<[f64; 3]>,
         out: &mut [Crossing; 3],
     ) -> usize {
         let report = |clock: &Clock, prev: Sample, cause| {
@@ -61,6 +65,14 @@ impl Support {
             self.last_road = course.loaded_materials();
         }
 
+        let reverse = reverse::check(
+            &mut self.reverse,
+            clock,
+            s,
+            last_road.is_some() && self.last_road.is_some(),
+            body,
+        );
+
         // Delay only the lap decision. The controls see the original sample.
         // The next observation must confirm all four original materials.
         if let Some(expected) = self.pending_surface.take() {
@@ -70,7 +82,7 @@ impl Support {
         } else if s.reason == MISSING && previous.reason == ELIGIBLE && adjacent(clock, s) {
             if let Some(ids) = last_road.filter(|&ids| course.one_absent_contact(ids)) {
                 self.pending_surface = Some(ids);
-                return clock.observe_inner(s, out, true, report);
+                return clock.observe_inner(s, out, true, false, report);
             }
         }
 
@@ -89,15 +101,15 @@ impl Support {
                 if s.reason == LOW_LOAD {
                     span.one_loaded |= course.has_load();
                     self.pending = Some(span);
-                    return clock.observe_inner(s, out, true, report);
+                    return clock.observe_inner(s, out, true, false, report);
                 }
                 if self.on_road && span.one_loaded {
-                    return clock.observe_inner(s, out, false, report);
+                    return clock.observe_inner(s, out, false, false, report);
                 }
             }
             clock.include(span.first_low);
         }
-        clock.observe_inner(s, out, false, report)
+        clock.observe_inner(s, out, false, reverse, report)
     }
 }
 
@@ -139,7 +151,7 @@ mod tests {
             reason: ELIGIBLE,
             ..Sample::default()
         };
-        let n = support.observe(clock, s, &Course::default(), &mut events);
+        let n = support.observe(clock, s, &Course::default(), || None, &mut events);
         events[..n].iter().map(|e| e.sector).collect()
     }
 
