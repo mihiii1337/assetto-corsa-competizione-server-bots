@@ -990,8 +990,7 @@ fn transition(w: &mut Simulator, peers: &mut Peers, stamp: f64, race: &mut bool)
         }
     }
     if !w.grid_slots.is_empty() {
-        let progress = w.formation_progress().at("formation progress")?;
-        w.start_phase(phase, stamp, progress).at("formation phase")?;
+        w.scheduled_phase(&schedule, stamp).at("formation phase")?;
     }
     Ok(())
 }

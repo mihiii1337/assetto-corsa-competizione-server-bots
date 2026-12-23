@@ -183,6 +183,8 @@ The Game Engine uses the local car with the lowest assigned slot number to start
 
 To check a start without a local car on pole, use slots 2 through 25. Check that the log shows mode 6 before green. Check the speed of each car in close order.
 
+If a remote driver has pole, the server can announce green before the first local car gets to the recorded close point. In the last second before the specified green time, the Game Engine also permits close order for a released field with a valid position. The signal does not release a stationary grid or change the green time.
+
 This example puts the first driver in slot 25 and the second driver on pole. Slot 2 stays empty. The test prints each assignment before the start. Compare the first failed check, the sector times and the lap status for each driver ID. The setting has no effect on a server session or on the other tests.
 
 ```powershell

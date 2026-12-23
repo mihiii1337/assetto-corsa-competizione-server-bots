@@ -528,10 +528,9 @@ fn measured_start<const RACE: bool>(
     timing.update(schedule);
     for tick in 0..green + duration {
         let stamp = f64::from(tick) * 2.5;
-        let pole = world.formation_progress().expect("Read formation progress");
         let phase = session.schedule.phase(stamp);
-        world
-            .start_phase(phase, stamp, pole)
+        let pole = world
+            .scheduled_phase(&session.schedule, stamp)
             .expect("Update formation");
         let cmd = world.formation.unwrap();
         if last != Some((cmd.mode, cmd.command)) {
