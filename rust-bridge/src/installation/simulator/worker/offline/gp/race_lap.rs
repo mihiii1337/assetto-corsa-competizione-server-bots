@@ -10,6 +10,28 @@ pub(super) struct Lap {
     pub(super) first: Option<Crossing>,
     pub(super) completed: u32,
     valid: u32,
+    exit: Exit,
+}
+
+#[derive(Default, Clone, Copy)]
+struct Exit {
+    span: Option<(u64, u64)>,
+}
+
+impl Exit {
+    // The race clock samples the 400 Hz simulation every fourth step.
+    fn prolonged(&mut self, step: u64, outside: bool) -> bool {
+        if !outside {
+            self.span = None;
+            return false;
+        }
+        let start = match self.span {
+            Some((start, last)) if step.checked_sub(last) == Some(4) => start,
+            _ => step,
+        };
+        self.span = Some((start, step));
+        step - start >= 20 * 400
+    }
 }
 
 impl Lap {
@@ -20,6 +42,7 @@ impl Lap {
         session: &Session,
         times: &mut Times,
         target: u32,
+        green_shown: bool,
     ) {
         if self.finish.is_some() {
             return;
@@ -31,6 +54,14 @@ impl Lap {
             .timing_sample(id, &mut events, &mut location)
             .expect("Read the race clock");
         assert!(location <= 2);
+        let outside = green_shown && world.outside_race_width(id);
+        if self.exit.prolonged(world.tick, outside) {
+            let number = &world.models[&id]["raceNumber"];
+            panic!(
+                "Car #{number} (ID {id}) stayed outside the measured track width for 20 s. Step {}.",
+                world.tick
+            );
+        }
         let start = world.lap_start(id);
         let mut frames = Vec::new();
         for &event in &events[..n] {
@@ -142,6 +173,29 @@ impl Lap {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn detect_a_moving_car_outside_the_track_for_twenty_seconds() {
+        let mut exit = Exit::default();
+        for step in (400..8400).step_by(4) {
+            assert!(!exit.prolonged(step, true));
+        }
+        assert!(exit.prolonged(8400, true));
+    }
+
+    #[test]
+    fn require_consecutive_outside_samples() {
+        let mut exit = Exit::default();
+        for step in (400..8400).step_by(4) {
+            assert!(!exit.prolonged(step, true));
+        }
+        assert!(!exit.prolonged(8404, true)); // No sample at step 8400.
+        for step in (8408..16404).step_by(4) {
+            assert!(!exit.prolonged(step, true));
+        }
+        assert!(!exit.prolonged(16404, false));
+        assert!(!exit.prolonged(16408, true));
+    }
 
     fn reports(reason: u32) -> [Crossing; 3] {
         [0, 1, 2].map(|sector| {

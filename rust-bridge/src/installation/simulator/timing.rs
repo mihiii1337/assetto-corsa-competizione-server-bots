@@ -144,6 +144,8 @@ struct CarTiming {
     last: Option<u64>,
     support: Support,
     limits: limits::History,
+    #[cfg(test)]
+    outside: bool,
 }
 
 impl CarTiming {
@@ -153,6 +155,8 @@ impl CarTiming {
             last: None,
             support: Support::default(),
             limits: limits::History::default(),
+            #[cfg(test)]
+            outside: false,
         })
     }
 }
@@ -210,6 +214,13 @@ impl Simulator {
     }
 
     #[cfg(test)]
+    pub(in crate::installation) fn outside_race_width(&self, id: i32) -> bool {
+        let car = &self.timing.as_ref().unwrap().cars[&id];
+        assert_eq!(car.last, Some(self.tick));
+        car.outside
+    }
+
+    #[cfg(test)]
     pub(in crate::installation) fn on_road(&self, id: i32, location: u32) -> bool {
         location == 1
             && self
@@ -243,6 +254,8 @@ impl Simulator {
             last,
             support,
             limits,
+            #[cfg(test)]
+            outside,
         } = timing.cars.get_mut(&id).ok_or(INVALID)?;
         if *last == Some(self.tick) {
             return Err(INVALID);
@@ -278,6 +291,10 @@ impl Simulator {
                 sample.limit_sample(),
                 &out[..n],
             );
+            #[cfg(test)]
+            {
+                *outside = sample.outside_race_width();
+            }
             *last = Some(self.tick);
             *location = sample.location;
             if let Some(state) = self.pit_exits.get_mut(&id) {

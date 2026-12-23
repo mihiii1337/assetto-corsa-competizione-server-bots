@@ -573,7 +573,7 @@ fn measured_start<const LAPS: u32>(
         }
         if race && lap_sample_due(world.tick) {
             for ((&id, lap), clock) in ids.iter().zip(&mut laps).zip(&mut times) {
-                lap.measure(world, id, &timing, clock, LAPS);
+                lap.measure(world, id, &timing, clock, LAPS, tick + 1 >= green);
             }
             if tick + 1 >= green + 3200 && laps.iter().all(|lap| lap.finish.is_some()) {
                 break;
