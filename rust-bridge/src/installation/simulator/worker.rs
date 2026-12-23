@@ -990,13 +990,8 @@ fn transition(w: &mut Simulator, peers: &mut Peers, stamp: f64, race: &mut bool)
         }
     }
     if !w.grid_slots.is_empty() {
-        let pole = if let Some((&id, _)) = w.grid_slots.iter().find(|(_, v)| **v == 1) {
-            w.g.read::<f32>(w.drivers[&id].0 + 0x5ff8)
-                .at("leader position")? as f64
-        } else {
-            f64::NAN
-        };
-        w.start_phase(phase, stamp, pole).at("formation phase")?;
+        let progress = w.formation_progress().at("formation progress")?;
+        w.start_phase(phase, stamp, progress).at("formation phase")?;
     }
     Ok(())
 }

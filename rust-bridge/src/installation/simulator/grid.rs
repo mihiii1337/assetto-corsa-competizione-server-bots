@@ -20,7 +20,37 @@ impl RaceMode {
     }
 }
 
+fn first_local_slot(slots: &std::collections::BTreeMap<i32, usize>) -> Option<(i32, usize)> {
+    slots
+        .iter()
+        .min_by_key(|(_, slot)| **slot)
+        .map(|(&id, &slot)| (id, slot))
+}
+
+#[test]
+fn follow_the_front_local_slot_after_grid_changes() {
+    let mut slots = std::collections::BTreeMap::new();
+    assert_eq!(first_local_slot(&slots), None);
+    slots.extend([(1, 18), (8, 4), (5, 7)]);
+    assert_eq!(first_local_slot(&slots), Some((8, 4)));
+    slots.insert(5, 1);
+    assert_eq!(first_local_slot(&slots), Some((5, 1)));
+    slots.remove(&5);
+    slots.remove(&8);
+    assert_eq!(first_local_slot(&slots), Some((1, 18)));
+}
+
 impl Simulator {
+    pub(super) fn formation_progress(&self) -> Result<f64> {
+        let (id, slot) = first_local_slot(&self.grid_slots).ok_or(INVALID)?;
+        let car = self.drivers.get(&id).ok_or(INVALID)?.0;
+        let position = self.g.read::<f32>(car + 0x5ff8)?;
+        self.race_grid
+            .as_ref()
+            .ok_or(INVALID)?
+            .formation_progress(slot, position.into())
+    }
+
     pub(in crate::installation) fn end_grid(&mut self) -> Result<()> {
         if let Some(mode) = self.pre_race.as_ref() {
             self.g.write(self.engine + 0x21c, mode.driving)?;
