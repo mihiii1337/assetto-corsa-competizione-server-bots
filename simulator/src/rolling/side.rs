@@ -48,6 +48,20 @@ impl Approach {
             && (opening > PARALLEL || space + opening.min(0.) * REPORT_S >= ROOM_M)
     }
 
+    // Allow the shorter projection only while the side gap opens.
+    // Require space for the tail at the next report and the full
+    // offset before the outside car gets within the stop gap.
+    fn opens_in_time(&self, other: Body, speed: f64, margin: f64, lateral: f64) -> bool {
+        let opening = lateral + self.closing;
+        let rate = self.gain + COAST_MARGIN_MPS;
+        margin > 0.
+            && opening > PARALLEL
+            && rate > 0.
+            && self.gap + rate * REPORT_S < -STOP_GAP_M
+            && room_for_tail(other, speed + self.gain, margin + opening * REPORT_S)
+            && margin + opening * ((-STOP_GAP_M - self.gap) / rate).min(PREVIEW_S) >= ROOM_M
+    }
+
     // Before the outside car reaches the stop gap, the inside car
     // must fall at least one stop gap behind at the current speeds.
     fn opens_gap_before(&self, outside: &Approach, speed: f64, length: f64) -> bool {
@@ -166,7 +180,7 @@ impl Approach {
     // When the outside car leaves less than half the steering offset,
     // check the diagonal distance to the inside car. Keep its full
     // corner radius. Use the lane centre for both steering checks.
-    fn corner_gap(&self, local: &Body, other: &Body, heading: f64, gap: f64) -> f64 {
+    fn corner_gap(&self, local: &Body, other: &Body, heading: f64, gap: f64, opening: bool) -> f64 {
         if self.closing <= PARALLEL || self.gain >= 0. || self.inside <= self.width + 0.30 {
             return gap;
         }
@@ -180,7 +194,8 @@ impl Approach {
         let across = heading + std::f64::consts::FRAC_PI_2;
         // At 0.30 m of side clearance, the inside car must already
         // clear the rear corner. Allow for steering on both axes.
-        let lateral = self.width + 0.30 - local.extent_along(across) - ROOM_M - swing;
+        let transverse = local.extent_along(across);
+        let lateral = self.width + 0.30 - transverse - ROOM_M - swing;
         let bound = other.half_length.hypot(other.half_width) + 0.30;
         if !(0.0..bound).contains(&lateral) {
             return gap;
@@ -191,7 +206,15 @@ impl Approach {
         if -self.gain * along <= self.closing * lateral {
             return gap;
         }
-        gap.min(local.extent_along(heading) + ROOM_M + swing + along)
+        // For a rotation by angle a, |x'| <= |x| + |y| * |a|.
+        // The transverse extent bounds the increase along the road
+        // per radian. Keep the full radius for sideways motion.
+        let forward = if opening {
+            transverse * local.yaw_rate.abs() * time
+        } else {
+            swing
+        };
+        gap.min(local.extent_along(heading) + ROOM_M + forward + along)
     }
 
     // A slower car can move towards the lane as it falls behind.
@@ -414,14 +437,15 @@ impl RollingField {
                     // The previous steering target can be out of date.
                     let [cx, cy] = car.body().center;
                     let offset = side * ((cy - y) * cos - (cx - x) * sin);
-                    let room = room_for_tail(
-                        traffic[1 - index],
-                        speed + outside.gain,
-                        -outside.inside - outside.width + offset,
-                    );
+                    let margin = -outside.inside - outside.width + offset;
+                    let room = room_for_tail(traffic[1 - index], speed + outside.gain, margin);
                     let clearance = a.straight_gap(&local, other, heading);
                     let clearance = if outside.tight_outside() {
-                        a.corner_gap(&local, other, heading, clearance)
+                        let lateral = side * (local.velocity[1] * cos - local.velocity[0] * sin);
+                        let opening = !active
+                            && !room
+                            && outside.opens_in_time(traffic[1 - index], speed, margin, lateral);
+                        a.corner_gap(&local, other, heading, clearance, opening)
                     } else {
                         clearance
                     };
@@ -847,7 +871,7 @@ mod tests {
                 ..local
             };
             let straight = v.straight_gap(car, &other, 0.);
-            v.corner_gap(car, &other, 0., straight)
+            v.corner_gap(car, &other, 0., straight, false)
         };
         for angle in [0., 0.25, -0.4] {
             let gap = check(&a, &local, angle);
@@ -874,6 +898,78 @@ mod tests {
                 other.straight_gap(&local, &local, 0.)
             );
         }
+    }
+
+    #[test]
+    fn bound_the_rotated_rear_corner_on_both_sides_of_a_straight() {
+        let inside = Approach {
+            gap: -4.,
+            inside: 2.55,
+            gain: -4.,
+            closing: 0.82,
+            width: 2.,
+        };
+        let other = crate::dynamics::Vehicle::default().body();
+        for rate in [-0.04, 0.04] {
+            let local = Body {
+                yaw: 0.4,
+                yaw_rate: rate,
+                ..other
+            };
+            let straight = inside.straight_gap(&local, &other, local.yaw);
+            let check = |opening| inside.corner_gap(&local, &other, local.yaw, straight, opening);
+            let lead = check(true);
+            assert!(lead < check(false));
+            // The preview lasts 0.5 s. Check the entire turn at
+            // 0.01 s intervals with one steering offset on each axis.
+            for step in 0..=50 {
+                let heading = local.yaw + rate * f64::from(step) * 0.01;
+                let along = lead - local.extent_along(heading) - ROOM_M;
+                let across = heading + std::f64::consts::FRAC_PI_2;
+                let side = 2.30 - local.extent_along(across) - ROOM_M;
+                assert!(along.hypot(side) >= 2.90);
+            }
+        }
+    }
+
+    #[test]
+    fn allow_time_for_side_clearance_before_the_outside_car_arrives() {
+        let body = crate::dynamics::Vehicle::default().body();
+        let outside = Approach {
+            gap: -10.,
+            inside: -2.011,
+            gain: 10.,
+            closing: 0.,
+            width: 2.,
+        };
+        let check = |a: &Approach, margin, speed| a.opens_in_time(body, 19., margin, speed);
+        // The tail needs 48.23 mm at 29 m/s. There are 0.388 s
+        // to get 60 mm before the longitudinal gap decreases to 6 m.
+        assert!(check(&outside, 0.045, 0.04));
+        assert!(!check(&outside, 0.043, 0.05));
+        assert!(!check(&outside, 0.045, 0.038));
+        assert!(!check(&outside, 0., 0.6));
+        assert!(!check(&outside, 0.06, PARALLEL));
+        assert!(!check(&outside, 0.06, -0.001));
+        // At the measured speed the car stays outside the stop gap
+        // for a report interval. With the speed allowance it does not.
+        assert!(!check(
+            &Approach {
+                gap: -7.015,
+                ..outside
+            },
+            0.059,
+            0.04
+        ));
+        // Limit the estimate to half a second.
+        assert!(!check(
+            &Approach {
+                gap: -15.,
+                ..outside
+            },
+            0.05,
+            0.015
+        ));
     }
 
     #[test]

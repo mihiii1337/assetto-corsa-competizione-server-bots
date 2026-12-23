@@ -3507,15 +3507,21 @@ fn check_the_return_of_the_outside_car_before_the_partner_turns() {
     for slot in [1, 2] {
         // Reports arrive every 100 ms. Omit one outside report.
         // The next pair arrives before the inside car changes direction.
-        for (phase, speed, delay, turn) in [
-            (1, 15.4, 0, (955, 0.08)),
-            (1, 15.45, 0, (955, 0.08)),
-            (1, 15.5, 0, (955, 0.08)),
-            (1, 15.45, 0, (1075, 0.41)),
-            (1, 15.5, 0, (1075, 0.41)),
-            (1, 15.5, 28, (1075, 0.41)),
-            (25, 15.4, 28, (955, 0.08)),
-            (25, 15.4, 28, (1075, 0.41)),
+        for (phase, omit, distance, speed, delay, turn) in [
+            (1, 645, 2.014, 15.4, 0, (955, 0.08)),
+            (1, 645, 2.014, 15.45, 0, (955, 0.08)),
+            (1, 645, 2.014, 15.5, 0, (955, 0.08)),
+            (1, 645, 2.014, 15.45, 0, (1075, 0.41)),
+            (1, 645, 2.014, 15.5, 0, (1075, 0.41)),
+            (1, 645, 2.014, 15.5, 28, (1075, 0.41)),
+            (25, 645, 2.014, 15.4, 28, (955, 0.08)),
+            (25, 645, 2.014, 15.4, 28, (1075, 0.41)),
+            // The outside report is absent at step 613. Check the
+            // projection when both reports return at step 653.
+            (29, 610, 2.011, 15.5, 28, (955, 0.08)),
+            (29, 610, 2.011, 15.5, 28, (1075, 0.41)),
+            (29, 610, 2.014, 15.5, 28, (955, 0.08)),
+            (29, 610, 2.014, 15.5, 28, (1075, 0.41)),
         ] {
             let change = (0.475917, 0.967579, speed, 0.822678);
             let mut field = AssignedField::new(&course, &[slot, 3, 4]).unwrap();
@@ -3530,13 +3536,13 @@ fn check_the_return_of_the_outside_car_before_the_partner_turns() {
                     steps: 14 * HZ,
                     cancel_after_s: Some(1.851777 - change.1),
                     outside_turn: Some(turn),
-                    missing_outside: 645..685,
+                    missing_outside: omit..omit + 40,
                     ..Reports::new(40, Some(phase))
                 },
-                Some((25.186949, 2.014, 28.920116)),
+                Some((25.186949, distance, 28.920116)),
             );
             let case =
-                format!("slot {slot}, phase {phase}, speed {speed}, delay {delay}, turn {turn:?}");
+                format!("slot {slot}, phase {phase}, side {distance}, speed {speed}, delay {delay}, turn {turn:?}");
             assert_eq!(run.contact_ticks, 0, "{case}, peak {}", run.peak);
             assert!(run.min_follow_m > 8.5, "{case}, gap {}", run.min_follow_m);
             assert!(run.peak_steer < 0.25, "{case}, steer {}", run.peak_steer);
