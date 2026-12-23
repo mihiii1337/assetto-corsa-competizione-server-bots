@@ -3301,6 +3301,49 @@ fn prepare_for_a_slow_pass_before_the_tail_clears() {
 }
 
 #[test]
+fn keep_space_for_both_cars_when_the_stop_gap_opens_during_the_pass() {
+    let course = ClosedCourse::mixed().unwrap();
+    for slot in [1, 2] {
+        // At 15.2 m/s the calculated lead at the start of the pass
+        // is just below 6 m. Check both columns and omit each report
+        // in turn while the driver makes space for the outside car.
+        for (speed, interval, phase, delay, inside, outside, turn) in [
+            (15.2, 40, 4, 28, 0..0, 0..0, (1075, 0.41)),
+            (15.25, 40, 21, 12, 0..0, 0..0, (955, 0.08)),
+            (15.295, 8, 4, 0, 0..0, 0..0, (835, 0.21)),
+            (15.2, 4, 1, 0, 600..640, 0..0, (955, 0.08)),
+            (15.25, 4, 1, 28, 600..640, 0..0, (1075, 0.41)),
+            (15.295, 4, 1, 0, 0..0, 645..685, (1075, 0.41)),
+        ] {
+            let change = (0.475917, 0.967579, speed, 0.822678);
+            let mut field = AssignedField::new(&course, &[slot, 3, 4]).unwrap();
+            let case =
+                format!("slot {slot}, speed {speed}, inside {inside:?}, outside {outside:?}");
+            let run = simulate_reports(
+                &mut field,
+                slot,
+                153.389855,
+                change,
+                false,
+                Reports {
+                    relay_age_steps: Some(delay),
+                    steps: 14 * HZ,
+                    cancel_after_s: Some(1.851777 - change.1),
+                    outside_turn: Some(turn),
+                    missing_partner: inside,
+                    missing_outside: outside,
+                    ..Reports::new(interval, Some(phase))
+                },
+                Some((25.186949, 2.017161, 28.920116)),
+            );
+            assert_eq!(run.contact_ticks, 0, "{case}, peak {}", run.peak);
+            assert!(run.min_follow_m > 8.5, "{case}, gap {}", run.min_follow_m);
+            assert!(run.peak_steer < 0.25, "{case}, steer {}", run.peak_steer);
+        }
+    }
+}
+
+#[test]
 fn check_both_cars_again_after_a_report_gap_during_an_early_entry() {
     let course = ClosedCourse::mixed().unwrap();
     for slot in [1, 2] {

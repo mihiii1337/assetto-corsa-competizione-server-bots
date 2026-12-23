@@ -202,6 +202,7 @@ struct Position {
     brake_shift: bool,
     // Only this car can continue the small correction during a close pass.
     side_pass: Option<u16>,
+    side_pair_tick: Option<u64>,
     // The straight crossing requested the brake on the previous step.
     yielding: bool,
     room_for_partner: bool,
@@ -327,6 +328,7 @@ impl RollingField {
                 shift_allowed: false,
                 brake_shift: false,
                 side_pass: None,
+                side_pair_tick: None,
                 yielding: false,
                 room_for_partner: false,
                 outside_pass: OutsidePass::default(),
@@ -696,6 +698,7 @@ impl RollingField {
         if pace < 0.01 {
             for pos in &mut self.positions {
                 pos.side_pass = None;
+                pos.side_pair_tick = None;
             }
             self.commands.fill(Controls {
                 brake: 1.,
@@ -703,7 +706,7 @@ impl RollingField {
             });
             return;
         }
-        let mut passing = [None; crate::field::MAX_CARS];
+        let mut passing = [(None, None); crate::field::MAX_CARS];
         for (i, ((pos, car), &grade)) in self
             .positions
             .iter()
@@ -734,9 +737,15 @@ impl RollingField {
                 let bend = mode.map_or(0., |mode| self.lateral_space(i, traffic, mode));
                 if bend != 0. {
                     bend
-                } else if let Some((number, offset)) = self.side_room(i, traffic, numbers, mode) {
-                    passing[i] = Some(number);
-                    offset
+                } else if let Some(input) = self.side_room(i, traffic, numbers, mode) {
+                    let mut tick = input.pair_tick;
+                    // Keep the original time only for the same outside
+                    // car. The relay ID check above can cancel side_pass.
+                    if numbers == [input.number] && pos.side_pass == Some(input.number) {
+                        tick = pos.side_pair_tick;
+                    }
+                    passing[i] = (Some(input.number), tick);
+                    input.offset
                 } else {
                     0.
                 }
@@ -756,8 +765,9 @@ impl RollingField {
                 steer: formation_steering(&lane.path, state, pos.s, clearance),
             };
         }
-        for (pos, number) in self.positions.iter_mut().zip(passing) {
+        for (pos, (number, tick)) in self.positions.iter_mut().zip(passing) {
             pos.side_pass = number;
+            pos.side_pair_tick = tick;
         }
     }
 }

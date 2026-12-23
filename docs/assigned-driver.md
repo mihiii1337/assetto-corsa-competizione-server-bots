@@ -746,6 +746,20 @@ The driver can prepare for the second check or for a fast crossing on a straight
 - The outside car must gain more than 2 m/s on the local car. At the formation speed limit, the gain must be more than 2 m/s and less than 10 m/s.
 - Decrease the current local speed by 0.3 m/s for the calculation. When the outside car gets to 6 m behind, the other car in the row must be more than 6 m behind. Keep the usual clearance between the corners of the cars.
 
+**If the stop gap opens during the pass.** On a straight, the driver can also prepare the 0.06 m offset under the conditions below. This alternative does not apply during a fast crossing behind the local car. The usual checks for the corners, the reports and the clearance before braking still apply.
+
+- The local speed must be no more than 0.3 m/s below the formation limit. The outside car must gain at least 6 m/s and less than 10 m/s on a car at the limit.
+- Before the first input, check the side gap until the lead reaches the sum of the corner radii plus 0.30 m. Allow an extra 0.03 m of travel for a speed loss of 0.3 m/s during 0.1 s. Keep more than 0.30 m between the sides at parallel headings. The lead after 0.1 s must still be less than half the sum of the car lengths. These two initial checks do not apply if the correction continues or the actual offset already gives the outside tail sufficient space.
+- Subtract 0.3 m/s from the lower of the local speed and the formation limit. At this speed the local car must gain on the inside car. Check the lead at three positions of the outside car. Use the current lead for a position that the outside car has passed.
+
+| Position of the outside car | Required lead over the inside car |
+|---|---|
+| 6 m behind | More than half the sum of the car lengths plus 0.30 m |
+| Level | More than 6 m |
+| 6 m ahead | More than 9 m |
+
+If the inside report stops during this correction, the driver can keep its speed for up to 0.1 s after the last check of both cars. This request changes only the instruction to wait for the rear row. The same outside car must continue on a parallel path more than 6 m behind. Its side clearance must be less than 0.30 m. Check the speed range again on each step. Do not cancel a brake input. A report from the outside car alone cannot extend the time limit.
+
 **Fast crossing behind the local car.** If the inside car falls behind by more than 5 m/s, the local driver can reach full braking before the next report. A steering correction for a bend has priority. On a straight, the driver can still prepare the gap as specified above. The outside car alone cannot cause this correction.
 
 The driver can also start the slower pass check before the rear clearance reaches 0.30 m. This is a separate alternative to step 4. The following conditions apply.
