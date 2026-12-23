@@ -346,7 +346,8 @@ fn recorded_slots(order: &[[usize; 2]], field: &[[usize; 2]]) -> Option<Vec<usiz
         used[i] = true;
         slots.push(i + 1);
     }
-    Some(slots)
+    // The recording has no driver sample for the player. The pole car must have one.
+    used[0].then_some(slots)
 }
 
 #[test]
@@ -356,7 +357,7 @@ fn match_recorded_slots_by_number_and_model() {
     assert_eq!(recorded_slots(&order, &[[5, 2], [8, 3]]), Some(vec![1, 2]));
     assert_eq!(recorded_slots(&order, &[[5, 2], [8, 4]]), None);
     assert_eq!(recorded_slots(&order, &[[5, 2], [5, 2]]), None);
-    assert_eq!(recorded_slots(&order, &[[8, 3], [5, 3]]), Some(vec![2, 3]));
+    assert_eq!(recorded_slots(&order, &[[8, 3], [5, 3]]), None);
     assert_eq!(recorded_slots(&order, &[[5, 2]]), None);
     assert_eq!(recorded_slots(&[[5, 2], [5, 2]], &[[5, 2]]), None);
 }
@@ -407,7 +408,7 @@ fn check_start(root: &Path, track: Circuit, order: Order, test: StartTest) {
                 })
                 .collect();
             recorded_slots(grid.recorded_order(), &field)
-                .expect("Use a complete field with a unique slot per driver")
+                .expect("Use a complete field with a unique slot per driver and a car on pole")
         }
     };
     let mut grid = Vec::with_capacity(FIELD);
