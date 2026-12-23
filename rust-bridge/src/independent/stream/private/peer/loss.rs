@@ -6,6 +6,7 @@ use std::net::{Ipv4Addr, TcpListener};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 struct Server {
+    race_start_ms: Option<f32>,
     tcp: TcpStream,
     udp: UdpSocket,
 }
@@ -58,6 +59,7 @@ fn car(slot: u8, kind: u8) -> (Peer, Server) {
     (
         peer,
         Server {
+            race_start_ms: None,
             tcp: remote,
             udp: socket,
         },
@@ -78,6 +80,12 @@ fn recorded(
     record: &mut crate::independent::SessionRecord,
     mut step: impl FnMut(&mut [Server], &serde_json::Value, &mpsc::Sender<RosterChange>) -> bool,
 ) -> io::Result<()> {
+    // Each session uses real sockets and a clock that cannot pause. Run only
+    // one timed session at a time. Wait before the first heartbeat and the
+    // clock origin so that this wait cannot consume a deadline.
+    static SESSION: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _session = SESSION.lock().unwrap_or_else(|error| error.into_inner());
+
     let course = ClosedCourse::mixed().unwrap();
     let (peers, mut servers): (Vec<_>, Vec<_>) = (1..=count).map(|i| car(i, kind)).unzip();
     let config = PrivateSession {
@@ -106,6 +114,15 @@ fn recorded(
                     origin.elapsed() < Duration::from_secs(15),
                     "No progress: {row}"
                 );
+                // The simulated server starts the countdown at the first open
+                // report. Use the driver's clock and one time for all cars.
+                // Take the time before a test delays delivery of the grid.
+                if row["phase"] == "open" && servers[0].race_start_ms.is_none() {
+                    let start = origin.elapsed().as_millis() as f32;
+                    for server in &mut servers {
+                        server.race_start_ms = Some(start);
+                    }
+                }
                 if step(&mut servers, &row, &tx) {
                     stop.store(true, Ordering::Relaxed);
                 }
@@ -454,13 +471,14 @@ fn send_frame(server: &mut Server, frame: &[u8]) {
 }
 
 fn race_clock(count: usize) -> Vec<u8> {
+    race_frame(0., count, 60000., 70000.)
+}
+
+fn race_frame(start: f32, count: usize, flag: f32, end: f32) -> Vec<u8> {
     let mut bytes = vec![40, 8];
-    for time in [0_f32, 1200., 1200., 3200., 60000., 70000.]
-        .into_iter()
-        .take(count)
-    {
+    for time in [0., 1200., 1200., 3200., flag, end].into_iter().take(count) {
         bytes.push(1);
-        bytes.extend(time.to_le_bytes());
+        bytes.extend((start + time).to_le_bytes());
     }
     bytes.extend(vec![0; 7 - count]);
     let mut tail = [0; 23];
@@ -508,6 +526,31 @@ fn allow_an_extra_lap_but_keep_the_server_deadline() {
     assert!(!run.green_timeout(Duration::from_secs(3601), plan));
 }
 
+fn send_race_clock(server: &mut Server, count: usize, flag: f32, end: f32) {
+    let start = server
+        .race_start_ms
+        .expect("Wait for the first open report");
+    send_frame(server, &race_frame(start, count, flag, end));
+}
+
+#[test]
+fn late_grid_and_overtime_use_one_clock() {
+    let start = 2294.;
+    let bounds = |count, end| {
+        Schedule::decode(&race_frame(start, count, 4000., end))
+            .unwrap()
+            .bounds
+    };
+    let grid = bounds(2, 6000.);
+    let green = bounds(6, 6000.);
+    let extended = bounds(6, 8000.);
+    assert_eq!(&grid[..2], &[2294., 3494.]);
+    assert_eq!(&green[..2], &grid[..2]);
+    assert_eq!(&green[2..6], &[3494., 5494., 6294., 8294.]);
+    assert_eq!(&extended[..5], &green[..5]);
+    assert_eq!(extended[5], 10294.);
+}
+
 fn start_race(servers: &mut [Server]) {
     // Reverse qualifying order. The pit box is not the race slot.
     let mut grid = vec![63, servers.len() as u8];
@@ -517,7 +560,7 @@ fn start_race(servers: &mut [Server]) {
     }
     for server in servers {
         send_frame(server, &grid);
-        send_frame(server, &race_clock(2));
+        send_race_clock(server, 2, 60000., 70000.);
     }
 }
 
@@ -597,7 +640,7 @@ fn stop_if_a_connection_closes_in_formation() {
             0 if row["phase"] == "open" => start_race(servers),
             1 if row["session"] == "race" => {
                 for server in servers {
-                    send_frame(server, &race_clock(6));
+                    send_race_clock(server, 6, 60000., 70000.);
                 }
             }
             2 if row["phase"] == "formation" => {
@@ -624,7 +667,7 @@ fn keep_the_other_23_cars_on_the_same_grid_after_a_race_timeout() {
             0 if row["phase"] == "open" => start_race(servers),
             1 if row["session"] == "race" => {
                 for server in servers {
-                    send_frame(server, &race_clock(6));
+                    send_race_clock(server, 6, 60000., 70000.);
                 }
             }
             2 if row["connected"] == 23 => {
@@ -656,12 +699,6 @@ fn keep_the_other_23_cars_on_the_same_grid_after_a_race_timeout() {
 fn keep_fifteen_cars_until_the_result_in_extended_overtime() {
     let mut stage = 0;
     let mut flag = None;
-    let clock = |end: f32| {
-        let mut data = race_clock(6);
-        data[23..27].copy_from_slice(&4000_f32.to_le_bytes());
-        data[28..32].copy_from_slice(&end.to_le_bytes());
-        data
-    };
     let mut record = Default::default();
     recorded(4, 15, &mut record, |servers, row, _| {
         let tick = row["tick"].as_u64().unwrap_or(0);
@@ -677,20 +714,20 @@ fn keep_fifteen_cars_until_the_result_in_extended_overtime() {
             }
             1 if row["session"] == "race" => {
                 for server in servers {
-                    send_frame(server, &clock(6000.));
+                    send_race_clock(server, 6, 4000., 6000.);
                 }
             }
             // This early change stays in the clock cache until the next
             // message. It must not become valid when the flag falls.
             2 if row["phase"] == "green" => {
                 for server in servers {
-                    send_frame(server, &clock(7000.));
+                    send_race_clock(server, 6, 4000., 7000.);
                 }
             }
             3 if flag.is_some_and(|at| tick >= at + 400) => {
                 assert_eq!(row["phase"], "flag");
                 for server in servers {
-                    send_frame(server, &clock(8000.));
+                    send_race_clock(server, 6, 4000., 8000.);
                 }
             }
             // Measure from the first flag report. The original deadline
@@ -735,11 +772,8 @@ fn distinguish_manual_stop_from_deadline_without_a_server_result() {
             match stage {
                 0 if row["phase"] == "open" => start_race(servers),
                 1 if row["session"] == "race" => {
-                    let mut data = race_clock(6);
-                    data[23..27].copy_from_slice(&4000_f32.to_le_bytes());
-                    data[28..32].copy_from_slice(&4500_f32.to_le_bytes());
                     for server in servers {
-                        send_frame(server, &data);
+                        send_race_clock(server, 6, 4000., 4500.);
                     }
                 }
                 2 if row["phase"] == "green" && manual => return true,
@@ -776,7 +810,7 @@ fn keep_racing_after_the_first_driver_and_the_leader_disconnect() {
             0 if row["phase"] == "open" => start_race(servers),
             1 if row["session"] == "race" => {
                 for server in servers {
-                    send_frame(server, &race_clock(6));
+                    send_race_clock(server, 6, 60000., 70000.);
                 }
             }
             2 if row["phase"] == "green" => {
