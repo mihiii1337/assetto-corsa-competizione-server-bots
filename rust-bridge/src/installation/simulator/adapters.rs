@@ -160,6 +160,13 @@ impl Adapters {
         }
         Ok(())
     }
+    #[cfg(test)]
+    pub(super) fn spacing_data(&self) -> Result<(u64, u64)> {
+        Ok((
+            self.race.at("spacing_length")?,
+            self.race.at("spacing_lift")?,
+        ))
+    }
     pub(super) fn spacing_phase(&self, g: &Guest, green: bool) -> Result<()> {
         if let Some(length) = self.spacing {
             g.write(self.race.at("spacing_lift")?, [0f32; 25])?;

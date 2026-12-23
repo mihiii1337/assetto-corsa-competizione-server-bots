@@ -433,6 +433,11 @@ fn check_start(root: &Path, track: Circuit, order: Order, test: StartTest) {
     }
     test(&mut world, session, &ids, &grid);
     world.end_grid().expect("End the race");
+    if world.spacing.is_some() {
+        let (length, lift) = world.adapters.as_ref().unwrap().spacing_data().unwrap();
+        assert_eq!(world.g.read::<f64>(length).unwrap(), 0.);
+        assert_eq!(world.g.read::<[f32; 25]>(lift).unwrap(), [0.; 25]);
+    }
     for (i, &id) in ids.iter().enumerate() {
         pit_position(&mut world, id, i + 1, &boxes);
     }
@@ -498,6 +503,9 @@ fn measured_start<const LAPS: u32>(
     session.schedule.present = 15;
     let adapter = world.adapters.as_ref().unwrap();
     adapter.limit(&world.g, 70.).unwrap();
+    let spacing = world
+        .spacing
+        .map(|(metres, _)| (metres, adapter.spacing_data().unwrap()));
     let limit_data = adapter.close_data().unwrap();
     world.g.write(limit_data, [0u8; 600]).unwrap();
     let front = (0..ids.len())
@@ -545,6 +553,19 @@ fn measured_start<const LAPS: u32>(
             .scheduled_phase(&session.schedule, stamp)
             .expect("Update formation");
         let cmd = world.formation.unwrap();
+        if let Some((metres, (length, lift))) = spacing {
+            if last != Some((cmd.mode, cmd.command)) {
+                let expected = if tick >= green { metres } else { 0. };
+                assert_eq!(world.g.read::<f64>(length).unwrap(), expected);
+            }
+            // No driver uses index 0. A second update after green must keep the limit.
+            if tick == green {
+                world.g.write(lift, 0.25f32).unwrap();
+            } else if tick == green + 1 {
+                assert_eq!(world.g.read::<f32>(lift).unwrap(), 0.25);
+                world.g.write(lift, 0f32).unwrap();
+            }
+        }
         if last != Some((cmd.mode, cmd.command)) {
             eprintln!(
                 "t={stamp} {reference}={pole} mode={} command={}",
@@ -655,6 +676,19 @@ fn measured_start<const LAPS: u32>(
             eprintln!("{timed} of {FIELD} cars had a valid time in {LAPS} race laps");
         }
         assert!(valid > 0, "No valid race lap");
+    }
+    if let Some((metres, (length, lift))) = spacing {
+        // Check both resets after the last step. Do not change any driver input in the test.
+        world.g.write(lift, [0.25f32; 25]).unwrap();
+        world
+            .adapters
+            .as_mut()
+            .unwrap()
+            .sync_roster(&world.g, world.engine)
+            .unwrap();
+        assert_eq!(world.g.read::<[f32; 25]>(lift).unwrap(), [0.; 25]);
+        assert_eq!(world.g.read::<f64>(length).unwrap(), metres);
+        world.g.write(lift, [0.25f32; 25]).unwrap();
     }
 }
 

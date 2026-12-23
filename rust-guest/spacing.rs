@@ -91,7 +91,16 @@ impl Lift {
                 if !other.valid() {
                     continue;
                 }
-                let gap = (other.position - car.position) as f64 * length;
+                // A section ends at the line, but the nearest car can be across it.
+                let delta = other.position - car.position;
+                let signed = if delta > 0.5 {
+                    delta - 1.
+                } else if delta < -0.5 {
+                    delta + 1.
+                } else {
+                    delta
+                };
+                let gap = f64::from(signed) * length;
                 if merge && gap < 0. && -gap < car.speed * 0.25 {
                     demand = 0.;
                     break;
@@ -156,6 +165,57 @@ mod tests {
             assert_eq!(once(Mode::ReturnToLine, &[a]), 1.);
         }
     }
+    #[test]
+    fn include_a_car_behind_across_the_finish_line() {
+        let zone = Some(Window {
+            start: 0.,
+            end: 0.02,
+            mode: Mode::ReturnToLine,
+        });
+        let us = Car {
+            position: 0.001,
+            ..car(0., 52., 0.)
+        };
+        let front = Car {
+            position: 0.002,
+            ..car(0., 53., 3.)
+        };
+        let rear = Car {
+            position: 0.9998,
+            ..car(0., 51., 0.)
+        };
+        let apply = |cars: &[Car]| Lift::default().limit(zone, 5000., us, cars.iter().copied(), 1.);
+        assert!(apply(&[front]) < 1.);
+        assert_eq!(apply(&[front, rear]), 1.);
+        assert_eq!(apply(&[rear, front]), 1.);
+    }
+
+    #[test]
+    fn include_a_car_ahead_across_the_finish_line() {
+        let zone = Some(Window {
+            start: 0.98,
+            end: 1.,
+            mode: Mode::Braking,
+        });
+        let us = Car {
+            position: 0.999,
+            ..car(0., 52., 0.)
+        };
+        let front = Car {
+            position: 0.0002,
+            ..car(0., 51., 0.)
+        };
+        let apply = |other| Lift::default().limit(zone, 5000., us, [other].into_iter(), 1.);
+        assert!(apply(front) < 1.);
+        assert_eq!(
+            apply(Car {
+                position: 0.01,
+                ..front
+            }),
+            1.
+        );
+    }
+
     #[test]
     fn allow_space_behind_in_either_order() {
         let front = car(4., 53., 3.);
