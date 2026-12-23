@@ -132,6 +132,7 @@ pub(super) struct Report {
 pub(super) struct Schedule {
     pub(super) layout: super::GridLayout,
     pub(super) green: Option<u64>,
+    launch_steps: u32,
     pole_m: f64,
     signal_m: f64,
     lap_m: f64,
@@ -197,6 +198,7 @@ impl Schedule {
         Self {
             layout: super::GridLayout::Paired,
             green,
+            launch_steps: HZ,
             pole_m: signal_m - short_m.unwrap_or(circuit.lap_m),
             signal_m,
             lap_m: circuit.lap_m,
@@ -255,8 +257,22 @@ impl Schedule {
         step: TrafficStep<'_>,
     ) -> (f64, f64) {
         self.identify(lanes, traffic, numbers, local);
+        // Allow up to one second for the other driver to move off.
+        let launch = self.launch_steps > 0;
+        self.launch_steps = self.launch_steps.saturating_sub(1);
         self.reports.fill(None);
         self.observed.fill(None);
+        let staggered_front = if matches!(self.layout, super::GridLayout::Staggered) {
+            self.local
+                .iter()
+                .position(|&v| v)
+                .filter(|i| i % 2 == 1)
+                .map(|i| i - 1)
+        } else {
+            None
+        };
+        let mut waiting = false;
+        let mut blocked = false;
         let mut active = self.local;
         let mut reference = local;
         let mut pace = SPEED;
@@ -281,8 +297,8 @@ impl Schedule {
                 ..State::default()
             };
             let (s, error) = project_near(&lane.path, state, station - row, ROW_TOLERANCE_M);
-            // A stopped car or one that left the formation must not
-            // set the pace. Traffic checks still apply to every car.
+            // A car outside the formation must not set the pace.
+            // Traffic checks still apply to every car.
             if error >= 1. || (s + row - station).abs() >= ROW_TOLERANCE_M {
                 continue;
             }
@@ -290,6 +306,26 @@ impl Schedule {
             let heading = lane.line.heading(progress);
             let (sin, cos) = heading.sin_cos();
             let forward = car.velocity[0] * cos + car.velocity[1] * sin;
+            // A staggered row starts with 3 m between the cars along the
+            // track. Match the moving front car before the row splits.
+            if let Some(front) = staggered_front {
+                let aligned = error < 0.5 && (car.yaw - heading).cos() > 0.98;
+                let on_grid = (s + row + offset - self.pole_m).abs() < 0.5;
+                if aligned && on_grid && speed < 0.5 {
+                    if partner.slot == front {
+                        waiting = true;
+                    } else if partner.slot + 1 == front {
+                        blocked = true;
+                    }
+                }
+                if partner.slot == front
+                    && aligned
+                    && forward >= 0.5
+                    && (car.velocity[1] * cos - car.velocity[0] * sin).abs() < 1.
+                {
+                    pace = pace.min(forward + (s + row - station) / 0.6);
+                }
+            }
             if forward < 0.5 {
                 continue;
             }
@@ -299,7 +335,8 @@ impl Schedule {
                 holds_speed,
                 missed_turn_rad: partner.missed_turn_rad(),
             });
-            // Do not slow down to stay beside a car on a straight.
+            // Keep the speed check above separate from the position
+            // reference. Do not pull paired rows back on a straight.
             // In a bend, correct for different lane lengths. A report
             // can be up to 0.1 s old. Its velocity must fit a tangent
             // between the last reported position and this position.
@@ -321,6 +358,11 @@ impl Schedule {
                 reference = reference.min(s + row + offset);
             }
             pace = pace.min(lane.formation_speed(progress));
+        }
+        // After the launch interval, wait only when the car directly
+        // ahead in our lane is also stationary on the grid.
+        if waiting && (launch || blocked) {
+            pace = 0.;
         }
         if active != self.active {
             self.update_reserve(active);
@@ -433,6 +475,66 @@ mod tests {
             plan.limit(&lanes, &[partner], &[76], start, TrafficStep::Measured(&[]));
             assert_eq!(plan.partner_report(slot).unwrap().index, 0);
         }
+    }
+
+    #[test]
+    fn release_the_staggered_row_when_the_lane_is_clear() {
+        use crate::{
+            driver::CircuitLine,
+            dynamics::Vehicle,
+            formation::OFFSET_M,
+            test_course::{course_with_laps, LAP_M},
+        };
+        let line = CircuitLine::new(&course_with_laps(1., 4)).unwrap();
+        let lanes = [OFFSET_M, -OFFSET_M].map(|m| Lane::new(&line, m).unwrap());
+        let circuit = Circuit {
+            shift_at_m: 140. + 2. * LAP_M,
+            lap_m: LAP_M,
+        };
+        let start = 140. + LAP_M + 60.;
+        let car = |slot| Sample::new(slot, 0, &Vehicle::default()).unwrap();
+        let new_plan = |cars: &[Sample]| {
+            let mut plan = Schedule::new(None, circuit, cars, &lanes, Some(150.), 210.);
+            plan.layout = super::super::GridLayout::Staggered;
+            plan
+        };
+        let stopped = |lane: &Lane, back: f64| {
+            let d = lane.distance(start - back);
+            Body {
+                center: lane.line.point(d),
+                yaw: lane.line.heading(d),
+                ..Vehicle::default().body()
+            }
+        };
+        let same_lane = stopped(&lanes[0], 3.);
+        let other_lane = stopped(&lanes[1], 14.);
+        let pace = |plan: &mut Schedule, traffic: &[Body], numbers: &[u16]| {
+            plan.limit(&lanes, traffic, numbers, start, TrafficStep::Measured(&[]))
+                .1
+        };
+        let mut plan = new_plan(&[car(4)]);
+        for _ in 0..HZ {
+            assert_eq!(pace(&mut plan, &[other_lane], &[3]), 0.);
+        }
+        // One stationary car in the other lane cannot hold up the field.
+        assert!(pace(&mut plan, &[other_lane], &[3]) > 0.);
+
+        let mut plan = new_plan(&[car(6), car(4)]);
+        for _ in 0..2 * HZ {
+            assert_eq!(pace(&mut plan, &[other_lane, same_lane], &[3, 2]), 0.);
+        }
+        assert!(pace(&mut plan, &[other_lane], &[3]) > 0.);
+
+        let mut plan = new_plan(&[car(4)]);
+        assert_eq!(pace(&mut plan, &[other_lane], &[3]), 0.);
+        assert!(pace(&mut plan, &[], &[]) > 0.);
+        let mut away = other_lane;
+        away.center[1] += 1.5;
+        assert!(pace(&mut plan, &[away], &[3]) > 0.);
+
+        // A car in an earlier local row must not wait for slot 3.
+        let mut plan = new_plan(&[car(4), car(1)]);
+        assert!(pace(&mut plan, &[other_lane], &[3]) > 0.);
     }
 
     #[test]

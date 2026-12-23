@@ -558,6 +558,40 @@ mod tests {
     }
 
     #[test]
+    fn stay_behind_the_moving_front_car_of_a_staggered_row() {
+        let course = oval()
+            .with_short_green(0.)
+            .unwrap()
+            .with_staggered_short_grid();
+        let mut front = AssignedField::short_at(&course, &[1, 2, 3], 0, 300.).unwrap();
+        let mut local = AssignedField::short_at(&course, &[4, 5, 6], 0, 300.).unwrap();
+        front.await_green();
+        local.await_green();
+        // The other group accelerates more slowly. Supply its position
+        // and velocity at four fifths of its usual rate.
+        let mut traffic = [crate::dynamics::Vehicle::default().body(); 3];
+        for tick in 0..10 * HZ {
+            for (other, car) in traffic.iter_mut().zip(front.cars()) {
+                other.center = car.motion.center;
+                other.yaw = car.motion.yaw_rad;
+                other.velocity = car.velocity_mps.map(|v| v * 0.8);
+                other.yaw_rate = car.state.yaw_rate_rps * 0.8;
+            }
+            local
+                .step_with_numbered_traffic(Phase::Formation, &traffic, &[1, 2, 3])
+                .unwrap();
+            if tick % 5 != 0 {
+                front.step(Phase::Formation).unwrap();
+            }
+            let follower = local.cars()[0];
+            let gap = front.cars()[2].station_m - follower.station_m;
+            assert!(gap > 0., "Slot 4 passed slot 3 at step {tick}, gap {gap}");
+            assert!(follower.motion.speed_mps * 3.6 <= 70.);
+        }
+        assert!(local.cars()[0].motion.speed_mps * 3.6 > 50.);
+    }
+
+    #[test]
     fn a_late_green_time_keeps_the_other_rows_in_view() {
         let course = oval();
         for short in [false, true] {
