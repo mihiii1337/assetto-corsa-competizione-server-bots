@@ -52,6 +52,14 @@ impl Course {
             && self.left.min(self.right) > 0.
     }
 
+    #[cfg(test)]
+    pub(crate) fn outside_race_width(&self) -> bool {
+        self.reason == 4
+            && self.valid_width()
+            && outside_width(self)
+            && self.wheels.iter().all(|w| w.material.pit == 0)
+    }
+
     fn clear_of_edges(&self) -> bool {
         self.left + self.offset >= 2. && self.right - self.offset >= 2.
     }
@@ -331,6 +339,29 @@ fn distinguish_width_from_surface_without_changing_the_verdict() {
     s.reason = verdict(&s);
     assert_eq!(s.reason, 3);
     assert_eq!(s.limit_reason(), None);
+}
+
+#[test]
+fn separate_a_width_exit_from_a_surface_error_or_a_pit_sample() {
+    let mut s = Course {
+        left: 3.,
+        right: 5.,
+        reason: 4,
+        ..Course::default()
+    };
+    assert!(!s.outside_race_width());
+    for offset in [-3.5, 6.] {
+        s.offset = offset;
+        assert!(s.outside_race_width());
+    }
+    s.wheels[1].material.pit = 1;
+    assert!(!s.outside_race_width());
+    s.wheels[1].material.pit = 0;
+    s.reason = 2;
+    assert!(!s.outside_race_width());
+    s.reason = 4;
+    s.left = f32::NAN;
+    assert!(!s.outside_race_width());
 }
 
 #[test]

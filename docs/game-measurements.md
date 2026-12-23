@@ -175,6 +175,8 @@ To check the first timed race lap for each of the 24 cars, use the same profile.
 cargo test --locked --manifest-path .\rust-bridge\Cargo.toml --lib --profile release-test measured_race_lap -- --ignored --nocapture --test-threads 1
 ```
 
+The single and three lap race tests also check the measured track width from green until the required finish for each car. A car can move slowly outside the track for a long time. The test fails after 20 seconds of consecutive samples at or beyond an edge. A gap, an in-bounds sample, a sample with no valid width or a pit flag resets this check. This check does not change the lap result or the controls.
+
 ### Check three consecutive race laps
 
 Use the same profile and grid as for the single lap test. Run this test separately.
