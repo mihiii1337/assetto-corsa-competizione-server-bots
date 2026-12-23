@@ -175,6 +175,16 @@ To check the first timed race lap for each of the 24 cars, use the same profile.
 cargo test --locked --manifest-path .\rust-bridge\Cargo.toml --lib --profile release-test measured_race_lap -- --ignored --nocapture --test-threads 1
 ```
 
+### Check three consecutive race laps
+
+Use the same profile and grid as for the single lap test. Run this test separately.
+
+```powershell
+cargo test --locked --manifest-path .\rust-bridge\Cargo.toml --lib --profile release-test three_race_laps -- --ignored --nocapture --test-threads 1
+```
+
+The test checks three timed laps for each of the 24 cars. It checks the sector order, the times and the number of valid laps. It keeps the first lap result for the start check. A stop of 20 seconds before the third finish causes a failure. The log gives each lap result and the number of cars with a valid time. A pass requires at least one valid first lap. Check the count in the log to see if all cars set a valid time.
+
 ### Compare two race grids
 
 The `measured_race_lap` test uses slots 1 through 23 and slot 25 by default. To repeat the test with different traffic, set `ACC_BOT_TEST_RACE_GRID`. Supply 24 different slot numbers from 1 to 25 in ascending order of local driver ID. Slot 1 can be empty.

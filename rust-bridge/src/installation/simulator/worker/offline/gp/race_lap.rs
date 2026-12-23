@@ -1,4 +1,4 @@
-//! Check the first complete timed lap with all three sectors at or after green.
+//! Check complete timed laps with all three sectors at or after green.
 use super::{Crossing, Simulator};
 use crate::{schedule::Session, submission::Times};
 
@@ -7,6 +7,9 @@ pub(super) struct Lap {
     start: Option<i64>,
     sectors: [Option<Crossing>; 2],
     pub(super) finish: Option<Crossing>,
+    pub(super) first: Option<Crossing>,
+    pub(super) completed: u32,
+    valid: u32,
 }
 
 impl Lap {
@@ -16,6 +19,7 @@ impl Lap {
         id: i32,
         session: &Session,
         times: &mut Times,
+        target: u32,
     ) {
         if self.finish.is_some() {
             return;
@@ -37,8 +41,19 @@ impl Lap {
         }
         self.observe(start, green, &events[..n]);
         if let Some(finish) = self.finish {
-            assert_eq!((times.sectors, times.laps), (3, 1), "Car {id}");
-            assert_eq!(times.eligible, u32::from(finish.reason == 1));
+            self.record(target);
+            assert_eq!(
+                (times.sectors, times.laps),
+                (3 * self.completed, self.completed),
+                "Car {id}"
+            );
+            assert_eq!(times.eligible, self.valid, "Car {id}");
+            if target > 1 {
+                eprintln!(
+                    "Car {id}: race lap {} {:?} ms, reason {}, finish {}",
+                    self.completed, finish.splits, finish.reason, finish.stamp
+                );
+            }
             assert_eq!(times.last.map(i64::from), Some(finish.splits.iter().sum()));
             if let Some(issue) = world.lap_issue(id, finish) {
                 eprintln!(
@@ -55,6 +70,18 @@ impl Lap {
                     );
                 }
             }
+        }
+    }
+
+    // Keep the measured finish as the start of the next lap. Leave the
+    // finish flag set only when the driver has completed the required laps.
+    fn record(&mut self, target: u32) {
+        let finish = self.finish.expect("Missing finish");
+        self.first.get_or_insert(finish);
+        self.completed += 1;
+        self.valid += u32::from(finish.reason == 1);
+        if self.completed < target {
+            self.finish = None;
         }
     }
 
@@ -153,6 +180,26 @@ mod tests {
         }
         lap.observe(Some(160), 100, &later);
         assert_eq!(lap.finish.unwrap().reason, 4);
+    }
+
+    #[test]
+    fn keep_each_lap_result_and_the_first_finish() {
+        let mut lap = Lap::default();
+        lap.observe(Some(100), 105, &[]);
+        for (index, reason) in [4, 1, 2].into_iter().enumerate() {
+            let mut next = reports(reason);
+            for event in &mut next {
+                event.stamp += 30 * index as i64;
+            }
+            lap.observe(Some(next[2].stamp), 105, &next);
+            lap.record(3);
+            assert_eq!(lap.completed, index as u32 + 1);
+            assert_eq!(lap.valid, u32::from(index >= 1));
+            assert_eq!(lap.first.unwrap().stamp, 130);
+            assert_eq!(lap.first.unwrap().reason, 4);
+            assert_eq!(lap.finish.is_some(), index == 2);
+        }
+        assert_eq!(lap.finish.unwrap().stamp, 190);
     }
 
     #[test]

@@ -51,7 +51,7 @@ impl Motion {
     }
 
     // Use the same 20 s limit as the qualifying test. Allow the starter to
-    // recover a car. After the first timed lap the driver can stop in the pit.
+    // recover a car. After the last required lap the driver can stop in the pit.
     fn stalled(&self, tick: u64, lap: &Lap) -> bool {
         lap.finish.is_none() && self.last.is_some() && tick - self.tick >= 20 * 400
     }
@@ -103,7 +103,7 @@ impl Recovery {
                 motion.update(world.tick, position);
                 assert!(
                     !motion.stalled(world.tick, lap),
-                    "Car #{number} (ID {id}) stayed within 0.5 m for 20 s on the first race lap. Step {}, position {:?}. {}",
+                    "Car #{number} (ID {id}) stayed within 0.5 m for 20 s during the race test. Step {}, position {:?}. {}",
                     world.tick, motion.last, stop_report(world, *number, *id, position)
                 );
             }
@@ -144,7 +144,7 @@ fn require_half_a_second_without_progress() {
 }
 
 #[test]
-fn detect_a_long_stop_only_before_the_first_finish() {
+fn detect_a_long_stop_only_before_the_required_finish() {
     let mut motion = Motion::default();
     let mut lap = Lap::default();
     assert!(!motion.stalled(10_000, &lap));
