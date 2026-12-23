@@ -215,7 +215,7 @@ fn cold_start_practice_qualifying_and_grid() {
 fn measured_circuit_start() {
     let _guard = OFFLINE_WORLD.lock().unwrap_or_else(|e| e.into_inner());
     let (root, track) = measured_profile();
-    check_start(&root, track, Order::Assigned, measured_start::<false>);
+    check_start(&root, track, Order::Assigned, measured_start::<0>);
 }
 
 #[test]
@@ -223,17 +223,27 @@ fn measured_circuit_start() {
 fn recorded_circuit_start() {
     let _guard = OFFLINE_WORLD.lock().unwrap_or_else(|e| e.into_inner());
     let (root, track) = measured_profile();
-    check_start(&root, track, Order::Recorded, measured_start::<false>);
+    check_start(&root, track, Order::Recorded, measured_start::<0>);
 }
 
 #[test]
 #[ignore = "Requires ACC_BOT_TEST_GAME, a local profile or pack and Windows Hypervisor Platform"]
 fn measured_race_lap() {
+    check_race::<1>();
+}
+
+#[test]
+#[ignore = "Requires ACC_BOT_TEST_GAME, a local profile or pack and Windows Hypervisor Platform"]
+fn three_race_laps() {
+    check_race::<3>();
+}
+
+fn check_race<const LAPS: u32>() {
     let order = race_order(env::var_os("ACC_BOT_TEST_RACE_GRID").as_deref())
         .expect("Check ACC_BOT_TEST_RACE_GRID");
     let _guard = OFFLINE_WORLD.lock().unwrap_or_else(|e| e.into_inner());
     let (root, track) = measured_profile();
-    check_start(&root, track, order, measured_start::<true>);
+    check_start(&root, track, order, measured_start::<LAPS>);
 }
 
 #[test]
@@ -470,12 +480,13 @@ fn check_speed_and_movement_before_green() {
     assert!(!formation_pace(69., f64::INFINITY));
 }
 
-fn measured_start<const RACE: bool>(
+fn measured_start<const LAPS: u32>(
     world: &mut Simulator,
     mut session: Session,
     ids: &[i32],
     grid: &[Position],
 ) {
+    let race = LAPS != 0;
     let bounds = world
         .race_grid
         .as_ref()
@@ -506,14 +517,15 @@ fn measured_start<const RACE: bool>(
     let mut previous = grid.to_vec();
     let mut last = None;
     let mut laps = [race_lap::Lap::default(); FIELD];
-    let mut recovery = RACE.then(|| race_recovery::Recovery::new(world, ids));
+    let mut recovery = race.then(|| race_recovery::Recovery::new(world, ids));
     let green = (bounds[3] / 2.5).ceil() as u32;
     let origin = world.epoch.unwrap() + world.tick as f64 * 2.5;
     let mut timing = Session::default();
     let mut times: [crate::submission::Times; FIELD] = std::array::from_fn(|_| Default::default());
     let mut after_start = Vec::new();
-    let duration = if RACE {
-        lap_limits(world.circuit).race_s * 400
+    let duration = if race {
+        let limits = lap_limits(world.circuit);
+        (limits.race_s + (LAPS - 1) * (limits.solo_s / 2)) * 400
     } else {
         3200
     };
@@ -556,12 +568,12 @@ fn measured_start<const RACE: bool>(
         if let Some(monitor) = &mut recovery {
             monitor.step(world, tick, green, &laps);
         }
-        if RACE && tick + 1 == green + 3200 {
+        if race && tick + 1 == green + 3200 {
             after_start = ids.iter().map(|&id| world.position(id).unwrap()).collect();
         }
-        if RACE && lap_sample_due(world.tick) {
+        if race && lap_sample_due(world.tick) {
             for ((&id, lap), clock) in ids.iter().zip(&mut laps).zip(&mut times) {
-                lap.measure(world, id, &timing, clock);
+                lap.measure(world, id, &timing, clock, LAPS);
             }
             if tick + 1 >= green + 3200 && laps.iter().all(|lap| lap.finish.is_some()) {
                 break;
@@ -593,10 +605,12 @@ fn measured_start<const RACE: bool>(
     let mut failures = Vec::new();
     for (i, (&id, old)) in ids.iter().zip(grid.iter().copied()).enumerate() {
         // The long test has already read the clock on each sample tick.
-        let pos = if RACE {
-            let finish = laps[i]
-                .finish
-                .unwrap_or_else(|| panic!("Car {id} did not complete a race lap"));
+        let pos = if race {
+            assert_eq!(
+                laps[i].completed, LAPS,
+                "Car {id} did not complete the test"
+            );
+            let finish = laps[i].first.expect("No first race lap");
             eprintln!(
                 "Car {id}: first race lap {:?} ms, reason {}, finish {} ms after green",
                 finish.splits,
@@ -630,12 +644,16 @@ fn measured_start<const RACE: bool>(
         "Check car movement, approach distance and formation speed for IDs {failures:?}"
     );
     assert_eq!(modes, [1, 2, 5, 6, 1]);
-    if RACE {
+    if race {
         let valid = laps
             .iter()
-            .filter(|lap| lap.finish.is_some_and(|f| f.reason == 1))
+            .filter(|lap| lap.first.is_some_and(|f| f.reason == 1))
             .count();
         eprintln!("{valid} of {FIELD} first race laps were valid");
+        if LAPS > 1 {
+            let timed = times.iter().filter(|c| c.eligible > 0).count();
+            eprintln!("{timed} of {FIELD} cars had a valid time in {LAPS} race laps");
+        }
         assert!(valid > 0, "No valid race lap");
     }
 }

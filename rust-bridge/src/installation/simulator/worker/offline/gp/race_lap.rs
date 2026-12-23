@@ -1,4 +1,4 @@
-//! Check the first complete timed lap with all three sectors at or after green.
+//! Check complete timed laps with all three sectors at or after green.
 use super::{Crossing, Simulator};
 use crate::{schedule::Session, submission::Times};
 
@@ -7,6 +7,9 @@ pub(super) struct Lap {
     start: Option<i64>,
     sectors: [Option<Crossing>; 2],
     pub(super) finish: Option<Crossing>,
+    pub(super) first: Option<Crossing>,
+    pub(super) completed: u32,
+    valid: u32,
 }
 
 impl Lap {
@@ -16,6 +19,7 @@ impl Lap {
         id: i32,
         session: &Session,
         times: &mut Times,
+        target: u32,
     ) {
         if self.finish.is_some() {
             return;
@@ -37,8 +41,19 @@ impl Lap {
         }
         self.observe(start, green, &events[..n]);
         if let Some(finish) = self.finish {
-            assert_eq!((times.sectors, times.laps), (3, 1), "Car {id}");
-            assert_eq!(times.eligible, u32::from(finish.reason == 1));
+            self.record(target);
+            assert_eq!(
+                (times.sectors, times.laps),
+                (3 * self.completed, self.completed),
+                "Car {id}"
+            );
+            assert_eq!(times.eligible, self.valid, "Car {id}");
+            if target > 1 {
+                eprintln!(
+                    "Car {id}: race lap {} {:?} ms, reason {}, finish {}",
+                    self.completed, finish.splits, finish.reason, finish.stamp
+                );
+            }
             assert_eq!(times.last.map(i64::from), Some(finish.splits.iter().sum()));
             if let Some(issue) = world.lap_issue(id, finish) {
                 eprintln!(
@@ -55,6 +70,23 @@ impl Lap {
                     );
                 }
             }
+        }
+    }
+
+    // Keep the measured finish as the start of the next lap. Leave the
+    // finish flag set only when the driver has completed the required laps.
+    fn record(&mut self, target: u32) {
+        let finish = self.finish.expect("Missing finish");
+        self.first.get_or_insert(finish);
+        self.completed += 1;
+        self.valid += u32::from(finish.reason == 1);
+        if self.completed < target {
+            assert_eq!(
+                self.start,
+                Some(finish.stamp),
+                "Missing start after the finish"
+            );
+            self.finish = None;
         }
     }
 
@@ -95,7 +127,11 @@ impl Lap {
             self.sectors = [None; 2];
             self.start = Some(event.stamp);
         }
-        // A reverse crossing can clear the start without a finish report.
+        // A reset before the first complete lap can start a new attempt.
+        // After that lap, only a finish can change the start time.
+        if self.completed > 0 {
+            assert_eq!(current, self.start, "Race clock reset between timed laps");
+        }
         if self.start != current {
             self.sectors = [None; 2];
             self.start = current;
@@ -153,6 +189,52 @@ mod tests {
         }
         lap.observe(Some(160), 100, &later);
         assert_eq!(lap.finish.unwrap().reason, 4);
+    }
+
+    #[test]
+    fn keep_each_lap_result_and_the_first_finish() {
+        let mut lap = Lap::default();
+        lap.observe(Some(100), 105, &[]);
+        for (index, reason) in [4, 1, 2].into_iter().enumerate() {
+            let mut next = reports(reason);
+            for event in &mut next {
+                event.stamp += 30 * index as i64;
+            }
+            lap.observe(Some(next[2].stamp), 105, &next);
+            lap.record(3);
+            assert_eq!(lap.completed, index as u32 + 1);
+            assert_eq!(lap.valid, u32::from(index >= 1));
+            assert_eq!(lap.first.unwrap().stamp, 130);
+            assert_eq!(lap.first.unwrap().reason, 4);
+            assert_eq!(lap.finish.is_some(), index == 2);
+        }
+        assert_eq!(lap.finish.unwrap().stamp, 190);
+    }
+
+    #[test]
+    #[should_panic(expected = "Race clock reset between timed laps")]
+    fn reject_a_reset_before_sector_one_of_the_second_lap() {
+        let mut lap = Lap::default();
+        lap.observe(Some(100), 0, &[]);
+        lap.observe(Some(130), 0, &reports(1));
+        lap.record(3);
+        lap.observe(None, 0, &[]);
+    }
+
+    #[test]
+    #[should_panic(expected = "Race clock reset between timed laps")]
+    fn reject_a_different_start_before_sector_one_of_the_third_lap() {
+        let mut lap = Lap::default();
+        lap.observe(Some(100), 0, &[]);
+        lap.observe(Some(130), 0, &reports(4));
+        lap.record(3);
+        let mut next = reports(1);
+        for event in &mut next {
+            event.stamp += 30;
+        }
+        lap.observe(Some(160), 0, &next);
+        lap.record(3);
+        lap.observe(Some(161), 0, &[]);
     }
 
     #[test]

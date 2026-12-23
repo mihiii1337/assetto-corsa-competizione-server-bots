@@ -160,10 +160,10 @@ Game Engine uses 24 moving cars for its speed check. It then suspends the field 
 
 Use these limits in seconds of simulation time. The single-car and qualifying tests include the lap out of the pits. The race limit starts at green. A car can be past the timing line at green and need nearly two laps to complete a timed lap.
 
-| Circuit | Single car | Qualifying | Race after green |
-| --- | ---: | ---: | ---: |
-| Nürburgring 24h | 1,500 | 1,622 | 1,500 |
-| All other circuits in these tests, including Nürburgring GP | 600 | 722 | 1,200 |
+| Circuit | Single car | Qualifying | One race lap after green | Three race laps after green |
+| --- | ---: | ---: | ---: | ---: |
+| Nürburgring 24h | 1,500 | 1,622 | 1,500 | 3,000 |
+| All other circuits in these tests, including Nürburgring GP | 600 | 722 | 1,200 | 1,800 |
 
 The pit departure and stationary car checks have the same limits on all circuits. The table gives test limits only. It does not show which circuits are available in the release.
 
@@ -175,9 +175,19 @@ To check the first timed race lap for each of the 24 cars, use the same profile.
 cargo test --locked --manifest-path .\rust-bridge\Cargo.toml --lib --profile release-test measured_race_lap -- --ignored --nocapture --test-threads 1
 ```
 
+### Check three consecutive race laps
+
+Use the same profile and grid as for the single lap test. Run this test separately.
+
+```powershell
+cargo test --locked --manifest-path .\rust-bridge\Cargo.toml --lib --profile release-test three_race_laps -- --ignored --nocapture --test-threads 1
+```
+
+The test checks three timed laps for each of the 24 cars. It checks the sector order, the times and the number of valid laps. Each subsequent lap must start at the previous finish time. The test keeps the first lap result for the start check. A stop of 20 seconds before the third finish causes a failure. The log gives each lap result and the number of cars with a valid time. A pass requires at least one valid first lap. Check the count in the log to see if all cars set a valid time.
+
 ### Compare two race grids
 
-The `measured_race_lap` test uses slots 1 through 23 and slot 25 by default. To repeat the test with different traffic, set `ACC_BOT_TEST_RACE_GRID`. Supply 24 different slot numbers from 1 to 25 in ascending order of local driver ID. Slot 1 can be empty.
+The `measured_race_lap` and `three_race_laps` tests use slots 1 through 23 and slot 25 by default. To repeat the test with different traffic, set `ACC_BOT_TEST_RACE_GRID`. Supply 24 different slot numbers from 1 to 25 in ascending order of local driver ID. Slot 1 can be empty.
 
 The Game Engine uses the local car with the lowest assigned slot number to start close order. If a local car has slot 1, the driver uses its position directly. Otherwise, the driver adds the initial distance from that slot to slot 1. This gives the same approach distance from each slot, even if the grid crosses the timing line. This calculation does not measure the position of a remote car. It does not change the grid, the timing lines or the green signal.
 
@@ -185,7 +195,7 @@ To check a start without a local car on pole, use slots 2 through 25. Check that
 
 If a remote driver has pole, the server can announce green before the first local car gets to the recorded close point. In the last second before the specified green time, the Game Engine also permits close order for a released field with a valid position. The signal does not release a stationary grid or change the green time.
 
-This example puts the first driver in slot 25 and the second driver on pole. Slot 2 stays empty. The test prints each assignment before the start. Compare the first failed check, the sector times and the lap status for each driver ID. The setting has no effect on a server session or on the other tests.
+This example puts the first driver in slot 25 and the second driver on pole. Slot 2 stays empty. The test prints each assignment before the start. Compare the first failed check, the sector times and the lap status for each driver ID. Only these two offline race tests use this setting.
 
 ```powershell
 $env:ACC_BOT_TEST_RACE_GRID = '25,1,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24'
