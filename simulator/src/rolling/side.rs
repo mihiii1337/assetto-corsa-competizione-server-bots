@@ -14,6 +14,13 @@ const STEER_S: f64 = 0.30;
 const PREVIEW_S: f64 = 0.5;
 const PARALLEL: f64 = 1e-6;
 
+#[derive(Debug, PartialEq)]
+pub(super) struct SideInput {
+    pub number: u16,
+    pub offset: f64,
+    pub pair_tick: Option<u64>,
+}
+
 struct Approach {
     gap: f64,
     inside: f64,
@@ -78,6 +85,45 @@ impl Approach {
         // within 6 m. This also gives enough room at current speed.
         let time = (-STOP_GAP_M - outside.gap).max(0.) / (outside.gain + COAST_MARGIN_MPS);
         self.gap + (self.gain + COAST_MARGIN_MPS) * time < -STOP_GAP_M
+    }
+
+    // The inside car can clear the tail before it opens a full stop
+    // gap. Check both ends of the pass at the lower speed. The speed
+    // controller must still check the actual gap at lane entry.
+    fn clears_during_pass(
+        &self,
+        outside: &Approach,
+        speed: f64,
+        length: f64,
+        turn_gap: f64,
+        in_position: bool,
+    ) -> bool {
+        let forward = speed + self.gain;
+        let coast = speed.min(PACE) - COAST_MARGIN_MPS;
+        let gain = coast - forward;
+        let passing = speed + outside.gain - PACE;
+        if speed < PACE - COAST_MARGIN_MPS
+            || !(STOP_GAP_M..FAST_PASS_MPS).contains(&passing)
+            || outside.inside >= 0.
+            || forward >= LANE_SPEED
+            || gain <= 0.
+            || !clears_before_braking(length, forward, PACE - COAST_MARGIN_MPS)
+        {
+            return false;
+        }
+        if !in_position {
+            // Check beyond the usual preview before the first input.
+            // Allow for one report interval of speed loss.
+            let time = (turn_gap + self.gap + COAST_MARGIN_MPS * REPORT_S) / -self.gain;
+            if self.gap + self.gain * REPORT_S <= -length
+                || self.inside - self.closing * time <= self.width + 0.30
+            {
+                return false;
+            }
+        }
+        let rate = speed + outside.gain - coast;
+        let lead = |at: f64| gain * (at - outside.gap).max(0.) / rate - self.gap;
+        lead(-STOP_GAP_M) > length + 0.30 && lead(0.) > STOP_GAP_M && lead(STOP_GAP_M) > ROW_M
     }
 
     // A slower car can move towards the lane as it falls behind.
@@ -178,7 +224,7 @@ impl RollingField {
         traffic: &[Body],
         numbers: &[u16],
         mode: Option<Clearance>,
-    ) -> Option<(u16, f64)> {
+    ) -> Option<SideInput> {
         let braking = mode == Some(Clearance::Bend);
         let crossing = mode == Some(Clearance::CrossingBehind);
         let pos = &self.positions[i];
@@ -211,6 +257,7 @@ impl RollingField {
         let pair = pos.rear_reserve.and_then(|plan| plan.relay_pair(numbers));
         let mut pass = None;
         let mut prepare_gap = false;
+        let mut pair_tick = None;
         let mut crossing_ahead = false;
         let mut clears_gap = false;
         for (index, (other, &number)) in traffic.iter().zip(numbers).enumerate() {
@@ -266,6 +313,28 @@ impl RollingField {
                         prepare_gap = true;
                         continue;
                     }
+                    // When both reports return, use the actual offset.
+                    // The previous steering target can be out of date.
+                    let [cx, cy] = car.body().center;
+                    let offset = side * ((cy - y) * cos - (cx - x) * sin);
+                    let room = room_for_tail(
+                        traffic[1 - index],
+                        speed + outside.gain,
+                        -outside.inside - outside.width + offset,
+                    );
+                    if !crossing
+                        && a.clears_during_pass(
+                            &outside,
+                            speed,
+                            length,
+                            turn_clearance(&car.body(), other),
+                            active || room,
+                        )
+                    {
+                        prepare_gap = true;
+                        pair_tick = Some(self.samples()[i].tick);
+                        continue;
+                    }
                 }
                 if !a.in_line(speed + a.gain, side * other.yaw_rate, other.half_length)
                     || !a.clear(other)
@@ -310,7 +379,11 @@ impl RollingField {
         // Use the full steering offset to prepare the gap. Do this
         // after both checks so that report order cannot change it.
         let (number, offset) = pass?;
-        let pass = (number, if prepare_gap { side * ROOM_M } else { offset });
+        let input = SideInput {
+            number,
+            offset: if prepare_gap { side * ROOM_M } else { offset },
+            pair_tick,
+        };
         // Do not keep steering towards a crossing car if the outside
         // car needs more than the preview time to complete the pass.
         if crossing_ahead && !clears_gap {
@@ -319,7 +392,7 @@ impl RollingField {
         // Do not steer back into the tail of the same car before
         // the bend. Keep at least the full crossing time on the straight.
         let continuing =
-            pair.is_some_and(|(_, outside)| outside == pass.0 && pos.side_pass == Some(outside));
+            pair.is_some_and(|(_, outside)| outside == number && pos.side_pass == Some(outside));
         let preview = if continuing { CROSSING_TIME_S } else { 2. };
         if !lane.straight_for(progress, sin, cos, preview * speed) {
             return None;
@@ -335,7 +408,7 @@ impl RollingField {
                 let body = other.body();
                 relative(&body).clear(&body)
             })
-            .then_some(pass)
+            .then_some(input)
     }
 }
 
@@ -365,9 +438,10 @@ mod tests {
             let inside = at(0., 2.1);
             let front = at(12., 1.);
             let check = |f: &RollingField, b: Body, n: u16| f.side_room(0, &[b], &[n], None);
-            let (number, target) = check(&field, far, 20).unwrap();
-            assert_eq!(number, 20);
-            assert!((target - side * 0.04).abs() < 1e-9);
+            let input = check(&field, far, 20).unwrap();
+            assert_eq!(input.number, 20);
+            assert!((input.offset - side * 0.04).abs() < 1e-9);
+            assert_eq!(input.pair_tick, None);
             // The outside report alone must not cause a correction
             // towards a car that crosses behind us.
             assert!(field
@@ -530,6 +604,41 @@ mod tests {
         outside.gain = FAST_PASS_MPS;
         assert!(!inside.can_prepare_gap(&outside, PACE, 4.8, true, true));
         assert!(!inside.can_prepare_gap(&outside, PACE, 4.8, true, false));
+    }
+
+    #[test]
+    fn check_the_inside_car_beyond_the_first_half_second() {
+        let mut inside = Approach {
+            gap: -2.,
+            gain: 15.2 - PACE,
+            closing: 0.82,
+            width: 2.,
+            inside: 3.02,
+        };
+        let mut outside = Approach {
+            gap: -14.9,
+            gain: 28.92 - PACE,
+            closing: 0.,
+            width: 2.,
+            inside: -2.02,
+        };
+        let body = crate::dynamics::Vehicle::default().body();
+        let check = |a: &Approach, b: &Approach| {
+            a.clears_during_pass(b, PACE, 4.8, turn_clearance(&body, &body), false)
+        };
+        assert!(!inside.opens_gap_before(&outside, PACE, 4.8));
+        assert!(check(&inside, &outside));
+        // The first half second is clear in both cases. With less
+        // space, the corner can reach the lane before the tail clears.
+        inside.inside = 2.95;
+        assert!(inside.clears_behind(&body, &body, 0.));
+        assert!(!check(&inside, &outside));
+        inside.inside = 3.02;
+        outside.gap = -13.;
+        assert!(!check(&inside, &outside));
+        outside.gap = -14.9;
+        outside.gain = FAST_PASS_MPS;
+        assert!(!check(&inside, &outside));
     }
 
     #[test]

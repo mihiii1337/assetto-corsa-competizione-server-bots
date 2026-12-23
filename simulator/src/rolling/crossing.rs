@@ -1163,6 +1163,26 @@ impl RollingField {
                             FrontRows::request(&mut front, pos.row_m, speed);
                         }
                     }
+                    // If the inside report stops during a steering
+                    // correction, do not brake just to wait for the
+                    // rear row. Check the visible car on each step.
+                    if pos
+                        .side_pass
+                        .is_some_and(|n| numbers == [n] && source(n).is_some())
+                        && pos
+                            .side_pair_tick
+                            .and_then(|t| tick.checked_sub(t))
+                            .is_some_and(|age| age <= u64::from(HZ) / 10)
+                        && self.commands[i].brake == 0.
+                        && speed >= PACE - COAST_MARGIN_MPS
+                        && outside().is_some_and(|v| {
+                            v.gap < -STOP_GAP_M
+                                && v.margin < 0.30
+                                && (STOP_GAP_M..FAST_PASS_MPS).contains(&(v.speed - PACE))
+                        })
+                    {
+                        FrontRows::request(&mut front, pos.row_m, speed);
+                    }
                     // A pass record alone cannot release the brake.
                     // Check both cars again when the partner returns.
                     crossings[i].passing_pair = pos
@@ -3333,6 +3353,67 @@ mod tests {
         field.positions[0].coast = Some(plan);
         field.commands[0].brake = 1.;
         assert!(!report(&mut field, outside, source));
+    }
+
+    #[test]
+    fn keep_speed_for_one_report_only_with_the_same_outside_car() {
+        use crate::rolling::{EntryTurn, TrafficStep};
+        let ids = [12, 17].map(|server_id| EntryTurn {
+            server_id,
+            ..EntryTurn::default()
+        });
+        for (age, id, rate, brake, hold) in [
+            (40, 17, 0., 0., true),
+            (41, 17, 0., 0., false),
+            (1, 18, 0., 0., false),
+            (1, 17, 0.1, 0., false),
+            (1, 17, 0., 1., false),
+        ] {
+            let (mut field, mut partner) = straight_with_a_rear_row(320.);
+            let [x, y] = field.samples()[0].center;
+            let mut outside = Body {
+                center: [x - 11., y + 2.017],
+                velocity: [28.92, 0.],
+                ..Vehicle::default().body()
+            };
+            partner.center = [x - 3.7, y - 2.7];
+            partner.velocity = [15.2, 0.82];
+            partner.yaw = 0.82_f64.atan2(15.2);
+            field.form_commands(
+                &[0.; 3],
+                &[partner, outside],
+                &[2, 200],
+                TrafficStep::Relay(&[], &ids),
+            );
+            let tick = field.samples()[0].tick;
+            assert_eq!(field.positions[0].side_pair_tick, Some(tick));
+            field.positions[0].side_pair_tick = Some(tick - age);
+            field.commands[0].brake = brake;
+            outside.yaw_rate = rate;
+            let source = EntryTurn {
+                server_id: id,
+                ..ids[1]
+            };
+            field.form_commands(
+                &[0.; 3],
+                &[outside],
+                &[200],
+                TrafficStep::Relay(&[], &[source]),
+            );
+            // Inspect the request. A rear row that keeps up does
+            // not cause braking even if there is no request.
+            field.commands[0].brake = brake;
+            let mut crossings = [Crossing::default(); MAX_CARS];
+            let front = field.crossing_rows(&[outside], &[200], &mut crossings);
+            assert_eq!(
+                front.is_some(),
+                hold,
+                "age {age}, ID {id}, rate {rate}, brake {brake}"
+            );
+            if hold {
+                assert_eq!(field.positions[0].side_pair_tick, Some(tick - age));
+            }
+        }
     }
 
     #[test]
