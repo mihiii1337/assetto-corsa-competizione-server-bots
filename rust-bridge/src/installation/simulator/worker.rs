@@ -1058,11 +1058,14 @@ impl Report {
         let mut measured = json!({});
         let mut stationary = json!({});
         let mut closing = json!({});
+        let mut formation_cars = json!({});
         let mut visible = json!({});
         for (&n, p) in peers {
             let k = n.to_string();
             assigned[&k] = json!(p.car);
             visible[&k] = json!(p.display);
+            formation_cars[&k] =
+                p.formation_report(w.grid_slots.get(&p.id).copied(), w.lap_start(p.id));
             let t = &p.times;
             times[&k] = json!({"laps":t.laps,"eligible":t.eligible,"sectors":t.sectors});
             measured[&k] = json!({
@@ -1112,7 +1115,11 @@ impl Report {
                 "lastMessage": control.last_message,
                 "busyJoining": control.pending.is_some()||!control.requested.is_empty(),
                 "bmwCornerTrace": self.trace.then(||json!({"samples":self.count,"file":"bmw-28.jsonl"})),
-                "raceFormation":{"mode":w.formation.map(|f|f.mode),"closingSpeeds":closing}
+                "raceFormation":{
+                    "mode":w.formation.map(|f|f.mode),"closingSpeeds":closing,
+                    "clockMs":w.epoch.map(|epoch|epoch + w.tick as f64 * 2.5),
+                    "cars":formation_cars
+                }
             }),
         )
     }
