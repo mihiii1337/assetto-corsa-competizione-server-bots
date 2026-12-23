@@ -50,7 +50,7 @@ pub struct Simulator {
     cpu: *mut crate::physics_cpu::PhysicsCpu,
     adapters: Option<adapters::Adapters>,
     crt_pow: u64,
-    events: crate::events::PhysicsEvents,
+    events: crate::events::EventPump,
     motion_buffers: Option<(u64, u64)>,
     restore_scratch: Option<crate::vehicle::Buffers>,
     parked: std::collections::BTreeSet<i32>,
@@ -174,7 +174,7 @@ impl Simulator {
             vm,
             GAME,
             s.engine,
-            &mut s.events,
+            &mut s.events.state,
         ))?;
         s.track = builder.allocate(0x160)?;
         builder.track(s.track, s.engine, s.circuit.name())?;

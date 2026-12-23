@@ -469,13 +469,11 @@ impl Simulator {
             ))?;
         }
         self.tick = tick;
-        if tick % 12 == 6 {
-            check(crate::events::bridge_events_clear(
-                self.g.vm,
-                GAME,
-                &mut self.events,
-                64,
-            ))?;
+        let scheduled = tick % 12 == 6;
+        self.events.step(scheduled, |state, limit| {
+            check(crate::events::bridge_events_clear(self.g.vm, GAME, state, limit))
+        })?;
+        if scheduled {
             if let Some(backend) = &self.adapters {
                 backend.verify(&self.g)?;
             }
