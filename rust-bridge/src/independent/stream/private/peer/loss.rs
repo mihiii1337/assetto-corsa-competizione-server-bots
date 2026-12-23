@@ -700,7 +700,17 @@ fn keep_fifteen_cars_until_the_result_in_extended_overtime() {
     let mut stage = 0;
     let mut flag = None;
     let mut record = Default::default();
+    let mut heartbeat = None;
     recorded(4, 15, &mut record, |servers, row, _| {
+        // This test waits for the result in overtime. Keep all 15 connections
+        // active even if preparation used part of the first heartbeat interval.
+        let now = Instant::now();
+        if heartbeat.is_none_or(|last| now.duration_since(last) >= Duration::from_secs(1)) {
+            for server in servers.iter() {
+                server.udp.send(&[0x14, 0, 0, 0, 0]).unwrap();
+            }
+            heartbeat = Some(now);
+        }
         let tick = row["tick"].as_u64().unwrap_or(0);
         if row["phase"] == "flag" {
             flag.get_or_insert(tick);
