@@ -7,10 +7,24 @@ const LOW_LOAD: u32 = 3;
 
 #[derive(Default)]
 pub(crate) struct Support {
+    pub(crate) first_reset: Option<Reset>,
     on_road: bool,
     pending: Option<Interval>,
     last_road: Option<[u64; 4]>,
     pending_surface: Option<[u64; 4]>,
+}
+
+/// Keep one interruption per car. Do not change the C layout of Clock.
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct Reset {
+    cause: &'static str,
+    start_ms: i64,
+    sectors: u32,
+    previous_ms: f64,
+    previous_fraction: f64,
+    current_ms: f64,
+    current_fraction: f64,
 }
 
 struct Interval {
@@ -27,6 +41,17 @@ impl Support {
         course: &Course,
         out: &mut [Crossing; 3],
     ) -> usize {
+        let report = |clock: &Clock, prev: Sample, cause| {
+            self.first_reset.get_or_insert_with(|| Reset {
+                cause,
+                start_ms: clock.stamps[0],
+                sectors: clock.count - 1,
+                previous_ms: prev.time,
+                previous_fraction: prev.position,
+                current_ms: s.time,
+                current_fraction: s.position,
+            });
+        };
         let previous = clock.previous;
         let before = self.on_road;
         let inside = course.inside_road();
@@ -45,7 +70,7 @@ impl Support {
         } else if s.reason == MISSING && previous.reason == ELIGIBLE && adjacent(clock, s) {
             if let Some(ids) = last_road.filter(|&ids| course.one_absent_contact(ids)) {
                 self.pending_surface = Some(ids);
-                return clock.observe_inner(s, out, true);
+                return clock.observe_inner(s, out, true, report);
             }
         }
 
@@ -64,15 +89,15 @@ impl Support {
                 if s.reason == LOW_LOAD {
                     span.one_loaded |= course.has_load();
                     self.pending = Some(span);
-                    return clock.observe_inner(s, out, true);
+                    return clock.observe_inner(s, out, true, report);
                 }
                 if self.on_road && span.one_loaded {
-                    return clock.observe(s, out);
+                    return clock.observe_inner(s, out, false, report);
                 }
             }
             clock.include(span.first_low);
         }
-        clock.observe(s, out)
+        clock.observe_inner(s, out, false, report)
     }
 }
 
@@ -98,4 +123,80 @@ fn adjacent(clock: &Clock, s: Sample) -> bool {
             .gates
             .iter()
             .any(|&g| p.position < g && g <= s.position)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn observe(clock: &mut Clock, support: &mut Support, ms: u64, position: f64) -> Vec<u32> {
+        let mut events = [Crossing::default(); 3];
+        let s = Sample {
+            serial: ms * 4 / 10,
+            time: ms as f64,
+            position,
+            reason: ELIGIBLE,
+            ..Sample::default()
+        };
+        let n = support.observe(clock, s, &Course::default(), &mut events);
+        events[..n].iter().map(|e| e.sector).collect()
+    }
+
+    #[test]
+    fn record_reset_after_one_sector_and_keep_it_across_the_next_lap() {
+        for (ms, position, cause) in [
+            (240, 0.24, "Backward crossing"),
+            (240, 0.40, "Position change"),
+            (230, 0.27, "Time interval"),
+            (831, 0.27, "Time interval"),
+            (240, f64::NAN, "Invalid sample"),
+        ] {
+            let mut c = Clock::new([0.25, 0.5, 1.], 100.).unwrap();
+            let mut s = Support::default();
+            for (t, u) in [(0, 0.1), (10, 0.99), (20, 0.), (30, 0.01)] {
+                assert!(observe(&mut c, &mut s, t, u).is_empty());
+            }
+            assert_eq!(c.lap_start(), Some(20));
+            assert_eq!(observe(&mut c, &mut s, 230, 0.25), [0]);
+            assert!(s.first_reset.is_none());
+            assert!(observe(&mut c, &mut s, ms, position).is_empty());
+            assert!(c.lap_start().is_none());
+            assert!(observe(&mut c, &mut s, 1000, 0.99).is_empty());
+            assert!(observe(&mut c, &mut s, 1010, 0.).is_empty());
+            assert!(observe(&mut c, &mut s, 1020, 0.2).is_empty());
+            for (t, u) in [(1100, 0.99), (1110, 0.)] {
+                assert!(observe(&mut c, &mut s, t, u).is_empty());
+            }
+            assert_eq!(observe(&mut c, &mut s, 1310, 0.25), [0]);
+            assert_eq!(observe(&mut c, &mut s, 1510, 0.50), [1]);
+            assert!(observe(&mut c, &mut s, 1710, 0.75).is_empty());
+            assert_eq!(observe(&mut c, &mut s, 1910, 0.), [2]);
+            assert_eq!(c.completed, 1);
+            assert_eq!(
+                json!(s.first_reset),
+                json!({
+                    "cause":cause,"startMs":20,"sectors":1,
+                    "previousMs":230.0,"previousFraction":0.25,
+                    "currentMs":(ms) as f64,"currentFraction":position
+                })
+            );
+        }
+    }
+
+    #[test]
+    fn report_an_unexpected_finish_even_if_the_clock_starts_again_in_the_same_step() {
+        let mut c = Clock::new([0.25, 0.5, 1.], 100.).unwrap();
+        let mut s = Support::default();
+        observe(&mut c, &mut s, 0, 0.99);
+        observe(&mut c, &mut s, 10, 0.);
+        // Reproduce a missed sector in the clock state.
+        c.previous.position = 0.99;
+        assert!(observe(&mut c, &mut s, 20, 0.).is_empty());
+        assert_eq!(c.lap_start(), Some(20));
+        let reset = s.first_reset.unwrap();
+        assert_eq!(reset.cause, "Unexpected timing line");
+        assert_eq!(reset.start_ms, 10);
+        assert_eq!(reset.sectors, 0);
+    }
 }
