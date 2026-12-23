@@ -17,8 +17,8 @@ use std::{
     time::{Duration, Instant},
 };
 
-mod diagnostics;
-pub(super) use diagnostics::timeout_report;
+use crate::udp_timing as diagnostics;
+pub(super) use crate::udp_timing::timeout_report;
 
 struct Heartbeat {
     start: Option<Instant>,
@@ -327,7 +327,7 @@ impl Peer {
         let mut bytes = [0; 2048];
         let mut motion = false;
         let mut count = 0;
-        for _ in 0..diagnostics::BATCH {
+        for _ in 0..diagnostics::NATIVE_BATCH {
             match self.udp.recv(&mut bytes) {
                 Ok(n) if n > 0 && matches!(bytes[0], 0x1e | 0x39) => {
                     count += 1;

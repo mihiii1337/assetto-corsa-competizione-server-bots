@@ -1,5 +1,5 @@
 //! Keep a fixed amount of timing data per connection. No packet data or addresses.
-pub(super) const BATCH: u16 = 256;
+pub(super) const NATIVE_BATCH: u16 = 256;
 use std::{
     fmt, io,
     time::{Duration, Instant},
@@ -39,9 +39,15 @@ impl Reads {
 
     pub(super) fn timeout(&self, number: u16, now: Instant, last: Instant) -> io::Error {
         let age = now.duration_since(last).as_millis();
+        let details = self.details(now, NATIVE_BATCH);
+        let message = format!("Car #{number} received no UDP heartbeat for {age} ms. {details}");
+        io::Error::new(io::ErrorKind::TimedOut, Report(message))
+    }
+
+    pub(super) fn details(&self, now: Instant, limit: u16) -> String {
         let gap = self.longest.as_millis();
         let batch = self.largest;
-        let mut message = format!("Car #{number} received no UDP heartbeat for {age} ms. ");
+        let mut message = String::new();
         match self.last_motion {
             Some(t) => message.push_str(&format!(
                 "Last motion packet {} ms ago. ",
@@ -50,7 +56,7 @@ impl Reads {
             None => message.push_str("No motion packets. "),
         }
         message.push_str(&format!(
-            "Maximum poll gap {gap} ms. Largest batch {batch}/{BATCH}."
+            "Maximum poll gap {gap} ms. Largest batch {batch}/{limit}."
         ));
         if let Some((local, server)) = self.interval {
             message.push_str(&format!(
@@ -58,7 +64,7 @@ impl Reads {
                 local.as_millis()
             ));
         }
-        io::Error::new(io::ErrorKind::TimedOut, Report(message))
+        message
     }
 }
 
@@ -74,7 +80,7 @@ impl fmt::Display for Report {
 
 impl std::error::Error for Report {}
 
-pub(in super::super) fn timeout_report(err: &io::Error) -> Option<&str> {
+pub(crate) fn timeout_report(err: &io::Error) -> Option<&str> {
     Some(&err.get_ref()?.downcast_ref::<Report>()?.0)
 }
 
@@ -87,7 +93,7 @@ mod tests {
         let start = Instant::now();
         let mut reads = Reads::default();
         reads.beat(start, u32::MAX - 499);
-        reads.poll(start + Duration::from_millis(900), BATCH, true);
+        reads.poll(start + Duration::from_millis(900), NATIVE_BATCH, true);
         let last = start + Duration::from_millis(1100);
         reads.beat(last, 500);
         for i in 1..=20 {
