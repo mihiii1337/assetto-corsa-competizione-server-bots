@@ -25,6 +25,16 @@ impl Car {
             chassis: g.read(wrapper + 8)?,
         })
     }
+
+    #[cfg(test)]
+    pub(crate) fn engine_and_pedals(self, g: &Guest) -> Result<String> {
+        let state = Condition::sample(g, self)?;
+        let rpm = state.omega * 60. / std::f64::consts::TAU;
+        Ok(format!(
+            "Engine {rpm:.0} rpm, throttle {:.3}, brake {:.3}.",
+            state.throttle, state.brake
+        ))
+    }
 }
 struct Condition {
     omega: f64,

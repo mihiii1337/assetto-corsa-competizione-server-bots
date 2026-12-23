@@ -1,6 +1,40 @@
 //! Use the worker starter after green. The offline clock runs at 400 steps per second.
 use super::super::super::recovery::Monitor;
 use super::{dist, race_lap::Lap, Instant, Position, Simulator};
+use crate::world::starter::Car;
+
+fn nearest(
+    id: i32,
+    position: Position,
+    others: impl Iterator<Item = (i32, Position)>,
+) -> Option<(i32, f64)> {
+    others
+        .filter(|(other, _)| *other != id)
+        .map(|(other, point)| (other, dist(position, point)))
+        .filter(|(_, distance)| distance.is_finite())
+        .min_by(|a, b| a.1.total_cmp(&b.1).then(a.0.cmp(&b.0)))
+}
+
+fn stop_report(world: &Simulator, number: u16, id: i32, position: Position) -> String {
+    let state = world
+        .drivers
+        .get(&id)
+        .and_then(|&(car, _)| Car::owned(&world.g, number, car).ok())
+        .and_then(|car| car.engine_and_pedals(&world.g).ok())
+        .unwrap_or_else(|| "Engine and pedal data unavailable.".into());
+    let active = world.drivers.keys().filter_map(|&other| {
+        if world.parked.contains(&other) || !world.members.as_ref()?.active(other) {
+            return None;
+        }
+        Some((other, world.position(other).ok()?))
+    });
+    match nearest(id, position, active) {
+        Some((other, distance)) => {
+            format!("{state} Nearest measured active car ID {other} at {distance:.2} m (body positions).")
+        }
+        None => format!("{state} No other active car position available."),
+    }
+}
 
 #[derive(Default)]
 struct Motion {
@@ -65,18 +99,35 @@ impl Recovery {
         if tick >= green && tick.is_multiple_of(12) {
             assert_eq!(laps.len(), self.cars.len());
             for ((number, id, motion), lap) in self.cars.iter_mut().zip(laps) {
-                motion.update(
-                    world.tick,
-                    world.position(*id).expect("Read the race car position"),
-                );
+                let position = world.position(*id).expect("Read the race car position");
+                motion.update(world.tick, position);
                 assert!(
                     !motion.stalled(world.tick, lap),
-                    "Car #{number} (ID {id}) stayed within 0.5 m for 20 s on the first race lap. Step {}, position {:?}.",
-                    world.tick, motion.last
+                    "Car #{number} (ID {id}) stayed within 0.5 m for 20 s on the first race lap. Step {}, position {:?}. {}",
+                    world.tick, motion.last, stop_report(world, *number, *id, position)
                 );
             }
         }
     }
+}
+
+#[test]
+fn compare_current_body_positions_in_three_dimensions() {
+    let position = [1., 2., 3.];
+    let cars = [
+        (1, position),
+        (2, [1., 8., 3.]),
+        (3, [4., 2., 7.]),
+        (4, [1., 2., f64::NAN]),
+    ];
+    assert_eq!(nearest(1, position, cars.into_iter()), Some((3, 5.)));
+    assert_eq!(nearest(1, position, [cars[0], cars[3]].into_iter()), None);
+}
+
+#[test]
+fn use_the_lower_id_for_equal_distances() {
+    let cars = [(6, [1., 0., 0.]), (4, [-1., 0., 0.])];
+    assert_eq!(nearest(1, [0.; 3], cars.into_iter()), Some((4, 1.)));
 }
 
 #[test]
