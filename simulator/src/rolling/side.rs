@@ -2,8 +2,8 @@
 //! This correction changes only the steering target on a straight.
 
 use super::{
-    crossing::{clears_before_braking, turn_clearance},
-    Body, RollingField, ROW_M, STOP_GAP_M, TARGET_KMH,
+    crossing::{clears_before_braking, turn_clearance, PACE, REPORT_S},
+    Body, RollingField, COAST_MARGIN_MPS, ROW_M, STOP_GAP_M, TARGET_KMH,
 };
 use crate::driver::{
     room_for_tail, CROSSING_TIME_S, FAST_PASS_MPS, LANE_SPEED, PARALLEL_CLEARANCE_M,
@@ -33,7 +33,7 @@ impl Approach {
         if self.gap + self.gain * time >= -STOP_GAP_M {
             return false;
         }
-        let delta = TARGET_KMH / 3.6 - speed;
+        let delta = PACE - speed;
         let gain_at_pace = outside.gain - delta;
         if gain_at_pace <= 2. {
             return false;
@@ -45,7 +45,30 @@ impl Approach {
         self.gap + (self.gain - delta) * level > -ROW_M
             || (gain_at_pace < FAST_PASS_MPS
                 && forward < LANE_SPEED
-                && clears_before_braking(length, forward))
+                && clears_before_braking(length, forward, PACE))
+    }
+
+    // If the usual check fails, we can still prepare for a slower
+    // pass. Start before the tail clears. Allow one report interval
+    // to begin the correction, then keep it only for the same car.
+    fn can_prepare_gap(&self, outside: &Approach, speed: f64, length: f64, active: bool) -> bool {
+        let forward = speed + self.gain;
+        let gain = outside.gain + speed - PACE;
+        if outside.inside >= 0.
+            || outside.gain <= 2.
+            || gain <= 2.
+            || gain >= FAST_PASS_MPS
+            || forward >= LANE_SPEED
+            || (!active && self.gap + self.gain * REPORT_S <= -length)
+            || !clears_before_braking(length, forward, PACE - COAST_MARGIN_MPS)
+        {
+            return false;
+        }
+        // Allow for the local car to lose speed. The inside car
+        // must be more than 6 m behind before the outside car gets
+        // within 6 m. This also gives enough room at current speed.
+        let time = (-STOP_GAP_M - outside.gap).max(0.) / (outside.gain + COAST_MARGIN_MPS);
+        self.gap + (self.gain + COAST_MARGIN_MPS) * time < -STOP_GAP_M
     }
 
     // A slower car can move towards the lane as it falls behind.
@@ -176,6 +199,7 @@ impl RollingField {
         };
         let pair = pos.rear_reserve.and_then(|plan| plan.relay_pair(numbers));
         let mut pass = None;
+        let mut prepare_gap = false;
         let mut crossing_ahead = false;
         let mut clears_gap = false;
         for (index, (other, &number)) in traffic.iter().zip(numbers).enumerate() {
@@ -219,14 +243,18 @@ impl RollingField {
                                 && (pos.side_pass == Some(numbers[1 - index])
                                     || (report.measured && report.entry_turn.rate_rps == 0.))
                         })
-                    && a.opens_gap_before(
-                        &relative(&traffic[1 - index]),
-                        speed,
-                        car.body().half_length + other.half_length,
-                    )
                     && a.clears_behind(&car.body(), other, heading)
                 {
-                    continue;
+                    let outside = relative(&traffic[1 - index]);
+                    let length = car.body().half_length + other.half_length;
+                    if a.opens_gap_before(&outside, speed, length) {
+                        continue;
+                    }
+                    let active = pos.side_pass == Some(numbers[1 - index]);
+                    if a.can_prepare_gap(&outside, speed, length, active) {
+                        prepare_gap = true;
+                        continue;
+                    }
                 }
                 if !a.in_line(speed + a.gain, side * other.yaw_rate, other.half_length)
                     || !a.clear(other)
@@ -242,11 +270,11 @@ impl RollingField {
             let room = pair.is_some_and(|(_, outside)| outside == number)
                 && a.gap < -STOP_GAP_M
                 && a.gap + 0.1 * a.gain < -car.body().half_length - other.half_length - 2. * ROOM_M;
-            // Both cars must be visible again. For an early entry
-            // use the current side gap, not the old steering target.
+            // Check the actual space again when both cars return.
+            // Only an early entry can resume within the stop gap.
             // The outside nose must stay behind our centre for 100 ms.
             let resume = pair.is_some_and(|(_, outside)| outside == number)
-                && pos.rear_reserve.is_some_and(|v| v.early_entry())
+                && (a.gap < -STOP_GAP_M || pos.rear_reserve.is_some_and(|v| v.early_entry()))
                 && a.gap + 0.1 * a.gain < -other.half_length
                 && speed + a.gain - TARGET_KMH / 3.6 < FAST_PASS_MPS
                 && {
@@ -262,7 +290,10 @@ impl RollingField {
             clears_gap = a.gap + PREVIEW_S * a.gain >= STOP_GAP_M;
             pass = Some((number, side * (ROOM_M - margin)));
         }
-        let pass = pass?;
+        // Use the full steering offset to prepare the gap. Do this
+        // after both checks so that report order cannot change it.
+        let (number, offset) = pass?;
+        let pass = (number, if prepare_gap { side * ROOM_M } else { offset });
         // Do not keep steering towards a crossing car if the outside
         // car needs more than the preview time to complete the pass.
         if crossing_ahead && !clears_gap {
@@ -438,6 +469,34 @@ mod tests {
         assert!(inside.opens_gap_before(&outside, TARGET_KMH / 3.6, 4.8));
         outside.inside = 2.02;
         assert!(!inside.opens_gap_before(&outside, TARGET_KMH / 3.6, 4.8));
+    }
+
+    #[test]
+    fn allow_time_to_steer_and_check_the_gap_at_the_lower_speed() {
+        let mut inside = Approach {
+            gap: -4.,
+            gain: 14.5 - PACE,
+            closing: 0.8,
+            width: 2.,
+            inside: 3.,
+        };
+        let mut outside = Approach {
+            gap: -10.,
+            gain: 9.5,
+            closing: 0.,
+            width: 2.,
+            inside: -2.02,
+        };
+        // At the current speed the lead reaches 6 m. When we allow
+        // for coasting, the lead is less than 6 m.
+        assert!(!inside.can_prepare_gap(&outside, PACE, 4.8, false));
+        outside.gap = -11.;
+        assert!(inside.can_prepare_gap(&outside, PACE, 4.8, false));
+        inside.gap = -4.4;
+        assert!(!inside.can_prepare_gap(&outside, PACE, 4.8, false));
+        assert!(inside.can_prepare_gap(&outside, PACE, 4.8, true));
+        outside.gain = FAST_PASS_MPS;
+        assert!(!inside.can_prepare_gap(&outside, PACE, 4.8, true));
     }
 
     #[test]

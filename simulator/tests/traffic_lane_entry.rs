@@ -3255,6 +3255,45 @@ fn keep_the_tail_clear_if_the_inside_car_enters_before_the_pass() {
 }
 
 #[test]
+fn prepare_for_a_slow_pass_before_the_tail_clears() {
+    let course = ClosedCourse::mixed().unwrap();
+    for slot in [1, 2] {
+        // The lead at the first brake input is less than 5.10 m.
+        // In the last two cases the outside car disappears for
+        // 100 ms. It starts to turn after it returns to the report.
+        for (speed, interval, phase, delay, missing, turn) in [
+            (14.5, 40, 4, 12, 0..0, (955, 0.08)),
+            (14.3, 8, 4, 28, 0..0, (835, 0.08)),
+            (14.45, 4, 1, 28, 645..685, (1075, 0.41)),
+            (14.5, 4, 1, 0, 645..685, (1075, 0.41)),
+        ] {
+            let change = (0.475917, 0.967579, speed, 0.822678);
+            let mut field = AssignedField::new(&course, &[slot, 3, 4]).unwrap();
+            let run = simulate_reports(
+                &mut field,
+                slot,
+                153.389855,
+                change,
+                false,
+                Reports {
+                    relay_age_steps: Some(delay),
+                    steps: 14 * HZ,
+                    cancel_after_s: Some(1.851777 - change.1),
+                    outside_turn: Some(turn),
+                    missing_outside: missing,
+                    ..Reports::new(interval, Some(phase))
+                },
+                Some((25.186949, 2.017161, 28.920116)),
+            );
+            let case = format!("slot {slot}, speed {speed}, delay {delay}, turn {turn:?}");
+            assert_eq!(run.contact_ticks, 0, "{case}, peak {}", run.peak);
+            assert!(run.min_follow_m > 8.5, "{case}, gap {}", run.min_follow_m);
+            assert!(run.peak_steer < 0.25, "{case}, steer {}", run.peak_steer);
+        }
+    }
+}
+
+#[test]
 fn check_both_cars_again_after_a_report_gap_during_an_early_entry() {
     let course = ClosedCourse::mixed().unwrap();
     for slot in [1, 2] {

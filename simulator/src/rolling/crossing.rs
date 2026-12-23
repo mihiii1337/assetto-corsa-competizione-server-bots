@@ -10,19 +10,19 @@ use crate::field::MAX_CARS;
 
 // At this speed it takes about two seconds to close the normal side gap.
 const MIN_CLOSING_MPS: f64 = 0.65;
-const PACE: f64 = TARGET_KMH / 3.6;
+pub(super) const PACE: f64 = TARGET_KMH / 3.6;
 const STRAIGHT_M: f64 = 62.;
 const RESPONSE_S: f64 = 0.2;
 const MATCH_ACCEL_MPS2: f64 = 6.;
 const PARALLEL_MPS: f64 = 1e-6;
 const MAX_TURN_AGE_S: f64 = 0.07;
-const REPORT_S: f64 = 0.1;
+pub(super) const REPORT_S: f64 = 0.1;
 
 // The row controller starts braking when the lead exceeds the stop
-// gap minus the gain during one response interval. At formation pace,
-// the tail must clear the partner before that brake input.
-pub(super) fn clears_before_braking(length: f64, forward: f64) -> bool {
-    let gain = (PACE - forward - COAST_MARGIN_MPS).max(0.);
+// gap minus the gain during one response interval. Use the specified speed to
+// check the clearance at the start of this brake input.
+pub(super) fn clears_before_braking(length: f64, forward: f64, speed: f64) -> bool {
+    let gain = (speed - forward - COAST_MARGIN_MPS).max(0.);
     STOP_GAP_M - gain * RESPONSE_S > length + 0.30
 }
 
@@ -605,9 +605,13 @@ impl OutsideCar {
                 return true;
             }
             // The partner can enter before the outside car draws level.
-            // Use the later deadline only if both corners can clear
-            // before the normal brake input. Keep the fast pass check.
-            if self.speed - PACE >= FAST_PASS_MPS || !clears_before_braking(length, forward) {
+            // If the tail cannot clear at formation pace, check again
+            // at the lower speed. In this case, require the actual lead
+            // as well. A forecast alone cannot change the brake input.
+            let clear = clears_before_braking(length, forward, PACE)
+                || (lead > length + 0.30
+                    && clears_before_braking(length, forward, PACE - COAST_MARGIN_MPS));
+            if self.speed - PACE >= FAST_PASS_MPS || !clear {
                 return false;
             }
         }
@@ -2689,6 +2693,23 @@ mod tests {
         assert!(!entry(4.83, Some(PACE)));
         assert!(!entry(4.8, None));
         assert!(!entry(4.8, Some(forward)));
+    }
+
+    #[test]
+    fn require_the_current_lead_if_only_the_lower_speed_gives_clearance() {
+        let car = OutsideCar {
+            number: 20,
+            speed: PACE + 9.5,
+            gap: -9.,
+            margin: 0.06,
+            offset: 2.06,
+        };
+        let entry = |lead, forward| car.enters_first(lead, forward, 0.4, 0.8, 4.8, Some(PACE));
+        assert!(!clears_before_braking(4.8, 14.5, PACE));
+        assert!(clears_before_braking(4.8, 14.5, PACE - COAST_MARGIN_MPS));
+        assert!(!entry(4.8 + 0.30, 14.5));
+        assert!(entry(5.11, 14.5));
+        assert!(!entry(5.11, 14.3));
     }
 
     #[test]
