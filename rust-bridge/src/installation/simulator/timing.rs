@@ -287,7 +287,13 @@ impl Simulator {
                 reason: sample.reason,
                 gap_ms: 0.,
             };
-            let n = support.observe(clock, s, &sample, out);
+            let n = support.observe(
+                clock,
+                s,
+                &sample,
+                || Self::body_position(&self.g, car).ok(),
+                out,
+            );
             limits.record(
                 clock,
                 self.tick,

@@ -37,7 +37,7 @@ fn laps(
         s.reason = verdict(&road);
         road.reason = s.reason;
         road.has_evidence = u32::from(s.reason != 1);
-        let n = support.observe(&mut clock, s, &road, &mut out);
+        let n = support.observe(&mut clock, s, &road, || None, &mut out);
         assert_eq!(clock.eligible_at(s.serial), s.reason == 1);
         for &event in &out[..n] {
             if event.sector == 2 {
@@ -311,4 +311,128 @@ fn do_not_use_a_partial_contact_at_a_gate_or_after_a_break() {
         }),
         [(2, Some(279)), (2, Some(279)), (1, None)]
     );
+}
+
+fn reverse_test(
+    sector_two: f64,
+    step: f64,
+    change: impl Fn(u64, &mut Sample, &mut Course, &mut Option<[f64; 3]>),
+) -> (Vec<Crossing>, bool) {
+    let mut clock = Clock::new([0.25, sector_two, 0.75], 100.).unwrap();
+    let mut support = Support::default();
+    let mut events = Vec::new();
+    // Start at 75 m. Move to 60.1 m on the next circuit. Move back to
+    // 60 m. Hold that reading for 250 ms, then report 57.4 m.
+    for i in 0..=135 {
+        let mut road = Course {
+            left: 4.,
+            right: 4.,
+            ..Course::default()
+        };
+        for wheel in &mut road.wheels {
+            wheel.load = 100.;
+            wheel.material.address = 1;
+            wheel.material.category = 1;
+            wheel.material.course = 1;
+        }
+        let position = match i {
+            0..=86 => ((74 + i) % 100) as f64,
+            87 => 60.1,
+            88..=113 => 60.,
+            _ => 57.4 + (i - 114) as f64,
+        };
+        let mut sample = Sample {
+            position: position / 100.,
+            time: i as f64 * 10.,
+            serial: i * 4,
+            ..Sample::default()
+        };
+        let mut body = Some([-(i as f64) * step, 0., 0.]);
+        change(i, &mut sample, &mut road, &mut body);
+        sample.reason = verdict(&road);
+        road.reason = sample.reason;
+        let mut out = [Crossing::default(); 3];
+        let count = support.observe(&mut clock, sample, &road, || body, &mut out);
+        events.extend_from_slice(&out[..count]);
+    }
+    (events, support.first_reset.is_some())
+}
+
+#[test]
+fn keep_the_clock_after_a_measured_reverse_movement_without_a_gate() {
+    for outside in [false, true] {
+        let (events, reset) = reverse_test(0.5, 0.12, |i, _, road, _| {
+            if outside && i == 84 {
+                road.offset = 5.;
+            }
+        });
+        assert!(!reset);
+        assert_eq!(
+            events.iter().map(|e| e.sector).collect::<Vec<_>>(),
+            [0, 1, 2]
+        );
+        assert_eq!(events[2].stamp, 1316);
+        assert_eq!(events[2].splits, [500, 250, 556]);
+        assert_eq!(events[2].reason, if outside { 4 } else { 1 });
+    }
+}
+
+#[test]
+fn require_continuous_motion_without_a_backward_crossing() {
+    for step in [0., 0.05, 0.5, f64::NAN] {
+        assert!(reverse_test(0.5, step, |_, _, _, _| {}).1);
+    }
+    assert!(reverse_test(0.59, 0.12, |_, _, _, _| {}).1);
+    // The 2.6 m change exceeds the normal limit at both 10 and 11 ms.
+    type Change = fn(&mut Sample, &mut Course, &mut Option<[f64; 3]>);
+    let changes: [Change; 7] = [
+        |_, _, body| *body = None,
+        |_, _, body| *body = Some([100., 0., 0.]),
+        |s, _, _| s.serial += 1,
+        |s, _, _| s.time += 1.,
+        |_, road, _| road.offset = 5.,
+        |_, road, _| road.wheels[0].material = Material::default(),
+        |_, road, _| road.wheels[0].load = 0.,
+    ];
+    for (case, change) in changes.into_iter().enumerate() {
+        for tick in [88, 95, 113, 114] {
+            assert!(
+                reverse_test(0.5, 0.12, |i, s, road, p| {
+                    if i == tick {
+                        change(s, road, p);
+                    }
+                })
+                .1,
+                "case {case}, tick {tick}"
+            );
+        }
+    }
+    // At 11 ms, 2.4 m is within the original 2.43 m limit without body data.
+    assert!(
+        !reverse_test(0.5, 0., |i, s, _, _| {
+            if i == 114 {
+                s.time += 1.;
+                s.position = 0.576;
+            }
+        })
+        .1
+    );
+    // A bouncing car does not give evidence of travel along the circuit.
+    assert!(reverse_test(0.5, 0., |i, _, _, p| *p = Some([0., i as f64 * 0.12, 0.])).1);
+    assert!(
+        reverse_test(0.5, 0., |i, _, _, p| *p =
+            Some([0., 0., (i % 2) as f64 * 0.12]))
+        .1
+    );
+    // A forward jump or a larger reverse jump must still stop the clock.
+    for pos in [0.624, 0.568] {
+        assert!(
+            reverse_test(0.5, 0.14, |i, s, _, _| {
+                if i == 114 {
+                    s.position = pos
+                }
+            })
+            .1
+        );
+    }
 }

@@ -154,13 +154,14 @@ impl Clock {
         }
     }
     fn observe(&mut self, s: Sample, events: &mut [Crossing; 3]) -> usize {
-        self.observe_inner(s, events, false, |_, _, _| {})
+        self.observe_inner(s, events, false, false, |_, _, _| {})
     }
     fn observe_inner(
         &mut self,
         s: Sample,
         events: &mut [Crossing; 3],
         defer: bool,
+        measured_reverse: bool,
         mut report: impl FnMut(&Self, Sample, &'static str),
     ) -> usize {
         let prev = self.previous;
@@ -194,7 +195,9 @@ impl Clock {
         };
         let interruption = if elapsed <= 0. || elapsed > 600. {
             Some("Time interval")
-        } else if advance.abs() * self.length > allowance + 130. * elapsed / 1000. {
+        } else if advance.abs() * self.length > allowance + 130. * elapsed / 1000.
+            && !(advance < 0. && measured_reverse)
+        {
             Some("Position change")
         } else if advance < 0.
             && self
