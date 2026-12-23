@@ -288,6 +288,10 @@ impl Adapters {
         g.read(self.field.at("field_perceptions")?)
     }
     #[cfg(test)]
+    pub(super) fn contact_graph(&self) -> u64 {
+        self.graph
+    }
+    #[cfg(test)]
     pub(super) fn roster_counts(&self, g: &Guest) -> Result<[u32; 2]> {
         g.read(self.graph + 24)
     }

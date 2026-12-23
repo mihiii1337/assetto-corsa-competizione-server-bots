@@ -12,6 +12,7 @@ use std::{
     time::Instant,
 };
 
+mod contacts;
 mod departures;
 mod packed;
 mod race_lap;
@@ -215,7 +216,7 @@ fn cold_start_practice_qualifying_and_grid() {
 fn measured_circuit_start() {
     let _guard = OFFLINE_WORLD.lock().unwrap_or_else(|e| e.into_inner());
     let (root, track) = measured_profile();
-    check_start(&root, track, Order::Assigned, measured_start::<0>);
+    check_start(&root, track, Order::Assigned, measured_start::<0, false>);
 }
 
 #[test]
@@ -223,27 +224,33 @@ fn measured_circuit_start() {
 fn recorded_circuit_start() {
     let _guard = OFFLINE_WORLD.lock().unwrap_or_else(|e| e.into_inner());
     let (root, track) = measured_profile();
-    check_start(&root, track, Order::Recorded, measured_start::<0>);
+    check_start(&root, track, Order::Recorded, measured_start::<0, false>);
 }
 
 #[test]
 #[ignore = "Requires ACC_BOT_TEST_GAME, a local profile or pack and Windows Hypervisor Platform"]
 fn measured_race_lap() {
-    check_race::<1>();
+    check_race::<1, false>();
 }
 
 #[test]
 #[ignore = "Requires ACC_BOT_TEST_GAME, a local profile or pack and Windows Hypervisor Platform"]
 fn three_race_laps() {
-    check_race::<3>();
+    check_race::<3, false>();
 }
 
-fn check_race<const LAPS: u32>() {
+#[test]
+#[ignore = "Requires ACC_BOT_TEST_GAME, a local profile or pack and Windows Hypervisor Platform"]
+fn contact_free_formation() {
+    check_race::<0, true>();
+}
+
+fn check_race<const LAPS: u32, const CONTACTS: bool>() {
     let order = race_order(env::var_os("ACC_BOT_TEST_RACE_GRID").as_deref())
         .expect("Check ACC_BOT_TEST_RACE_GRID");
     let _guard = OFFLINE_WORLD.lock().unwrap_or_else(|e| e.into_inner());
     let (root, track) = measured_profile();
-    check_start(&root, track, order, measured_start::<LAPS>);
+    check_start(&root, track, order, measured_start::<LAPS, CONTACTS>);
 }
 
 #[test]
@@ -485,7 +492,7 @@ fn check_speed_and_movement_before_green() {
     assert!(!formation_pace(69., f64::INFINITY));
 }
 
-fn measured_start<const LAPS: u32>(
+fn measured_start<const LAPS: u32, const CONTACTS: bool>(
     world: &mut Simulator,
     mut session: Session,
     ids: &[i32],
@@ -546,6 +553,7 @@ fn measured_start<const LAPS: u32>(
     schedule.bounds[5] = schedule.bounds[4];
     schedule.present = 63;
     timing.update(schedule);
+    let mut contacts = CONTACTS.then(|| contacts::Check::start(world));
     for tick in 0..green + duration {
         let stamp = f64::from(tick) * 2.5;
         let phase = session.schedule.phase(stamp);
@@ -586,6 +594,12 @@ fn measured_start<const LAPS: u32>(
             before = ids.iter().map(|&id| world.position(id).unwrap()).collect();
         }
         world.step().expect("Advance the start");
+        if let Some(check) = contacts.as_mut().filter(|_| tick < green) {
+            check.observe(world, tick);
+            if tick + 1 == green {
+                check.stop(world);
+            }
+        }
         if let Some(monitor) = &mut recovery {
             monitor.step(world, tick, green, &laps);
         }
@@ -665,6 +679,9 @@ fn measured_start<const LAPS: u32>(
         "Check car movement, approach distance and formation speed for IDs {failures:?}"
     );
     assert_eq!(modes, [1, 2, 5, 6, 1]);
+    if let Some(check) = contacts {
+        check.check();
+    }
     if race {
         let valid = laps
             .iter()

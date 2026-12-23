@@ -155,6 +155,7 @@ Use the same two pack variables for `measured_circuit_start`, `recorded_circuit_
 Game Engine uses 24 moving cars for its speed check. It then suspends the field and selects a separate driver for each car. This keeps brake and steering commands from the check out of the first pit departure. The worker checks the car and driver pairs before it opens a connection. These tests use the same change of drivers.
 
 - `measured_circuit_start` checks 24 drivers. It assigns pit positions in practice and qualifying. It releases three cars in each session. It starts the field on the grid with one vacant position. The test uses the recorded times for the start commands and the position of the simulated leader for close order. It checks all five modes, movement after green and the 70 km/h limit in close order. It puts the cars back in the pits after the test.
+- `contact_free_formation` runs the start test with a contact check. It uses the same grid option as `measured_race_lap`. The test fails if two local car bodies touch before green. It reports the race numbers, driver IDs, grid slots, first and last steps, and number of steps with contact for each pair. Step 0 starts at the initial grid sample. Each step takes 2.5 ms. A pair can have several contacts in one step or gaps between steps. The count gives the number of affected steps. It does not give the number of collisions. The check excludes the road, barriers and contacts after green.
 - `recorded_circuit_start` repeats the start test with the grid order from the local recording. It matches the race number and the car model. The recording must have a simulated driver on pole. Compare the two tests to find problems that occur only with some grid assignments. The server still assigns the positions in an online session.
 - `measured_circuit_lap` releases one car from box 2. It checks for a pit exit and a valid lap with three sector times within the time limit in the table.
 
@@ -191,7 +192,7 @@ At the last required finish for each car, the race tests report the longest cont
 
 ### Compare two race grids
 
-The `measured_race_lap` and `three_race_laps` tests use slots 1 through 23 and slot 25 by default. To repeat the test with different traffic, set `ACC_BOT_TEST_RACE_GRID`. Supply 24 different slot numbers from 1 to 25 in ascending order of local driver ID. Slot 1 can be empty.
+The `contact_free_formation`, `measured_race_lap` and `three_race_laps` tests use slots 1 through 23 and slot 25 by default. To repeat the test with different traffic, set `ACC_BOT_TEST_RACE_GRID`. Supply 24 different slot numbers from 1 to 25 in ascending order of local driver ID. Slot 1 can be empty.
 
 The Game Engine uses the local car with the lowest assigned slot number to start close order. If a local car has slot 1, the driver uses its position directly. Otherwise, the driver adds the initial distance from that slot to slot 1. This gives the same approach distance from each slot, even if the grid crosses the timing line. This calculation does not measure the position of a remote car. It does not change the grid, the timing lines or the green signal.
 
