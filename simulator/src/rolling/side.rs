@@ -36,6 +36,18 @@ impl Approach {
         -self.inside + 1e-9 < self.width + ROOM_M * 0.5
     }
 
+    // Keep the stop gap through the next report. If the side gap
+    // opens, the tail must already have room to turn. Otherwise,
+    // keep the full steering offset for the entire interval.
+    fn can_start_late(&self, other: Body, speed: f64, space: f64, lateral: f64) -> bool {
+        // The outside car has a negative lateral coordinate. Its
+        // velocity along that axis is the negative of closing.
+        let opening = lateral + self.closing;
+        self.gap + REPORT_S * (self.gain + COAST_MARGIN_MPS) < -STOP_GAP_M
+            && room_for_tail(other, speed + self.gain, space)
+            && (opening > PARALLEL || space + opening.min(0.) * REPORT_S >= ROOM_M)
+    }
+
     // Before the outside car reaches the stop gap, the inside car
     // must fall at least one stop gap behind at the current speeds.
     fn opens_gap_before(&self, outside: &Approach, speed: f64, length: f64) -> bool {
@@ -316,6 +328,7 @@ impl RollingField {
         };
         let pair = pos.rear_reserve.and_then(|plan| plan.relay_pair(numbers));
         let mut pass = None;
+        let mut need_fresh_pair = false;
         let mut prepare_gap = false;
         let mut pair_tick = None;
         let mut crossing_ahead = false;
@@ -447,10 +460,20 @@ impl RollingField {
                     let offset = side * ((cy - y) * cos - (cx - x) * sin);
                     room_for_tail(*other, speed + a.gain, margin + offset)
                 };
-            if pass.is_some()
-                || ((braking || (late && !room && !resume)) && pos.side_pass != Some(number))
-            {
+            if pass.is_some() || (braking && pos.side_pass != Some(number)) {
                 return None;
+            }
+            if late && !room && !resume && pos.side_pass != Some(number) {
+                // The outside report can return after steering stops.
+                // Allow for speed loss before the next report.
+                let body = car.body();
+                let [cx, cy] = body.center;
+                let offset = side * ((cy - y) * cos - (cx - x) * sin);
+                let lateral = side * (body.velocity[1] * cos - body.velocity[0] * sin);
+                if !a.can_start_late(*other, speed, margin + offset, lateral) {
+                    return None;
+                }
+                need_fresh_pair = true;
             }
             clears_gap = a.gap + PREVIEW_S * a.gain >= STOP_GAP_M;
             pass = Some((number, side * (ROOM_M - margin)));
@@ -459,6 +482,11 @@ impl RollingField {
         // basis of the outside car alone. Require both reports
         // and the checks for corner clearance and time to steer.
         if crossing && !prepare_gap {
+            return None;
+        }
+        // Check this after both cars, in either report order. A new
+        // input needs a measured partner and a clear path past it.
+        if need_fresh_pair && pair_tick != Some(self.samples()[i].tick) {
             return None;
         }
         // Use the full steering offset to prepare the gap. Do this
@@ -846,6 +874,36 @@ mod tests {
                 other.straight_gap(&local, &local, 0.)
             );
         }
+    }
+
+    #[test]
+    fn require_space_for_the_tail_before_a_late_steering_input() {
+        let body = crate::dynamics::Vehicle::default().body();
+        let mut outside = Approach {
+            gap: -8.,
+            inside: -2.01,
+            gain: 10.,
+            closing: 0.,
+            width: 2.,
+        };
+        let check = |a: &Approach, space, lateral| a.can_start_late(body, 19., space, lateral);
+        // Do not use a future gain to clear the tail.
+        assert!(!check(&outside, 0.04, 0.3));
+        assert!(check(&outside, 0.055, 0.02));
+        assert!(!check(&outside, 0.055, 0.));
+        // Rounding on a rotated straight can give a small positive
+        // projection. The outside car can also move in the same direction.
+        assert!(!check(&outside, 0.055, f64::EPSILON * 4.));
+        assert!(!check(&outside, 0.055, PARALLEL));
+        outside.closing = -0.75 * PARALLEL;
+        assert!(!check(&outside, 0.055, 1.5 * PARALLEL));
+        outside.closing = 0.;
+        assert!(check(&outside, ROOM_M, 0.));
+        assert!(!check(&outside, ROOM_M, -0.001));
+        assert!(check(&outside, 0.065, -0.04));
+        assert!(!check(&outside, 0.065, -0.06));
+        outside.gap = -STOP_GAP_M - REPORT_S * outside.gain;
+        assert!(!check(&outside, ROOM_M, 0.1));
     }
 
     #[test]
