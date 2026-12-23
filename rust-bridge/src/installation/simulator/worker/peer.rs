@@ -11,6 +11,8 @@ use std::{
     net::{TcpStream, UdpSocket},
 };
 
+const UDP_BATCH: u16 = 96;
+
 pub(super) struct Peer {
     pub id: i32,
     pub car: u16,
@@ -31,6 +33,7 @@ pub(super) struct Peer {
     tx: Vec<u8>,
     location: Option<(u64, u8)>,
     heartbeat: Instant,
+    reads: crate::udp_timing::Reads,
     pub(super) connected: Instant,
     ready: bool,
     pub stopped_since: Option<Instant>,
@@ -97,6 +100,7 @@ impl Peer {
             tx: Vec::new(),
             location: None,
             heartbeat: now,
+            reads: Default::default(),
             connected: now,
             ready: false,
             stopped_since: None,
@@ -224,9 +228,12 @@ impl Peer {
         observe: bool,
         owned: &[u16],
     ) -> io::Result<()> {
-        for _ in 0..96 {
+        let mut count = 0;
+        let mut motion = false;
+        for _ in 0..UDP_BATCH {
             match self.udp.recv(buf) {
                 Ok(n) if n >= 5 && buf[0] == 0x14 => {
+                    count += 1;
                     let mut reply = [0u8; 11];
                     reply[0] = 0x16;
                     reply[1..3].copy_from_slice(&self.conn.to_le_bytes());
@@ -235,13 +242,24 @@ impl Peer {
                     self.udp.send(&reply)?;
                     self.ready = true;
                     self.heartbeat = Instant::now();
+                    self.reads.beat(
+                        self.heartbeat,
+                        u32::from_le_bytes(reply[3..7].try_into().unwrap()),
+                    );
                 }
-                Ok(n) if observe => {
+                Ok(n) => {
+                    count += 1;
                     let slice = match &buf[..n] {
                         [0x1e, body @ ..] if body.len() == 63 => body,
-                        [0x39, count, body @ ..] if body.len() == *count as usize * 63 => body,
+                        [0x39, rows, body @ ..] if body.len() == *rows as usize * 63 => body,
                         _ => continue,
                     };
+                    // Count valid motion on each socket. Only the primary car
+                    // must update the shared view of the other cars.
+                    motion |= !slice.is_empty();
+                    if !observe {
+                        continue;
+                    }
                     for row in slice.as_chunks::<63>().0 {
                         let car = u16::from_le_bytes([row[0], row[1]]);
                         if owned.contains(&car) {
@@ -261,11 +279,12 @@ impl Peer {
                         }
                     }
                 }
-                Ok(_) => (),
                 Err(e) if e.kind() == ErrorKind::WouldBlock => break,
                 Err(e) => return Err(e),
             }
         }
+        let now = Instant::now();
+        self.reads.poll(now, count, motion);
         // Check the receive queue before we retry registration or time out.
         if !self.ready {
             if self.connected.elapsed() > Duration::from_secs(12) {
@@ -274,10 +293,14 @@ impl Peer {
             if self.heartbeat.elapsed() >= Duration::from_millis(400) {
                 self.register()?;
             }
-        } else if self.connected.elapsed() > Duration::from_secs(12)
-            && self.heartbeat.elapsed() > Duration::from_secs(10)
+        } else if now.duration_since(self.connected) > Duration::from_secs(12)
+            && now.duration_since(self.heartbeat) > Duration::from_secs(10)
         {
-            return Err(err("Server heartbeat lost"));
+            let age = now.duration_since(self.heartbeat).as_millis();
+            let details = self.reads.details(now, UDP_BATCH);
+            return Err(err(format!(
+                "Server heartbeat lost after {age} ms. {details}"
+            )));
         }
         for _ in 0..8 {
             match self.tcp.read(buf) {
@@ -294,12 +317,12 @@ impl Peer {
     }
 }
 
-#[test]
-fn send_motion_only_after_the_first_heartbeat_reply() -> io::Result<()> {
+#[cfg(test)]
+fn local_pair() -> io::Result<(Peer, UdpSocket, TcpStream)> {
     use std::net::TcpListener;
     let listener = TcpListener::bind("127.0.0.1:0")?;
     let tcp = TcpStream::connect(listener.local_addr()?)?;
-    let _server = listener.accept()?;
+    let (control, _) = listener.accept()?;
     tcp.set_nonblocking(true)?;
     let server = UdpSocket::bind("127.0.0.1:0")?;
     let udp = UdpSocket::bind("127.0.0.1:0")?;
@@ -308,7 +331,7 @@ fn send_motion_only_after_the_first_heartbeat_reply() -> io::Result<()> {
     server.set_read_timeout(Some(Duration::from_secs(2)))?;
     udp.set_nonblocking(true)?;
     let now = Instant::now();
-    let mut peer = Peer {
+    let peer = Peer {
         id: 1,
         car: 1001,
         pit: 1,
@@ -328,11 +351,27 @@ fn send_motion_only_after_the_first_heartbeat_reply() -> io::Result<()> {
         tx: Vec::new(),
         location: None,
         heartbeat: now,
+        reads: Default::default(),
         connected: now,
         ready: false,
         stopped_since: None,
         last_pos: None,
     };
+    Ok((peer, server, control))
+}
+
+#[cfg(test)]
+fn wait_for_packet(udp: &UdpSocket) -> io::Result<()> {
+    udp.set_nonblocking(false)?;
+    udp.set_read_timeout(Some(Duration::from_secs(2)))?;
+    udp.peek(&mut [0; 128])?;
+    udp.set_nonblocking(true)
+}
+
+#[test]
+fn send_motion_only_after_the_first_heartbeat_reply() -> io::Result<()> {
+    let (mut peer, server, _control) = local_pair()?;
+    let now = Instant::now();
     let mut buf = [0; 64];
     let motion = [0x1e, 2, 0];
     peer.send(&motion)?;
@@ -342,10 +381,7 @@ fn send_motion_only_after_the_first_heartbeat_reply() -> io::Result<()> {
     let n = server.recv(&mut buf)?;
     assert_eq!(&buf[..n], &[0x13, 2, 0]);
     server.send(&[0x14, 1, 2, 3, 4])?;
-    peer.udp.set_nonblocking(false)?;
-    peer.udp.set_read_timeout(Some(Duration::from_secs(2)))?;
-    peer.udp.peek(&mut buf)?;
-    peer.udp.set_nonblocking(true)?;
+    wait_for_packet(&peer.udp)?;
     peer.heartbeat = now - Duration::from_secs(1);
     peer.poll(456, &mut buf, false, &[])?;
     let n = server.recv(&mut buf)?;
@@ -354,5 +390,71 @@ fn send_motion_only_after_the_first_heartbeat_reply() -> io::Result<()> {
     assert_eq!(peer.seq, 1);
     let n = server.recv(&mut buf)?;
     assert_eq!(&buf[..n], &motion);
+    Ok(())
+}
+
+#[test]
+fn report_motion_on_a_secondary_connection_without_changing_opponents() -> io::Result<()> {
+    let (mut peer, server, _control) = local_pair()?;
+    let mut buf = [0; 128];
+    let now = Instant::now();
+    peer.connected = now - Duration::from_secs(20);
+    peer.ready = true;
+    peer.heartbeat = now - Duration::from_secs(11);
+    peer.reads.beat(peer.heartbeat - Duration::from_secs(1), 20);
+    peer.reads.beat(peer.heartbeat, 1020);
+    peer.models.insert(7, 35);
+    let mut packet = [0u8; 65];
+    packet[..3].copy_from_slice(&[0x39, 1, 7]);
+    server.send(&packet)?;
+    wait_for_packet(&peer.udp)?;
+    let msg = peer
+        .poll(123, &mut buf, false, &[])
+        .unwrap_err()
+        .to_string();
+    assert!(msg.contains("Server heartbeat lost"));
+    assert!(msg.contains("Last motion packet"));
+    assert!(msg.contains("Maximum poll gap"));
+    assert!(msg.contains("1/96"));
+    assert!(msg.contains("1000 ms locally and 1000 ms on the server"));
+    assert!(peer.incoming.is_empty());
+    Ok(())
+}
+
+#[test]
+fn a_queued_heartbeat_takes_priority_over_a_timeout() -> io::Result<()> {
+    let (mut peer, server, _control) = local_pair()?;
+    let mut buf = [0; 128];
+    let now = Instant::now();
+    peer.connected = now - Duration::from_secs(20);
+    peer.ready = true;
+    peer.heartbeat = now - Duration::from_secs(11);
+    peer.reads.beat(peer.heartbeat, 30);
+    server.send(&[0x14, 12, 0, 0, 0])?;
+    wait_for_packet(&peer.udp)?;
+    peer.poll(123, &mut buf, true, &[])?;
+    assert!(peer.heartbeat >= now);
+    let n = server.recv(&mut buf)?;
+    assert_eq!(&buf[..n], &[0x16, 2, 0, 12, 0, 0, 0, 123, 0, 0, 0]);
+    let details = peer.reads.details(Instant::now(), UDP_BATCH);
+    assert!(details.contains("No motion packets"));
+    assert!(!details.contains("interval"));
+    Ok(())
+}
+
+#[test]
+fn empty_and_incomplete_updates_do_not_count_as_motion() -> io::Result<()> {
+    let (mut peer, server, _control) = local_pair()?;
+    let mut buf = [0; 128];
+    let now = Instant::now();
+    peer.connected = now - Duration::from_secs(20);
+    peer.ready = true;
+    peer.heartbeat = now - Duration::from_secs(11);
+    for data in [[0x39, 0], [0x39, 1], [0x1e, 0]] {
+        server.send(&data)?;
+        wait_for_packet(&peer.udp)?;
+        let msg = peer.poll(123, &mut buf, true, &[]).unwrap_err().to_string();
+        assert!(msg.contains("No motion packets."));
+    }
     Ok(())
 }

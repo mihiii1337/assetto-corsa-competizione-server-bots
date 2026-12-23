@@ -15,6 +15,7 @@ mod reference_files;
 mod roster;
 mod schedule;
 mod submission;
+mod udp_timing;
 
 /// Check the caller's IPv4 destination before either driver opens a socket.
 /// Exclude network zero, multicast and reserved addresses (including broadcast).
