@@ -234,6 +234,10 @@ cargo test --locked --manifest-path .\rust-bridge\Cargo.toml --lib --profile rel
 
 Each car must complete at least three laps and set at least one valid time. The test continues if a car has no valid time after three laps. The time limit is 1,322 seconds of simulation time, or 3,122 seconds on the Nürburgring 24h circuit. The test uses the same pit boxes, release intervals and stop checks as the first test.
 
+After either qualifying test passes, read the best valid time for each driver. The result includes all valid laps up to the end of the test. A driver can improve the time after the first valid lap.
+
+To repeat the race test with this order, copy the numbers after `ACC_BOT_TEST_RACE_GRID=` into the variable in the example above. Use the same profile. The fastest driver gets slot 1. For equal times, the lower local driver ID comes first. Slot 25 stays empty. The list gives the slots in ascending order of driver ID. This test order does not change the slots that a server assigns.
+
 For each finish, check the attempt number, the finish timestamp in milliseconds, the three sector times and the validity for the best time. A successful test can include invalid laps. Compare the limit reports for each attempt.
 
 In the offline race and qualifying tests, check the first sample that caused a track limit report.
