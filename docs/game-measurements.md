@@ -159,7 +159,11 @@ Game Engine uses 24 moving cars for its speed check. It then suspends the field 
 - `recorded_circuit_start` repeats the start test with the grid order from the local recording. It matches the race number and the car model. The recording must have a simulated driver on pole. Compare the two tests to find problems that occur only with some grid assignments. The server still assigns the positions in an online session.
 - `measured_circuit_lap` releases one car from box 2. It checks for a pit exit and a valid lap with three sector times within the time limit in the table.
 
-The grid reference and the local simulation can use different clocks. When the driver takes a grid slot, a past control event in the reference can have a time later than the local clock. This can limit the steering response. In this case, the Game Engine subtracts the age of the event from the local time. The minimum result is zero. This calculation does not change the start signal, lap timing rules or pit assignments.
+The grid reference and the local simulation can use different clocks. When the driver takes a grid slot, a past control event in the reference can have a time later than the local clock. This can limit the steering response.
+
+To correct this time, set the top-level field `alignGridControlTime` to `true` in the local Game Engine scene. The Game Engine subtracts the age of the event from the local time only if the event was in the past on the reference clock and is in the future on the local clock. The minimum result is zero. If the field is absent or `false`, the recorded time stays in use. The distance control has a separate setting.
+
+Update the scene hash in the local profile. Test the formation and the first race lap with both the recorded order and a different grid order. Compare contacts and valid laps before you distribute an updated profile. A change in steering during formation can change the gaps between cars after green. The start signal, lap timing rules and pit assignments stay the same.
 
 Use these limits in seconds of simulation time. The single-car and qualifying tests include the lap out of the pits. The race limit starts at green. A car can be past the timing line at green and need nearly two laps to complete a timed lap.
 

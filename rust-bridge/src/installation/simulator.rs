@@ -40,6 +40,7 @@ pub struct Simulator {
     loaded: bool,
     scene_path: Option<PathBuf>,
     race_grid: Option<crate::race_reference::Grid>,
+    align_grid_control_time: bool,
     grid_slots: BTreeMap<i32, usize>,
     formation: Option<crate::schedule::Formation>,
     pre_race: Option<grid::RaceMode>,
@@ -90,6 +91,7 @@ impl Simulator {
             loaded: false,
             scene_path: None,
             race_grid: None,
+            align_grid_control_time: false,
             grid_slots: BTreeMap::new(),
             formation: None,
             pre_race: None,
@@ -213,6 +215,7 @@ impl Simulator {
         self.loaded = true;
         let mut b = crate::world::WorldBuilder::new(self.g.vm, GAME, self.heap)?;
         let mut scene = crate::track::scene::read(cache, self.circuit, expected)?;
+        self.align_grid_control_time = scene.align_grid_control_time;
         let approaches = std::mem::take(&mut scene.approaches);
         self.spacing = scene
             .traffic_spacing

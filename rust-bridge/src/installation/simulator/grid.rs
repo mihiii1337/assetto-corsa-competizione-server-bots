@@ -153,7 +153,7 @@ impl Simulator {
             &mut header,
             start.sample,
             start.progress,
-            Some(grid_ms),
+            self.align_grid_control_time.then_some(grid_ms),
         )?;
         check(bridge_vehicle_start_command(self.g.vm, GAME, car, 0))?;
         self.g.write(self.engine + 0x220, session)?;
