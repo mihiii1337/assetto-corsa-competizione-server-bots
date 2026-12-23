@@ -30,6 +30,12 @@ struct Approach {
 }
 
 impl Approach {
+    fn tight_outside(&self) -> bool {
+        // Do not use the diagonal check at the boundary. Allow for
+        // rounding when projecting the position onto the lane.
+        -self.inside + 1e-9 < self.width + ROOM_M * 0.5
+    }
+
     // Before the outside car reaches the stop gap, the inside car
     // must fall at least one stop gap behind at the current speeds.
     fn opens_gap_before(&self, outside: &Approach, speed: f64, length: f64) -> bool {
@@ -143,6 +149,37 @@ impl Approach {
         let swing = radius * local.yaw_rate.abs() * time;
         let extent = local.extent_along(heading) + ROOM_M + swing;
         full - (radius - extent).max(0.)
+    }
+
+    // When the outside car leaves less than half the steering offset,
+    // check the diagonal distance to the inside car. Keep its full
+    // corner radius. Use the lane centre for both steering checks.
+    fn corner_gap(&self, local: &Body, other: &Body, heading: f64, gap: f64) -> f64 {
+        if self.closing <= PARALLEL || self.gain >= 0. || self.inside <= self.width + 0.30 {
+            return gap;
+        }
+        // Include the first steering input in the time for the yaw estimate.
+        let time =
+            ((turn_clearance(local, other) + self.gap + ROOM_M + COAST_MARGIN_MPS * REPORT_S)
+                / -self.gain)
+                .max(PREVIEW_S);
+        let radius = local.half_length.hypot(local.half_width);
+        let swing = radius * local.yaw_rate.abs() * time;
+        let across = heading + std::f64::consts::FRAC_PI_2;
+        // At 0.30 m of side clearance, the inside car must already
+        // clear the rear corner. Allow for steering on both axes.
+        let lateral = self.width + 0.30 - local.extent_along(across) - ROOM_M - swing;
+        let bound = other.half_length.hypot(other.half_width) + 0.30;
+        if !(0.0..bound).contains(&lateral) {
+            return gap;
+        }
+        let along = (bound.powi(2) - lateral.powi(2)).sqrt();
+        // At constant relative velocity the squared distance is convex.
+        // Require it to increase from the point of minimum clearance.
+        if -self.gain * along <= self.closing * lateral {
+            return gap;
+        }
+        gap.min(local.extent_along(heading) + ROOM_M + swing + along)
     }
 
     // A slower car can move towards the lane as it falls behind.
@@ -370,6 +407,11 @@ impl RollingField {
                         -outside.inside - outside.width + offset,
                     );
                     let clearance = a.straight_gap(&local, other, heading);
+                    let clearance = if outside.tight_outside() {
+                        a.corner_gap(&local, other, heading, clearance)
+                    } else {
+                        clearance
+                    };
                     if !crossing
                         && a.clears_to(&local, other, heading, clearance)
                         && a.clears_during_pass(&outside, speed, length, clearance, active || room)
@@ -740,6 +782,69 @@ mod tests {
                     turn_clearance(&turning, &other)
                 );
             }
+        }
+    }
+
+    #[test]
+    fn keep_the_straight_check_at_three_centimetres() {
+        let mut outside = Approach {
+            gap: -10.,
+            inside: -2.03,
+            gain: 9.,
+            closing: 0.,
+            width: 2.,
+        };
+        assert!(!outside.tight_outside());
+        outside.inside += 1e-12;
+        assert!(!outside.tight_outside());
+        outside.inside = -2.02999;
+        assert!(outside.tight_outside());
+        outside.inside = -2.03001;
+        assert!(!outside.tight_outside());
+    }
+
+    #[test]
+    fn keep_the_full_radius_and_require_an_increasing_corner_distance() {
+        let local = crate::dynamics::Vehicle::default().body();
+        let a = Approach {
+            gap: -3.6,
+            inside: 2.67,
+            gain: -4.,
+            closing: 0.8,
+            width: 2.,
+        };
+        let check = |v: &Approach, car: &Body, angle: f64| {
+            let other = Body {
+                yaw: angle,
+                ..local
+            };
+            let straight = v.straight_gap(car, &other, 0.);
+            v.corner_gap(car, &other, 0., straight)
+        };
+        for angle in [0., 0.25, -0.4] {
+            let gap = check(&a, &local, angle);
+            assert!(gap < 5.36);
+            // One steering offset on each axis. Require 0.30 m
+            // outside the 2.60 m radius, at any partner heading.
+            let along = gap - 2.4 - ROOM_M;
+            let lateral = 2.30 - 1.0 - ROOM_M;
+            assert!((along.hypot(lateral) - 2.90).abs() < 1e-9);
+            let turning = Body {
+                yaw_rate: 0.4,
+                ..local
+            };
+            assert_eq!(check(&a, &turning, angle), turn_clearance(&turning, &local));
+        }
+        for other in [
+            Approach { inside: 2.30, ..a },
+            Approach { closing: 0., ..a },
+            Approach { gain: -0.1, ..a },
+            Approach { gain: 0., ..a },
+        ] {
+            assert_eq!(
+                check(&other, &local, 0.),
+                other.straight_gap(&local, &local, 0.)
+            );
         }
     }
 
