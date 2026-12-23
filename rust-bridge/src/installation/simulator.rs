@@ -62,6 +62,7 @@ pub struct Simulator {
     measured_lines: Option<[f64; 3]>,
     marker_supplement: Option<crate::track::crossings::Supplement>,
     approaches: BTreeMap<i32, crate::approach::Zones>,
+    spacing: Option<(f64, crate::spacing::Windows)>,
 }
 impl Simulator {
     pub(super) fn open(path: &Path) -> Result<Box<Self>> {
@@ -110,6 +111,7 @@ impl Simulator {
             measured_lines: None,
             marker_supplement: None,
             approaches: BTreeMap::new(),
+            spacing: None,
         });
         let pages = unsafe { s.pages.as_mut() }.ok_or(INVALID)?;
         let platform = unsafe { s.platform.as_mut() }.ok_or(INVALID)?;
@@ -212,6 +214,11 @@ impl Simulator {
         let mut b = crate::world::WorldBuilder::new(self.g.vm, GAME, self.heap)?;
         let mut scene = crate::track::scene::read(cache, self.circuit, expected)?;
         let approaches = std::mem::take(&mut scene.approaches);
+        self.spacing = scene
+            .traffic_spacing
+            .take()
+            .map(|plan| plan.validate())
+            .transpose()?;
         (self.measured_lines, self.marker_supplement) = scene.take_timing()?;
         let Some(models) =
             crate::track::scene::restore(&mut b, &self.game, scene, self.engine, self.track, stop)?

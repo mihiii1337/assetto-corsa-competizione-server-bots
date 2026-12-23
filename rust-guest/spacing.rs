@@ -1,0 +1,277 @@
+//! Throttle control on a measured approach. This module has no game or network dependencies.
+//! Use metres, seconds, metres per second and normalized forward lap positions.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Mode {
+    Braking,
+    ReturnToLine,
+}
+
+#[derive(Clone, Copy)]
+pub struct Car {
+    pub position: f32,
+    pub speed: f64,
+    pub offset: f32,
+}
+
+impl Car {
+    fn valid(self) -> bool {
+        (0.0..=1.0).contains(&self.position)
+            && (0.0..=120.0).contains(&self.speed)
+            && self.offset.is_finite()
+    }
+}
+
+#[derive(Clone, Copy)]
+pub struct Window {
+    pub start: f32,
+    pub end: f32,
+    pub mode: Mode,
+}
+
+impl Window {
+    pub fn contains(self, position: f32) -> bool {
+        self.start >= 0. && self.end <= 1. && position >= self.start && position < self.end
+    }
+}
+
+pub const COUNT: usize = 8;
+pub type Windows = [[f32; 3]; COUNT];
+
+pub fn select(windows: &Windows, position: f32) -> Option<Window> {
+    for &[start, end, kind] in windows {
+        if end == 0. || position < start {
+            break;
+        }
+        if position < end {
+            let mode = if kind == 1. {
+                Mode::Braking
+            } else if kind == 2. {
+                Mode::ReturnToLine
+            } else {
+                return None;
+            };
+            return Some(Window { start, end, mode });
+        }
+    }
+    None
+}
+
+#[derive(Clone, Copy, Default)]
+#[repr(transparent)]
+pub struct Lift(f32);
+
+impl Lift {
+    pub const NEW: Self = Self(0.);
+    pub fn reset(&mut self) {
+        *self = Self::NEW;
+    }
+
+    /// Call once per 400 Hz step. The caller must disable this control
+    /// during formation, on pit entry, on pit exit and with an old roster.
+    pub fn limit(
+        &mut self,
+        window: Option<Window>,
+        length: f64,
+        car: Car,
+        others: impl Iterator<Item = Car>,
+        input: f32,
+    ) -> f32 {
+        let Some(zone) = window.filter(|w| w.contains(car.position)) else {
+            self.reset();
+            return input;
+        };
+        if !car.valid() || !(0.0..=1.0).contains(&input) || !(500.0..=50000.0).contains(&length) {
+            self.reset();
+            return input;
+        }
+        let mut demand = 0.0_f64;
+        let merge = zone.mode == Mode::ReturnToLine;
+        if car.speed > 45. && (!merge || car.offset.abs() <= 1.5) {
+            for other in others {
+                if !other.valid() {
+                    continue;
+                }
+                // A section ends at the line, but the nearest car can be across it.
+                let delta = other.position - car.position;
+                let signed = if delta > 0.5 {
+                    delta - 1.
+                } else if delta < -0.5 {
+                    delta + 1.
+                } else {
+                    delta
+                };
+                let gap = f64::from(signed) * length;
+                if merge && gap < 0. && -gap < car.speed * 0.25 {
+                    demand = 0.;
+                    break;
+                }
+                if !(1.0..22.).contains(&gap) {
+                    continue;
+                }
+                let closing = car.speed - other.speed;
+                let desired = 0.23 * car.speed;
+                if merge && (other.offset.abs() < 2.5 || closing >= 0. || gap > desired) {
+                    continue;
+                }
+                let error = desired - gap + 1.35 * closing.clamp(-6., 6.);
+                demand = demand.max((error / 6.).clamp(0., 1.));
+            }
+        }
+        let fade = ((zone.end - car.position) / 0.003).clamp(0., 1.);
+        self.0 = (demand as f32 * fade)
+            .max(self.0 - 0.005)
+            .min(self.0 + 0.005);
+        input.min(1. - self.0)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn car(metres: f32, speed: f64, offset: f32) -> Car {
+        Car {
+            position: 0.5 + metres / 5000.,
+            speed,
+            offset,
+        }
+    }
+    fn window(mode: Mode) -> Option<Window> {
+        Some(Window {
+            start: 0.47,
+            end: 0.53,
+            mode,
+        })
+    }
+    fn once(mode: Mode, others: &[Car]) -> f32 {
+        let mut lift = Lift::NEW;
+        lift.limit(
+            window(mode),
+            5000.,
+            car(0., 52., 0.),
+            others.iter().copied(),
+            1.,
+        )
+    }
+    #[test]
+    fn let_the_faster_driver_pass() {
+        assert!(once(Mode::ReturnToLine, &[car(5., 53., -4.)]) < 1.);
+        for a in [
+            car(5., 51., -4.),
+            car(5., 52., -4.),
+            car(5., 53., 0.),
+            car(-2., 55., -4.),
+            car(15., 53., 5.),
+        ] {
+            assert_eq!(once(Mode::ReturnToLine, &[a]), 1.);
+        }
+    }
+    #[test]
+    fn include_a_car_behind_across_the_finish_line() {
+        let zone = Some(Window {
+            start: 0.,
+            end: 0.02,
+            mode: Mode::ReturnToLine,
+        });
+        let us = Car {
+            position: 0.001,
+            ..car(0., 52., 0.)
+        };
+        let front = Car {
+            position: 0.002,
+            ..car(0., 53., 3.)
+        };
+        let rear = Car {
+            position: 0.9998,
+            ..car(0., 51., 0.)
+        };
+        let apply = |cars: &[Car]| Lift::default().limit(zone, 5000., us, cars.iter().copied(), 1.);
+        assert!(apply(&[front]) < 1.);
+        assert_eq!(apply(&[front, rear]), 1.);
+        assert_eq!(apply(&[rear, front]), 1.);
+    }
+
+    #[test]
+    fn include_a_car_ahead_across_the_finish_line() {
+        let zone = Some(Window {
+            start: 0.98,
+            end: 1.,
+            mode: Mode::Braking,
+        });
+        let us = Car {
+            position: 0.999,
+            ..car(0., 52., 0.)
+        };
+        let front = Car {
+            position: 0.0002,
+            ..car(0., 51., 0.)
+        };
+        let apply = |other| Lift::default().limit(zone, 5000., us, [other].into_iter(), 1.);
+        assert!(apply(front) < 1.);
+        assert_eq!(
+            apply(Car {
+                position: 0.01,
+                ..front
+            }),
+            1.
+        );
+    }
+
+    #[test]
+    fn allow_space_behind_in_either_order() {
+        let front = car(4., 53., 3.);
+        let rear = car(-6., 51., 1.);
+        for cars in [[front, rear], [rear, front]] {
+            assert_eq!(once(Mode::ReturnToLine, &cars), 1.);
+            assert!(once(Mode::Braking, &cars) < 1.);
+        }
+    }
+    #[test]
+    fn obey_the_original_throttle_and_limit_the_rate() {
+        let mut c = Lift::NEW;
+        let mut previous = 1.;
+        for i in 0..600 {
+            let front = car(if i < 300 { 6. } else { 23. }, 49., 1.);
+            let new = c.limit(
+                window(Mode::Braking),
+                5000.,
+                car(0., 53., 0.),
+                [front].into_iter(),
+                1.,
+            );
+            assert!((new - previous).abs() <= 0.005001);
+            if i == 250 {
+                assert_eq!(new, 0.);
+            }
+            previous = new;
+        }
+        assert_eq!(previous, 1.);
+        assert_eq!(
+            c.limit(
+                window(Mode::Braking),
+                5000.,
+                car(0., 53., 0.),
+                [car(7., 47., 1.)].into_iter(),
+                0.2
+            ),
+            0.2
+        );
+    }
+    #[test]
+    fn reset_when_disabled_and_ignore_invalid_data() {
+        let mut c = Lift::NEW;
+        let mut apply = |w, us, them| c.limit(w, 5000., us, [them].into_iter(), 1.);
+        let us = car(0., 52., 0.);
+        let them = car(7., 50., 1.);
+        let w = window(Mode::Braking);
+        for _ in 0..32 {
+            assert!(apply(w, us, them) < 1.);
+        }
+        assert_eq!(apply(None, us, them), 1.);
+        assert_eq!(apply(w, us, car(5., f64::NAN, 1.)), 1.);
+        assert_eq!(apply(w, car(f32::NAN, 52., 0.), them), 1.);
+        assert_eq!(apply(w, car(0., 25., 0.), them), 1.);
+        assert_eq!(apply(w, car(0., 52., f32::NAN), them), 1.);
+        assert_eq!(apply(w, car(-400., 52., 0.), them), 1.);
+        assert_eq!(apply(w, us, us), 1.);
+    }
+}

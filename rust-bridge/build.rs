@@ -6,6 +6,8 @@ fn main() {
         return;
     }
     println!("cargo:rerun-if-changed=../rust-guest/approach.rs");
+    println!("cargo:rerun-if-changed=../rust-guest/spacing.rs");
+    println!("cargo:rerun-if-changed=../rust-guest/traffic_spacing.rs");
     let rustc = env::var_os("RUSTC").expect("rustc");
     let target = env::var("TARGET").expect("Cargo target");
     assert_eq!(

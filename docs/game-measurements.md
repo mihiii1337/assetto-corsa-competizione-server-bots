@@ -255,7 +255,7 @@ These tests use no server. Check a full race lap and the drive back to the pits 
 
 ### Optional corner approach
 
-A local Game Engine scene can contain up to eight measured braking zones per vehicle model. These zones are optional. If a model has no entry, its driver keeps the original pedal inputs. The pit exit and formation speed controls have priority.
+A local Game Engine scene can contain up to eight measured braking zones per vehicle model. These zones are optional. If a model has no entry, this control does not change its pedal inputs. The pit exit and formation speed controls have priority.
 
 Use the top-level `approaches` object in the scene. Use the decimal vehicle model ID as the key. Do not use a race number, pit number or grid slot. Supply one object or a list of one to eight objects. Put them in the direction of travel. The start of each subsequent zone must be after the end of the preceding zone. Leave a gap between zones. Each object has these fields.
 
@@ -274,6 +274,22 @@ The control needs a crossing of the timing line and a current road sample. In a 
 A car must exceed the entry threshold in the first tenth of the zone. The control can decrease throttle and increase brake demand. It cannot reduce the driver's brake demand. Steering, position and lap validation stay with the existing systems.
 
 Check pit exit, traffic, a second timed lap and a full race with the same profile. A valid first lap alone does not establish that the car can complete a session.
+
+### Optional distance control in a race
+
+A local Game Engine scene can contain a top-level object named `trafficSpacing`. Omit the object to keep the distance control off. The control uses the other active cars in the same simulation. The game driver continues to respond to other network cars.
+
+| Field | Value |
+| --- | --- |
+| `version` | 1 |
+| `lengthM` | Circuit length in metres, from 500 to 50000. |
+| `windows` | One to eight sections in the direction of travel. Do not overlap the sections. |
+| `start`, `end` in each section | Track fractions from 0 to 1. Use a span from 0.01 to 0.08. Do not cross the finish line. |
+| `mode` in each section | Use `braking` before a braking point. Use `returnToLine` where a faster car can pass and return to the line. |
+
+After green, a driver above 162 km/h can reduce the throttle to increase the distance to a car ahead. The control uses the speed difference and a target time of 0.23 seconds. In `returnToLine` mode, the driver must be near the line. The car ahead must be faster and away from the line. A car close behind prevents a new reduction in this mode. The control does not apply the brakes or change the steering.
+
+Use local measurements to select the sections. Update the scene hash in the local profile. Check the default grid and different qualifying orders. Compare contacts, completed laps and valid times separately. Keep the measurements and profile out of Git.
 
 ### Misano
 

@@ -1,0 +1,129 @@
+//! Optional controls for short sections of a measured race line.
+use crate::{
+    spacing::{Windows, COUNT},
+    Result, INVALID,
+};
+use serde::Deserialize;
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct Plan {
+    version: u8,
+    length_m: f64,
+    windows: Vec<Section>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Section {
+    start: f32,
+    end: f32,
+    mode: Mode,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+enum Mode {
+    Braking,
+    ReturnToLine,
+}
+
+impl Plan {
+    pub(crate) fn validate(self) -> Result<(f64, Windows)> {
+        if self.version != 1
+            || !(500.0..=50000.0).contains(&self.length_m)
+            || !(1..=COUNT).contains(&self.windows.len())
+        {
+            return Err(INVALID);
+        }
+        let mut table = [[0.; 3]; COUNT];
+        let mut previous = 0.;
+        for (row, section) in table.iter_mut().zip(self.windows) {
+            let Section { start, end, mode } = section;
+            if !(previous..=1.).contains(&start)
+                || !(0.0..=1.).contains(&end)
+                || !(0.0099999..=0.0800001).contains(&(end - start))
+            {
+                return Err(INVALID);
+            }
+            *row = [
+                start,
+                end,
+                match mode {
+                    Mode::Braking => 1.,
+                    Mode::ReturnToLine => 2.,
+                },
+            ];
+            previous = end;
+        }
+        Ok((self.length_m, table))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::spacing::{select, Mode as Behavior};
+    use serde_json::{json, Value};
+
+    fn read(input: Value) -> Option<Windows> {
+        Some(
+            serde_json::from_value::<Plan>(input)
+                .ok()?
+                .validate()
+                .ok()?
+                .1,
+        )
+    }
+    fn plan() -> Value {
+        json!({"version":1,"lengthM":5000,"windows":[
+            {"start":0.2,"end":0.25,"mode":"returnToLine"},
+            {"start":0.7,"end":0.76,"mode":"braking"}
+        ]})
+    }
+    #[test]
+    fn apply_each_section_until_its_end() {
+        let table = read(plan()).unwrap();
+        assert_eq!(select(&table, 0.2).unwrap().mode, Behavior::ReturnToLine);
+        assert_eq!(select(&table, 0.75).unwrap().mode, Behavior::Braking);
+        for pos in [0., 0.19, 0.25, 0.76, 1., f32::NAN] {
+            assert!(select(&table, pos).is_none());
+        }
+    }
+    #[test]
+    fn reject_invalid_sections() {
+        for (key, value) in [
+            ("mode", json!("other")),
+            ("start", json!(0.23)),
+            ("start", json!(0.78)),
+            ("start", json!(0.759)),
+            ("start", json!(0.4)),
+            ("end", json!(1.01)),
+            ("extra", json!(1)),
+        ] {
+            let mut p = plan();
+            p["windows"][1][key] = value;
+            assert!(read(p).is_none());
+        }
+        let mut overlap = plan();
+        overlap["windows"][1] = json!({"start":0.24,"end":0.28,"mode":"braking"});
+        assert!(read(overlap).is_none());
+    }
+    #[test]
+    fn reject_unknown_versions_bad_lengths_and_invalid_counts() {
+        for (key, value) in [
+            ("version", json!(2)),
+            ("lengthM", json!(-2)),
+            ("lengthM", json!(50001)),
+            ("windows", json!([])),
+            (
+                "windows",
+                json!(vec![plan()["windows"][0].clone(); COUNT + 1]),
+            ),
+        ] {
+            let mut p = plan();
+            p[key] = value;
+            assert!(read(p).is_none());
+        }
+    }
+}

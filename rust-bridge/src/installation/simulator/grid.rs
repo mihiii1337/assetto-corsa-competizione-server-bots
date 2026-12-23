@@ -94,6 +94,9 @@ impl Simulator {
             self.g.write(self.engine + 0x308, mode.formation)?;
             self.g.write(self.engine + 0xa8, mode.steering)?;
         }
+        if let Some(adapter) = &self.adapters {
+            adapter.spacing_phase(&self.g, false)?;
+        }
         self.pre_race = None;
         self.grid_slots.clear();
         self.formation = None;
@@ -223,6 +226,14 @@ impl Simulator {
                     car,
                     next.command,
                 ))?;
+            }
+        }
+        // Mode 1 also applies on the stationary grid. Require the start command.
+        if self.formation.is_none()
+            || (previous.mode, previous.command) != (next.mode, next.command)
+        {
+            if let Some(adapter) = &self.adapters {
+                adapter.spacing_phase(&self.g, (next.mode, next.command) == (1, 2))?;
             }
         }
         self.formation = Some(next);
