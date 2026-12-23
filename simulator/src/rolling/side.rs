@@ -39,10 +39,13 @@ impl Approach {
     // Keep the stop gap through the next report. If the side gap
     // opens, the tail must already have room to turn. Otherwise,
     // keep the full steering offset for the entire interval.
-    fn can_start_late(&self, other: Body, speed: f64, space: f64, opening: f64) -> bool {
+    fn can_start_late(&self, other: Body, speed: f64, space: f64, lateral: f64) -> bool {
+        // The outside car has a negative lateral coordinate. Its
+        // velocity along that axis is the negative of closing.
+        let opening = lateral + self.closing;
         self.gap + REPORT_S * (self.gain + COAST_MARGIN_MPS) < -STOP_GAP_M
             && room_for_tail(other, speed + self.gain, space)
-            && (opening > 0. || space + opening * REPORT_S >= ROOM_M)
+            && (opening > PARALLEL || space + opening.min(0.) * REPORT_S >= ROOM_M)
     }
 
     // Before the outside car reaches the stop gap, the inside car
@@ -466,8 +469,8 @@ impl RollingField {
                 let body = car.body();
                 let [cx, cy] = body.center;
                 let offset = side * ((cy - y) * cos - (cx - x) * sin);
-                let opening = side * (body.velocity[1] * cos - body.velocity[0] * sin);
-                if !a.can_start_late(*other, speed, margin + offset, opening) {
+                let lateral = side * (body.velocity[1] * cos - body.velocity[0] * sin);
+                if !a.can_start_late(*other, speed, margin + offset, lateral) {
                     return None;
                 }
                 need_fresh_pair = true;
@@ -883,11 +886,18 @@ mod tests {
             closing: 0.,
             width: 2.,
         };
-        let check = |a: &Approach, space, opening| a.can_start_late(body, 19., space, opening);
+        let check = |a: &Approach, space, lateral| a.can_start_late(body, 19., space, lateral);
         // Do not use a future gain to clear the tail.
         assert!(!check(&outside, 0.04, 0.3));
         assert!(check(&outside, 0.055, 0.02));
         assert!(!check(&outside, 0.055, 0.));
+        // Rounding on a rotated straight can give a small positive
+        // projection. The outside car can also move in the same direction.
+        assert!(!check(&outside, 0.055, f64::EPSILON * 4.));
+        assert!(!check(&outside, 0.055, PARALLEL));
+        outside.closing = -0.75 * PARALLEL;
+        assert!(!check(&outside, 0.055, 1.5 * PARALLEL));
+        outside.closing = 0.;
         assert!(check(&outside, ROOM_M, 0.));
         assert!(!check(&outside, ROOM_M, -0.001));
         assert!(check(&outside, 0.065, -0.04));
