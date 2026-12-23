@@ -402,6 +402,7 @@ struct Run {
     seen: u8,
     tick: u64,
     origin: Option<Instant>,
+    release_ms: f64,
     finished: bool,
     grid: Option<Vec<u8>>,
 }
@@ -480,16 +481,26 @@ impl Run {
         clock_origin: Instant,
         now: Instant,
     ) -> u32 {
+        let start = now.duration_since(clock_origin).as_millis() as u32;
         *self = Self {
             epoch: self.epoch + 1,
             index: clock.index,
             kind: clock.kind,
             seen: clock.present,
             origin: Some(now),
+            release_ms: crate::schedule::relative(clock.bounds[1], f64::from(start)).max(0.),
             grid,
             ..Self::default()
         };
-        now.duration_since(clock_origin).as_millis() as u32
+        start
+    }
+
+    fn green_timeout(&self, elapsed: Duration, plan: super::super::StartPlan) -> bool {
+        // Start the five-minute allowance at release. A late grid uses
+        // only the remaining hold. Keep the race clock's one-hour limit.
+        let limit_ms =
+            (self.release_ms + 300_000. + plan.extra_lap_ms).min(super::super::server::HOUR);
+        self.seen & 8 == 0 && elapsed.as_secs_f64() * 1000. > limit_ms
     }
 
     fn batch_traffic(
@@ -579,9 +590,9 @@ impl Run {
                 self.seen = present;
                 return Ok(Some(json!({"op":"signal","epoch":epoch,"schedule":frame})));
             }
-            if self.seen & 8 == 0 && self.origin.unwrap().elapsed() > Duration::from_secs(300) {
+            if self.green_timeout(self.origin.unwrap().elapsed(), peers[0].plan) {
                 return Err(io::Error::other(
-                    "No green signal. Check the short formation settings.",
+                    "No green signal. Check the formation settings and the lead car.",
                 ));
             }
         }
@@ -858,6 +869,7 @@ mod trials {
             };
             let now = origin + Duration::from_millis(elapsed);
             let start = run.begin(&clock, Some(grid.clone()), origin, now);
+            assert_eq!(run.release_ms, 2200.);
             assert_eq!(run.origin, Some(now));
             assert_eq!((run.epoch, run.tick, run.finished), (2, 0, false));
             assert_eq!(start, elapsed as u32);

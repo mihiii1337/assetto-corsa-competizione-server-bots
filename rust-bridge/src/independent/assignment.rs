@@ -73,7 +73,7 @@ impl Assignment {
     }
 }
 
-/// Short formation for an isolated server. The clock controls the start.
+/// Grid approach for an isolated server. The clock controls the start.
 #[derive(Clone, Copy, Debug, PartialEq, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct StartPlan {
@@ -81,6 +81,8 @@ pub struct StartPlan {
     pub formation_m: f64,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub(super) staggered: bool,
+    #[serde(skip)]
+    pub(super) extra_lap_ms: f64,
 }
 
 impl StartPlan {
@@ -156,6 +158,14 @@ impl StartPlan {
             short_green: green.rem_euclid(1.),
             formation_m: distance,
             staggered,
+            // Procedure 0 can require passage through the middle of the
+            // circuit before the leader can trigger green. Extend only
+            // the wait for the message. Keep the same grid and pace.
+            extra_lap_ms: if welcome.formation_type == 0 {
+                lap_m * 3600. / super::TARGET_KMH
+            } else {
+                0.
+            },
         })
     }
 }

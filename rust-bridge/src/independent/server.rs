@@ -23,7 +23,7 @@ fn entries(frame: &[u8], local: &[LocalCar]) -> Result<Vec<Entry>, String> {
 
 const GREEN: u8 = 1 << 3;
 const FLAG: u8 = 1 << 4;
-const HOUR: f64 = 3_600_000.;
+pub(super) const HOUR: f64 = 3_600_000.;
 // A message can project a deadline past the next 32-bit rollover.
 const MAX_READING: f64 = (1_u64 << 32) as f64 * 1.5;
 

@@ -215,7 +215,6 @@ impl<'a> Reader<'a> {
             }
             self.bytes(15)?;
         }
-        self.bytes(3)?;
         Ok(zones)
     }
 }
@@ -243,6 +242,8 @@ pub(crate) struct Welcome {
     pub(crate) spawns: BTreeMap<u16, Spawn>,
     #[serde(skip)]
     pub(crate) zones: Option<[f32; 3]>,
+    #[serde(skip)]
+    pub(crate) formation_type: u8,
     pub(crate) consumed: usize,
 }
 impl Welcome {
@@ -270,6 +271,10 @@ impl Welcome {
             }
         }
         let zones = r.welcome_tail(&track)?;
+        // The last three bytes contain the active procedure and two
+        // reserved bytes. The earlier rules can contain a default value.
+        let formation_type = r.u8()?;
+        r.bytes(2)?;
         Ok(Self {
             udp_port,
             conn_id,
@@ -278,6 +283,7 @@ impl Welcome {
             track,
             spawns,
             zones,
+            formation_type,
             consumed: packet.len() - r.0.len(),
         })
     }
