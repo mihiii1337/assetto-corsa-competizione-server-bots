@@ -37,6 +37,7 @@ fn car(slot: u8, kind: u8) -> (Peer, Server) {
             short_green: 100.,
             formation_m: 20.,
             staggered: false,
+            extra_lap_ms: 0.,
         },
         grid: None,
         schedule: Some((Schedule::decode(&frame).unwrap(), frame)),
@@ -466,6 +467,45 @@ fn race_clock(count: usize) -> Vec<u8> {
     tail[18] = 10;
     bytes.extend(tail);
     bytes
+}
+
+#[test]
+fn the_grid_countdown_does_not_use_the_formation_timeout() {
+    let (mut peer, _server) = car(1, 10);
+    let mut frame = race_clock(2);
+    frame[8..12].copy_from_slice(&300_000_f32.to_le_bytes());
+    let clock = Schedule::decode(&frame).unwrap();
+    assert_eq!(clock.bounds[1], 300_000.);
+    peer.schedule = Some((clock, frame));
+    peer.grid = Some(vec![63, 1, 171, 0, 1, 0, 0, 0, 0, 2]);
+    let mut run = super::super::Run::default();
+    let origin = Instant::now();
+    run.begin(&clock, peer.grid.clone(), origin, origin);
+    assert!(!run.green_timeout(Duration::from_secs(340), peer.plan));
+    assert!(!run.green_timeout(Duration::from_secs(600), peer.plan));
+    assert!(run.green_timeout(Duration::from_millis(600_001), peer.plan));
+}
+
+#[test]
+fn allow_an_extra_lap_but_keep_the_server_deadline() {
+    let (peer, _server) = car(1, 10);
+    let mut plan = peer.plan;
+    let mut run = super::super::Run {
+        release_ms: 30_000.,
+        seen: 7,
+        ..Default::default()
+    };
+    let gate = Duration::from_millis(367_890);
+    assert!(run.green_timeout(gate, plan));
+    plan.extra_lap_ms = 5400. * 3600. / 70.;
+    assert!(!run.green_timeout(gate, plan));
+    assert!(!run.green_timeout(Duration::from_secs(607), plan));
+    assert!(run.green_timeout(Duration::from_secs(608), plan));
+    run.release_ms = 3_200_000.;
+    assert!(!run.green_timeout(Duration::from_secs(3600), plan));
+    assert!(run.green_timeout(Duration::from_millis(3_600_001), plan));
+    run.seen = 63;
+    assert!(!run.green_timeout(Duration::from_secs(3601), plan));
 }
 
 fn start_race(servers: &mut [Server]) {

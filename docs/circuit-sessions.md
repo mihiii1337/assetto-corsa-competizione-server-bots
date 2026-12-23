@@ -10,6 +10,14 @@ The Rust driver runs without the installed game. A human driver needs a game cli
 2. Select practice or qualifying before the race. Set `shortFormationLap` to `1` and `formationLapType` to `3` in the server settings. The tests used a 30-second countdown.
 3. The app requests race numbers 101 to 124. If the server assigns a different number, use that number to find the car in the results. The driver name still shows the requested number. Permit car model 35. Allow one connection and one free pit box for each bot. The grid can have a maximum of 24 slots. Include human drivers and empty slots in this count.
 
+### Wait for the race start
+
+The server controls the start. The app waits up to five minutes for the green signal after the server releases the grid. The wait on the grid does not use this time.
+
+For start type 0, the server can require the lead car to pass the middle of the circuit first. The app adds the time for one lap at 70 km/h to the limit. The total limit is one hour from grid entry. This allowance does not change the speed or the start positions.
+
+If the app reports no green signal, check the start settings and the position of the lead car. Use type 3 for the short start test.
+
 ## Prepare the files
 
 These steps apply to local files only. The app writes imports and recordings under `data/` next to the executable. Create the destination folder there before you start. Do not use a junction or a symbolic link.

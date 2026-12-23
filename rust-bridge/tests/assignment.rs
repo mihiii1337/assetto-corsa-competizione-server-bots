@@ -162,6 +162,27 @@ fn event(name: &str, zones: [f32; 3]) -> Vec<u8> {
 }
 
 #[test]
+fn read_the_start_procedure_without_changing_the_grid() {
+    use misano_bridge::independent::StartPlan;
+    let mut data = event("indianapolis", [0.80, 0.91, 0.95]);
+    let offset = data.len() - 3;
+    let mut plan = |mode| {
+        data[offset] = mode;
+        StartPlan::read(&data, "indianapolis", 5400.).unwrap()
+    };
+    let long = plan(0);
+    let short = plan(3);
+    assert_ne!(long, short);
+    assert_eq!(
+        serde_json::to_value(long).unwrap(),
+        serde_json::to_value(short).unwrap()
+    );
+    for mode in [1, 4, 5] {
+        assert_eq!(plan(mode), short);
+    }
+}
+
+#[test]
 fn the_short_cota_grid_uses_the_marker_across_the_line() {
     use misano_bridge::independent::StartPlan;
     use server_bots_sim::race::{AssignedField, ClosedCourse};
