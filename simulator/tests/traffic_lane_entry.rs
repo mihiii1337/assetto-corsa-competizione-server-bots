@@ -3353,6 +3353,36 @@ fn keep_space_for_both_cars_when_the_stop_gap_opens_during_the_pass() {
 }
 
 #[test]
+fn keep_side_space_when_the_inside_car_cancels_its_move() {
+    let course = ClosedCourse::mixed().unwrap();
+    for slot in [1, 2] {
+        for (speed, cancel, interval, delay) in [(15.30, 1.175, 4, 0), (15.35, 1.21, 40, 28)] {
+            let mut field = AssignedField::new(&course, &[slot, 3, 4]).unwrap();
+            let change = (0.475917, 0.967579, speed, 0.822678);
+            let run = simulate_reports(
+                &mut field,
+                slot,
+                153.389855,
+                change,
+                false,
+                Reports {
+                    relay_age_steps: Some(delay),
+                    steps: 14 * HZ,
+                    cancel_after_s: Some(cancel - change.1),
+                    outside_turn: Some((1075, 0.41)),
+                    ..Reports::new(interval, Some(1))
+                },
+                Some((25.186949, 2.017161, 28.920116)),
+            );
+            let case = format!("slot {slot}, speed {speed}, cancel {cancel}");
+            assert_eq!(run.contact_ticks, 0, "{case}, peak {}", run.peak);
+            assert!(run.min_follow_m > 6., "{case}, gap {}", run.min_follow_m);
+            assert!(run.peak_steer < 0.25, "{case}, steer {}", run.peak_steer);
+        }
+    }
+}
+
+#[test]
 fn check_both_cars_again_after_a_report_gap_during_an_early_entry() {
     let course = ClosedCourse::mixed().unwrap();
     for slot in [1, 2] {

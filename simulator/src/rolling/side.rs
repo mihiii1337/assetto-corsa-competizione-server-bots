@@ -311,6 +311,28 @@ impl RollingField {
                 {
                     continue;
                 }
+                // Keep the steering offset during an existing pass if
+                // the inside car stops its move with space to spare.
+                if traffic.len() == 2
+                    && pos.side_pass == Some(numbers[1 - index])
+                    && pos.side_pair_tick.is_some()
+                    && a.gap < -car.body().half_length - other.half_length
+                    && a.inside > 0.
+                    && a.closing >= -PARALLEL
+                    && {
+                        let across = heading + std::f64::consts::FRAC_PI_2;
+                        let corners = car.body().extent_along(across) + other.extent_along(across);
+                        let swing = other.half_length.hypot(other.half_width)
+                            * other.yaw_rate.abs()
+                            * PREVIEW_S;
+                        a.inside - PREVIEW_S * a.closing.max(0.)
+                            > (a.width + 0.30).max(corners + 2. * ROOM_M) + swing
+                    }
+                {
+                    prepare_gap = true;
+                    pair_tick = pos.side_pair_tick;
+                    continue;
+                }
                 if traffic.len() == 2
                     && speed + a.gain > 0.
                     && self.relay_sources.len() == 2
