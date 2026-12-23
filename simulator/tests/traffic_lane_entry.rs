@@ -3218,6 +3218,84 @@ fn leave_room_for_the_outside_tail_as_the_partner_closes_the_rear_gap() {
 }
 
 #[test]
+fn keep_the_tail_clear_if_the_inside_car_enters_before_the_pass() {
+    let course = ClosedCourse::mixed().unwrap();
+    let change = (0.475917, 0.967579, 14.75, 0.822678);
+    // At formation pace we can open a full row when the outside car
+    // draws level. At lane entry we have less room. The old driver
+    // braked too early, then braked again into the inside car.
+    for slot in [1, 2] {
+        for (interval, phase, delay, turn) in [
+            (40, 4, 0, (955, 0.08)),
+            (1, 0, 0, (1075, 0.41)),
+            (40, 4, 28, (1075, 0.41)),
+        ] {
+            let mut field = AssignedField::new(&course, &[slot, 3, 4]).unwrap();
+            let run = simulate_reports(
+                &mut field,
+                slot,
+                153.389855,
+                change,
+                false,
+                Reports {
+                    relay_age_steps: Some(delay),
+                    steps: 14 * HZ,
+                    cancel_after_s: Some(1.851777 - change.1),
+                    outside_turn: Some(turn),
+                    ..Reports::new(interval, Some(phase))
+                },
+                Some((25.186949, 2.017161, 28.920116)),
+            );
+            let case = format!("slot {slot}, interval {interval}, delay {delay}, turn {turn:?}");
+            assert_eq!(run.contact_ticks, 0, "{case}, peak {}", run.peak);
+            assert!(run.min_follow_m > 8.5, "{case}, gap {}", run.min_follow_m);
+            assert!(run.peak_steer < 0.25, "{case}, steer {}", run.peak_steer);
+        }
+    }
+}
+
+#[test]
+fn check_both_cars_again_after_a_report_gap_during_an_early_entry() {
+    let course = ClosedCourse::mixed().unwrap();
+    for slot in [1, 2] {
+        // The outside car can return during the first brake input or
+        // close to the tail. Check the loss of the inside report too.
+        for (speed, delay, inside, outside, turn) in [
+            (14.7, 28, 0..0, 600..640, (955, 0.08)),
+            (14.75, 0, 0..0, 645..685, (955, 0.08)),
+            (14.75, 28, 0..0, 675..687, (1075, 0.41)),
+            (15., 28, 0..0, 840..844, (1075, 0.41)),
+            (15., 28, 0..0, 840..880, (1075, 0.41)),
+            (15., 28, 645..685, 0..0, (1075, 0.41)),
+        ] {
+            let change = (0.475917, 0.967579, speed, 0.822678);
+            let mut field = AssignedField::new(&course, &[slot, 3, 4]).unwrap();
+            let case = format!("slot {slot}, inside {inside:?}, outside {outside:?}");
+            let run = simulate_reports(
+                &mut field,
+                slot,
+                153.389855,
+                change,
+                false,
+                Reports {
+                    relay_age_steps: Some(delay),
+                    steps: 14 * HZ,
+                    cancel_after_s: Some(1.851777 - change.1),
+                    outside_turn: Some(turn),
+                    missing_partner: inside,
+                    missing_outside: outside,
+                    ..Reports::new(4, Some(1))
+                },
+                Some((25.186949, 2.017161, 28.920116)),
+            );
+            assert_eq!(run.contact_ticks, 0, "{case}, peak {}", run.peak);
+            assert!(run.min_follow_m > 8.5, "{case}, gap {}", run.min_follow_m);
+            assert!(run.peak_steer < 0.25, "{case}, steer {}", run.peak_steer);
+        }
+    }
+}
+
+#[test]
 fn keep_the_lead_when_the_rear_gap_opens_between_relay_reports() {
     let course = ClosedCourse::mixed().unwrap();
     let change = (0.475917, 0.967579, 15.1, 0.822678);

@@ -650,13 +650,14 @@ For this condition, the driver can use a speed limit between 5.5 and 16.5 m/s. T
 When the rear gap is active, the driver can move the steering target by up to 0.06 m to give the outside car more space. The tail of that car can move inwards when it turns away. Both cars must still be in the report. A different server ID cannot continue the steering correction for the same race number.
 
 - For the additional correction, the partner must stay more than 6 m behind for the next 0.5 s at the current relative speed.
-- The outside car must be more than 6 m behind at the start. After 0.1 s at the current relative speed, the calculated distance between the bumpers must be more than 0.12 m.
+- Usually the outside car must be more than 6 m behind at the start. After 0.1 s at the current relative speed, the calculated distance between the bumpers must be more than 0.12 m.
+- If a report omits a car, stop the steering correction. For an early lane entry, the driver can make space again when both cars are visible. Check the two race numbers and the two server IDs. If the outside car is too close for the usual check, its nose must stay behind the centre of the local car for 0.1 s. It must gain less than 10 m/s on a car at formation speed. Use the current position of the local car to check for clearance from the outside tail.
 - The driver checks for 2 s of straight road before the first input. To continue the correction for the same pair, it checks for 1.5 s of straight road. The speed limits and brake checks still apply.
 
 With two cars in a relay report, the driver can also make space before the outside car draws level. The inside car must move towards the lane from behind. It must not gain on the local car. To start this steering correction, the driver needs a new report with a zero turn rate for the inside car.
 
 - Use the current speeds along the road. When the outside car is 6 m behind the local car, the inside car must be more than 6 m behind the local car.
-- Repeat the calculation at formation speed. If the inside car will be at least 9 m behind when the outside car draws level, use the usual steering checks.
+- Repeat the calculation at formation speed. If the inside car will be at least 9 m behind when the outside car draws level, use the usual steering checks. There is one exception for a slower pass. The inside car must travel at less than 16.5 m/s. The outside car must gain less than 10 m/s on a car at formation speed. The rear of the local car must clear the inside car before the usual brake input. Use the calculation below.
 - Check the side gap for up to 0.5 s. Stop this check when the distance along the road exceeds the sum of the two corner radii plus 0.30 m. Each radius is the distance from the centre of a car to its farthest corner.
 - Allow for the angle of both cars and the turn rate of the inside car. Keep more than 0.30 m between the sides at parallel headings and more than 0.12 m between the projected corners.
 
@@ -731,9 +732,15 @@ If the other car in the row starts to turn back towards a parallel heading, the 
 
 The driver uses the full speed of the other car and its own current forward speed. The lead must reach 6 m within 0.3 s. At the reported turn rate, the other car must still have side clearance at that time. The driver does not calculate the turn beyond a parallel heading. The outside car must stay more than 6 m behind until the lead reaches 6 m and for at least 0.2 s. At the formation speed limit, the lead must reach 9 m by the time the outside car draws level. If it cannot, the driver can still use the later check below. The checks for lane entry and available straight road still apply.
 
-The outside car can draw level before the local driver can get a 9 m lead over the other car in its row. On a straight, the driver can try to get this lead by the time the outside car is 6 m ahead. The following conditions apply.
+The other car in the row can enter the lane before the outside car draws level. The driver can have less than 9 m of lead at lane entry, even if the calculated lead is 9 m or more when the outside car draws level. For this case, the driver can use the later speed check for a slower pass only if the rear of the local car can clear the other car before the usual brake input.
 
-- The local driver must be off the brake. The other car in the row must be moving towards the local lane. Both observed cars must be in the report.
+1. Subtract the forward speed of the other car from the formation speed limit. Subtract a further 0.3 m/s to allow for coasting. Use zero if the result is negative.
+2. Multiply the result by the response time of 0.2 s. Subtract this distance from 6 m to get the lead at the brake input.
+3. This lead must exceed half the sum of the two car lengths plus 0.30 m.
+
+The outside car can also draw level before the local driver can get a 9 m lead over the other car in its row. On a straight, the driver can try to get this lead by the time the outside car is 6 m ahead. The following conditions apply.
+
+- The local driver must be off the brake, except for the check during partial braking below. The other car in the row must be moving towards the local lane. Both observed cars must be in the report.
 - At the current speeds, the local car must have more than 6 m of lead when the other car enters its lane.
 - The outside car must gain at least 12 m/s on the other car in the row.
 - The driver checks the estimated 9 m lead at the formation speed limit. The other speed and brake limits still apply. The estimate does not guarantee the actual gap.
@@ -742,6 +749,7 @@ At the formation speed limit, calculate the time for the outside car to go from 
 
 - If the time is 0.6 s or less, check the current speed of the local car. If it is more than 0.3 m/s below the limit, the local car must gain on the other car in the row and get at least 9 m ahead without acceleration.
 - If the time is more than 0.6 s, use a new measurement. There must be no indication of a turn by the other car in the row. Keep enough side clearance for the rear of the outside car to move towards the local car if it starts to turn away. The outside car must reach 6 m ahead within 2 s from its current position at the formation speed limit.
+- During partial braking, the driver can repeat this slower pass check only with a new relay report of both cars. The current lead must exceed half the sum of the two car lengths plus 0.30 m. At the formation speed limit, the lead must reach 9 m when the outside car draws level. The check cannot start during full braking or cancel a brake request for a crossing.
 - The necessary gap can open between measurements. If the driver already makes space for the same outside car, it can use a projected position for this speed check. Both relay IDs must be available. The last measurement of the other car in the row must show zero turn rate and no hard braking. Stop the projection 100 ms after receipt or when the car is absent from a report.
 - For this slower pass, subtract 0.3 m/s from the lower of the current forward speed and the formation speed limit. At this speed, the local car must gain on the other car in the row. That car must enter the lane before the outside car draws level. The local car must have a lead of more than 6 m at entry and at least 9 m when the outside car is 6 m ahead.
 

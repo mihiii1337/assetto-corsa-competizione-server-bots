@@ -18,6 +18,14 @@ const PARALLEL_MPS: f64 = 1e-6;
 const MAX_TURN_AGE_S: f64 = 0.07;
 const REPORT_S: f64 = 0.1;
 
+// The row controller starts braking when the lead exceeds the stop
+// gap minus the gain during one response interval. At formation pace,
+// the tail must clear the partner before that brake input.
+pub(super) fn clears_before_braking(length: f64, forward: f64) -> bool {
+    let gain = (PACE - forward - COAST_MARGIN_MPS).max(0.);
+    STOP_GAP_M - gain * RESPONSE_S > length + 0.30
+}
+
 // The relay projects position along a tangent. Integrate lateral speed
 // from measurement through the outside pass. Stop at the first parallel
 // heading. Compare with the original gap before division by the turn rate.
@@ -156,12 +164,16 @@ impl RearReserve {
     // supply a missing position for a steering correction.
     pub(super) fn relay_pair(&self, numbers: &[u16]) -> Option<(u16, u16)> {
         let PassingPair { partner, outside } = self.pair;
-        (self.mode.is_relay()
+        (self.allow_relay_turn()
             && self.server_ids.is_some()
             && numbers.len() == 2
             && numbers.contains(&partner)
             && numbers.contains(&outside))
         .then_some((partner, outside))
+    }
+
+    pub(super) fn early_entry(&self) -> bool {
+        self.mode == GapMode::EarlyEntry
     }
 
     pub(super) fn same_sources(&self, sources: &[(u16, u16)]) -> bool {
@@ -576,7 +588,8 @@ impl OutsideCar {
         forward: f64,
         space: f64,
         closing: f64,
-        unbraked_speed: Option<f64>,
+        length: f64,
+        approach_speed: Option<f64>,
     ) -> bool {
         let gain = self.speed - forward;
         if gain < 2. * STOP_GAP_M || self.speed - PACE < STOP_GAP_M || closing <= 0. {
@@ -588,9 +601,17 @@ impl OutsideCar {
             return false;
         }
         if self.can_open_row(lead, forward, 0., PACE) {
-            return lead + (PACE - forward) * entry > ROW_M;
+            if lead + (PACE - forward) * entry > ROW_M {
+                return true;
+            }
+            // The partner can enter before the outside car draws level.
+            // Use the later deadline only if both corners can clear
+            // before the normal brake input. Keep the fast pass check.
+            if self.speed - PACE >= FAST_PASS_MPS || !clears_before_braking(length, forward) {
+                return false;
+            }
         }
-        unbraked_speed.is_some_and(|speed| {
+        approach_speed.is_some_and(|speed| {
             // If the outside car needs more than 0.6 s to gain 6 m,
             // require the whole remaining pass within the 2 s preview.
             // With the coast margin, the partner must enter before the
@@ -1987,6 +2008,36 @@ impl RollingField {
                         // Even on a long straight an inferred turn must
                         // predict entry. Keep the original crossing check.
                         let confirmed = turns_back && (!inferred || predicts_entry());
+                        // The outside report can return after the first
+                        // brake input. Only a new measurement of both cars
+                        // can start a slower pass under partial braking.
+                        // Never cancel a crossing brake or a full stop.
+                        let pair_report =
+                            source(car.number).is_some() && source(numbers[report.index]).is_some();
+                        let slow_pass = car.speed - PACE < FAST_PASS_MPS;
+                        let can_recheck = slow_pass
+                            && brake < 1.
+                            && !crossings[i].brake
+                            && pair_report
+                            && report.measured
+                            && tail_clear
+                            && car.can_open_row(lead, forward, 0., PACE);
+                        // The gap can open between reports. Only continue
+                        // the same correction on a straight projection.
+                        let current = report.measured
+                            || (report.straight_projection
+                                && pos.side_pass == Some(car.number)
+                                && pair_report);
+                        let approach = moves_across
+                            && (brake == 0. || can_recheck)
+                            && (!slow_pass
+                                || (current
+                                    && !inferred
+                                    && room_for_tail(
+                                        traffic[1 - report.index],
+                                        car.speed,
+                                        car.margin,
+                                    )));
                         let start = if !(confirmed || moves_across) {
                             None
                         } else if !(lane.straight(progress, sin, cos) || shorter_check()) {
@@ -2016,24 +2067,8 @@ impl RollingField {
                             forward,
                             space,
                             closing,
-                            // The gap can open between reports. During a
-                            // correction for the same car, use a straight
-                            // projection for less than 100 ms after receipt.
-                            (moves_across
-                                && brake == 0.
-                                && (car.speed - PACE >= FAST_PASS_MPS
-                                    || ((report.measured
-                                        || (report.straight_projection
-                                            && pos.side_pass == Some(car.number)
-                                            && source(car.number).is_some()
-                                            && source(numbers[report.index]).is_some()))
-                                        && !inferred
-                                        && room_for_tail(
-                                            traffic[1 - report.index],
-                                            car.speed,
-                                            car.margin,
-                                        ))))
-                            .then_some(along),
+                            length,
+                            approach.then_some(along),
                         ) {
                             Some(GapMode::EarlyEntry)
                         } else {
@@ -2593,13 +2628,13 @@ mod tests {
         // At the formation speed we can gain 4 m before entry.
         // The outside car needs 1 s to gain two stop gaps at the partner speed.
         let speed = car.speed - 2. * STOP_GAP_M;
-        assert!(car.enters_first(6., speed, 0.6, 0.9, None));
-        assert!(!car.enters_first(6., speed, 0.4, 0.9, None));
-        assert!(!car.enters_first(6., speed, 1.5, 0.9, None));
-        assert!(!car.enters_first(6., speed, 0.6, 0., None));
-        assert!(!car.enters_first(6., speed + 0.1, 0.6, 0.9, None));
+        assert!(car.enters_first(6., speed, 0.6, 0.9, 4.8, None));
+        assert!(!car.enters_first(6., speed, 0.4, 0.9, 4.8, None));
+        assert!(!car.enters_first(6., speed, 1.5, 0.9, 4.8, None));
+        assert!(!car.enters_first(6., speed, 0.6, 0., 4.8, None));
+        assert!(!car.enters_first(6., speed + 0.1, 0.6, 0.9, 4.8, None));
         car.speed = car.speed.next_down();
-        assert!(!car.enters_first(6., speed - 1., 0.6, 0.9, None));
+        assert!(!car.enters_first(6., speed - 1., 0.6, 0.9, 4.8, None));
     }
 
     #[test]
@@ -2615,7 +2650,7 @@ mod tests {
         // The lead is 8 m at 0.7 s and 10.4 m at 1.3 s.
         assert!(!car.can_open_row(5.2, forward, 0., PACE));
         assert!(car.can_open_row(5.2, forward, STOP_GAP_M, PACE));
-        let entry = |space, speed| car.enters_first(5.2, forward, space, 0.8, speed);
+        let entry = |space, speed| car.enters_first(5.2, forward, space, 0.8, 4.8, speed);
         assert!(entry(0.4, Some(PACE - COAST_MARGIN_MPS)));
         assert!(entry(0.4, Some(PACE - COAST_MARGIN_MPS - 0.01)));
         assert!(!entry(0.4, Some(PACE - 0.9)));
@@ -2629,10 +2664,31 @@ mod tests {
         assert!(reserve(GapMode::RelayEntry, forward).is_none());
         assert!(reserve(GapMode::EarlyEntry, PACE - 2.5).is_none());
         // With a slower pass, entry after the cars draw level is too late.
-        assert!(car.enters_first(5.2, forward, 0.6, 0.8, Some(PACE)));
+        assert!(car.enters_first(5.2, forward, 0.6, 0.8, 4.8, Some(PACE)));
         car.speed -= 0.01;
-        assert!(!car.enters_first(5.2, forward, 0.6, 0.8, Some(PACE)));
-        assert!(car.enters_first(5.2, forward, 0.4, 0.8, Some(PACE)));
+        assert!(!car.enters_first(5.2, forward, 0.6, 0.8, 4.8, Some(PACE)));
+        assert!(car.enters_first(5.2, forward, 0.4, 0.8, 4.8, Some(PACE)));
+    }
+
+    #[test]
+    fn check_tail_clearance_before_the_first_brake_input() {
+        let car = OutsideCar {
+            number: 20,
+            speed: PACE + 9.5,
+            gap: -9.,
+            margin: 0.06,
+            offset: 2.06,
+        };
+        // At formation pace the lead reaches 9 m before the cars
+        // draw level, but it is only 7.45 m at lane entry.
+        let forward = PACE - 4.7;
+        assert!(car.can_open_row(5.1, forward, 0., PACE));
+        let entry = |length, speed| car.enters_first(5.1, forward, 0.4, 0.8, length, speed);
+        // The normal brake input starts at a lead of 5.12 m.
+        assert!(entry(4.8, Some(PACE)));
+        assert!(!entry(4.83, Some(PACE)));
+        assert!(!entry(4.8, None));
+        assert!(!entry(4.8, Some(forward)));
     }
 
     #[test]
@@ -2649,7 +2705,7 @@ mod tests {
         // 6 m ahead. The lead at level is less than 9 m.
         assert!(!car.can_open_row(5.2, forward, 0., PACE));
         let entry =
-            |car: &OutsideCar, space, speed| car.enters_first(5.2, forward, space, 0.8, speed);
+            |car: &OutsideCar, space, speed| car.enters_first(5.2, forward, space, 0.8, 4.8, speed);
         assert!(entry(&car, 0.4, Some(PACE)));
         assert!(!entry(&car, 0.4, None));
         assert!(!entry(&OutsideCar { gap: -13.01, ..car }, 0.4, Some(PACE)));
@@ -2673,7 +2729,7 @@ mod tests {
         };
         // At 19 m/s the outside car reaches 6 m ahead in 1.25 s.
         // We gain exactly the missing 3.75 m on the partner.
-        let entry = |space, speed| car.enters_first(5.25, 16., space, 0.8, speed);
+        let entry = |space, speed| car.enters_first(5.25, 16., space, 0.8, 4.8, speed);
         assert!(entry(0.4, Some(19.)));
         assert!(!entry(0.4, Some(18.99)));
         assert!(!entry(0.4, None));
@@ -2701,8 +2757,12 @@ mod tests {
             ..plan
         };
         assert!(!early.allow_relay_turn());
+        assert!(early.relay_pair(&[10, 20]).is_none());
         early.record_sources(&[(10, 1), (20, 2)]);
         assert!(early.allow_relay_turn());
+        assert_eq!(early.relay_pair(&[20, 10]), Some((10, 20)));
+        assert!(early.relay_pair(&[20]).is_none());
+        assert!(early.relay_pair(&[10, 30]).is_none());
         assert!(early.same_sources(&[(20, 2), (10, 1)]));
         assert!(!early.same_sources(&[(10, 1), (20, 3)]));
         assert!(!early.same_sources(&[(10, 3), (20, 2)]));
