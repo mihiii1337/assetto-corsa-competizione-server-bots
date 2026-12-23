@@ -3,6 +3,8 @@ use super::INVALID;
 
 #[cfg(feature = "game")]
 pub(crate) mod support;
+#[cfg(feature = "game")]
+pub(crate) mod opening;
 
 const ELIGIBLE: u32 = 1;
 const MISSING: u32 = 2;
@@ -116,6 +118,8 @@ impl Clock {
             OUTSIDE => "Track limits",
             PIT => "Pit surface",
             GAP => "Timing gap",
+            #[cfg(feature = "game")]
+            opening::PARTIAL => "Partial opening lap",
             _ => return None,
         };
         Some(LapIssue {

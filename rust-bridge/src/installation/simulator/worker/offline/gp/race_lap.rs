@@ -9,6 +9,8 @@ pub(super) struct Lap {
     pub(super) finish: Option<Crossing>,
     pub(super) first: Option<Crossing>,
     pub(super) completed: u32,
+    partial: bool,
+    opening_counted: bool,
     valid: u32,
     exit: Exit,
 }
@@ -56,7 +58,7 @@ impl Lap {
         let mut events = [Crossing::default(); 3];
         let mut location = 0;
         let n = world
-            .timing_sample(id, &mut events, &mut location)
+            .session_sample(id, &mut events, &mut location, Some(session))
             .expect("Read the race clock");
         assert!(location <= 2);
         let outside = green_shown && world.outside_race_width(id);
@@ -75,8 +77,29 @@ impl Lap {
                 assert!(frames.is_empty());
             }
         }
+        let partial = world.partial_lap(id);
+        if partial {
+            assert_eq!(start, Some(green));
+            self.partial = true;
+        }
         self.observe(start, green, &events[..n]);
         if let Some(finish) = self.finish {
+            if self.partial && !self.opening_counted {
+                assert_eq!((self.completed, times.laps), (0, 1));
+                self.opening_counted = true;
+                assert_ne!(finish.reason, 1, "A partial lap cannot set a best time");
+                assert_eq!(times.eligible, 0);
+                assert_eq!(times.sectors, 3);
+                assert_eq!(finish.splits.iter().sum::<i64>(), finish.stamp - green);
+                eprintln!(
+                    "Car {id}: opening lap {:?} ms, reason {}, finish {} ms after green",
+                    finish.splits,
+                    finish.reason,
+                    finish.stamp - green
+                );
+                self.finish = None;
+                return;
+            }
             self.record(target);
             if self.completed == target {
                 if let Some((start, end)) = self.exit.longest {
@@ -87,9 +110,10 @@ impl Lap {
                     );
                 }
             }
+            let reported = self.completed + u32::from(self.opening_counted);
             assert_eq!(
                 (times.sectors, times.laps),
-                (3 * self.completed, self.completed),
+                (3 * reported, reported),
                 "Car {id}"
             );
             assert_eq!(times.eligible, self.valid, "Car {id}");
@@ -172,9 +196,16 @@ impl Lap {
             self.sectors = [None; 2];
             self.start = Some(event.stamp);
         }
+        if self.partial && !self.opening_counted && self.finish.is_none() {
+            assert_eq!(
+                current,
+                Some(green),
+                "Opening lap clock reset before the first finish"
+            );
+        }
         // A reset before the first complete lap can start a new attempt.
         // After that lap, only a finish can change the start time.
-        if self.completed > 0 {
+        if self.completed > 0 || self.opening_counted {
             assert_eq!(current, self.start, "Race clock reset between timed laps");
         }
         if self.start != current {
@@ -322,6 +353,17 @@ mod tests {
         lap.observe(Some(160), 0, &next);
         lap.record(3);
         lap.observe(Some(161), 0, &[]);
+    }
+
+    #[test]
+    #[should_panic(expected = "Opening lap clock reset before the first finish")]
+    fn report_a_reset_during_the_opening_lap() {
+        let mut lap = Lap {
+            partial: true,
+            ..Default::default()
+        };
+        lap.observe(Some(100), 100, &[]);
+        lap.observe(None, 100, &[]);
     }
 
     #[test]

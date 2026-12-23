@@ -3,7 +3,7 @@
 use super::*;
 use crate::{
     checkpoint_json::game_json,
-    clock::{support::Support, Clock, Crossing, Sample},
+    clock::{opening::Opening, support::Support, Clock, Crossing, Sample},
     course::{bridge_course, Course, Material},
 };
 use serde_json::Value;
@@ -19,6 +19,7 @@ fn approach_allowed(
     // crossed the timing line during formation.
     clock.eligible_at(tick)
         && clock.lap_start().is_some()
+        && !clock.partial_lap()
         && formation.is_none_or(|f| f.mode == 1 && f.command == 2)
 }
 
@@ -140,6 +141,7 @@ fn checkpoint_gates(
     }
 }
 struct CarTiming {
+    opening: Opening,
     clock: Clock,
     last: Option<u64>,
     support: Support,
@@ -151,6 +153,7 @@ struct CarTiming {
 impl CarTiming {
     fn new(gates: [f64; 3], length: f64) -> Result<Self> {
         Ok(Self {
+            opening: Opening::default(),
             clock: Clock::new(gates, length).ok_or(INVALID)?,
             last: None,
             support: Support::default(),
@@ -168,6 +171,12 @@ pub(super) struct Timing {
     cars: BTreeMap<i32, CarTiming>,
 }
 impl Timing {
+    pub(super) fn set_grid(&mut self, id: i32, slots: &[f64]) -> Result<()> {
+        let timed = self.cars.get_mut(&id).ok_or(INVALID)?;
+        timed.opening = Opening::for_grid(slots, self.gates);
+        Ok(())
+    }
+
     fn new(s: &Simulator, path: &Path) -> Result<Self> {
         let g = &s.g;
         let manager = g.read::<u64>(s.track + 0x80)?;
@@ -213,6 +222,11 @@ impl Simulator {
         self.timing.as_ref()?.cars.get(&id)?.support.first_reset.as_ref()
     }
 
+    #[cfg(test)]
+    pub(super) fn partial_lap(&self, id: i32) -> bool {
+        self.timing.as_ref().unwrap().cars[&id].clock.partial_lap()
+    }
+
     pub(in crate::installation) fn lap_start(&self, id: i32) -> Option<i64> {
         self.timing.as_ref()?.cars.get(&id)?.clock.lap_start()
     }
@@ -252,8 +266,19 @@ impl Simulator {
         out: &mut [Crossing; 3],
         location: &mut u32,
     ) -> Result<usize> {
+        self.session_sample(id, out, location, None)
+    }
+
+    pub(in crate::installation) fn session_sample(
+        &mut self,
+        id: i32,
+        out: &mut [Crossing; 3],
+        location: &mut u32,
+        session: Option<&crate::schedule::Session>,
+    ) -> Result<usize> {
         let timing = self.timing.as_mut().ok_or(INVALID)?;
         let CarTiming {
+            opening,
             clock,
             last,
             support,
@@ -287,6 +312,15 @@ impl Simulator {
                 reason: sample.reason,
                 gap_ms: 0.,
             };
+            if let Some(session) = session {
+                opening.observe(
+                    clock,
+                    s,
+                    session,
+                    self.grid_slots.contains_key(&id),
+                    self.formation,
+                );
+            }
             let n = support.observe(
                 clock,
                 s,

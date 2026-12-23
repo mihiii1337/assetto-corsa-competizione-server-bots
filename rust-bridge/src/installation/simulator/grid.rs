@@ -170,6 +170,8 @@ impl Simulator {
         }
         if self.timing.is_some() {
             check(timing::bridge_simulator_timing_reset(self, id))?;
+            let slots = self.race_grid.as_ref().ok_or(INVALID)?.starting_positions();
+            self.timing.as_mut().ok_or(INVALID)?.set_grid(id, slots)?;
         }
         if let Some(adapter) = &self.adapters {
             adapter.pit_launch(&self.g, id, None)?;

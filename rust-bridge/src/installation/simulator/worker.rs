@@ -884,7 +884,7 @@ fn run(c: Config, data: &Path) -> io::Result<()> {
                 let mut out = [Crossing::default(); 3];
                 let mut location = 0;
                 let count = w
-                    .timing_sample(p.id, &mut out, &mut location)
+                    .session_sample(p.id, &mut out, &mut location, Some(&p.session))
                     .at("lap clock")?;
                 if location > 0 {
                     p.location(location as u8)
