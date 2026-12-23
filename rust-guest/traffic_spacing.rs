@@ -121,8 +121,12 @@ mod tests {
             previous = output;
         }
         assert_eq!(previous, 1.);
-        assert!(apply(-300, 1., true) < 1.);
+        // A fresh request after coasting must not inherit the previous limit.
+        for step in -300..-250 {
+            assert!(apply(step, 1., true) < 1.);
+        }
         assert_eq!(apply(0, 0., true), 0.);
+        assert_eq!(apply(1, 1., true), 1.);
         // More than one step of reduction must remain if a reset fails.
         for step in -300..-295 {
             assert!(apply(step, 1., true) < 1.);

@@ -72,9 +72,9 @@ impl Lift {
     }
 
     /// Outside the section, remove the remaining reduction at the same rate.
-    /// An inactive driver must use reset instead.
+    /// If the driver closes the throttle, do not limit the next acceleration.
     pub fn release(&mut self, input: f32) -> f32 {
-        if !(0.0..=1.0).contains(&input) {
+        if input == 0. || !(0.0..=1.0).contains(&input) {
             self.reset();
             return input;
         }
@@ -288,6 +288,14 @@ mod tests {
         let mut invalid = Lift(1.);
         assert!(invalid.release(f32::NAN).is_nan());
         assert!(!invalid.reducing());
+    }
+    #[test]
+    fn a_closed_throttle_ends_the_release() {
+        let mut lift = Lift(0.75);
+        assert!(lift.release(1.) < 0.26);
+        assert_eq!(lift.release(0.), 0.);
+        assert!(!lift.reducing());
+        assert_eq!(lift.release(1.), 1.);
     }
     #[test]
     fn reset_when_disabled_and_ignore_invalid_data() {
