@@ -196,6 +196,13 @@ impl Lap {
             self.sectors = [None; 2];
             self.start = Some(event.stamp);
         }
+        if self.partial && !self.opening_counted && self.finish.is_none() {
+            assert_eq!(
+                current,
+                Some(green),
+                "Opening lap clock reset before the first finish"
+            );
+        }
         // A reset before the first complete lap can start a new attempt.
         // After that lap, only a finish can change the start time.
         if self.completed > 0 || self.opening_counted {
@@ -346,6 +353,17 @@ mod tests {
         lap.observe(Some(160), 0, &next);
         lap.record(3);
         lap.observe(Some(161), 0, &[]);
+    }
+
+    #[test]
+    #[should_panic(expected = "Opening lap clock reset before the first finish")]
+    fn report_a_reset_during_the_opening_lap() {
+        let mut lap = Lap {
+            partial: true,
+            ..Default::default()
+        };
+        lap.observe(Some(100), 100, &[]);
+        lap.observe(None, 100, &[]);
     }
 
     #[test]

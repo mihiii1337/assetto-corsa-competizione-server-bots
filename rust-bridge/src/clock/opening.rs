@@ -60,6 +60,9 @@ impl Opening {
         }
         self.enabled = false;
         let prev = clock.previous;
+        // The finish can precede the position wrap. Compare distance from
+        // the line so that both observations use the same direction.
+        let distance = |p: f64| (p - clock.gates[2]).rem_euclid(1.0);
         // Require observations on both sides of the same server signal.
         // Never start from a late join, a gap, a reset or an estimated line.
         if before != Some((session.epoch, green))
@@ -71,8 +74,7 @@ impl Opening {
             || !(0.0..10.).contains(&since)
             || relative(prev.time, green) >= 0.
             || !in_first_sector(prev.position, clock.gates)
-            || !(0.0..clock.gates[0]).contains(&sample.position)
-            || sample.position <= prev.position
+            || distance(sample.position) <= distance(prev.position)
         {
             return;
         }
@@ -177,6 +179,35 @@ mod tests {
             assert_eq!(times.last, Some(1000));
             assert_eq!(frames.len(), 114);
             assert_eq!(frames[111], 0);
+        }
+    }
+
+    #[test]
+    fn measure_forward_motion_on_both_sides_of_the_position_wrap() {
+        let s = session(1005.);
+        for (a, b, expected) in [
+            (0.9960, 0.9961, true),
+            (0.9961, 0.9960, false),
+            (0.99999, 0.00001, true),
+            (0.00001, 0.99999, false),
+            (0.00001, 0.00002, true),
+            (0.00002, 0.00001, false),
+            (1., 0., false),
+            (0., 1., false),
+        ] {
+            let mut clock = Clock::new(GATES, 7000.).unwrap();
+            let mut op = Opening::for_grid(&[0.995; 25], GATES);
+            for (i, position) in [(0, a), (1, b)] {
+                let sample = Sample {
+                    position,
+                    ..step(i)
+                };
+                op.observe(&mut clock, sample, &s, true, Some(close()));
+                let n = clock.observe(sample, &mut [Crossing::default(); 3]);
+                assert_eq!(n, 0);
+            }
+            assert_eq!(clock.partial_lap(), expected, "{a} to {b}");
+            assert_eq!(clock.lap_start(), expected.then_some(1005));
         }
     }
 
