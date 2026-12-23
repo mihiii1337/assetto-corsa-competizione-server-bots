@@ -200,6 +200,7 @@ impl PrivateSession {
         let mut waiting = None;
         record.phase = "waiting";
         record.active = peers.len();
+        record.initial_formation_type = peers.first().map(|p| p.formation_type);
         report(json!({"phase":"Waiting for the server clock","connected":peers.len()}));
         while !stop.load(Ordering::Relaxed) {
             // For the last batch, wait before reading the sockets. Otherwise

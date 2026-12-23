@@ -34,6 +34,7 @@ fn car(slot: u8, kind: u8) -> (Peer, Server) {
             udp_port: socket.local_addr().unwrap().port(),
             model: 35,
         },
+        formation_type: 3,
         plan: StartPlan {
             short_green: 100.,
             formation_m: 20.,
@@ -764,6 +765,7 @@ fn keep_fifteen_cars_until_the_result_in_extended_overtime() {
     assert!(record.confirmed());
     let end = serde_json::to_value(record).unwrap();
     assert_eq!(end["reason"], "confirmed-finish");
+    assert_eq!(end["initialFormationType"], 3);
     assert_eq!(end["active"], 15);
     assert_eq!(end["phase"], "ended");
     assert_eq!(end["session"], "race");

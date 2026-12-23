@@ -21,6 +21,14 @@ impl Assignment {
         Self::parse(message, expected_track).map(|(assignment, _)| assignment)
     }
 
+    pub(super) fn read_with_procedure(
+        message: &[u8],
+        expected_track: &str,
+    ) -> Result<(Self, u8), String> {
+        Self::parse(message, expected_track)
+            .map(|(assignment, welcome)| (assignment, welcome.formation_type))
+    }
+
     fn parse(message: &[u8], expected_track: &str) -> Result<(Self, Welcome), String> {
         if message.len() > usize::from(u16::MAX) {
             return Err("The welcome exceeds 65535 bytes.".into());

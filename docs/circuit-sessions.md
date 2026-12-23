@@ -220,6 +220,8 @@ For **Native Engine** in **Server Bots.exe**, open `data/native-stops` next to t
 
 `startedUnixMs` gives the start time in milliseconds since the Unix epoch. `elapsedMs` includes setup. The `last` object gives the session, phase, simulation tick and number of active connections before shutdown. One tick is 2.5 ms.
 
+`last.initialFormationType` gives the start procedure from the server welcome for the first car in the initial group. The value is null if the worker did not enter the clock wait. Zero is a procedure code. Keep this code and the length of the formation separate when you report a start problem.
+
 `heartbeatTimeouts` counts timeouts after a car receives its first UDP heartbeat. If a car receives no initial heartbeat, the worker reports a startup error. This error does not increase the count. A timeout cannot identify where the signal was lost.
 
 For a race, compare `firstDeadlineMs` and `extendedDeadlineMs`. Both use milliseconds from the local race start. A null value means that the worker did not record that deadline. Only a matching result sets `serverResults` to true.
