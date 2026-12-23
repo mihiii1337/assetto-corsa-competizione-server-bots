@@ -2129,8 +2129,13 @@ impl RollingField {
                         // show that the inside car starts to straighten.
                         // Use its full speed for the lead checks. Require
                         // lane entry before the outside car draws level.
+                        // Before full rear clearance, keep enough space
+                        // outside for the next report. Do not count an
+                        // increase in space before it is measured.
                         let fresh_turn = moves_across
-                            && tail_clear
+                            && (tail_clear
+                                || car.margin + opening_side.min(0.) * REPORT_S
+                                    >= super::side::ROOM_M)
                             && inferred
                             && rate > 0.
                             && along <= forward + CROSSING_GAIN_MPS

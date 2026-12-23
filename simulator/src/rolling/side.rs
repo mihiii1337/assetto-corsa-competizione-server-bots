@@ -30,6 +30,12 @@ struct Approach {
 }
 
 impl Approach {
+    fn tight_outside(&self) -> bool {
+        // Do not use the diagonal check at the boundary. Allow for
+        // rounding when projecting the position onto the lane.
+        -self.inside + 1e-9 < self.width + ROOM_M * 0.5
+    }
+
     // Before the outside car reaches the stop gap, the inside car
     // must fall at least one stop gap behind at the current speeds.
     fn opens_gap_before(&self, outside: &Approach, speed: f64, length: f64) -> bool {
@@ -401,7 +407,7 @@ impl RollingField {
                         -outside.inside - outside.width + offset,
                     );
                     let clearance = a.straight_gap(&local, other, heading);
-                    let clearance = if -outside.inside - outside.width < ROOM_M * 0.5 {
+                    let clearance = if outside.tight_outside() {
                         a.corner_gap(&local, other, heading, clearance)
                     } else {
                         clearance
@@ -777,6 +783,24 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn keep_the_straight_check_at_three_centimetres() {
+        let mut outside = Approach {
+            gap: -10.,
+            inside: -2.03,
+            gain: 9.,
+            closing: 0.,
+            width: 2.,
+        };
+        assert!(!outside.tight_outside());
+        outside.inside += 1e-12;
+        assert!(!outside.tight_outside());
+        outside.inside = -2.02999;
+        assert!(outside.tight_outside());
+        outside.inside = -2.03001;
+        assert!(!outside.tight_outside());
     }
 
     #[test]

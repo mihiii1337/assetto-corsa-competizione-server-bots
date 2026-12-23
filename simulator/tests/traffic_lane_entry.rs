@@ -3393,6 +3393,44 @@ fn check_both_corners_after_a_loss_of_the_outside_report() {
 }
 
 #[test]
+fn check_the_outside_gap_when_the_first_turn_report_precedes_rear_clearance() {
+    let course = ClosedCourse::mixed().unwrap();
+    for slot in [1, 2] {
+        for (margin, inside, outside, turn) in [
+            (0.015, 0..0, 675..715, (955, 0.08)),
+            (0.027, 675..715, 0..0, (955, 0.08)),
+            // The gap decreases below 0.06 m before the next report.
+            // The earlier speed request would cause outside contact.
+            (0.014, 0..0, 645..685, (1075, 0.41)),
+        ] {
+            let mut field = AssignedField::new(&course, &[slot, 3, 4]).unwrap();
+            let change = (0.475917, 0.967579, 15.4, 0.822678);
+            let run = simulate_reports(
+                &mut field,
+                slot,
+                153.389855,
+                change,
+                false,
+                Reports {
+                    relay_age_steps: Some(0),
+                    steps: 14 * HZ,
+                    cancel_after_s: Some(1.851777 - change.1),
+                    outside_turn: Some(turn),
+                    missing_partner: inside,
+                    missing_outside: outside,
+                    ..Reports::new(40, Some(1))
+                },
+                Some((25.186949, 2. + margin, 28.920116)),
+            );
+            let case = format!("slot {slot}, margin {margin}, turn {turn:?}");
+            assert_eq!(run.contact_ticks, 0, "{case}, peak {}", run.peak);
+            assert!(run.min_follow_m > 8.5, "{case}, gap {}", run.min_follow_m);
+            assert!(run.peak_steer < 0.25, "{case}, steer {}", run.peak_steer);
+        }
+    }
+}
+
+#[test]
 fn keep_side_space_when_the_inside_car_cancels_its_move() {
     let course = ClosedCourse::mixed().unwrap();
     for slot in [1, 2] {
