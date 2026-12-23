@@ -71,6 +71,7 @@ pub(super) struct Peer {
     send_error: Option<io::Error>,
     pub requested: u16,
     pub car: Assignment,
+    pub formation_type: u8,
     pub plan: StartPlan,
     pub grid: Option<Vec<u8>>,
     pub schedule: Option<(Schedule, Vec<u8>)>,
@@ -192,7 +193,8 @@ impl Peer {
             model: 35,
         };
         let (tcp, udp, welcome) = join.connect_until_stopped(stop)?;
-        let car = Assignment::read(&welcome, &s.track).map_err(io::Error::other)?;
+        let (car, formation_type) =
+            Assignment::read_with_procedure(&welcome, &s.track).map_err(io::Error::other)?;
         check_assignment(&join, car, previous)?;
         let plan = StartPlan::read(&welcome, &s.track, lap_m).map_err(io::Error::other)?;
         tcp.set_nodelay(true)?;
@@ -208,6 +210,7 @@ impl Peer {
             send_error: None,
             requested: number,
             car,
+            formation_type,
             plan,
             grid: None,
             schedule: None,

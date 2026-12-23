@@ -24,6 +24,7 @@ pub struct SessionRecord {
     pub(super) phase: &'static str,
     pub(super) active: usize,
     pub(super) heartbeat_timeouts: u32,
+    pub(super) initial_formation_type: Option<u8>,
     tick: Option<u64>,
     first_deadline_ms: Option<u64>,
     extended_deadline_ms: Option<u64>,
@@ -37,10 +38,26 @@ impl Default for SessionRecord {
             phase: "loading",
             active: 0,
             heartbeat_timeouts: 0,
+            initial_formation_type: None,
             tick: None,
             first_deadline_ms: None,
             extended_deadline_ms: None,
         }
+    }
+}
+
+#[test]
+fn keep_procedure_zero_when_the_session_changes() {
+    let mut record = SessionRecord {
+        initial_formation_type: Some(0),
+        ..Default::default()
+    };
+    for session in ["qualifying", "race"] {
+        record.sample(&serde_json::json!({"session":session}), 1);
+        assert_eq!(
+            serde_json::to_value(&record).unwrap()["initialFormationType"],
+            0
+        );
     }
 }
 
@@ -59,6 +76,7 @@ fn keep_free_text_and_car_details_out_of_the_stop_record() {
     );
     let value = serde_json::to_value(record).unwrap();
     assert!(value["session"].is_null());
+    assert_eq!(value.get("initialFormationType"), Some(&Value::Null));
     assert_eq!(value["phase"], "unknown");
     assert_eq!(value["tick"], 42);
     assert!(!value.to_string().contains("private"));
