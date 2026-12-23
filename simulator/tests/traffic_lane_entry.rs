@@ -3528,6 +3528,10 @@ fn check_the_return_of_the_outside_car_before_the_partner_turns() {
             (3, 630, 2.010, 15.545, 28, (1105, 0.56)),
             (3, 630, 2.011, 15.545, 0, (1105, 0.56)),
             (3, 630, 2.011, 15.545, 28, (1105, 0.56)),
+            // The inside car moves faster. The outside report is
+            // missing for one interval during the first input.
+            (29, 610, 2.011, 15.55, 28, (955, 0.08)),
+            (3, 630, 2.010, 15.55, 28, (1105, 0.56)),
         ] {
             let change = (0.475917, 0.967579, speed, 0.822678);
             let mut field = AssignedField::new(&course, &[slot, 3, 4]).unwrap();
