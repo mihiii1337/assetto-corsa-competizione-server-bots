@@ -26,6 +26,8 @@ pub(crate) struct Cache {
     scene: Scene,
     #[serde(default)]
     pub(crate) approaches: BTreeMap<u8, super::approach::Approaches>,
+    #[serde(rename = "trafficSpacing")]
+    pub(crate) traffic_spacing: Option<super::traffic_spacing::Plan>,
     #[serde(rename = "timingSamples")]
     pub(crate) timing_samples: Option<super::crossings::Measurements>,
     #[serde(rename = "markerSupplement")]
@@ -106,6 +108,7 @@ pub(crate) fn read(
         timing_samples,
         marker_supplement,
         approaches,
+        traffic_spacing,
         ..
     } = serde_json::from_reader(reader).map_err(|_| INVALID)?;
     if identity.version != 1
@@ -136,6 +139,7 @@ pub(crate) fn read(
     }
     Ok(Cache {
         approaches,
+        traffic_spacing,
         identity,
         scene,
         timing_samples,

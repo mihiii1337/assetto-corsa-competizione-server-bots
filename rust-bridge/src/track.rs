@@ -8,6 +8,7 @@ mod line;
 mod meter;
 pub(crate) mod scene;
 mod surface;
+pub(crate) mod traffic_spacing;
 use serde_json::Value as Json;
 use std::{collections::BTreeMap, ffi::c_void, mem::size_of_val, slice};
 

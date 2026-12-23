@@ -3,6 +3,10 @@
 #[allow(dead_code)]
 #[path = "../../rust-guest/approach.rs"]
 mod approach;
+#[cfg(feature = "game")]
+#[allow(dead_code)]
+#[path = "../../rust-guest/spacing.rs"]
+mod spacing;
 #[cfg(any(feature = "game", test))]
 mod clock;
 mod grid;

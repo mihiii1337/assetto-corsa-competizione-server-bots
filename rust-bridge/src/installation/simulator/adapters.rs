@@ -37,6 +37,7 @@ pub(super) struct Adapters {
     field: Module,
     race: Module,
     graph: u64,
+    spacing: Option<f64>,
     // The network provider owns these objects. Retain just the car and body
     // handles so a local join can rebuild both lists before the next step.
     remote: Option<RemoteView>,
@@ -117,7 +118,11 @@ impl Adapters {
             let stride = std::mem::size_of::<crate::approach::Zones>() as u64;
             g.write(race.at("approach_curves")? + stride * id as u64, *reference)?;
         }
+        if let Some((_, windows)) = s.spacing {
+            g.write(race.at("spacing_windows")?, windows)?;
+        }
         let mut adapter = Self {
+            spacing: s.spacing.map(|(length, _)| length),
             field,
             race,
             graph,
@@ -136,14 +141,32 @@ impl Adapters {
             return Err(INVALID);
         }
         g.write(self.graph + 24, [cars as u32, remote as u32])?;
+        let mut active = [[0u64; 2]; 25];
         for i in 0..cars {
             let car = g.read::<u64>(begin + 8 * i)?;
             let shape = g.read::<u64>(car + 0xf10)?;
-            g.write(self.graph + 32 + 8 * i, g.read::<u64>(shape + 8)?)?;
+            let body = g.read::<u64>(shape + 8)?;
+            g.write(self.graph + 32 + 8 * i, body)?;
+            active[i as usize] = [car, body];
+        }
+        if self.spacing.is_some() {
+            // Publish only the active simulation cars. The game driver handles network cars.
+            g.write(self.race.at("spacing_field")?, active)?;
+            g.write(self.race.at("spacing_lift")?, [0f32; 25])?;
         }
         if let Some(view) = &self.remote {
             self.write_view(g, engine, owned, view)?;
             self.contact_epoch = self.contact_epoch.wrapping_add(1);
+        }
+        Ok(())
+    }
+    pub(super) fn spacing_phase(&self, g: &Guest, green: bool) -> Result<()> {
+        if let Some(length) = self.spacing {
+            g.write(self.race.at("spacing_lift")?, [0f32; 25])?;
+            g.write(
+                self.race.at("spacing_length")?,
+                if green { length } else { 0. },
+            )?;
         }
         Ok(())
     }

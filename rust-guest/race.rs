@@ -1,6 +1,8 @@
 //! Freestanding Windows x64 formation adapter for the private single-threaded physics guest.
 #![no_std]
 mod approach;
+mod spacing;
+mod traffic_spacing;
 use core::{mem::MaybeUninit, ptr};
 
 type Controls = unsafe extern "C" fn(*mut u8, *mut u8, f64, *mut u8);
@@ -76,6 +78,14 @@ pub unsafe extern "C" fn race_limited_controls(
     let phase = engine.add(0x21c).cast::<i32>().read_unaligned();
     // A late arrival can leave a box while other cars form the grid.
     let formation = !in_lane && race_limit_kmh > 0. && matches!(phase, 5 | 6);
+    if owned && traffic_spacing::enabled() {
+        traffic_spacing::update(
+            id as usize,
+            car,
+            inputs,
+            !in_lane && !formation && launch <= 0. && race_limit_kmh > 0.,
+        );
+    }
     if !in_lane && !approach && !formation && launch <= 0. {
         return;
     }
