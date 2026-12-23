@@ -10,6 +10,7 @@ use crate::field::MAX_CARS;
 
 // At this speed it takes about two seconds to close the normal side gap.
 const MIN_CLOSING_MPS: f64 = 0.65;
+const CROSSING_GAIN_MPS: f64 = 5.;
 pub(super) const PACE: f64 = TARGET_KMH / 3.6;
 const STRAIGHT_M: f64 = 62.;
 const RESPONSE_S: f64 = 0.2;
@@ -553,6 +554,33 @@ impl OutsideCar {
             && self.can_open_row(lead, forward, STOP_GAP_M, coast)
     }
 
+    // If our partner falls behind quickly, full braking can start
+    // between two reports. Check both ends of a slower outside pass
+    // before braking. Require a full stop gap at the first point.
+    fn opens_while_coasting(&self, lead: f64, speed: f64, forward: f64) -> bool {
+        let coast = speed.min(PACE) - COAST_MARGIN_MPS;
+        if speed < PACE - COAST_MARGIN_MPS
+            || speed <= forward + CROSSING_GAIN_MPS
+            || !(STOP_GAP_M..FAST_PASS_MPS).contains(&(self.speed - PACE))
+            || self.gap >= -STOP_GAP_M
+        {
+            return false;
+        }
+        let time = (-STOP_GAP_M - self.gap) / (self.speed - coast);
+        lead + (coast - forward) * time > STOP_GAP_M
+            && self.can_open_row(lead, forward, STOP_GAP_M, coast)
+    }
+
+    // While we steer away, allow one report interval for the side
+    // gap to open at the current lateral speed. The outside car must
+    // stay more than a stop gap behind for two response intervals.
+    fn room_is_opening(&self, outside: Body, along: f64, across: f64) -> bool {
+        self.margin > 0.
+            && across > 0.
+            && self.gap + (self.speed - along + COAST_MARGIN_MPS) * (2. * RESPONSE_S) < -STOP_GAP_M
+            && room_for_tail(outside, self.speed, self.margin + across * REPORT_S)
+    }
+
     // When the partner turns back towards a parallel heading, its
     // forward speed can increase. Use its full speed to estimate how
     // long we need to get one stop gap ahead. Do not assume that the
@@ -605,12 +633,14 @@ impl OutsideCar {
                 return true;
             }
             // The partner can enter before the outside car draws level.
-            // If the tail cannot clear at formation pace, check again
-            // at the lower speed. In this case, require the actual lead
-            // as well. A forecast alone cannot change the brake input.
+            // The lower speed check needs the actual clearance.
+            // Before the tail clears, a fast crossing also permits
+            // the separate coast check. It cannot cancel a brake.
             let clear = clears_before_braking(length, forward, PACE)
                 || (lead > length + 0.30
-                    && clears_before_braking(length, forward, PACE - COAST_MARGIN_MPS));
+                    && clears_before_braking(length, forward, PACE - COAST_MARGIN_MPS))
+                || (lead <= length + 0.30
+                    && approach_speed.is_some_and(|v| self.opens_while_coasting(lead, v, forward)));
             if self.speed - PACE >= FAST_PASS_MPS || !clear {
                 return false;
             }
@@ -1535,7 +1565,7 @@ impl RollingField {
             crossings[i].behind = (1.0..STOP_GAP_M).contains(&lead)
                 && (0.5..2. * OFFSET_M - 0.1).contains(&lateral)
                 && closing > 0.5
-                && forward + 5. < speed
+                && forward + CROSSING_GAIN_MPS < speed
                 && speed > LANE_SPEED
                 && (self.positions.len() > 1 || {
                     // With only the row partner, allow for the nose at
@@ -2032,16 +2062,22 @@ impl RollingField {
                             || (report.straight_projection
                                 && pos.side_pass == Some(car.number)
                                 && pair_report);
+                        let outside = traffic[1 - report.index];
+                        let room = room_for_tail(outside, car.speed, car.margin);
+                        let opening_side = side * (body.velocity[1] * cos - body.velocity[0] * sin);
+                        let wait_for_room = slow_pass
+                            && !room
+                            && !tail_clear
+                            && crossings[i].behind
+                            && !crossings[i].brake
+                            && brake == 0.
+                            && pair_report
+                            && pos.side_pass == Some(car.number)
+                            && car.room_is_opening(outside, along, opening_side)
+                            && car.opens_while_coasting(lead, along, forward);
                         let approach = moves_across
                             && (brake == 0. || can_recheck)
-                            && (!slow_pass
-                                || (current
-                                    && !inferred
-                                    && room_for_tail(
-                                        traffic[1 - report.index],
-                                        car.speed,
-                                        car.margin,
-                                    )));
+                            && (!slow_pass || (current && !inferred && (room || wait_for_room)));
                         let start = if !(confirmed || moves_across) {
                             None
                         } else if !(lane.straight(progress, sin, cos) || shorter_check()) {
@@ -2093,9 +2129,28 @@ impl RollingField {
                             && moves_across
                             && brake == 0.
                             && car.can_coast(lead, length, along, forward);
-                        if let Some(mut plan) = reserve
-                            .filter(|p| tail_clear || (coast && p.mode == GapMode::EarlyEntry))
+                        // Do not extend this slower pass to a missing
+                        // report. Keep the fast pass coast flag separate.
+                        let prepare = !tail_clear
+                            && crossings[i].behind
+                            && !crossings[i].brake
+                            && brake == 0.
+                            && approach
+                            && pair_report
+                            && start == Some(GapMode::EarlyEntry)
+                            && car.opens_while_coasting(lead, along, forward);
+                        if wait_for_room
+                            && prepare
+                            && reserve.is_some_and(|p| p.mode == GapMode::EarlyEntry)
                         {
+                            // Limit the change in the row request to
+                            // our current speed. Check again on the next
+                            // step. Do not store a new plan until we
+                            // have the actual space for the outside tail.
+                            gap = gap.max(lead + gain * RESPONSE_S);
+                        } else if let Some(mut plan) = reserve.filter(|p| {
+                            tail_clear || ((coast || prepare) && p.mode == GapMode::EarlyEntry)
+                        }) {
                             plan.coast = coast && plan.mode == GapMode::EarlyEntry;
                             gap = plan.target_gap(gap, gain);
                             if parallel && brake == 0. {
@@ -2710,6 +2765,48 @@ mod tests {
         assert!(!entry(4.8 + 0.30, 14.5));
         assert!(entry(5.11, 14.5));
         assert!(!entry(5.11, 14.3));
+    }
+
+    #[test]
+    fn wait_for_side_clearance_only_if_the_outside_car_is_far_enough_behind() {
+        let body = crate::dynamics::Vehicle::default().body();
+        let mut car = OutsideCar {
+            number: 20,
+            speed: PACE + 9.5,
+            gap: -10.,
+            margin: 0.045,
+            offset: 2.045,
+        };
+        assert!(!room_for_tail(body, car.speed, car.margin));
+        assert!(car.room_is_opening(body, PACE, 0.08));
+        assert!(!car.room_is_opening(body, PACE, 0.01));
+        assert!(!car.room_is_opening(body, PACE, -0.08));
+        car.gap = -9.9;
+        assert!(!car.room_is_opening(body, PACE, 0.08));
+    }
+
+    #[test]
+    fn check_the_stop_gap_before_coasting_for_a_fast_crossing() {
+        let mut car = OutsideCar {
+            number: 20,
+            speed: PACE + 9.5,
+            gap: -9.,
+            margin: 0.06,
+            offset: 2.06,
+        };
+        let forward = PACE - 5.1;
+        let check = |car: &OutsideCar, speed| car.enters_first(4.9, forward, 0.4, 0.8, 4.8, speed);
+        assert!(!check(&car, None));
+        assert!(check(&car, Some(PACE)));
+        assert!(!car.opens_while_coasting(4.9, PACE, PACE - 5.));
+        assert!(!car.opens_while_coasting(4.9, PACE - 0.31, 14.));
+        // At a gain of 4.8 m/s the lead reaches 6.37 m with
+        // 3 m to close. With only 2 m to close it reaches 5.88 m.
+        car.gap = -8.;
+        assert!(!check(&car, Some(PACE)));
+        car.gap = -9.;
+        car.speed = PACE + FAST_PASS_MPS;
+        assert!(!car.opens_while_coasting(4.9, PACE, forward));
     }
 
     #[test]

@@ -3258,10 +3258,17 @@ fn keep_the_tail_clear_if_the_inside_car_enters_before_the_pass() {
 fn prepare_for_a_slow_pass_before_the_tail_clears() {
     let course = ClosedCourse::mixed().unwrap();
     for slot in [1, 2] {
-        // The lead at the first brake input is less than 5.10 m.
-        // In the last two cases the outside car disappears for
-        // 100 ms. It starts to turn after it returns to the report.
+        // At 14.4 m/s the inside car falls behind by more than
+        // 5 m/s. A crossing check used to cancel the correction on
+        // the straight. At 14.35 m/s full braking can start before
+        // the next report. Also check a 100 ms gap in the reports.
         for (speed, interval, phase, delay, missing, turn) in [
+            (14.4, 40, 4, 12, 0..0, (955, 0.08)),
+            (14.22, 40, 21, 28, 0..0, (835, 0.08)),
+            (14.25, 40, 21, 28, 0..0, (955, 0.08)),
+            (14.35, 40, 4, 0, 0..0, (835, 0.08)),
+            (14.3, 40, 4, 28, 0..0, (955, 0.08)),
+            (14.4, 4, 1, 28, 645..685, (1075, 0.41)),
             (14.5, 40, 4, 12, 0..0, (955, 0.08)),
             (14.3, 8, 4, 28, 0..0, (835, 0.08)),
             (14.45, 4, 1, 28, 645..685, (1075, 0.41)),

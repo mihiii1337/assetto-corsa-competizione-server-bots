@@ -3,7 +3,7 @@
 
 use super::{
     crossing::{clears_before_braking, turn_clearance, PACE, REPORT_S},
-    Body, RollingField, COAST_MARGIN_MPS, ROW_M, STOP_GAP_M, TARGET_KMH,
+    Body, Clearance, RollingField, COAST_MARGIN_MPS, ROW_M, STOP_GAP_M, TARGET_KMH,
 };
 use crate::driver::{
     room_for_tail, CROSSING_TIME_S, FAST_PASS_MPS, LANE_SPEED, PARALLEL_CLEARANCE_M,
@@ -51,7 +51,16 @@ impl Approach {
     // If the usual check fails, we can still prepare for a slower
     // pass. Start before the tail clears. Allow one report interval
     // to begin the correction, then keep it only for the same car.
-    fn can_prepare_gap(&self, outside: &Approach, speed: f64, length: f64, active: bool) -> bool {
+    // For a fast crossing behind us, use the full gap check below.
+    // The speed plan must check both leads again before coasting.
+    fn can_prepare_gap(
+        &self,
+        outside: &Approach,
+        speed: f64,
+        length: f64,
+        active: bool,
+        crossing: bool,
+    ) -> bool {
         let forward = speed + self.gain;
         let gain = outside.gain + speed - PACE;
         if outside.inside >= 0.
@@ -60,7 +69,7 @@ impl Approach {
             || gain >= FAST_PASS_MPS
             || forward >= LANE_SPEED
             || (!active && self.gap + self.gain * REPORT_S <= -length)
-            || !clears_before_braking(length, forward, PACE - COAST_MARGIN_MPS)
+            || (!crossing && !clears_before_braking(length, forward, PACE - COAST_MARGIN_MPS))
         {
             return false;
         }
@@ -168,8 +177,10 @@ impl RollingField {
         i: usize,
         traffic: &[Body],
         numbers: &[u16],
-        braking: bool,
+        mode: Option<Clearance>,
     ) -> Option<(u16, f64)> {
+        let braking = mode == Some(Clearance::Bend);
+        let crossing = mode == Some(Clearance::CrossingBehind);
         let pos = &self.positions[i];
         let car = &self.field.cars()[i];
         let speed = car.state().speed_mps;
@@ -251,7 +262,7 @@ impl RollingField {
                         continue;
                     }
                     let active = pos.side_pass == Some(numbers[1 - index]);
-                    if a.can_prepare_gap(&outside, speed, length, active) {
+                    if a.can_prepare_gap(&outside, speed, length, active, crossing) {
                         prepare_gap = true;
                         continue;
                     }
@@ -289,6 +300,12 @@ impl RollingField {
             }
             clears_gap = a.gap + PREVIEW_S * a.gain >= STOP_GAP_M;
             pass = Some((number, side * (ROOM_M - margin)));
+        }
+        // Never steer towards a car crossing behind us on the
+        // basis of the outside car alone. Require both reports
+        // and the checks for corner clearance and time to steer.
+        if crossing && !prepare_gap {
+            return None;
         }
         // Use the full steering offset to prepare the gap. Do this
         // after both checks so that report order cannot change it.
@@ -347,23 +364,28 @@ mod tests {
             let beside = at(1., -2.02);
             let inside = at(0., 2.1);
             let front = at(12., 1.);
-            let check = |f: &RollingField, b: Body, n: u16| f.side_room(0, &[b], &[n], false);
+            let check = |f: &RollingField, b: Body, n: u16| f.side_room(0, &[b], &[n], None);
             let (number, target) = check(&field, far, 20).unwrap();
             assert_eq!(number, 20);
             assert!((target - side * 0.04).abs() < 1e-9);
+            // The outside report alone must not cause a correction
+            // towards a car that crosses behind us.
+            assert!(field
+                .side_room(0, &[far], &[20], Some(Clearance::CrossingBehind))
+                .is_none());
             assert!(check(&field, near, 20).is_none());
             assert!(check(&field, beside, 20).is_none());
             field.positions[0].side_pass = Some(20);
             assert!(check(&field, near, 20).is_some());
             assert!(check(&field, beside, 21).is_none());
             assert!(field
-                .side_room(0, &[beside, inside], &[20, 30], false)
+                .side_room(0, &[beside, inside], &[20, 30], None)
                 .is_none());
             assert!(field
-                .side_room(0, &[beside, far], &[20, 21], false)
+                .side_room(0, &[beside, far], &[20, 21], None)
                 .is_none());
             assert!(field
-                .side_room(0, &[front, beside], &[30, 20], false)
+                .side_room(0, &[front, beside], &[30, 20], None)
                 .is_some());
             assert!(check(&field, at(6.1, -2.02), 20).is_none());
             assert!(check(&field, at(1., -2.09), 20).is_none());
@@ -411,10 +433,14 @@ mod tests {
                 ..car
             };
             let far = outside(-12.);
-            assert!(field.side_room(0, &[far], &[20], false).is_some());
-            assert!(field.side_room(0, &[far], &[20], true).is_none());
+            assert!(field.side_room(0, &[far], &[20], None).is_some());
+            assert!(field
+                .side_room(0, &[far], &[20], Some(Clearance::Bend))
+                .is_none());
             field.positions[0].side_pass = Some(20);
-            assert!(field.side_room(0, &[far], &[21], true).is_none());
+            assert!(field
+                .side_room(0, &[far], &[21], Some(Clearance::Bend))
+                .is_none());
             let distant = Body {
                 center: [car.center[0] + 100., car.center[1] + side * 1.8],
                 ..crossing(1.8)
@@ -422,7 +448,7 @@ mod tests {
             let slow_pass = outside(-1.01);
             for other in [distant, crossing(100.), crossing(-1.8)] {
                 assert!(field
-                    .side_room(0, &[slow_pass, other], &[20, 30], true)
+                    .side_room(0, &[slow_pass, other], &[20, 30], Some(Clearance::Bend))
                     .is_some());
             }
             for (gap, offset, hold) in
@@ -430,9 +456,12 @@ mod tests {
             {
                 let a = outside(gap);
                 let b = crossing(offset);
-                let result = field.side_room(0, &[a, b], &[20, 30], true);
+                let result = field.side_room(0, &[a, b], &[20, 30], Some(Clearance::Bend));
                 assert_eq!(result.is_some(), hold);
-                assert_eq!(result, field.side_room(0, &[b, a], &[30, 20], true));
+                assert_eq!(
+                    result,
+                    field.side_room(0, &[b, a], &[30, 20], Some(Clearance::Bend))
+                );
             }
         }
     }
@@ -489,14 +518,18 @@ mod tests {
         };
         // At the current speed the lead reaches 6 m. When we allow
         // for coasting, the lead is less than 6 m.
-        assert!(!inside.can_prepare_gap(&outside, PACE, 4.8, false));
+        assert!(!inside.can_prepare_gap(&outside, PACE, 4.8, false, false));
         outside.gap = -11.;
-        assert!(inside.can_prepare_gap(&outside, PACE, 4.8, false));
+        assert!(inside.can_prepare_gap(&outside, PACE, 4.8, false, false));
         inside.gap = -4.4;
-        assert!(!inside.can_prepare_gap(&outside, PACE, 4.8, false));
-        assert!(inside.can_prepare_gap(&outside, PACE, 4.8, true));
+        assert!(!inside.can_prepare_gap(&outside, PACE, 4.8, false, false));
+        assert!(inside.can_prepare_gap(&outside, PACE, 4.8, true, false));
+        inside.gain = 14.3 - PACE;
+        assert!(!inside.can_prepare_gap(&outside, PACE, 4.8, true, false));
+        assert!(inside.can_prepare_gap(&outside, PACE, 4.8, true, true));
         outside.gain = FAST_PASS_MPS;
-        assert!(!inside.can_prepare_gap(&outside, PACE, 4.8, true));
+        assert!(!inside.can_prepare_gap(&outside, PACE, 4.8, true, true));
+        assert!(!inside.can_prepare_gap(&outside, PACE, 4.8, true, false));
     }
 
     #[test]
@@ -698,12 +731,14 @@ mod tests {
                 ..car
             };
             let outside = at(0., -2.02, 27.);
-            assert!(field.side_room(0, &[outside], &[20], true).is_some());
+            assert!(field
+                .side_room(0, &[outside], &[20], Some(Clearance::Bend))
+                .is_some());
             for speed in 18..=25 {
                 let ahead = at(10., 1.8, f64::from(speed));
                 assert!(
                     field
-                        .side_room(0, &[outside, ahead], &[20, 30], true)
+                        .side_room(0, &[outside, ahead], &[20, 30], Some(Clearance::Bend))
                         .is_some(),
                     "slot {slot} speed {speed}"
                 );

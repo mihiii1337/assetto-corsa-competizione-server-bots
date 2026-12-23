@@ -728,15 +728,13 @@ impl RollingField {
             let clearance = if crossings[i].shift != 0. {
                 crossings[i].shift
             } else if self.schedule.is_some() && !traffic.is_empty() {
-                // Full braking also requests the bend check on a straight.
-                // Keep an existing gap only if that check needs no offset.
+                // A bend correction has priority. On a straight,
+                // check both cars before we prepare a side gap.
                 let mode = crossings[i].bend(brake);
                 let bend = mode.map_or(0., |mode| self.lateral_space(i, traffic, mode));
-                if bend != 0. || mode == Some(Clearance::CrossingBehind) {
+                if bend != 0. {
                     bend
-                } else if let Some((number, offset)) =
-                    self.side_room(i, traffic, numbers, mode == Some(Clearance::Bend))
-                {
+                } else if let Some((number, offset)) = self.side_room(i, traffic, numbers, mode) {
                     passing[i] = Some(number);
                     offset
                 } else {
