@@ -187,6 +187,8 @@ cargo test --locked --manifest-path .\rust-bridge\Cargo.toml --lib --profile rel
 
 The test checks three timed laps for each of the 24 cars. It checks the sector order, the times and the number of valid laps. Each subsequent lap must start at the previous finish time. The test keeps the first lap result for the start check. A stop of 20 seconds before the third finish causes a failure. The log gives each lap result and the number of cars with a valid time. A pass requires at least one valid first lap. Check the count in the log to see if all cars set a valid time.
 
+At the last required finish for each car, the race tests report the longest continuous interval outside the measured track width. The log gives the race number, driver ID, duration in milliseconds and the first and last physics steps. The duration is the time between the first and last samples. The tests sample every 10 ms. If two intervals have the same duration, the log gives the first one. If no two consecutive samples are outside the track, there is no interval to report.
+
 ### Compare two race grids
 
 The `measured_race_lap` and `three_race_laps` tests use slots 1 through 23 and slot 25 by default. To repeat the test with different traffic, set `ACC_BOT_TEST_RACE_GRID`. Supply 24 different slot numbers from 1 to 25 in ascending order of local driver ID. Slot 1 can be empty.

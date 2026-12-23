@@ -16,6 +16,7 @@ pub(super) struct Lap {
 #[derive(Default, Clone, Copy)]
 struct Exit {
     span: Option<(u64, u64)>,
+    longest: Option<(u64, u64)>,
 }
 
 impl Exit {
@@ -30,6 +31,10 @@ impl Exit {
             _ => step,
         };
         self.span = Some((start, step));
+        // Keep the first interval on a tie. One sample alone has no duration.
+        if step - start > self.longest.map_or(0, |(a, b)| b - a) {
+            self.longest = self.span;
+        }
         step - start >= 20 * 400
     }
 }
@@ -73,6 +78,15 @@ impl Lap {
         self.observe(start, green, &events[..n]);
         if let Some(finish) = self.finish {
             self.record(target);
+            if self.completed == target {
+                if let Some((start, end)) = self.exit.longest {
+                    let number = &world.models[&id]["raceNumber"];
+                    let ms = (end - start) / 4 * 10;
+                    eprintln!(
+                        "Car #{number} (ID {id}): longest interval outside the measured track width: {ms} ms, steps {start} to {end}"
+                    );
+                }
+            }
             assert_eq!(
                 (times.sectors, times.laps),
                 (3 * self.completed, self.completed),
@@ -181,6 +195,25 @@ mod tests {
             assert!(!exit.prolonged(step, true));
         }
         assert!(exit.prolonged(8400, true));
+        assert_eq!(exit.longest, Some((400, 8400)));
+    }
+
+    #[test]
+    fn keep_the_longest_continuous_interval_until_the_last_finish() {
+        let mut exit = Exit::default();
+        assert!(!exit.prolonged(4, true));
+        assert_eq!(exit.longest, None);
+        for step in [8, 12, 20, 24, 28] {
+            assert!(!exit.prolonged(step, true));
+        }
+        assert_eq!(exit.longest, Some((4, 12)));
+        assert!(!exit.prolonged(32, false));
+        for step in (36..8036).step_by(4) {
+            assert!(!exit.prolonged(step, true));
+        }
+        assert!(!exit.prolonged(8036, false));
+        assert!(!exit.prolonged(8040, true));
+        assert_eq!(exit.longest, Some((36, 8032)));
     }
 
     #[test]
