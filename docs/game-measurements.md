@@ -159,6 +159,12 @@ Game Engine uses 24 moving cars for its speed check. It then suspends the field 
 - `recorded_circuit_start` repeats the start test with the grid order from the local recording. It matches the race number and the car model. The recording must have a simulated driver on pole. Compare the two tests to find problems that occur only with some grid assignments. The server still assigns the positions in an online session.
 - `measured_circuit_lap` releases one car from box 2. It checks for a pit exit and a valid lap with three sector times within the time limit in the table.
 
+The grid reference and the local simulation can use different clocks. When the driver takes a grid slot, a past control event in the reference can have a time later than the local clock. This can limit the steering response.
+
+To correct this time, set the top-level field `alignGridControlTime` to `true` in the local Game Engine scene. The event time must be at or before the reference time and later than the local time. Only then does the Game Engine subtract the age of the event from the local time. The minimum result is zero. If the field is absent or `false`, the recorded time stays in use. The distance control has a separate setting.
+
+Update the scene hash in the local profile. Test the formation and the first race lap with both the recorded order and a different grid order. Compare contacts and valid laps before you distribute an updated profile. A change in steering during formation can change the gaps between cars after green. The start signal, lap timing rules and pit assignments stay the same.
+
 Use these limits in seconds of simulation time. The single-car and qualifying tests include the lap out of the pits. The race limit starts at green. A car can be past the timing line at green and need nearly two laps to complete a timed lap.
 
 | Circuit | Single car | Qualifying | One race lap after green | Three race laps after green |
@@ -288,9 +294,11 @@ A local Game Engine scene can contain a top-level object named `trafficSpacing`.
 | `lengthM` | Circuit length in metres, from 500 to 50000. |
 | `windows` | One to eight sections in the direction of travel. Do not overlap the sections. |
 | `start`, `end` in each section | Track fractions from 0 to 1. Use a span from 0.01 to 0.08. Do not cross the finish line. |
-| `mode` in each section | Use `braking` before a braking point. Use `returnToLine` where a faster car can pass and return to the line. |
+| `mode` in each section | Use `braking` before a braking point. Use `slowCorner` when the gap decreases too much during braking for a slow corner. Use `returnToLine` where a faster car can pass and return to the line. |
 
-After green, a driver above 162 km/h can reduce the throttle to increase the distance to a car ahead. The control uses the speed difference and a target time of 0.23 seconds. In `returnToLine` mode, the driver must be near the line. The car ahead must be faster and away from the line. A car close behind prevents a new reduction in this mode. The control does not apply the brakes or change the steering.
+After green, a driver above 162 km/h can reduce the throttle to increase the distance to a car ahead. The control uses the speed difference and the time gap. In `braking` and `returnToLine` modes, the target is 0.23 seconds. The distance range is 1 m to less than 22 m. In `slowCorner` mode, the target is 0.46 seconds. The distance range is 1 m to less than 34 m. In `returnToLine` mode, the driver must be near the line. The car ahead must be faster and away from the line. A car close behind prevents a new reduction in this mode. The control does not apply the brakes or change the steering.
+
+Check both the grid order and other start positions before you use a new section. Compare contacts, valid laps and finish times. Earlier versions of the program reject a profile that contains `slowCorner`.
 
 If the driver keeps the throttle open after a section, the remaining reduction decreases by 0.5 percentage points per step. If the driver closes the throttle outside the section, the limit clears. The next acceleration starts without this limit. At 400 steps per second, a full reduction clears in 0.5 seconds. Only a new section can increase the reduction. A pit departure, a roster change or the end of the race clears the limit immediately.
 

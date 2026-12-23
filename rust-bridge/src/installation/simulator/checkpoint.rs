@@ -192,6 +192,52 @@ impl Saved {
         })
     }
 }
+// The race reference and the running session can have different clocks.
+// A control time in the future can limit steering through the formation.
+// Only move a recorded past event that would be in the future on this grid.
+fn control_time(steering: &Json, grid_ms: Option<f64>) -> Result<f64> {
+    let event = f(&steering["controls"]["0x6078"])?;
+    let Some(now) = grid_ms else {
+        return Ok(event);
+    };
+    if !now.is_finite() || now < 0. {
+        return Err(INVALID);
+    }
+    if event <= now {
+        return Ok(event);
+    }
+    let recorded = f(&steering["simulationTime"])?;
+    if event > recorded {
+        return Ok(event);
+    }
+    Ok((now - (recorded - event)).max(0.))
+}
+
+#[test]
+fn keep_the_age_of_a_grid_control_from_a_later_clock() {
+    let sample = serde_json::json!({"simulationTime": 12000., "controls": {"0x6078": 11500.}});
+    assert_eq!(control_time(&sample, Some(9000.)), Ok(8500.));
+    assert_eq!(control_time(&sample, Some(250.)), Ok(0.));
+    assert_eq!(control_time(&sample, Some(11500.)), Ok(11500.));
+    assert_eq!(control_time(&sample, Some(13000.)), Ok(11500.));
+    assert_eq!(control_time(&sample, None), Ok(11500.));
+    assert!(control_time(&sample, Some(f64::NAN)).is_err());
+    assert!(control_time(&sample, Some(-1.)).is_err());
+}
+
+#[test]
+fn do_not_infer_an_event_from_an_unknown_time() {
+    let mut sample = serde_json::json!({"simulationTime": 1000., "controls": {"0x6078": 0.}});
+    assert_eq!(control_time(&sample, Some(500.)), Ok(0.));
+    sample["controls"]["0x6078"] = Json::from(1000.);
+    assert_eq!(control_time(&sample, Some(500.)), Ok(500.));
+    sample["controls"]["0x6078"] = Json::from(1500.);
+    assert_eq!(control_time(&sample, Some(500.)), Ok(1500.));
+    sample["simulationTime"] = Json::Null;
+    assert!(control_time(&sample, Some(500.)).is_err());
+    assert_eq!(control_time(&sample, None), Ok(1500.));
+}
+
 pub(super) struct CarRestore<'a> {
     pub(super) builder: &'a mut WorldBuilder,
     pub(super) engine: u64,
@@ -206,7 +252,10 @@ impl CarRestore<'_> {
         header: &mut serde_json::Map<String, Json>,
         sample: &Json,
         progress: f64,
+        grid_ms: Option<f64>,
     ) -> Result<()> {
+        let steering = &sample["steeringReference"];
+        let control_ms = control_time(steering, grid_ms)?;
         let g = Guest::new(self.builder.g.vm, GAME)?;
         let ignition = &saved["drivetrain"];
         let values = numbers(
@@ -260,7 +309,6 @@ impl CarRestore<'_> {
                 &mut result,
             ))?;
         }
-        let steering = &sample["steeringReference"];
         let reference = &steering["driver"];
         let op = &sample["driverFields"];
         let [vx, vy, vz] = numbers(&saved["body"]["velocity"], ["x", "y", "z"])?;
@@ -286,7 +334,7 @@ impl CarRestore<'_> {
             g.vm, GAME, car, driver, self.track, &state,
         ))?;
         g.write(car + 0x68, f(&steering["controls"]["0x68"])? as f32)?;
-        g.write(car + 0x6078, f(&steering["controls"]["0x6078"])?)?;
+        g.write(car + 0x6078, control_ms)?;
         Ok(())
     }
 }
@@ -330,7 +378,7 @@ impl Simulator {
                 track: self.track,
                 scratch: &mut self.restore_scratch,
             }
-            .apply((car, driver), &saved, &mut header, sample, progress)?;
+            .apply((car, driver), &saved, &mut header, sample, progress, None)?;
             let steering = &sample["steeringReference"];
             if pits.is_some() {
                 self.g.write(car + 0x1182, 0u8)?;
@@ -417,6 +465,7 @@ impl Simulator {
             &mut physical.header()?,
             sample,
             progress,
+            None,
         )?;
         self.g.write(car + 0x1182, 0u8)?;
         self.g.call(0x347f320, &[car, 4], &[], &[])?;
@@ -471,7 +520,9 @@ impl Simulator {
         self.tick = tick;
         let scheduled = tick % 12 == 6;
         self.events.step(scheduled, |state, limit| {
-            check(crate::events::bridge_events_clear(self.g.vm, GAME, state, limit))
+            check(crate::events::bridge_events_clear(
+                self.g.vm, GAME, state, limit,
+            ))
         })?;
         if scheduled {
             if let Some(backend) = &self.adapters {

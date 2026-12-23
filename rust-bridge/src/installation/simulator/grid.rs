@@ -110,11 +110,13 @@ impl Simulator {
         Ok(())
     }
     pub(in crate::installation) fn place_on_grid(&mut self, id: i32, slot: usize) -> Result<()> {
-        if self.epoch.is_none()
-            || self
-                .grid_slots
-                .iter()
-                .any(|(&other, &used)| other != id && used == slot)
+        // The guest clock can stop while all cars are inactive.
+        // Use the same clock as the next physics step.
+        let grid_ms = self.epoch.ok_or(INVALID)? + self.tick as f64 * 2.5;
+        if self
+            .grid_slots
+            .iter()
+            .any(|(&other, &used)| other != id && used == slot)
         {
             return Err(INVALID);
         }
@@ -151,6 +153,7 @@ impl Simulator {
             &mut header,
             start.sample,
             start.progress,
+            self.align_grid_control_time.then_some(grid_ms),
         )?;
         check(bridge_vehicle_start_command(self.g.vm, GAME, car, 0))?;
         self.g.write(self.engine + 0x220, session)?;

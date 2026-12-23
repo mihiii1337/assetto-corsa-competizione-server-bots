@@ -3,6 +3,7 @@
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Mode {
     Braking,
+    SlowCorner,
     ReturnToLine,
 }
 
@@ -47,6 +48,8 @@ pub fn select(windows: &Windows, position: f32) -> Option<Window> {
                 Mode::Braking
             } else if kind == 2. {
                 Mode::ReturnToLine
+            } else if kind == 3. {
+                Mode::SlowCorner
             } else {
                 return None;
             };
@@ -106,6 +109,9 @@ impl Lift {
         }
         let mut demand = 0.0_f64;
         let merge = zone.mode == Mode::ReturnToLine;
+        let slow = zone.mode == Mode::SlowCorner;
+        let horizon = if slow { 34. } else { 22. };
+        let seconds = if slow { 0.46 } else { 0.23 };
         if car.speed > 45. && (!merge || car.offset.abs() <= 1.5) {
             for other in others {
                 if !other.valid() {
@@ -125,11 +131,11 @@ impl Lift {
                     demand = 0.;
                     break;
                 }
-                if !(1.0..22.).contains(&gap) {
+                if !(1.0..horizon).contains(&gap) {
                     continue;
                 }
                 let closing = car.speed - other.speed;
-                let desired = 0.23 * car.speed;
+                let desired = seconds * car.speed;
                 if merge && (other.offset.abs() < 2.5 || closing >= 0. || gap > desired) {
                     continue;
                 }
@@ -172,6 +178,39 @@ mod tests {
             1.,
         )
     }
+    #[test]
+    fn reserve_more_space_only_on_the_approach_to_a_slow_corner() {
+        let ahead = car(21., 52., 0.);
+        assert_eq!(once(Mode::Braking, &[ahead]), 1.);
+        assert!(once(Mode::SlowCorner, &[ahead]) < 1.);
+        // At 52 m/s the target gap is 23.92 m.
+        assert!(once(Mode::SlowCorner, &[car(23., 52., 0.)]) < 1.);
+        assert_eq!(once(Mode::SlowCorner, &[car(24., 52., 0.)]), 1.);
+        assert!(once(Mode::SlowCorner, &[car(31., 46., 0.)]) < 1.);
+        assert_eq!(once(Mode::SlowCorner, &[car(35., 46., 0.)]), 1.);
+        assert_eq!(once(Mode::SlowCorner, &[car(-5., 52., 0.)]), 1.);
+    }
+
+    #[test]
+    fn keep_the_speed_threshold_and_the_driver_request_at_slow_corners() {
+        let mut lift = Lift::NEW;
+        let mut apply = |speed, request| {
+            lift.limit(
+                window(Mode::SlowCorner),
+                5000.,
+                car(0., speed, 0.),
+                [car(8., 44., 0.)].into_iter(),
+                request,
+            )
+        };
+        assert_eq!(apply(45., 1.), 1.);
+        assert_eq!(apply(55., 1.), 0.995);
+        assert_eq!(apply(55., 0.25), 0.25);
+        assert_eq!(apply(55., 0.), 0.);
+        assert_eq!(lift.release(0.), 0.);
+        assert!(!lift.reducing());
+    }
+
     #[test]
     fn let_the_faster_driver_pass() {
         assert!(once(Mode::ReturnToLine, &[car(5., 53., -4.)]) < 1.);
