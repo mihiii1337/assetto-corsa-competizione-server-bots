@@ -290,9 +290,11 @@ A local Game Engine scene can contain a top-level object named `trafficSpacing`.
 | `lengthM` | Circuit length in metres, from 500 to 50000. |
 | `windows` | One to eight sections in the direction of travel. Do not overlap the sections. |
 | `start`, `end` in each section | Track fractions from 0 to 1. Use a span from 0.01 to 0.08. Do not cross the finish line. |
-| `mode` in each section | Use `braking` before a braking point. Use `returnToLine` where a faster car can pass and return to the line. |
+| `mode` in each section | Use `braking` before a braking point. Use `slowCorner` when the gap decreases too much during braking for a slow corner. Use `returnToLine` where a faster car can pass and return to the line. |
 
-After green, a driver above 162 km/h can reduce the throttle to increase the distance to a car ahead. The control uses the speed difference and a target time of 0.23 seconds. In `returnToLine` mode, the driver must be near the line. The car ahead must be faster and away from the line. A car close behind prevents a new reduction in this mode. The control does not apply the brakes or change the steering.
+After green, a driver above 162 km/h can reduce the throttle to increase the distance to a car ahead. The control uses the speed difference and the time gap. In `braking` and `returnToLine` modes, the target is 0.23 seconds. The distance range is 1 m to less than 22 m. In `slowCorner` mode, the target is 0.46 seconds. The distance range is 1 m to less than 34 m. In `returnToLine` mode, the driver must be near the line. The car ahead must be faster and away from the line. A car close behind prevents a new reduction in this mode. The control does not apply the brakes or change the steering.
+
+Check both the grid order and other start positions before you use a new section. Compare contacts, valid laps and finish times. Earlier versions of the program reject a profile that contains `slowCorner`.
 
 If the driver keeps the throttle open after a section, the remaining reduction decreases by 0.5 percentage points per step. If the driver closes the throttle outside the section, the limit clears. The next acceleration starts without this limit. At 400 steps per second, a full reduction clears in 0.5 seconds. Only a new section can increase the reduction. A pit departure, a roster change or the end of the race clears the limit immediately.
 

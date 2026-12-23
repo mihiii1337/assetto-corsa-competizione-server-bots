@@ -25,6 +25,7 @@ struct Section {
 #[serde(rename_all = "camelCase")]
 enum Mode {
     Braking,
+    SlowCorner,
     ReturnToLine,
 }
 
@@ -51,6 +52,7 @@ impl Plan {
                 end,
                 match mode {
                     Mode::Braking => 1.,
+                    Mode::SlowCorner => 3.,
                     Mode::ReturnToLine => 2.,
                 },
             ];
@@ -90,6 +92,19 @@ mod tests {
             assert!(select(&table, pos).is_none());
         }
     }
+    #[test]
+    fn use_the_slow_corner_mode_only_in_the_selected_section() {
+        let mut p = plan();
+        p["windows"][1]["mode"] = json!("slowCorner");
+        let table = read(p).unwrap();
+        assert_eq!(select(&table, 0.2).unwrap().mode, Behavior::ReturnToLine);
+        assert_eq!(select(&table, 0.7).unwrap().mode, Behavior::SlowCorner);
+        assert!(select(&table, 0.76).is_none());
+        let mut unknown = table;
+        unknown[1][2] = 4.;
+        assert!(select(&unknown, 0.75).is_none());
+    }
+
     #[test]
     fn reject_invalid_sections() {
         for (key, value) in [
