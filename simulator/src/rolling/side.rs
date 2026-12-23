@@ -318,13 +318,24 @@ impl Approach {
         } else {
             PREVIEW_S
         };
+        self.side_clearance(local, other, heading, time, 0.)
+    }
+
+    fn side_clearance(
+        &self,
+        local: &Body,
+        other: &Body,
+        heading: f64,
+        time: f64,
+        local_swing: f64,
+    ) -> bool {
         let swing = other.half_length.hypot(other.half_width) * other.yaw_rate.abs() * time;
         // Allow for the present angle of both cars. Keep at least two
         // steering offsets between the corners during the correction.
         let across = heading + std::f64::consts::FRAC_PI_2;
         let corners = local.extent_along(across) + other.extent_along(across);
         let required = (self.width + 0.30).max(corners + 2. * ROOM_M);
-        self.inside - self.closing * time > required + swing
+        self.inside - self.closing.max(0.) * time > required + swing + local_swing
     }
 
     // Use the range of the bend check. A distant car or a car moving
@@ -418,7 +429,13 @@ impl RollingField {
             || !lane.straight_for(progress, sin, cos, speed * STEER_S)
             || partner.gap >= 0.
             || partner.gain >= 0.
-            || partner.inside - partner.closing.max(0.) * remaining <= partner.width + 0.30
+            || !partner.side_clearance(
+                &local,
+                other,
+                heading,
+                remaining,
+                local.half_length.hypot(local.half_width) * local.yaw_rate.abs() * remaining,
+            )
         {
             return None;
         }
@@ -745,51 +762,82 @@ mod tests {
     fn keep_the_offset_for_one_report_only_for_the_same_cars() {
         let line = [[0., 0.], [500., 0.]];
         let road = Road::new(&line, 6.).unwrap();
-        let mut field = RollingField::new(&[1], &line, 120., &road).unwrap();
-        for _ in 0..3 * HZ {
-            field.step(Phase::Formation).unwrap();
+        for (slot, side) in [(1, -1.), (2, 1.)] {
+            let mut field = RollingField::new(&[slot], &line, 120., &road).unwrap();
+            for _ in 0..3 * HZ {
+                field.step(Phase::Formation).unwrap();
+            }
+            let now = field.samples()[0].tick;
+            let interval = (REPORT_S * f64::from(HZ)) as u64;
+            let id = Recovery {
+                inside: (13, 4),
+                outside: (17, 7),
+                last: now - interval,
+            };
+            let same = [id.outside, id.inside];
+            assert!(id.matches(&same, now + 1));
+            assert!(!id.matches(&same, now + 2));
+            assert!(!id.matches(&same, id.last));
+            assert!(!id.matches(&[(13, 5), id.outside], now));
+            assert!(!id.matches(&[id.inside, (17, 8)], now));
+            let car = field.field.cars()[0].body();
+            let partner = Body {
+                center: [car.center[0] - 2., car.center[1] + side * 3.],
+                velocity: [car.velocity[0] - 3., -side * 0.8],
+                ..car
+            };
+            field.positions[0].recovery = Some(id);
+            field.relay_sources = vec![id.inside];
+            let (offset, saved) = field.hold_offset(0, &[partner]).unwrap();
+            assert!(offset.abs() < PARALLEL);
+            assert_eq!(saved, id);
+            assert!(field
+                .hold_offset(
+                    0,
+                    &[Body {
+                        velocity: car.velocity,
+                        ..partner
+                    }]
+                )
+                .is_none());
+            field.relay_sources = vec![(13, 5)];
+            assert!(field.hold_offset(0, &[partner]).is_none());
+            field.relay_sources = vec![id.inside];
+            field.positions[0].recovery = Some(Recovery {
+                last: id.last - 1,
+                ..id
+            });
+            assert!(field.hold_offset(0, &[partner]).is_none());
+
+            // The centres have enough space. An angled front corner or
+            // a turn during the missing report can close the side gap.
+            field.positions[0].recovery = Some(Recovery {
+                last: now - 1,
+                ..id
+            });
+            let near = Body {
+                center: [car.center[0] - 3.9, car.center[1] + side * 2.395],
+                velocity: [car.velocity[0] - 3.86, -side * 0.8],
+                ..partner
+            };
+            assert!(field.hold_offset(0, &[near]).is_some());
+            for hazard in [
+                Body {
+                    yaw: -side * 0.134,
+                    ..near
+                },
+                Body {
+                    yaw: -side * 0.16,
+                    ..near
+                },
+                Body {
+                    yaw_rate: -side * 0.1,
+                    ..near
+                },
+            ] {
+                assert!(field.hold_offset(0, &[hazard]).is_none());
+            }
         }
-        let now = field.samples()[0].tick;
-        let interval = (REPORT_S * f64::from(HZ)) as u64;
-        let id = Recovery {
-            inside: (13, 4),
-            outside: (17, 7),
-            last: now - interval,
-        };
-        let same = [id.outside, id.inside];
-        assert!(id.matches(&same, now + 1));
-        assert!(!id.matches(&same, now + 2));
-        assert!(!id.matches(&same, id.last));
-        assert!(!id.matches(&[(13, 5), id.outside], now));
-        assert!(!id.matches(&[id.inside, (17, 8)], now));
-        let car = field.field.cars()[0].body();
-        let partner = Body {
-            center: [car.center[0] - 2., car.center[1] - 3.],
-            velocity: [car.velocity[0] - 3., 0.8],
-            ..car
-        };
-        field.positions[0].recovery = Some(id);
-        field.relay_sources = vec![id.inside];
-        let (offset, saved) = field.hold_offset(0, &[partner]).unwrap();
-        assert!(offset.abs() < PARALLEL);
-        assert_eq!(saved, id);
-        assert!(field
-            .hold_offset(
-                0,
-                &[Body {
-                    velocity: car.velocity,
-                    ..partner
-                }]
-            )
-            .is_none());
-        field.relay_sources = vec![(13, 5)];
-        assert!(field.hold_offset(0, &[partner]).is_none());
-        field.relay_sources = vec![id.inside];
-        field.positions[0].recovery = Some(Recovery {
-            last: id.last - 1,
-            ..id
-        });
-        assert!(field.hold_offset(0, &[partner]).is_none());
     }
 
     #[test]
