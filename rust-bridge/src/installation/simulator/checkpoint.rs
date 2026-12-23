@@ -229,6 +229,8 @@ fn keep_the_age_of_a_grid_control_from_a_later_clock() {
 fn do_not_infer_an_event_from_an_unknown_time() {
     let mut sample = serde_json::json!({"simulationTime": 1000., "controls": {"0x6078": 0.}});
     assert_eq!(control_time(&sample, Some(500.)), Ok(0.));
+    sample["controls"]["0x6078"] = Json::from(1000.);
+    assert_eq!(control_time(&sample, Some(500.)), Ok(500.));
     sample["controls"]["0x6078"] = Json::from(1500.);
     assert_eq!(control_time(&sample, Some(500.)), Ok(1500.));
     sample["simulationTime"] = Json::Null;

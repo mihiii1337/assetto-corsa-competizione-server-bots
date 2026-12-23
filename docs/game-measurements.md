@@ -161,7 +161,7 @@ Game Engine uses 24 moving cars for its speed check. It then suspends the field 
 
 The grid reference and the local simulation can use different clocks. When the driver takes a grid slot, a past control event in the reference can have a time later than the local clock. This can limit the steering response.
 
-To correct this time, set the top-level field `alignGridControlTime` to `true` in the local Game Engine scene. The Game Engine subtracts the age of the event from the local time only if the event was in the past on the reference clock and is in the future on the local clock. The minimum result is zero. If the field is absent or `false`, the recorded time stays in use. The distance control has a separate setting.
+To correct this time, set the top-level field `alignGridControlTime` to `true` in the local Game Engine scene. The event time must be at or before the reference time and later than the local time. Only then does the Game Engine subtract the age of the event from the local time. The minimum result is zero. If the field is absent or `false`, the recorded time stays in use. The distance control has a separate setting.
 
 Update the scene hash in the local profile. Test the formation and the first race lap with both the recorded order and a different grid order. Compare contacts and valid laps before you distribute an updated profile. A change in steering during formation can change the gaps between cars after green. The start signal, lap timing rules and pit assignments stay the same.
 
