@@ -592,6 +592,31 @@ mod tests {
     }
 
     #[test]
+    fn follow_a_slow_start_in_the_other_lane_of_a_staggered_row() {
+        let course = oval()
+            .with_short_green(0.)
+            .unwrap()
+            .with_staggered_short_grid();
+        let row = AssignedField::short_at(&course, &[3, 4], 0, 150.).unwrap();
+        let mut local = AssignedField::short_at(&course, &[4], 0, 150.).unwrap();
+        local.await_green();
+        let mut front = crate::dynamics::Vehicle::default().body();
+        front.center = row.cars()[0].motion.center;
+        front.yaw = row.cars()[0].motion.yaw_rad;
+        front.velocity = [0.3, 0.];
+        let start = local.cars()[0].station_m;
+        for tick in 0..12 * HZ {
+            let cars = local
+                .step_with_numbered_traffic(Phase::Formation, &[front], &[3])
+                .unwrap();
+            front.center[0] += 0.3 / f64::from(HZ);
+            let gap = front.center[0] - cars[0].motion.center[0];
+            assert!((1.0..5.0).contains(&gap), "Step {tick}, gap {gap}");
+        }
+        assert!(local.cars()[0].station_m > start + 2.);
+    }
+
+    #[test]
     fn a_late_green_time_keeps_the_other_rows_in_view() {
         let course = oval();
         for short in [false, true] {

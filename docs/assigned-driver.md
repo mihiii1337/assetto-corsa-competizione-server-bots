@@ -819,7 +819,11 @@ In a bend the driver can move its steering target 0.8 m towards the outside when
 
 With a single local car, this move requires exactly one observed car in the same row. The local car must lead by at least half its length. The driver checks whether the rear of the local car can clear the other car before the sides meet. The check includes the angle of the nose of the other car.
 
-On a straight, the driver does not slow down to stay beside the other car in its row. In a bend, the two lanes have different lengths. The driver corrects the difference in progress if the other car follows its lane. It checks for obstacles and traffic in both cases. Missing or late reports can cause gaps.
+On a straight with a paired grid, the driver does not slow down to stay beside the other car in its row. In a bend, the two lanes have different lengths. The driver corrects the difference in progress if the other car follows its lane. It checks for obstacles and traffic in both cases. Missing or late reports can cause gaps.
+
+On a staggered grid, the second car in each row starts 3 m behind the first car. If the first local driver has the second position in a row, the group limits its speed to keep this gap. The check needs a current report from the other car near its assigned lane. The group can follow a car that moves slowly. It does not use a forward speed of 0.05 m/s or less to follow that car.
+
+If the other car stays on its grid position, the group waits up to one second after release. It continues to wait if the car directly ahead in the same lane also stays on its grid position. The usual traffic checks still apply.
 
 For a partial grid with `formationM`, the driver checks the other cars and keeps the rows together. It does not adjust the pace for a delayed signal.
 

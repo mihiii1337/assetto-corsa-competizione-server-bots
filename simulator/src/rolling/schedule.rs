@@ -311,7 +311,7 @@ impl Schedule {
             if let Some(front) = staggered_front {
                 let aligned = error < 0.5 && (car.yaw - heading).cos() > 0.98;
                 let on_grid = (s + row + offset - self.pole_m).abs() < 0.5;
-                if aligned && on_grid && speed < 0.5 {
+                if aligned && on_grid && speed <= SPEED_NOISE_MPS {
                     if partner.slot == front {
                         waiting = true;
                     } else if partner.slot + 1 == front {
@@ -320,8 +320,8 @@ impl Schedule {
                 }
                 if partner.slot == front
                     && aligned
-                    && forward >= 0.5
-                    && (car.velocity[1] * cos - car.velocity[0] * sin).abs() < 1.
+                    && forward > SPEED_NOISE_MPS
+                    && (car.velocity[1] * cos - car.velocity[0] * sin).abs() < forward.min(1.)
                 {
                     pace = pace.min(forward + (s + row - station) / 0.6);
                 }
