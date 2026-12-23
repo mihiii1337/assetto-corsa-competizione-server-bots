@@ -301,8 +301,17 @@ Find the local race number in `raceFormation.cars`. Use `displayNumberByRaceNumb
 | `placedSlot` | Slot that the simulator used to place the car. The first slot is 1. This value does not track the position of a moving car. |
 | `greenMs` | Start signal time from a valid race schedule for this car. |
 | `lapStartMs` | Current lap start on the local clock for a car with a placement. This value can change at the next crossing. |
+| `firstRaceLap` | Local crossing times for the first race lap in the send queue. See the procedure below. |
 
 A null value means that the field is unavailable. The two slots can differ during a grid change. Compare successive reports. Use `raceFormation.clockMs` for the simulation time in milliseconds. The local lap start can occur before the start signal. The server supplies the official lap count.
+
+### Check the first race lap
+
+1. Save a report during the race, after the first lap. The application clears the data when the session resets.
+2. Read `firstRaceLap` for each car. This field is null until the application puts the first sector in the send queue. A new first sector replaces an incomplete lap. A completed first lap stays in the report even if the time is invalid for a best lap.
+3. Compare `startMs` with `greenMs`. The application uses the local lap start that was available at the first sector. If the start is null, do not estimate it from the sector time.
+4. Compare `sectorOneMs`, `sectorTwoMs` and `finishMs` with the server log for the same car. These values are crossing times in milliseconds on the simulation clock. Subtract consecutive crossing times to get durations.
+5. Check the first lap in the server results. A time in the local send queue does not confirm that the server received it.
 
 ## Check before you claim support
 
