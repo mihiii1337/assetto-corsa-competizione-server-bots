@@ -1,7 +1,7 @@
 //! Allow space for the tail of a fast car before it turns away.
 //! This correction changes only the steering target on a straight.
 
-use super::{Body, RollingField, STOP_GAP_M, TARGET_KMH};
+use super::{crossing::turn_clearance, Body, RollingField, ROW_M, STOP_GAP_M, TARGET_KMH};
 use crate::driver::{CROSSING_TIME_S, PARALLEL_CLEARANCE_M};
 
 const ROOM_M: f64 = 0.06;
@@ -18,6 +18,49 @@ struct Approach {
 }
 
 impl Approach {
+    // Before the outside car reaches the stop gap, the inside car
+    // must fall at least one stop gap behind at the current speeds.
+    fn opens_gap_before(&self, outside: &Approach, speed: f64) -> bool {
+        if outside.gain <= 2. || outside.inside >= 0. {
+            return false;
+        }
+        let time = (-STOP_GAP_M - outside.gap).max(0.) / outside.gain;
+        // At formation pace, let the normal controller handle a pass
+        // that leaves a full row behind us when the cars draw level.
+        let delta = TARGET_KMH / 3.6 - speed;
+        let gain_at_pace = outside.gain - delta;
+        if gain_at_pace <= 2. {
+            return false;
+        }
+        let level = (-outside.gap).max(0.) / gain_at_pace;
+        self.gap + self.gain * time < -STOP_GAP_M && self.gap + (self.gain - delta) * level > -ROW_M
+    }
+
+    // A slower car can move towards the lane as it falls behind.
+    // Check the side gap until the two cars can turn without contact.
+    // Use the full preview if they do not separate in that time.
+    fn clears_behind(&self, local: &Body, other: &Body, heading: f64) -> bool {
+        if self.gap >= 0. || self.inside <= 0. || self.gain > 0. || self.closing <= PARALLEL {
+            return false;
+        }
+        let remaining = self.gap + turn_clearance(local, other);
+        if remaining < 0. {
+            return true;
+        }
+        let time = if self.gain < 0. {
+            (remaining / -self.gain).min(PREVIEW_S)
+        } else {
+            PREVIEW_S
+        };
+        let swing = other.half_length.hypot(other.half_width) * other.yaw_rate.abs() * time;
+        // Allow for the present angle of both cars. Keep at least two
+        // steering offsets between the corners during the correction.
+        let across = heading + std::f64::consts::FRAC_PI_2;
+        let corners = local.extent_along(across) + other.extent_along(across);
+        let required = (self.width + 0.30).max(corners + 2. * ROOM_M);
+        self.inside - self.closing * time > required + swing
+    }
+
     // Use the range of the bend check. A distant car or a car moving
     // away from the lane must not cancel the gap during full braking.
     fn crosses_ahead(&self, speed: f64, other: &Body) -> bool {
@@ -123,7 +166,7 @@ impl RollingField {
         let mut pass = None;
         let mut crossing_ahead = false;
         let mut clears_gap = false;
-        for (other, &number) in traffic.iter().zip(numbers) {
+        for (index, (other, &number)) in traffic.iter().zip(numbers).enumerate() {
             let a = relative(other);
             let margin = -a.inside - a.width;
             if !(0.0..ROOM_M).contains(&margin)
@@ -148,6 +191,24 @@ impl RollingField {
                     && a.inside > 0.
                     && a.closing >= -PARALLEL
                     && a.gap + a.gain.max(0.) * PREVIEW_S < -STOP_GAP_M
+                {
+                    continue;
+                }
+                if traffic.len() == 2
+                    && speed + a.gain > 0.
+                    && self.relay_sources.len() == 2
+                    && self.relay_sources.iter().all(|(n, _)| numbers.contains(n))
+                    && self
+                        .schedule
+                        .as_ref()
+                        .and_then(|plan| plan.partner_report(self.samples()[i].slot))
+                        .is_some_and(|report| {
+                            report.index == index
+                                && (pos.side_pass == Some(numbers[1 - index])
+                                    || (report.measured && report.entry_turn.rate_rps == 0.))
+                        })
+                    && a.opens_gap_before(&relative(&traffic[1 - index]), speed)
+                    && a.clears_behind(&car.body(), other, heading)
                 {
                     continue;
                 }
@@ -313,6 +374,65 @@ mod tests {
                 assert_eq!(result, field.side_room(0, &[b, a], &[30, 20], true));
             }
         }
+    }
+
+    #[test]
+    fn require_the_rear_gap_by_the_time_the_pass_starts() {
+        let mut inside = Approach {
+            gap: -4.,
+            gain: -4.,
+            closing: 0.5,
+            width: 2.,
+            inside: 3.,
+        };
+        let mut outside = Approach {
+            gap: -11.,
+            gain: 10.,
+            closing: 0.,
+            width: 2.,
+            inside: -2.02,
+        };
+        assert!(!inside.opens_gap_before(&outside, TARGET_KMH / 3.6));
+        inside.gap = -4.01;
+        assert!(inside.opens_gap_before(&outside, TARGET_KMH / 3.6));
+        inside.gap = -5.;
+        assert!(!inside.opens_gap_before(&outside, TARGET_KMH / 3.6));
+        outside.gap = -5.;
+        assert!(!inside.opens_gap_before(&outside, TARGET_KMH / 3.6));
+        inside.gap = -6.01;
+        assert!(inside.opens_gap_before(&outside, TARGET_KMH / 3.6));
+        outside.inside = 2.02;
+        assert!(!inside.opens_gap_before(&outside, TARGET_KMH / 3.6));
+    }
+
+    #[test]
+    fn check_the_corners_until_the_slower_car_falls_behind() {
+        let body = crate::dynamics::Vehicle::default().body();
+        let mut a = Approach {
+            gap: -4.5,
+            inside: 2.56,
+            gain: -4.,
+            closing: 1.,
+            width: 2.,
+        };
+        // The centres reach 5.5 m of separation in 0.25 s.
+        assert!(a.clears_behind(&body, &body, 0.));
+        a.inside = 2.54;
+        assert!(!a.clears_behind(&body, &body, 0.));
+        a.inside = 2.56;
+        let mut other = body;
+        other.yaw = 0.2;
+        assert!(!a.clears_behind(&body, &other, 0.));
+        other.yaw = 0.;
+        other.yaw_rate = -0.1;
+        assert!(!a.clears_behind(&body, &other, 0.));
+        for gain in [-0.1, 0., 1.] {
+            a.gain = gain;
+            assert!(!a.clears_behind(&body, &body, 0.));
+        }
+        a.gain = -4.;
+        a.gap = 1.;
+        assert!(!a.clears_behind(&body, &body, 0.));
     }
 
     #[test]

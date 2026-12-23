@@ -3169,6 +3169,9 @@ fn leave_room_for_the_outside_tail_as_the_partner_closes_the_rear_gap() {
         let sooner = (1068, 0.41);
         let earliest = (1056, 0.41);
         for (age, clearance, turn) in [
+            (12, 0.017161, (1005, 0.41)),
+            (12, 0.017161, (920, 0.41)),
+            (12, 0.001, (835, 0.08)),
             (0, 0.015, earliest),
             (12, 0.015, earliest),
             (20, 0.015, earliest),
@@ -3210,6 +3213,37 @@ fn leave_room_for_the_outside_tail_as_the_partner_closes_the_rear_gap() {
             // turn can move the rear corner towards the other car in the row.
             assert!(run.peak_steer < 0.25, "{case}, steering {}", run.peak_steer);
             assert!(run.min_follow_m > 8.5, "{case}");
+        }
+    }
+}
+
+#[test]
+fn keep_the_lead_when_the_rear_gap_opens_between_relay_reports() {
+    let course = ClosedCourse::mixed().unwrap();
+    let change = (0.475917, 0.967579, 15.1, 0.822678);
+    // Reports arrive every 100 ms with 70 ms of transport delay.
+    // The first turn is a control case with room to clear the tail.
+    for slot in [1, 2] {
+        for start in [835, 955] {
+            let mut field = AssignedField::new(&course, &[slot, 3, 4]).unwrap();
+            let run = simulate_reports(
+                &mut field,
+                slot,
+                153.389855,
+                change,
+                false,
+                Reports {
+                    relay_age_steps: Some(28),
+                    steps: 14 * HZ,
+                    cancel_after_s: Some(1.851777 - change.1),
+                    outside_turn: Some((start, 0.08)),
+                    ..Reports::new(40, Some(4))
+                },
+                Some((25.186949, 2.017161, 28.920116)),
+            );
+            let case = format!("slot {slot}, turn at {start}");
+            assert_eq!(run.contact_ticks, 0, "{case}, peak {}", run.peak);
+            assert!(run.min_follow_m > 8.5, "{case}, gap {}", run.min_follow_m);
         }
     }
 }

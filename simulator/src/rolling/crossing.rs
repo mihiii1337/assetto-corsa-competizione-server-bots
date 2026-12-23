@@ -146,6 +146,12 @@ pub(super) struct RearReserve {
 }
 
 impl RearReserve {
+    // An early entry can start from two parallel relay reports.
+    // Keep the rear gap if the same outside car then turns away.
+    fn allow_relay_turn(&self) -> bool {
+        self.mode.is_relay() || (self.mode == GapMode::EarlyEntry && self.server_ids.is_some())
+    }
+
     // A missing report can preserve the speed limit. It cannot
     // supply a missing position for a steering correction.
     pub(super) fn relay_pair(&self, numbers: &[u16]) -> Option<(u16, u16)> {
@@ -266,7 +272,7 @@ fn minimum_lead(
 }
 
 // The radius from each centre to the farthest corner allows any heading.
-fn turn_clearance(driver: &Body, partner: &Body) -> f64 {
+pub(super) fn turn_clearance(driver: &Body, partner: &Body) -> f64 {
     let radius = |car: &Body| car.half_length.hypot(car.half_width);
     radius(driver) + radius(partner) + 0.30
 }
@@ -347,7 +353,7 @@ impl OutsideCar {
     }
 
     fn turning_away(
-        mode: GapMode,
+        allow_relay_turn: bool,
         body: &Body,
         other: &Body,
         number: u16,
@@ -358,10 +364,9 @@ impl OutsideCar {
         // Check the heading and velocity independently. A car can slide.
         let (across, along) = (other.yaw - heading).sin_cos();
         let outward = side * (other.velocity[0] * sin - other.velocity[1] * cos);
-        // A relay has no measured rate. Only continue a reserve
-        // that started with a relay estimate. Both directions must
-        // be outside the tolerance for a parallel car.
-        let relay = mode.is_relay()
+        // A relay has no measured rate. Both directions must be
+        // outside the tolerance for a parallel car.
+        let relay = allow_relay_turn
             && other.yaw_rate == 0.
             && across.abs() > 1e-6
             && outward > PARALLEL_MPS;
@@ -1621,7 +1626,7 @@ impl RollingField {
                         return None;
                     }
                     OutsideCar::turning_away(
-                        GapMode::RelayEntry,
+                        true,
                         &body,
                         &traffic[index],
                         pair.outside,
@@ -2011,13 +2016,17 @@ impl RollingField {
                             forward,
                             space,
                             closing,
-                            // A slower pass needs a new report without
-                            // a partner turn. Leave room for the outside
-                            // tail if that car turns between reports.
+                            // The gap can open between reports. During a
+                            // correction for the same car, use a straight
+                            // projection for less than 100 ms after receipt.
                             (moves_across
                                 && brake == 0.
                                 && (car.speed - PACE >= FAST_PASS_MPS
-                                    || (report.measured
+                                    || ((report.measured
+                                        || (report.straight_projection
+                                            && pos.side_pass == Some(car.number)
+                                            && source(car.number).is_some()
+                                            && source(numbers[report.index]).is_some()))
                                         && !inferred
                                         && room_for_tail(
                                             traffic[1 - report.index],
@@ -2084,7 +2093,7 @@ impl RollingField {
                         // separate from the clearance and brake checks.
                         let outside = 1 - report.index;
                         let turning = OutsideCar::turning_away(
-                            old.mode,
+                            old.allow_relay_turn(),
                             &body,
                             &traffic[outside],
                             numbers[outside],
@@ -2687,6 +2696,16 @@ mod tests {
             coast: false,
             until: 180,
         };
+        let mut early = RearReserve {
+            mode: GapMode::EarlyEntry,
+            ..plan
+        };
+        assert!(!early.allow_relay_turn());
+        early.record_sources(&[(10, 1), (20, 2)]);
+        assert!(early.allow_relay_turn());
+        assert!(early.same_sources(&[(20, 2), (10, 1)]));
+        assert!(!early.same_sources(&[(10, 1), (20, 3)]));
+        assert!(!early.same_sources(&[(10, 3), (20, 2)]));
         for side in [-1., 1.] {
             let mut other = Body {
                 center: [body.center[0] - 3., body.center[1] - side * 2.065],
@@ -2695,9 +2714,8 @@ mod tests {
                 yaw_rate: -side * 0.12,
                 ..body
             };
-            let turn = |car: &Body| {
-                OutsideCar::turning_away(GapMode::FullRow, &body, car, 20, side, 0., (0., 1.))
-            };
+            let turn =
+                |car: &Body| OutsideCar::turning_away(false, &body, car, 20, side, 0., (0., 1.));
             let mut car = turn(&other).unwrap();
             let next = plan.during_turn(&car, 10, 110).unwrap();
             assert_eq!(next.matched_speed, None);
@@ -2719,9 +2737,8 @@ mod tests {
             other.yaw *= -1.;
             other.yaw_rate = 0.;
             assert!(turn(&other).is_none());
-            let relay = |car: &Body| {
-                OutsideCar::turning_away(GapMode::RelayEntry, &body, car, 20, side, 0., (0., 1.))
-            };
+            let relay =
+                |car: &Body| OutsideCar::turning_away(true, &body, car, 20, side, 0., (0., 1.));
             assert!(relay(&other).is_some());
             assert!(relay(&Body { yaw: 0., ..other }).is_none());
             assert!(relay(&Body {
