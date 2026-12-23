@@ -2689,6 +2689,7 @@ fn partner_overlap(
 #[derive(Default)]
 struct CrossingResult {
     peak: f64,
+    peak_steer: f64,
     min_follow_m: f64,
     max_split_m: f64,
     brakes: Vec<u32>,
@@ -3168,7 +3169,10 @@ fn leave_room_for_the_outside_tail_as_the_partner_closes_the_rear_gap() {
         let sooner = (1068, 0.41);
         let earliest = (1056, 0.41);
         for (age, clearance, turn) in [
+            (0, 0.015, earliest),
+            (12, 0.015, earliest),
             (20, 0.015, earliest),
+            (28, 0.015, earliest),
             (0, 0.015, sooner),
             (12, 0.015, sooner),
             (20, 0.015, sooner),
@@ -3201,14 +3205,10 @@ fn leave_room_for_the_outside_tail_as_the_partner_closes_the_rear_gap() {
                 Some((25.186949, 2. + clearance, 28.920116)),
             );
             let case = format!("slot {slot}, age {age}, clearance {clearance}, turn {turn:?}");
-            if turn == earliest {
-                // This turn starts 30 ms sooner. Previously the bodies
-                // overlapped by 14.45 mm and touched for 35 steps.
-                assert!(run.peak < 0.010, "{case}, peak {}", run.peak);
-                assert!(run.contact_ticks <= 30, "{case}");
-            } else {
-                assert_eq!(run.contact_ticks, 0, "{case}");
-            }
+            assert_eq!(run.contact_ticks, 0, "{case}, peak {}", run.peak);
+            // Check the control input as well as the separation. A large
+            // turn can move the rear corner towards the other car in the row.
+            assert!(run.peak_steer < 0.25, "{case}, steering {}", run.peak_steer);
             assert!(run.min_follow_m > 8.5, "{case}");
         }
     }
@@ -3591,6 +3591,7 @@ fn simulate_reports(
         }
         .unwrap();
         let local = cars[index];
+        result.peak_steer = result.peak_steer.max(local.controls.steer.abs());
         if let Some(j) = follower {
             let station = cars[j].station_m;
             result.min_follow_m = result.min_follow_m.min(local.station_m - station);
