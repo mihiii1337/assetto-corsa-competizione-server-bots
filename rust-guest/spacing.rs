@@ -62,8 +62,28 @@ pub struct Lift(f32);
 
 impl Lift {
     pub const NEW: Self = Self(0.);
+    const STEP: f32 = 0.005;
+
+    pub fn reducing(self) -> bool {
+        self.0 > 0.
+    }
     pub fn reset(&mut self) {
         *self = Self::NEW;
+    }
+
+    /// Outside the section, remove the remaining reduction at the same rate.
+    /// An inactive driver must use reset instead.
+    pub fn release(&mut self, input: f32) -> f32 {
+        if !(0.0..=1.0).contains(&input) {
+            self.reset();
+            return input;
+        }
+        self.0 = (self.0 - Self::STEP).max(0.);
+        // Subtraction in f32 can leave a small remainder after 200 steps.
+        if self.0 < 0.000001 {
+            self.reset();
+        }
+        input.min(1. - self.0)
     }
 
     /// Call once per 400 Hz step. The caller must disable this control
@@ -119,8 +139,8 @@ impl Lift {
         }
         let fade = ((zone.end - car.position) / 0.003).clamp(0., 1.);
         self.0 = (demand as f32 * fade)
-            .max(self.0 - 0.005)
-            .min(self.0 + 0.005);
+            .max(self.0 - Self::STEP)
+            .min(self.0 + Self::STEP);
         input.min(1. - self.0)
     }
 }
@@ -255,6 +275,19 @@ mod tests {
             ),
             0.2
         );
+    }
+    #[test]
+    fn release_a_full_reduction_in_half_a_second() {
+        let mut lift = Lift(1.);
+        for i in 1..=200 {
+            let input: f32 = if (40..100).contains(&i) { 0.1 } else { 1. };
+            let expected = input.min(i as f32 * Lift::STEP);
+            assert!((lift.release(input) - expected).abs() < 0.000001);
+            assert_eq!(lift.reducing(), i < 200);
+        }
+        let mut invalid = Lift(1.);
+        assert!(invalid.release(f32::NAN).is_nan());
+        assert!(!invalid.reducing());
     }
     #[test]
     fn reset_when_disabled_and_ignore_invalid_data() {
