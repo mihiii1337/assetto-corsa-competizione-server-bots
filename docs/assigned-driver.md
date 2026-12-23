@@ -653,6 +653,15 @@ When the rear gap is active, the driver can move the steering target by up to 0.
 - The outside car must be more than 6 m behind at the start. After 0.1 s at the current relative speed, the calculated distance between the bumpers must be more than 0.12 m.
 - The driver checks for 2 s of straight road before the first input. To continue the correction for the same pair, it checks for 1.5 s of straight road. The speed limits and brake checks still apply.
 
+With two cars in a relay report, the driver can also make space before the outside car draws level. The inside car must move towards the lane from behind. It must not gain on the local car. To start this steering correction, the driver needs a new report with a zero turn rate for the inside car.
+
+- Use the current speeds along the road. When the outside car is 6 m behind the local car, the inside car must be more than 6 m behind the local car.
+- Repeat the calculation at formation speed. If the inside car will be at least 9 m behind when the outside car draws level, use the usual steering checks.
+- Check the side gap for up to 0.5 s. Stop this check when the distance along the road exceeds the sum of the two corner radii plus 0.30 m. Each radius is the distance from the centre of a car to its farthest corner.
+- Allow for the angle of both cars and the turn rate of the inside car. Keep more than 0.30 m between the sides at parallel headings and more than 0.12 m between the projected corners.
+
+If the outside car turns away after an early lane entry, the driver can keep the extra distance to the car behind. With no measured turn rate, the heading and velocity must both point away from the lane. The server IDs must still identify the same pair.
+
 For a slower outside pass, the driver can also make a short correction near the end of the pass. Both race numbers and both server IDs must agree with the previous step. The outside car must first move parallel to the road. The road must stay straight to the front corner of the outside car when the gap reaches 6 m at a local speed of 16.5 m/s. Use the heading of each car to calculate the distance from its centre to its farthest corner along the road. Its speed must exceed the formation limit by more than 2 m/s and less than 10 m/s.
 
 - The outside car must have less than 0.05 m of side clearance from the local car at the lane centre. Its tail must be past the centre of the local car. At the current speeds, the gap between the centres must reach 6 m within 0.2 s.
@@ -732,7 +741,8 @@ The outside car can draw level before the local driver can get a 9 m lead over t
 At the formation speed limit, calculate the time for the outside car to go from level to 6 m ahead.
 
 - If the time is 0.6 s or less, check the current speed of the local car. If it is more than 0.3 m/s below the limit, the local car must gain on the other car in the row and get at least 9 m ahead without acceleration.
-- If the time is more than 0.6 s, start the correction only with a new measurement. There must be no indication of a turn by the other car in the row. Keep enough side clearance for the rear of the outside car to move towards the local car if it starts to turn away. The outside car must reach 6 m ahead within 2 s from its current position at the formation speed limit.
+- If the time is more than 0.6 s, use a new measurement. There must be no indication of a turn by the other car in the row. Keep enough side clearance for the rear of the outside car to move towards the local car if it starts to turn away. The outside car must reach 6 m ahead within 2 s from its current position at the formation speed limit.
+- The necessary gap can open between measurements. If the driver already makes space for the same outside car, it can use a projected position for this speed check. Both relay IDs must be available. The last measurement of the other car in the row must show zero turn rate and no hard braking. Stop the projection 100 ms after receipt or when the car is absent from a report.
 - For this slower pass, subtract 0.3 m/s from the lower of the current forward speed and the formation speed limit. At this speed, the local car must gain on the other car in the row. That car must enter the lane before the outside car draws level. The local car must have a lead of more than 6 m at entry and at least 9 m when the outside car is 6 m ahead.
 
 For a fast outside pass, the driver can prepare to coast before it has the usual 0.30 m of clearance behind the car. To calculate clearance, subtract the sum of the two half-lengths from the distance between the car centres along the road. This clearance must be positive. The calculation does not include the effect of heading on the position of the corners. The driver calculates the lead again at 0.3 m/s below its current speed. It must have more than 0.30 m of clearance when the outside car is 6 m behind. It must have at least 9 m of lead when the outside car is 6 m ahead.

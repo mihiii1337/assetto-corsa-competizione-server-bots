@@ -78,6 +78,11 @@ impl Partner {
             measured: !matches!(step, TrafficStep::Projected),
             entry_turn,
             recent_turn: self.recent_turn(),
+            straight_projection: matches!(step, TrafficStep::Projected)
+                && self
+                    .last_speed
+                    .as_ref()
+                    .is_some_and(|m| m.entry_turn.rate_rps == 0. && !m.hard_braking),
         }
     }
 
@@ -136,6 +141,7 @@ pub(super) struct Report {
     // A projected step can use the direction and delay of the last
     // measurement to check clearance. It cannot confirm a new turn.
     pub recent_turn: Option<super::EntryTurn>,
+    pub straight_projection: bool,
 }
 
 pub(super) struct Schedule {
@@ -504,6 +510,29 @@ mod tests {
             recent_speed: None,
             missing_steps: 0,
         }
+    }
+
+    #[test]
+    fn expire_the_straight_projection_on_a_turn_a_gap_or_after_100_ms() {
+        let mut car = partner();
+        let mut turn = super::super::EntryTurn::default();
+        let relay =
+            |car: &mut Partner, turn| car.report(0, 15., TrafficStep::Relay(&[15.], &[turn]));
+        let project = |car: &mut Partner| {
+            car.report(0, 15., TrafficStep::Projected)
+                .straight_projection
+        };
+        assert!(!relay(&mut car, turn).straight_projection);
+        for _ in 1..HZ / 10 {
+            assert!(project(&mut car));
+        }
+        assert!(!project(&mut car));
+        relay(&mut car, turn);
+        car.miss_step();
+        assert!(!project(&mut car));
+        turn.rate_rps = 0.1;
+        relay(&mut car, turn);
+        assert!(!project(&mut car));
     }
 
     #[test]
