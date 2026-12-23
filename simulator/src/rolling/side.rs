@@ -1,8 +1,13 @@
 //! Allow space for the tail of a fast car before it turns away.
 //! This correction changes only the steering target on a straight.
 
-use super::{crossing::turn_clearance, Body, RollingField, ROW_M, STOP_GAP_M, TARGET_KMH};
-use crate::driver::{CROSSING_TIME_S, PARALLEL_CLEARANCE_M};
+use super::{
+    crossing::{clears_before_braking, turn_clearance},
+    Body, RollingField, ROW_M, STOP_GAP_M, TARGET_KMH,
+};
+use crate::driver::{
+    room_for_tail, CROSSING_TIME_S, FAST_PASS_MPS, LANE_SPEED, PARALLEL_CLEARANCE_M,
+};
 
 const ROOM_M: f64 = 0.06;
 const STEER_S: f64 = 0.30;
@@ -20,20 +25,27 @@ struct Approach {
 impl Approach {
     // Before the outside car reaches the stop gap, the inside car
     // must fall at least one stop gap behind at the current speeds.
-    fn opens_gap_before(&self, outside: &Approach, speed: f64) -> bool {
+    fn opens_gap_before(&self, outside: &Approach, speed: f64, length: f64) -> bool {
         if outside.gain <= 2. || outside.inside >= 0. {
             return false;
         }
         let time = (-STOP_GAP_M - outside.gap).max(0.) / outside.gain;
-        // At formation pace, let the normal controller handle a pass
-        // that leaves a full row behind us when the cars draw level.
+        if self.gap + self.gain * time >= -STOP_GAP_M {
+            return false;
+        }
         let delta = TARGET_KMH / 3.6 - speed;
         let gain_at_pace = outside.gain - delta;
         if gain_at_pace <= 2. {
             return false;
         }
         let level = (-outside.gap).max(0.) / gain_at_pace;
-        self.gap + self.gain * time < -STOP_GAP_M && self.gap + (self.gain - delta) * level > -ROW_M
+        // For a slower pass, the inside car can enter before we
+        // have the full row. Use the same check as the speed plan.
+        let forward = speed + self.gain;
+        self.gap + (self.gain - delta) * level > -ROW_M
+            || (gain_at_pace < FAST_PASS_MPS
+                && forward < LANE_SPEED
+                && clears_before_braking(length, forward))
     }
 
     // A slower car can move towards the lane as it falls behind.
@@ -207,7 +219,11 @@ impl RollingField {
                                 && (pos.side_pass == Some(numbers[1 - index])
                                     || (report.measured && report.entry_turn.rate_rps == 0.))
                         })
-                    && a.opens_gap_before(&relative(&traffic[1 - index]), speed)
+                    && a.opens_gap_before(
+                        &relative(&traffic[1 - index]),
+                        speed,
+                        car.body().half_length + other.half_length,
+                    )
                     && a.clears_behind(&car.body(), other, heading)
                 {
                     continue;
@@ -226,7 +242,21 @@ impl RollingField {
             let room = pair.is_some_and(|(_, outside)| outside == number)
                 && a.gap < -STOP_GAP_M
                 && a.gap + 0.1 * a.gain < -car.body().half_length - other.half_length - 2. * ROOM_M;
-            if pass.is_some() || ((braking || (late && !room)) && pos.side_pass != Some(number)) {
+            // Both cars must be visible again. For an early entry
+            // use the current side gap, not the old steering target.
+            // The outside nose must stay behind our centre for 100 ms.
+            let resume = pair.is_some_and(|(_, outside)| outside == number)
+                && pos.rear_reserve.is_some_and(|v| v.early_entry())
+                && a.gap + 0.1 * a.gain < -other.half_length
+                && speed + a.gain - TARGET_KMH / 3.6 < FAST_PASS_MPS
+                && {
+                    let [cx, cy] = car.body().center;
+                    let offset = side * ((cy - y) * cos - (cx - x) * sin);
+                    room_for_tail(*other, speed + a.gain, margin + offset)
+                };
+            if pass.is_some()
+                || ((braking || (late && !room && !resume)) && pos.side_pass != Some(number))
+            {
                 return None;
             }
             clears_gap = a.gap + PREVIEW_S * a.gain >= STOP_GAP_M;
@@ -392,17 +422,22 @@ mod tests {
             width: 2.,
             inside: -2.02,
         };
-        assert!(!inside.opens_gap_before(&outside, TARGET_KMH / 3.6));
+        assert!(!inside.opens_gap_before(&outside, TARGET_KMH / 3.6, 4.8));
         inside.gap = -4.01;
-        assert!(inside.opens_gap_before(&outside, TARGET_KMH / 3.6));
+        assert!(inside.opens_gap_before(&outside, TARGET_KMH / 3.6, 4.8));
         inside.gap = -5.;
-        assert!(!inside.opens_gap_before(&outside, TARGET_KMH / 3.6));
+        assert!(!inside.opens_gap_before(&outside, TARGET_KMH / 3.6, 4.8));
+        // A slower pass can leave the full row later. The same
+        // manoeuvre with a longer body would leave too little room.
+        outside.gain = 9.5;
+        assert!(inside.opens_gap_before(&outside, TARGET_KMH / 3.6, 4.8));
+        assert!(!inside.opens_gap_before(&outside, TARGET_KMH / 3.6, 5.));
         outside.gap = -5.;
-        assert!(!inside.opens_gap_before(&outside, TARGET_KMH / 3.6));
+        assert!(!inside.opens_gap_before(&outside, TARGET_KMH / 3.6, 4.8));
         inside.gap = -6.01;
-        assert!(inside.opens_gap_before(&outside, TARGET_KMH / 3.6));
+        assert!(inside.opens_gap_before(&outside, TARGET_KMH / 3.6, 4.8));
         outside.inside = 2.02;
-        assert!(!inside.opens_gap_before(&outside, TARGET_KMH / 3.6));
+        assert!(!inside.opens_gap_before(&outside, TARGET_KMH / 3.6, 4.8));
     }
 
     #[test]
