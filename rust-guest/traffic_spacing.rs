@@ -123,7 +123,10 @@ mod tests {
         assert_eq!(previous, 1.);
         assert!(apply(-300, 1., true) < 1.);
         assert_eq!(apply(0, 0., true), 0.);
-        assert!(apply(-300, 1., true) < 1.);
+        // More than one step of reduction must remain if a reset fails.
+        for step in -300..-295 {
+            assert!(apply(step, 1., true) < 1.);
+        }
         assert_eq!(apply(0, 1., false), 1.);
         assert_eq!(apply(1, 1., true), 1.);
         assert!(apply(-300, 1., true) < 1.);
@@ -132,6 +135,10 @@ mod tests {
             spacing_field[0] = [0; 2];
         }
         assert_eq!(apply(0, 1., true), 1.);
+        unsafe {
+            spacing_field[0] = [a as u64, bodies[0].as_ptr() as u64];
+        }
+        assert_eq!(apply(1, 1., true), 1.);
         unsafe {
             spacing_field = [[0; 2]; 25];
             spacing_windows = [[0.; 3]; spacing::COUNT];
