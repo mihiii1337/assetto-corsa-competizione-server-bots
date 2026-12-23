@@ -159,6 +159,8 @@ Game Engine uses 24 moving cars for its speed check. It then suspends the field 
 - `recorded_circuit_start` repeats the start test with the grid order from the local recording. It matches the race number and the car model. The recording must have a simulated driver on pole. Compare the two tests to find problems that occur only with some grid assignments. The server still assigns the positions in an online session.
 - `measured_circuit_lap` releases one car from box 2. It checks for a pit exit and a valid lap with three sector times within the time limit in the table.
 
+The grid reference and the local simulation can use different clocks. When the driver takes a grid slot, a past control event in the reference can have a time later than the local clock. This can limit the steering response. In this case, the Game Engine subtracts the age of the event from the local time. The minimum result is zero. This calculation does not change the start signal, lap timing rules or pit assignments.
+
 Use these limits in seconds of simulation time. The single-car and qualifying tests include the lap out of the pits. The race limit starts at green. A car can be past the timing line at green and need nearly two laps to complete a timed lap.
 
 | Circuit | Single car | Qualifying | One race lap after green | Three race laps after green |
