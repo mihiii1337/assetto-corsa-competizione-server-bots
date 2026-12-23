@@ -3484,6 +3484,68 @@ mod tests {
     }
 
     #[test]
+    fn do_not_continue_the_side_offset_for_a_replacement_partner() {
+        use crate::rolling::{EntryTurn, TrafficStep};
+        for (new_ids, omit, keep) in [
+            ([12, 17], false, true),
+            ([13, 17], false, false),
+            ([12, 18], false, false),
+            ([12, 17], true, true),
+            ([13, 17], true, false),
+        ] {
+            let reports = |ids: [u16; 2]| {
+                ids.map(|server_id| EntryTurn {
+                    server_id,
+                    ..EntryTurn::default()
+                })
+            };
+            let (mut field, mut partner) = straight_with_a_rear_row(320.);
+            let [x, y] = field.samples()[0].center;
+            let mut outside = Body {
+                center: [x - 11., y + 2.017],
+                velocity: [28.92, 0.],
+                ..Vehicle::default().body()
+            };
+            partner.center = [x - 3.7, y - 2.7];
+            partner.velocity = [15.2, 0.82];
+            partner.yaw = 0.82_f64.atan2(15.2);
+            field.form_commands(
+                &[0.; 3],
+                &[partner, outside],
+                &[2, 200],
+                TrafficStep::Relay(&[], &reports([12, 17])),
+            );
+            assert_eq!(field.positions[0].side_pass, Some(200));
+            if omit {
+                field.form_commands(
+                    &[0.; 3],
+                    &[outside],
+                    &[200],
+                    TrafficStep::Relay(&[], &reports([12, 17])[1..]),
+                );
+                assert_eq!(field.positions[0].side_partner, Some((2, 12)));
+            }
+            partner.center = [x - 5.18, y - 2.30];
+            partner.velocity = [15.1, 0.8];
+            partner.yaw = 0.8_f64.atan2(15.1);
+            outside.center = [x - 6.5, y + 2.05];
+            outside.velocity = [29., 0.];
+            field.form_commands(
+                &[0.; 3],
+                &[partner, outside],
+                &[2, 200],
+                TrafficStep::Relay(&[], &reports(new_ids)),
+            );
+            assert!(field.positions[0].rear_reserve.is_some());
+            assert_eq!(
+                field.positions[0].side_pass,
+                keep.then_some(200),
+                "{new_ids:?}, omitted {omit}"
+            );
+        }
+    }
+
+    #[test]
     fn keep_speed_for_one_report_only_with_the_same_outside_car() {
         use crate::rolling::{EntryTurn, TrafficStep};
         let ids = [12, 17].map(|server_id| EntryTurn {

@@ -217,6 +217,23 @@ impl Approach {
         gap.min(local.extent_along(heading) + ROOM_M + forward + along)
     }
 
+    // Keep the offset if the inside car falls behind during the pass.
+    // Subtract one steering offset on each axis and allow for speed
+    // loss through the next report. Use both full corner radii.
+    fn separates(&self, local: &Body, other: &Body) -> bool {
+        let gain = -self.gain - COAST_MARGIN_MPS;
+        let along = -self.gap - ROOM_M - COAST_MARGIN_MPS * REPORT_S;
+        let lateral = self.inside - ROOM_M;
+        // At constant relative velocity the squared distance is convex.
+        // Its derivative must already be positive at the reduced gaps.
+        self.gap < -local.half_length - other.half_length
+            && gain > 0.
+            && lateral > 0.
+            && self.closing >= -PARALLEL
+            && along.hypot(lateral) > turn_clearance(local, other)
+            && gain * along > self.closing * lateral
+    }
+
     // A slower car can move towards the lane as it falls behind.
     // Check the side gap until the two cars can turn without contact.
     // Use the full preview if they do not separate in that time.
@@ -382,6 +399,20 @@ impl RollingField {
                     && a.closing >= -PARALLEL
                     && a.gap + a.gain.max(0.) * PREVIEW_S < -STOP_GAP_M
                 {
+                    continue;
+                }
+                // Both cars must still be in the same relay pair. Do not
+                // start a correction or override a brake correction here.
+                if !braking
+                    && !crossing
+                    && pos.side_pair_tick.is_some()
+                    && pair.is_some_and(|(partner, outside)| {
+                        partner == number && pos.side_pass == Some(outside)
+                    })
+                    && a.separates(&car.body(), other)
+                {
+                    prepare_gap = true;
+                    pair_tick = pos.side_pair_tick;
                     continue;
                 }
                 // Keep the steering offset during an existing pass if
@@ -1000,6 +1031,43 @@ mod tests {
         assert!(!check(&outside, 0.065, -0.06));
         outside.gap = -STOP_GAP_M - REPORT_S * outside.gain;
         assert!(!check(&outside, ROOM_M, 0.1));
+    }
+
+    #[test]
+    fn keep_the_offset_only_if_the_two_corner_circles_separate() {
+        let body = crate::dynamics::Vehicle::default().body();
+        let mut a = Approach {
+            gap: -5.18,
+            inside: 2.30,
+            gain: -3.86,
+            closing: 0.76,
+            width: 2.,
+        };
+        let check = |v: &Approach| v.separates(&body, &body);
+        assert!(check(&a));
+        // The clearance includes 0.30 m between the two corner circles.
+        // Check both sides of the boundary after the two allowances.
+        let radius = turn_clearance(&body, &body);
+        let limit = (radius.powi(2) - (a.inside - ROOM_M).powi(2)).sqrt()
+            + ROOM_M
+            + COAST_MARGIN_MPS * REPORT_S;
+        a.gap = -limit + 0.001;
+        assert!(!check(&a));
+        a.gap = -limit - 0.001;
+        assert!(check(&a));
+        // The initial distance alone does not guarantee separation.
+        a.gain = -0.5;
+        assert!(!check(&a));
+        a.closing = 0.;
+        assert!(check(&a));
+        a.gain = -COAST_MARGIN_MPS;
+        assert!(!check(&a));
+        a.gain = -4.;
+        a.inside = -2.3;
+        assert!(!check(&a));
+        a.inside = 3.5;
+        a.gap = -2. * body.half_length;
+        assert!(!check(&a));
     }
 
     #[test]

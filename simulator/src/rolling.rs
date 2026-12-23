@@ -203,6 +203,8 @@ struct Position {
     // Only this car can continue the small correction during a close pass.
     side_pass: Option<u16>,
     side_pair_tick: Option<u64>,
+    // Race number and server ID of the inside car at the pair check.
+    side_partner: Option<(u16, u16)>,
     // The straight crossing requested the brake on the previous step.
     yielding: bool,
     room_for_partner: bool,
@@ -329,6 +331,7 @@ impl RollingField {
                 brake_shift: false,
                 side_pass: None,
                 side_pair_tick: None,
+                side_partner: None,
                 yielding: false,
                 room_for_partner: false,
                 outside_pass: OutsidePass::default(),
@@ -583,8 +586,27 @@ impl RollingField {
                             .map(|i| reports[i].server_id),
                         _ => None,
                     };
-                    old == new
+                    if old != new {
+                        return false;
+                    }
+                    // One outside report can keep the old pair time.
+                    // Check the inside source before a new rear reserve
+                    // can replace the previous pair in this step.
+                    if let (Some(partner), TrafficStep::Relay(_, reports)) =
+                        (pos.side_partner, step)
+                    {
+                        return numbers == [number]
+                            || (numbers.len() == 2
+                                && numbers.iter().zip(reports).any(|(&n, report)| {
+                                    n != number && (n, report.server_id) == partner
+                                }));
+                    }
+                    true
                 });
+                if pos.side_pass.is_none() {
+                    pos.side_pair_tick = None;
+                    pos.side_partner = None;
+                }
             }
             self.relay_sources.clear();
             if let TrafficStep::Relay(_, reports) = step {
@@ -699,6 +721,7 @@ impl RollingField {
             for pos in &mut self.positions {
                 pos.side_pass = None;
                 pos.side_pair_tick = None;
+                pos.side_partner = None;
             }
             self.commands.fill(Controls {
                 brake: 1.,
@@ -768,6 +791,15 @@ impl RollingField {
         for (pos, (number, tick)) in self.positions.iter_mut().zip(passing) {
             pos.side_pass = number;
             pos.side_pair_tick = tick;
+            if tick.is_none() {
+                pos.side_partner = None;
+            } else if self.relay_sources.len() == 2 {
+                pos.side_partner = self
+                    .relay_sources
+                    .iter()
+                    .copied()
+                    .find(|&(n, _)| Some(n) != number);
+            }
         }
     }
 }
