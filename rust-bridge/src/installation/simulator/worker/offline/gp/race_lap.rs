@@ -81,6 +81,11 @@ impl Lap {
         self.completed += 1;
         self.valid += u32::from(finish.reason == 1);
         if self.completed < target {
+            assert_eq!(
+                self.start,
+                Some(finish.stamp),
+                "Missing start after the finish"
+            );
             self.finish = None;
         }
     }
@@ -122,7 +127,11 @@ impl Lap {
             self.sectors = [None; 2];
             self.start = Some(event.stamp);
         }
-        // A reverse crossing can clear the start without a finish report.
+        // A reset before the first complete lap can start a new attempt.
+        // After that lap, only a finish can change the start time.
+        if self.completed > 0 {
+            assert_eq!(current, self.start, "Race clock reset between timed laps");
+        }
         if self.start != current {
             self.sectors = [None; 2];
             self.start = current;
@@ -200,6 +209,32 @@ mod tests {
             assert_eq!(lap.finish.is_some(), index == 2);
         }
         assert_eq!(lap.finish.unwrap().stamp, 190);
+    }
+
+    #[test]
+    #[should_panic(expected = "Race clock reset between timed laps")]
+    fn reject_a_reset_before_sector_one_of_the_second_lap() {
+        let mut lap = Lap::default();
+        lap.observe(Some(100), 0, &[]);
+        lap.observe(Some(130), 0, &reports(1));
+        lap.record(3);
+        lap.observe(None, 0, &[]);
+    }
+
+    #[test]
+    #[should_panic(expected = "Race clock reset between timed laps")]
+    fn reject_a_different_start_before_sector_one_of_the_third_lap() {
+        let mut lap = Lap::default();
+        lap.observe(Some(100), 0, &[]);
+        lap.observe(Some(130), 0, &reports(4));
+        lap.record(3);
+        let mut next = reports(1);
+        for event in &mut next {
+            event.stamp += 30;
+        }
+        lap.observe(Some(160), 0, &next);
+        lap.record(3);
+        lap.observe(Some(161), 0, &[]);
     }
 
     #[test]
