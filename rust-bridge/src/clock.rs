@@ -154,15 +154,27 @@ impl Clock {
         }
     }
     fn observe(&mut self, s: Sample, events: &mut [Crossing; 3]) -> usize {
-        self.observe_inner(s, events, false)
+        self.observe_inner(s, events, false, |_, _, _| {})
     }
-    fn observe_inner(&mut self, s: Sample, events: &mut [Crossing; 3], defer: bool) -> usize {
+    fn observe_inner(
+        &mut self,
+        s: Sample,
+        events: &mut [Crossing; 3],
+        defer: bool,
+        mut report: impl FnMut(&Self, Sample, &'static str),
+    ) -> usize {
         let prev = self.previous;
         let had_previous = self.has_previous != 0;
         self.previous = s;
+        let mut reset = |clock: &mut Self, cause| {
+            if clock.count != 0 {
+                report(clock, prev, cause);
+            }
+            clock.count = 0;
+        };
         if !s.time.is_finite() || !(0.0..=1.0).contains(&s.position) {
             self.has_previous = 0;
-            self.count = 0;
+            reset(self, "Invalid sample");
             return 0;
         }
         self.has_previous = 1;
@@ -180,16 +192,22 @@ impl Clock {
         } else {
             1.
         };
-        if elapsed <= 0.
-            || elapsed > 600.
-            || advance.abs() * self.length > allowance + 130. * elapsed / 1000.
-            || (advance < 0.
-                && self
-                    .gates
-                    .iter()
-                    .any(|&g| s.position < g && g <= prev.position))
+        let interruption = if elapsed <= 0. || elapsed > 600. {
+            Some("Time interval")
+        } else if advance.abs() * self.length > allowance + 130. * elapsed / 1000. {
+            Some("Position change")
+        } else if advance < 0.
+            && self
+                .gates
+                .iter()
+                .any(|&g| s.position < g && g <= prev.position)
         {
-            self.count = 0;
+            Some("Backward crossing")
+        } else {
+            None
+        };
+        if let Some(cause) = interruption {
+            reset(self, cause);
             return 0;
         }
         let gap = Sample {
@@ -258,7 +276,7 @@ impl Clock {
                     self.count += 1;
                 }
             } else {
-                self.count = 0;
+                reset(self, "Unexpected timing line");
             }
             if index == 2 {
                 self.count = 1;

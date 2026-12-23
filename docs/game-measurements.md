@@ -313,6 +313,16 @@ A null value means that the field is unavailable. The two slots can differ durin
 4. Compare `sectorOneMs`, `sectorTwoMs` and `finishMs` with the server log for the same car. These values are crossing times in milliseconds on the simulation clock. Subtract consecutive crossing times to get durations.
 5. Check the first lap in the server results. A time in the local send queue does not confirm that the server received it.
 
+### Check an interruption of the lap clock
+
+Read `lapTimingDiagnostics.cars` for the same local race number. The Game Engine uses `firstClockReset` to keep the first interruption for each car until its timing system resets. The field is null if the clock did not discard a lap in progress. A track limit violation alone does not discard the lap.
+
+- Compare `startMs` with the start of the lap under investigation. `sectors` is the number of local sector crossings since that start.
+- Read `cause`. The clock checks for an invalid sample, a time interval outside the limits, a large change in position, a backward crossing or an unexpected timing line.
+- Compare `previousMs` and `currentMs` with the simulation clock. Compare `previousFraction` and `currentFraction` with the positions on the circuit. A nonfinite value is null.
+
+The record identifies the check that stopped the clock. It does not identify the cause of a change in vehicle position. Do not combine sector times from different attempts.
+
 ## Check before you claim support
 
 - [ ] Check the [profile inputs](gp-profile.md#required-local-data) and file hashes. The loader also needs surface properties, racing line and pit route metadata, a pit search grid, braking factors, environment values and vehicle model records. Leave the layout unverified if an input has no independent source.

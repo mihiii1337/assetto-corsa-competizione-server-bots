@@ -209,6 +209,10 @@ impl Timing {
     }
 }
 impl Simulator {
+    pub(super) fn first_clock_reset(&self, id: i32) -> Option<&crate::clock::support::Reset> {
+        self.timing.as_ref()?.cars.get(&id)?.support.first_reset.as_ref()
+    }
+
     pub(in crate::installation) fn lap_start(&self, id: i32) -> Option<i64> {
         self.timing.as_ref()?.cars.get(&id)?.clock.lap_start()
     }

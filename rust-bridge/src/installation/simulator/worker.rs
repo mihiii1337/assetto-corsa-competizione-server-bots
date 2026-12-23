@@ -1071,6 +1071,7 @@ impl Report {
             measured[&k] = json!({
                 "lastMeasuredLap":{"lapMs":t.last,"issue":t.issue},
                 "lastMeasuredVerdict":[t.verdict],
+                "firstClockReset": w.first_clock_reset(p.id),
                 "completeMeasuredLaps":t.measured
             });
             if let Some(s) = p.stopped_since.filter(|s| s.elapsed().as_secs() > 1) {
