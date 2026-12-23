@@ -289,6 +289,8 @@ A local Game Engine scene can contain a top-level object named `trafficSpacing`.
 
 After green, a driver above 162 km/h can reduce the throttle to increase the distance to a car ahead. The control uses the speed difference and a target time of 0.23 seconds. In `returnToLine` mode, the driver must be near the line. The car ahead must be faster and away from the line. A car close behind prevents a new reduction in this mode. The control does not apply the brakes or change the steering.
 
+If the driver keeps the throttle open after a section, the remaining reduction decreases by 0.5 percentage points per step. If the driver closes the throttle outside the section, the limit clears. The next acceleration starts without this limit. At 400 steps per second, a full reduction clears in 0.5 seconds. Only a new section can increase the reduction. A pit departure, a roster change or the end of the race clears the limit immediately.
+
 Use local measurements to select the sections. Update the scene hash in the local profile. Check the default grid and different qualifying orders. Compare contacts, completed laps and valid times separately. Keep the measurements and profile out of Git.
 
 ### Misano

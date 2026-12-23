@@ -40,10 +40,14 @@ pub(super) unsafe fn update(id: usize, car: *mut u8, inputs: *mut u8, active: bo
     }
     let windows = &*core::ptr::addr_of!(spacing_windows);
     let u = car.add(0x5ff8).cast::<f32>().read_unaligned();
-    let Some(zone) = spacing::select(windows, u) else {
+    let zone = spacing::select(windows, u);
+    if zone.is_none() && !lift.reducing() {
+        return;
+    }
+    if !(0.0..=1.0).contains(&u) {
         lift.reset();
         return;
-    };
+    }
     let field = &*core::ptr::addr_of!(spacing_field);
     let Some(&[_, body]) = field.iter().find(|&&[c, b]| c == car as u64 && b != 0) else {
         lift.reset();
@@ -55,14 +59,94 @@ pub(super) unsafe fn update(id: usize, car: *mut u8, inputs: *mut u8, active: bo
         .map(|&[c, b]| sample(c as *mut u8, b as *mut u8));
     let throttle = inputs.add(0x14).cast::<f32>();
     let input = throttle.read_unaligned();
-    let limit = lift.limit(
-        Some(zone),
-        spacing_length,
-        sample(car, body as *mut u8),
-        others,
-        input,
-    );
+    let limit = match zone {
+        Some(section) => lift.limit(
+            Some(section),
+            spacing_length,
+            sample(car, body as *mut u8),
+            others,
+            input,
+        ),
+        None => lift.release(input),
+    };
     if limit < input {
         throttle.write_unaligned(limit);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // This is the only test that installs a roster in the callback module.
+    // These arrays stand in for two owned cars. No game files are necessary.
+    #[test]
+    fn apply_and_release_the_limit_on_the_active_driver() {
+        let mut cars = [[0u8; 0x6010]; 2];
+        let mut bodies = [[0u8; 0x200]; 2];
+        let mut inputs = [0u8; 0x40];
+        let a = cars[0].as_mut_ptr();
+        let b = cars[1].as_mut_ptr();
+        let mut apply = |step: i32, request: f32, active: bool| {
+            // Speed 60 m/s. Each step is 0.15 m. The other car is 5 m ahead.
+            let u = 0.5 + step as f32 * 0.15 / 5000.;
+            inputs[0x14..0x18].copy_from_slice(&request.to_ne_bytes());
+            unsafe {
+                a.add(0x5ff8).cast::<f32>().write_unaligned(u);
+                b.add(0x5ff8).cast::<f32>().write_unaligned(u + 0.001);
+                update(1, a, inputs.as_mut_ptr(), active);
+            }
+            f32::from_ne_bytes(inputs[0x14..0x18].try_into().unwrap())
+        };
+        for body in &mut bodies {
+            body[0x1d8..0x1e0].copy_from_slice(&60f64.to_ne_bytes());
+        }
+        unsafe {
+            spacing_length = 5000.;
+            spacing_windows[0] = [0.45, 0.50, 1.];
+            spacing_field[0] = [a as u64, bodies[0].as_ptr() as u64];
+            spacing_field[1] = [b as u64, bodies[1].as_ptr() as u64];
+            assert!(enabled());
+        }
+        let mut previous = 1.;
+        for step in -400..=200 {
+            let output = apply(step, 1., true);
+            assert!((output - previous).abs() <= 0.005001);
+            if step == -100 {
+                assert!(output < 0.001);
+            }
+            if step == 0 {
+                assert!((output - 0.50).abs() < 0.006);
+            }
+            previous = output;
+        }
+        assert_eq!(previous, 1.);
+        // A fresh request after coasting must not inherit the previous limit.
+        for step in -300..-250 {
+            assert!(apply(step, 1., true) < 1.);
+        }
+        assert_eq!(apply(0, 0., true), 0.);
+        assert_eq!(apply(1, 1., true), 1.);
+        // More than one step of reduction must remain if a reset fails.
+        for step in -300..-295 {
+            assert!(apply(step, 1., true) < 1.);
+        }
+        assert_eq!(apply(0, 1., false), 1.);
+        assert_eq!(apply(1, 1., true), 1.);
+        assert!(apply(-300, 1., true) < 1.);
+        assert!(apply(-299, 1., true) < 1.);
+        unsafe {
+            spacing_field[0] = [0; 2];
+        }
+        assert_eq!(apply(0, 1., true), 1.);
+        unsafe {
+            spacing_field[0] = [a as u64, bodies[0].as_ptr() as u64];
+        }
+        assert_eq!(apply(1, 1., true), 1.);
+        unsafe {
+            spacing_field = [[0; 2]; 25];
+            spacing_windows = [[0.; 3]; spacing::COUNT];
+            spacing_length = 0.;
+        }
     }
 }
