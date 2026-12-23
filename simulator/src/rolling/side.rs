@@ -8,6 +8,7 @@ use super::{
 use crate::driver::{
     room_for_tail, CROSSING_TIME_S, FAST_PASS_MPS, LANE_SPEED, PARALLEL_CLEARANCE_M,
 };
+use crate::dynamics::HZ;
 
 pub(super) const ROOM_M: f64 = 0.06;
 const STEER_S: f64 = 0.30;
@@ -19,6 +20,32 @@ pub(super) struct SideInput {
     pub number: u16,
     pub offset: f64,
     pub pair_tick: Option<u64>,
+    pub recovery: Option<Recovery>,
+}
+
+// A missing outside report cancels the pass. Keep only the source
+// identities and the time limit for the return to the lane centre.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct Recovery {
+    inside: (u16, u16),
+    outside: (u16, u16),
+    last: u64,
+}
+
+impl Recovery {
+    fn remaining(self, tick: u64) -> Option<f64> {
+        // The first missing step follows the last step with both cars.
+        let elapsed = tick.checked_sub(self.last)?.checked_sub(1)?;
+        let remaining = REPORT_S - elapsed as f64 / f64::from(HZ);
+        (remaining >= 0.).then_some(remaining)
+    }
+
+    fn matches(self, sources: &[(u16, u16)], tick: u64) -> bool {
+        self.remaining(tick).is_some()
+            && sources.len() == 2
+            && sources.contains(&self.inside)
+            && sources.contains(&self.outside)
+    }
 }
 
 struct Approach {
@@ -30,6 +57,25 @@ struct Approach {
 }
 
 impl Approach {
+    fn relative(
+        other: &Body,
+        [x, y]: [f64; 2],
+        (sin, cos): (f64, f64),
+        side: f64,
+        speed: f64,
+        width: f64,
+    ) -> Self {
+        let dx = other.center[0] - x;
+        let dy = other.center[1] - y;
+        Self {
+            gap: dx * cos + dy * sin,
+            inside: side * (dy * cos - dx * sin),
+            gain: other.velocity[0] * cos + other.velocity[1] * sin - speed,
+            closing: side * (other.velocity[0] * sin - other.velocity[1] * cos),
+            width: width + other.half_width,
+        }
+    }
+
     fn tight_outside(&self) -> bool {
         // Do not use the diagonal check at the boundary. Allow for
         // rounding when projecting the position onto the lane.
@@ -217,6 +263,24 @@ impl Approach {
         gap.min(local.extent_along(heading) + ROOM_M + forward + along)
     }
 
+    // At the instant the side clearance reaches 0.30 m, two circles
+    // can give a tighter bound than independent corner projections.
+    // Allow for both steering offsets and one report of speed loss
+    // across the lane. clears_during_pass adds the initial allowances
+    // along the road. Leave one physics step for the first input.
+    fn circle_gap(&self, local: &Body, other: &Body, gap: f64) -> f64 {
+        let lateral = self.width + 0.30 - 2. * ROOM_M - COAST_MARGIN_MPS * REPORT_S;
+        let radius = turn_clearance(local, other);
+        if !(0.0..radius).contains(&lateral) || self.gain >= 0. || self.closing <= PARALLEL {
+            return gap;
+        }
+        let along = (radius.powi(2) - lateral.powi(2)).sqrt();
+        if -self.gain * along <= self.closing * lateral {
+            return gap;
+        }
+        gap.min(along - self.gain / f64::from(HZ))
+    }
+
     // Keep the offset if the inside car falls behind during the pass.
     // Subtract one steering offset on each axis and allow for speed
     // loss through the next report. Use both full corner radii.
@@ -254,13 +318,24 @@ impl Approach {
         } else {
             PREVIEW_S
         };
+        self.side_clearance(local, other, heading, time, 0.)
+    }
+
+    fn side_clearance(
+        &self,
+        local: &Body,
+        other: &Body,
+        heading: f64,
+        time: f64,
+        local_swing: f64,
+    ) -> bool {
         let swing = other.half_length.hypot(other.half_width) * other.yaw_rate.abs() * time;
         // Allow for the present angle of both cars. Keep at least two
         // steering offsets between the corners during the correction.
         let across = heading + std::f64::consts::FRAC_PI_2;
         let corners = local.extent_along(across) + other.extent_along(across);
         let required = (self.width + 0.30).max(corners + 2. * ROOM_M);
-        self.inside - self.closing * time > required + swing
+        self.inside - self.closing.max(0.) * time > required + swing + local_swing
     }
 
     // Use the range of the bend check. A distant car or a car moving
@@ -330,6 +405,43 @@ impl Approach {
 }
 
 impl RollingField {
+    // Hold the actual offset for one missing outside report. Never
+    // increase the target or renew the timer with only one car.
+    pub(super) fn hold_offset(&self, i: usize, traffic: &[Body]) -> Option<(f64, Recovery)> {
+        let pos = &self.positions[i];
+        let previous = pos.recovery?;
+        let [other] = traffic else { return None };
+        let remaining = previous.remaining(self.samples()[i].tick)?;
+        if remaining <= 0. || self.relay_sources != [previous.inside] {
+            return None;
+        }
+        let local = self.field.cars()[i].body();
+        let lane = &self.lanes[pos.lane];
+        let progress = lane.distance(pos.s);
+        let heading = lane.line.heading(progress);
+        let (sin, cos) = heading.sin_cos();
+        let [x, y] = lane.line.point(progress);
+        let offset = (local.center[1] - y) * cos - (local.center[0] - x) * sin;
+        let side = if pos.lane == 0 { -1. } else { 1. };
+        let speed = self.field.cars()[i].state().speed_mps;
+        let partner = Approach::relative(other, [x, y], (sin, cos), side, speed, local.half_width);
+        if !(0.0..=ROOM_M).contains(&(side * offset))
+            || !lane.straight_for(progress, sin, cos, speed * STEER_S)
+            || partner.gap >= 0.
+            || partner.gain >= 0.
+            || !partner.side_clearance(
+                &local,
+                other,
+                heading,
+                remaining,
+                local.half_length.hypot(local.half_width) * local.yaw_rate.abs() * remaining,
+            )
+        {
+            return None;
+        }
+        Some((offset, previous))
+    }
+
     pub(super) fn side_room(
         &self,
         i: usize,
@@ -355,18 +467,14 @@ impl RollingField {
         let [x, y] = lane.line.point(progress);
         let side = if pos.lane == 0 { -1. } else { 1. };
         let width = car.body().half_width;
-        let relative = |other: &Body| {
-            let dx = other.center[0] - x;
-            let dy = other.center[1] - y;
-            Approach {
-                gap: dx * cos + dy * sin,
-                inside: side * (dy * cos - dx * sin),
-                gain: other.velocity[0] * cos + other.velocity[1] * sin - speed,
-                closing: side * (other.velocity[0] * sin - other.velocity[1] * cos),
-                width: width + other.half_width,
-            }
-        };
+        let relative =
+            |other: &Body| Approach::relative(other, [x, y], (sin, cos), side, speed, width);
         let pair = pos.rear_reserve.and_then(|plan| plan.relay_pair(numbers));
+        let tick = self.samples()[i].tick;
+        let previous = pos
+            .recovery
+            .filter(|p| p.matches(&self.relay_sources, tick));
+        let mut first_input = false;
         let mut pass = None;
         let mut need_fresh_pair = false;
         let mut prepare_gap = false;
@@ -399,6 +507,17 @@ impl RollingField {
                     && a.closing >= -PARALLEL
                     && a.gap + a.gain.max(0.) * PREVIEW_S < -STOP_GAP_M
                 {
+                    // The inside car has cleared the row. Use the full
+                    // offset if its corners continue to move away and
+                    // the outside car still leaves less than half of it.
+                    if traffic.len() == 2
+                        && !crossing
+                        && !braking
+                        && relative(&traffic[1 - index]).tight_outside()
+                        && a.separates(&car.body(), other)
+                    {
+                        prepare_gap = true;
+                    }
                     continue;
                 }
                 // Both cars must still be in the same relay pair. Do not
@@ -470,23 +589,59 @@ impl RollingField {
                     let offset = side * ((cy - y) * cos - (cx - x) * sin);
                     let margin = -outside.inside - outside.width + offset;
                     let room = room_for_tail(traffic[1 - index], speed + outside.gain, margin);
-                    let clearance = a.straight_gap(&local, other, heading);
+                    let straight = a.straight_gap(&local, other, heading);
                     let clearance = if outside.tight_outside() {
                         let lateral = side * (local.velocity[1] * cos - local.velocity[0] * sin);
                         let opening = !active
                             && !room
                             && outside.opens_in_time(traffic[1 - index], speed, margin, lateral);
-                        a.corner_gap(&local, other, heading, clearance, opening)
+                        a.corner_gap(&local, other, heading, straight, opening)
                     } else {
-                        clearance
+                        straight
                     };
-                    if !crossing
-                        && a.clears_to(&local, other, heading, clearance)
-                        && a.clears_during_pass(&outside, speed, length, clearance, active || room)
-                    {
-                        prepare_gap = true;
-                        pair_tick = Some(self.samples()[i].tick);
-                        continue;
+                    if !crossing && a.clears_to(&local, other, heading, clearance) {
+                        let pass = a.clears_during_pass(
+                            &outside,
+                            speed,
+                            length,
+                            clearance,
+                            active || room,
+                        );
+                        // The first input needs a full preview plus a lost
+                        // report and its replacement. Only the same pair
+                        // can resume the input during that interval.
+                        let ready = previous.is_some()
+                            || (offset.abs() < PARALLEL
+                                && a.inside - a.closing * (PREVIEW_S + 2. * REPORT_S)
+                                    > a.width + 0.30);
+                        // Reserve at least one report's fraction of the
+                        // tail swing before starting the correction.
+                        let initial = !pass
+                            && !active
+                            && !room
+                            && clearance < straight
+                            && ready
+                            && outside.gap + REPORT_S * (outside.gain + COAST_MARGIN_MPS)
+                                < -STOP_GAP_M
+                            && room_for_tail(
+                                traffic[1 - index],
+                                speed + outside.gain,
+                                ((-outside.inside - outside.width) * PREVIEW_S / REPORT_S)
+                                    .min(PARALLEL_CLEARANCE_M),
+                            )
+                            && a.clears_during_pass(
+                                &outside,
+                                speed,
+                                length,
+                                a.circle_gap(&local, other, clearance),
+                                false,
+                            );
+                        if pass || initial {
+                            first_input = initial;
+                            prepare_gap = true;
+                            pair_tick = Some(tick);
+                            continue;
+                        }
                     }
                 }
                 if !a.in_line(speed + a.gain, side * other.yaw_rate, other.half_length)
@@ -525,7 +680,10 @@ impl RollingField {
                 let [cx, cy] = body.center;
                 let offset = side * ((cy - y) * cos - (cx - x) * sin);
                 let lateral = side * (body.velocity[1] * cos - body.velocity[0] * sin);
-                if !a.can_start_late(*other, speed, margin + offset, lateral) {
+                if !a.can_start_late(*other, speed, margin + offset, lateral)
+                    && !(previous.is_some_and(|p| p.outside.0 == number)
+                        && a.opens_in_time(*other, speed, margin + offset, lateral))
+                {
                     return None;
                 }
                 need_fresh_pair = true;
@@ -547,7 +705,22 @@ impl RollingField {
         // Use the full steering offset to prepare the gap. Do this
         // after both checks so that report order cannot change it.
         let (number, offset) = pass?;
+        let recovery = if first_input {
+            let sources = &self.relay_sources;
+            Some(Recovery {
+                inside: *sources.iter().find(|v| v.0 != number)?,
+                outside: *sources.iter().find(|v| v.0 == number)?,
+                last: tick,
+            })
+        } else {
+            previous
+                .filter(|p| {
+                    pair_tick.is_some() && p.outside.0 == number && pos.side_pass == Some(number)
+                })
+                .map(|p| Recovery { last: tick, ..p })
+        };
         let input = SideInput {
+            recovery,
             number,
             offset: if prepare_gap { side * ROOM_M } else { offset },
             pair_tick,
@@ -584,6 +757,88 @@ impl RollingField {
 mod tests {
     use super::*;
     use crate::rolling::{Phase, Road};
+
+    #[test]
+    fn keep_the_offset_for_one_report_only_for_the_same_cars() {
+        let line = [[0., 0.], [500., 0.]];
+        let road = Road::new(&line, 6.).unwrap();
+        for (slot, side) in [(1, -1.), (2, 1.)] {
+            let mut field = RollingField::new(&[slot], &line, 120., &road).unwrap();
+            for _ in 0..3 * HZ {
+                field.step(Phase::Formation).unwrap();
+            }
+            let now = field.samples()[0].tick;
+            let interval = (REPORT_S * f64::from(HZ)) as u64;
+            let id = Recovery {
+                inside: (13, 4),
+                outside: (17, 7),
+                last: now - interval,
+            };
+            let same = [id.outside, id.inside];
+            assert!(id.matches(&same, now + 1));
+            assert!(!id.matches(&same, now + 2));
+            assert!(!id.matches(&same, id.last));
+            assert!(!id.matches(&[(13, 5), id.outside], now));
+            assert!(!id.matches(&[id.inside, (17, 8)], now));
+            let car = field.field.cars()[0].body();
+            let partner = Body {
+                center: [car.center[0] - 2., car.center[1] + side * 3.],
+                velocity: [car.velocity[0] - 3., -side * 0.8],
+                ..car
+            };
+            field.positions[0].recovery = Some(id);
+            field.relay_sources = vec![id.inside];
+            let (offset, saved) = field.hold_offset(0, &[partner]).unwrap();
+            assert!(offset.abs() < PARALLEL);
+            assert_eq!(saved, id);
+            assert!(field
+                .hold_offset(
+                    0,
+                    &[Body {
+                        velocity: car.velocity,
+                        ..partner
+                    }]
+                )
+                .is_none());
+            field.relay_sources = vec![(13, 5)];
+            assert!(field.hold_offset(0, &[partner]).is_none());
+            field.relay_sources = vec![id.inside];
+            field.positions[0].recovery = Some(Recovery {
+                last: id.last - 1,
+                ..id
+            });
+            assert!(field.hold_offset(0, &[partner]).is_none());
+
+            // The centres have enough space. An angled front corner or
+            // a turn during the missing report can close the side gap.
+            field.positions[0].recovery = Some(Recovery {
+                last: now - 1,
+                ..id
+            });
+            let near = Body {
+                center: [car.center[0] - 3.9, car.center[1] + side * 2.395],
+                velocity: [car.velocity[0] - 3.86, -side * 0.8],
+                ..partner
+            };
+            assert!(field.hold_offset(0, &[near]).is_some());
+            for hazard in [
+                Body {
+                    yaw: -side * 0.134,
+                    ..near
+                },
+                Body {
+                    yaw: -side * 0.16,
+                    ..near
+                },
+                Body {
+                    yaw_rate: -side * 0.1,
+                    ..near
+                },
+            ] {
+                assert!(field.hold_offset(0, &[hazard]).is_none());
+            }
+        }
+    }
 
     #[test]
     fn start_only_with_clear_space_and_continue_only_for_the_same_car() {

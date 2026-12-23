@@ -205,6 +205,7 @@ struct Position {
     side_pair_tick: Option<u64>,
     // Race number and server ID of the inside car at the pair check.
     side_partner: Option<(u16, u16)>,
+    recovery: Option<side::Recovery>,
     // The straight crossing requested the brake on the previous step.
     yielding: bool,
     room_for_partner: bool,
@@ -332,6 +333,7 @@ impl RollingField {
                 side_pass: None,
                 side_pair_tick: None,
                 side_partner: None,
+                recovery: None,
                 yielding: false,
                 room_for_partner: false,
                 outside_pass: OutsidePass::default(),
@@ -722,6 +724,7 @@ impl RollingField {
                 pos.side_pass = None;
                 pos.side_pair_tick = None;
                 pos.side_partner = None;
+                pos.recovery = None;
             }
             self.commands.fill(Controls {
                 brake: 1.,
@@ -729,7 +732,7 @@ impl RollingField {
             });
             return;
         }
-        let mut passing = [(None, None); crate::field::MAX_CARS];
+        let mut passing = [(None, None, None); crate::field::MAX_CARS];
         for (i, ((pos, car), &grade)) in self
             .positions
             .iter()
@@ -767,8 +770,14 @@ impl RollingField {
                     if numbers == [input.number] && pos.side_pass == Some(input.number) {
                         tick = pos.side_pair_tick;
                     }
-                    passing[i] = (Some(input.number), tick);
+                    passing[i] = (Some(input.number), tick, input.recovery);
                     input.offset
+                } else if brake == 0. && mode.is_none() {
+                    self.hold_offset(i, traffic)
+                        .map_or(0., |(offset, recovery)| {
+                            passing[i].2 = Some(recovery);
+                            offset
+                        })
                 } else {
                     0.
                 }
@@ -788,7 +797,8 @@ impl RollingField {
                 steer: formation_steering(&lane.path, state, pos.s, clearance),
             };
         }
-        for (pos, (number, tick)) in self.positions.iter_mut().zip(passing) {
+        for (pos, (number, tick, recovery)) in self.positions.iter_mut().zip(passing) {
+            pos.recovery = recovery;
             pos.side_pass = number;
             pos.side_pair_tick = tick;
             if tick.is_none() {
