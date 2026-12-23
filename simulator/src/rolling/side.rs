@@ -2,7 +2,7 @@
 //! This correction changes only the steering target on a straight.
 
 use super::{
-    crossing::{clears_before_braking, turn_clearance, PACE, REPORT_S},
+    crossing::{clears_before_braking, turn_clearance, CROSSING_GAIN_MPS, PACE, REPORT_S},
     Body, Clearance, RollingField, COAST_MARGIN_MPS, ROW_M, STOP_GAP_M, TARGET_KMH,
 };
 use crate::driver::{
@@ -102,7 +102,10 @@ impl Approach {
         let coast = speed.min(PACE) - COAST_MARGIN_MPS;
         let gain = coast - forward;
         let passing = speed + outside.gain - PACE;
+        // Partial braking can hide a fast crossing in the steering
+        // mode. Always check the speed difference directly.
         if speed < PACE - COAST_MARGIN_MPS
+            || forward + CROSSING_GAIN_MPS < speed
             || !(STOP_GAP_M..FAST_PASS_MPS).contains(&passing)
             || outside.inside >= 0.
             || forward >= LANE_SPEED
@@ -604,6 +607,31 @@ mod tests {
         outside.gain = FAST_PASS_MPS;
         assert!(!inside.can_prepare_gap(&outside, PACE, 4.8, true, true));
         assert!(!inside.can_prepare_gap(&outside, PACE, 4.8, true, false));
+    }
+
+    #[test]
+    fn reject_a_fast_crossing_even_if_partial_braking_changes_the_mode() {
+        let inside = Approach {
+            gap: -2.5,
+            gain: 14.4 - PACE,
+            closing: 0.8,
+            width: 2.,
+            inside: 3.,
+        };
+        let outside = Approach {
+            gap: -12.,
+            gain: 28.92 - PACE,
+            closing: 0.,
+            width: 2.,
+            inside: -2.017,
+        };
+        // At a brake input of 0.02 the steering mode does not
+        // indicate a crossing. The relative speed still exceeds 5 m/s.
+        assert!(!inside.opens_gap_before(&outside, PACE, 4.8));
+        assert!(!inside.can_prepare_gap(&outside, PACE, 4.8, false, false));
+        for active in [false, true] {
+            assert!(!inside.clears_during_pass(&outside, PACE, 4.8, 5.5, active));
+        }
     }
 
     #[test]

@@ -10,7 +10,7 @@ use crate::field::MAX_CARS;
 
 // At this speed it takes about two seconds to close the normal side gap.
 const MIN_CLOSING_MPS: f64 = 0.65;
-const CROSSING_GAIN_MPS: f64 = 5.;
+pub(super) const CROSSING_GAIN_MPS: f64 = 5.;
 pub(super) const PACE: f64 = TARGET_KMH / 3.6;
 const STRAIGHT_M: f64 = 62.;
 const RESPONSE_S: f64 = 0.2;
