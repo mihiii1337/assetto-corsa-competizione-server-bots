@@ -304,9 +304,6 @@ fn race_order(raw: Option<&std::ffi::OsStr>) -> Result<Order, &'static str> {
     if slots.len() != FIELD {
         return Err("Supply 24 slots in driver ID order");
     }
-    if !slots.contains(&1) {
-        return Err("Assign a driver to pole position");
-    }
     Ok(Order::Slots(slots))
 }
 
@@ -324,7 +321,12 @@ fn change_only_the_offline_race_grid() {
 fn reject_incomplete_or_ambiguous_race_grids() {
     let rest = "2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24";
     assert!(race_order(Some(rest.as_ref())).is_err());
-    for first in ["", "0", "3", "25", "26", "-1", "1,25", "driver"] {
+    let without_pole = format!("25,{rest}");
+    let Ok(Order::Slots(slots)) = race_order(Some(without_pole.as_ref())) else {
+        panic!("Accept the local field without the car on pole");
+    };
+    assert_eq!(slots, [25].into_iter().chain(2..=24).collect::<Vec<_>>());
+    for first in ["", "0", "3", "24", "26", "-1", "1,25", "driver"] {
         assert!(race_order(Some(format!("{first},{rest}").as_ref())).is_err());
     }
 }
@@ -344,7 +346,7 @@ fn recorded_slots(order: &[[usize; 2]], field: &[[usize; 2]]) -> Option<Vec<usiz
         used[i] = true;
         slots.push(i + 1);
     }
-    // The formation test needs a pole car for the change to close order.
+    // The recording has no driver sample for the player. The pole car must have one.
     used[0].then_some(slots)
 }
 
@@ -487,11 +489,17 @@ fn measured_start<const RACE: bool>(
     adapter.limit(&world.g, 70.).unwrap();
     let limit_data = adapter.close_data().unwrap();
     world.g.write(limit_data, [0u8; 600]).unwrap();
-    let front = ids.iter().position(|id| world.grid_slots[id] == 1).unwrap();
+    let front = (0..ids.len())
+        .min_by_key(|&i| world.grid_slots[&ids[i]])
+        .unwrap();
     let rear = (0..ids.len())
         .max_by_key(|&i| world.grid_slots[&ids[i]])
         .unwrap();
-    let leader = world.drivers[&ids[front]].0;
+    let reference = if world.grid_slots[&ids[front]] == 1 {
+        "pole"
+    } else {
+        "formation"
+    };
     let mut approach = Vec::new();
     let mut modes = Vec::new();
     let mut before = Vec::new();
@@ -520,15 +528,14 @@ fn measured_start<const RACE: bool>(
     timing.update(schedule);
     for tick in 0..green + duration {
         let stamp = f64::from(tick) * 2.5;
-        let pole = world.g.read::<f32>(leader + 0x5ff8).unwrap() as f64;
         let phase = session.schedule.phase(stamp);
-        world
-            .start_phase(phase, stamp, pole)
+        let pole = world
+            .scheduled_phase(&session.schedule, stamp)
             .expect("Update formation");
         let cmd = world.formation.unwrap();
         if last != Some((cmd.mode, cmd.command)) {
             eprintln!(
-                "t={stamp} pole={pole} mode={} command={}",
+                "t={stamp} {reference}={pole} mode={} command={}",
                 cmd.mode, cmd.command
             );
             last = Some((cmd.mode, cmd.command));
@@ -572,7 +579,7 @@ fn measured_start<const RACE: bool>(
             }
             if tick % 2000 == 0 {
                 eprintln!(
-                    "time {stamp}, pole u={pole:.5}, front {:?}, rear {:?}",
+                    "time {stamp}, {reference} u={pole:.5}, front {:?}, rear {:?}",
                     previous[front], previous[rear]
                 );
             }

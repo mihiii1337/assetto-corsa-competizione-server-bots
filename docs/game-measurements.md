@@ -155,7 +155,7 @@ Use the same two pack variables for `measured_circuit_start`, `recorded_circuit_
 Game Engine uses 24 moving cars for its speed check. It then suspends the field and selects a separate driver for each car. This keeps brake and steering commands from the check out of the first pit departure. The worker checks the car and driver pairs before it opens a connection. These tests use the same change of drivers.
 
 - `measured_circuit_start` checks 24 drivers. It assigns pit positions in practice and qualifying. It releases three cars in each session. It starts the field on the grid with one vacant position. The test uses the recorded times for the start commands and the position of the simulated leader for close order. It checks all five modes, movement after green and the 70 km/h limit in close order. It puts the cars back in the pits after the test.
-- `recorded_circuit_start` repeats the start test with the grid order from the local recording. It matches the race number and the car model. The test requires a simulated driver on pole. Compare the two tests to find problems that occur only with some grid assignments. The server still assigns the positions in an online session.
+- `recorded_circuit_start` repeats the start test with the grid order from the local recording. It matches the race number and the car model. The recording must have a simulated driver on pole. Compare the two tests to find problems that occur only with some grid assignments. The server still assigns the positions in an online session.
 - `measured_circuit_lap` releases one car from box 2. It checks for a pit exit and a valid lap with three sector times within the time limit in the table.
 
 Use these limits in seconds of simulation time. The single-car and qualifying tests include the lap out of the pits. The race limit starts at green. A car can be past the timing line at green and need nearly two laps to complete a timed lap.
@@ -177,7 +177,13 @@ cargo test --locked --manifest-path .\rust-bridge\Cargo.toml --lib --profile rel
 
 ### Compare two race grids
 
-The `measured_race_lap` test uses slots 1 through 23 and slot 25 by default. To repeat the test with different traffic, set `ACC_BOT_TEST_RACE_GRID`. Supply 24 different slot numbers from 1 to 25 in ascending order of local driver ID. Include slot 1. The leader controls the change to close order.
+The `measured_race_lap` test uses slots 1 through 23 and slot 25 by default. To repeat the test with different traffic, set `ACC_BOT_TEST_RACE_GRID`. Supply 24 different slot numbers from 1 to 25 in ascending order of local driver ID. Slot 1 can be empty.
+
+The Game Engine uses the local car with the lowest assigned slot number to start close order. If a local car has slot 1, the driver uses its position directly. Otherwise, the driver adds the initial distance from that slot to slot 1. This gives the same approach distance from each slot, even if the grid crosses the timing line. This calculation does not measure the position of a remote car. It does not change the grid, the timing lines or the green signal.
+
+To check a start without a local car on pole, use slots 2 through 25. Check that the log shows mode 6 before green. Check the speed of each car in close order.
+
+If a remote driver has pole, the server can announce green before the first local car gets to the recorded close point. In the last second before the specified green time, the Game Engine also permits close order for a released field with a valid position. The signal does not release a stationary grid or change the green time.
 
 This example puts the first driver in slot 25 and the second driver on pole. Slot 2 stays empty. The test prints each assignment before the start. Compare the first failed check, the sector times and the lap status for each driver ID. The setting has no effect on a server session or on the other tests.
 

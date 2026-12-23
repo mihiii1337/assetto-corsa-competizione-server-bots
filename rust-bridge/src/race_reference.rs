@@ -82,6 +82,12 @@ pub(crate) struct StartingCar<'a> {
     pub side: i32,
 }
 impl Grid {
+    /// Express travel from a local slot in the same coordinates as the
+    /// recorded close-order point. This does not move a car or set its clock.
+    pub(crate) fn formation_progress(&self, slot: usize, position: f64) -> Result<f64> {
+        formation_progress(&self.reference.progress, slot, position)
+    }
+
     #[cfg(test)]
     pub(crate) fn recorded_order(&self) -> &[[usize; 2]] {
         &self.reference.order
@@ -170,6 +176,37 @@ impl Grid {
             progress: self.reference.progress[dest],
             side: self.reference.slot_sides[dest],
         })
+    }
+}
+
+fn formation_progress(grid: &[f64], slot: usize, position: f64) -> Result<f64> {
+    let start = *grid
+        .get(slot.checked_sub(1).ok_or(INVALID)?)
+        .ok_or(INVALID)?;
+    if slot == 1 || !(0.0..=1.).contains(&position) {
+        // Preserve the original pole sample. Never wrap an invalid sample
+        // into the range that can start close order.
+        return Ok(position);
+    }
+    Ok((position + (grid[0] - start)).rem_euclid(1.))
+}
+
+#[test]
+fn use_distance_from_the_assigned_slot_for_close_order() {
+    let grid = [0.125, 0.0625, 0., 1., 0.9375];
+    for (n, start) in grid.iter().enumerate() {
+        let slot = n + 1;
+        assert_eq!(formation_progress(&grid, slot, *start), Ok(0.125));
+        assert_eq!(
+            formation_progress(&grid, slot, (start + 0.25) % 1.),
+            Ok(0.375)
+        );
+    }
+    assert_eq!(formation_progress(&grid, 1, 1.), Ok(1.));
+    assert!(formation_progress(&grid, 0, 0.).is_err());
+    assert!(formation_progress(&grid, 6, 0.).is_err());
+    for invalid in [f64::NAN, -0.01, 1.01] {
+        assert!(!(0.0..=1.).contains(&formation_progress(&grid, 2, invalid).unwrap()));
     }
 }
 

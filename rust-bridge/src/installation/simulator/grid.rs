@@ -1,5 +1,6 @@
 //! Apply a server-assigned race slot to an existing physical participant.
 use super::*;
+use crate::schedule::{relative, Schedule};
 use crate::{race_reference::Grid, vehicle::bridge_vehicle_start_command, world::WorldBuilder};
 use serde_json::Value;
 
@@ -20,7 +21,72 @@ impl RaceMode {
     }
 }
 
+fn first_local_slot(slots: &std::collections::BTreeMap<i32, usize>) -> Option<(i32, usize)> {
+    slots
+        .iter()
+        .min_by_key(|(_, slot)| **slot)
+        .map(|(&id, &slot)| (id, slot))
+}
+
+#[test]
+fn follow_the_front_local_slot_after_grid_changes() {
+    let mut slots = std::collections::BTreeMap::new();
+    assert_eq!(first_local_slot(&slots), None);
+    slots.extend([(1, 18), (8, 4), (5, 7)]);
+    assert_eq!(first_local_slot(&slots), Some((8, 4)));
+    slots.insert(5, 1);
+    assert_eq!(first_local_slot(&slots), Some((5, 1)));
+    slots.remove(&5);
+    slots.remove(&8);
+    assert_eq!(first_local_slot(&slots), Some((1, 18)));
+}
+
+// A remote leader can trigger green before the first local car reaches
+// the recorded close point. Use only the final second of a known schedule.
+fn close_on_signal(schedule: &Schedule, now: f64, slot: usize, progress: f64) -> bool {
+    slot > 1
+        && (0.0..=1.0).contains(&progress)
+        && schedule.present & 8 != 0
+        && schedule.phase(now) == 3
+        && relative(schedule.bounds[3], now) <= 1000.
+}
+
+#[test]
+fn use_the_last_second_only_when_green_is_known_and_pole_is_remote() {
+    let mut schedule = Schedule {
+        kind: 10,
+        present: 7,
+        bounds: [0., 2000., 3000., 12000., 0., 0., 0.],
+        ..Default::default()
+    };
+    assert!(!close_on_signal(&schedule, 11000., 4, 0.1));
+    schedule.present = 15;
+    assert!(!close_on_signal(&schedule, 10999., 4, 0.1));
+    assert!(!close_on_signal(&schedule, 11000., 1, 0.1));
+    assert!(!close_on_signal(&schedule, 11000., 4, f64::NAN));
+    assert!(close_on_signal(&schedule, 11000., 4, 0.1));
+    assert!(!close_on_signal(&schedule, 12000., 4, 0.1));
+    schedule.bounds[..4].copy_from_slice(&[-6000., -4000., -2000., 500.]);
+    assert!(close_on_signal(&schedule, 4_294_966_796., 4, 0.1));
+    schedule.kind = 4;
+    assert!(!close_on_signal(&schedule, 499., 4, 0.1));
+}
+
 impl Simulator {
+    pub(super) fn scheduled_phase(&mut self, schedule: &Schedule, now: f64) -> Result<f64> {
+        let (id, slot) = first_local_slot(&self.grid_slots).ok_or(INVALID)?;
+        let car = self.drivers.get(&id).ok_or(INVALID)?.0;
+        let position = self.g.read::<f32>(car + 0x5ff8)?;
+        let progress = self
+            .race_grid
+            .as_ref()
+            .ok_or(INVALID)?
+            .formation_progress(slot, position.into())?;
+        let close = close_on_signal(schedule, now, slot, progress);
+        self.apply_phase(schedule.phase(now), now, progress, close)?;
+        Ok(progress)
+    }
+
     pub(in crate::installation) fn end_grid(&mut self) -> Result<()> {
         if let Some(mode) = self.pre_race.as_ref() {
             self.g.write(self.engine + 0x21c, mode.driving)?;
@@ -120,15 +186,28 @@ impl Simulator {
         clock: f64,
         pole: f64,
     ) -> Result<()> {
+        self.apply_phase(phase, clock, pole, false)
+    }
+
+    fn apply_phase(
+        &mut self,
+        phase: u32,
+        clock: f64,
+        pole: f64,
+        close_on_signal: bool,
+    ) -> Result<()> {
         let (delay, close) = self
             .race_grid
             .as_ref()
             .ok_or(INVALID)?
             .release_parameters()?;
         let previous = self.formation.unwrap_or_default();
-        let next = previous
+        let mut next = previous
             .next(phase, clock, delay, close, pole)
             .ok_or(INVALID)?;
+        if close_on_signal && (next.mode, next.command) == (5, 2) {
+            next.mode = 6;
+        }
         if self.pre_race.is_none() {
             self.pre_race = Some(RaceMode::read(&self.g, self.engine)?);
         }
