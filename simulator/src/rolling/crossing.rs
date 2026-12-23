@@ -607,6 +607,36 @@ impl OutsideCar {
             && self.gap + (self.speed - along) * time.max(RESPONSE_S) < -STOP_GAP_M
     }
 
+    // The cars can separate between reports, just before the inside
+    // car starts to straighten. Require the full tail clearance by
+    // the next report or the start of the pass, whichever comes first.
+    fn clears_on_approach(
+        &self,
+        lead: f64,
+        length: f64,
+        speed: f64,
+        forward: f64,
+        entry: f64,
+    ) -> bool {
+        let coast = speed.min(PACE) - COAST_MARGIN_MPS;
+        if self.gap >= -STOP_GAP_M
+            || !(STOP_GAP_M..FAST_PASS_MPS).contains(&(self.speed - PACE))
+            || speed < PACE - COAST_MARGIN_MPS
+            || speed > forward + CROSSING_GAIN_MPS
+            || coast <= forward
+            || lead <= length
+        {
+            return false;
+        }
+        let rate = self.speed - coast;
+        let time = ((-STOP_GAP_M - self.gap) / rate).min(REPORT_S);
+        let gain = coast - forward;
+        lead + gain * time > length + 0.30
+            && entry * rate < -self.gap
+            && lead + gain * entry > STOP_GAP_M
+            && self.can_open_row(lead, forward, STOP_GAP_M, coast)
+    }
+
     // At the partner speed, allow one second for the outside car to
     // pass from one stop gap behind to one ahead. Require the same
     // pass within two seconds at the formation speed.
@@ -2095,9 +2125,41 @@ impl RollingField {
                             && pos.side_pass == Some(car.number)
                             && car.room_is_opening(outside, along, opening_side)
                             && car.opens_while_coasting(lead, along, forward);
+                        // The first report after an interruption can
+                        // show that the inside car starts to straighten.
+                        // Use its full speed for the lead checks. Require
+                        // lane entry before the outside car draws level.
+                        let fresh_turn = moves_across
+                            && tail_clear
+                            && inferred
+                            && rate > 0.
+                            && along <= forward + CROSSING_GAIN_MPS
+                            && brake == 0.
+                            && !crossings[i].brake
+                            && pair_report
+                            && room
+                            && car.margin >= super::side::ROOM_M
+                            && report.measured
+                            && car.clears_on_approach(
+                                lead,
+                                length,
+                                along,
+                                forward.hypot(closing),
+                                space / closing,
+                            )
+                            && enters_during_pass(
+                                space + closing * report.entry_turn.age_s,
+                                forward,
+                                closing,
+                                rate,
+                                report.entry_turn.age_s,
+                                -car.gap / (car.speed - along.min(PACE) + COAST_MARGIN_MPS),
+                            );
                         let approach = moves_across
                             && (brake == 0. || can_recheck)
-                            && (!slow_pass || (current && !inferred && (room || wait_for_room)));
+                            && (!slow_pass
+                                || (current && !inferred && (room || wait_for_room))
+                                || fresh_turn);
                         let start = if !(confirmed || moves_across) {
                             None
                         } else if !(lane.straight(progress, sin, cos) || shorter_check()) {
@@ -2159,6 +2221,41 @@ impl RollingField {
                             && pair_report
                             && start == Some(GapMode::EarlyEntry)
                             && car.opens_while_coasting(lead, along, forward);
+                        // The last straight report can arrive before
+                        // the full tail clearance. Keep the same plan
+                        // while the partner straightens. Check the
+                        // actual space and both leads on each step.
+                        let continuing = pos.rear_reserve.is_some_and(|old| {
+                            old.early_entry()
+                                && tick <= old.until
+                                && old.relay_pair(numbers)
+                                    == Some((numbers[report.index], car.number))
+                        });
+                        let early = !tail_clear
+                            && !crossings[i].behind
+                            && !crossings[i].brake
+                            && brake == 0.
+                            && moves_across
+                            && along <= forward + CROSSING_GAIN_MPS
+                            && pair_report
+                            && room
+                            && ((approach && start == Some(GapMode::EarlyEntry))
+                                || (continuing && rate >= 0.))
+                            && ((pos.side_pair_tick.is_some()
+                                && pos.side_pass == Some(car.number))
+                                || ((report.measured || continuing)
+                                    && car.margin >= super::side::ROOM_M))
+                            && car.clears_on_approach(
+                                lead,
+                                length,
+                                along,
+                                if inferred {
+                                    forward.hypot(closing)
+                                } else {
+                                    forward
+                                },
+                                space / closing,
+                            );
                         if wait_for_room
                             && prepare
                             && reserve.is_some_and(|p| p.mode == GapMode::EarlyEntry)
@@ -2169,7 +2266,8 @@ impl RollingField {
                             // have the actual space for the outside tail.
                             gap = gap.max(lead + gain * RESPONSE_S);
                         } else if let Some(mut plan) = reserve.filter(|p| {
-                            tail_clear || ((coast || prepare) && p.mode == GapMode::EarlyEntry)
+                            tail_clear
+                                || ((coast || prepare || early) && p.mode == GapMode::EarlyEntry)
                         }) {
                             plan.coast = coast && plan.mode == GapMode::EarlyEntry;
                             gap = plan.target_gap(gap, gain);
@@ -3353,6 +3451,31 @@ mod tests {
         field.positions[0].coast = Some(plan);
         field.commands[0].brake = 1.;
         assert!(!report(&mut field, outside, source));
+    }
+
+    #[test]
+    fn clear_the_tail_before_both_approach_deadlines() {
+        let mut car = OutsideCar {
+            number: 20,
+            gap: -8.,
+            speed: PACE + 9.5,
+            margin: 0.07,
+            offset: 2.07,
+        };
+        let forward = PACE - 4.;
+        let check =
+            |v: &OutsideCar, lead, entry| v.clears_on_approach(lead, 4.8, PACE, forward, entry);
+        assert!(check(&car, 4.9, 0.4));
+        assert!(!check(&car, 4.8, 0.4));
+        assert!(!check(&car, 4.9, 0.2));
+        assert!(!check(&car, 4.9, 0.9));
+        // With a smaller gain, 0.1 s is too short to clear the tail.
+        assert!(!car.clears_on_approach(4.81, 4.8, PACE, PACE - 3., 0.5));
+        // At 6.3 m the outside car reaches 6 m before the next report.
+        car.gap = -6.3;
+        assert!(!check(&car, 4.9, 0.4));
+        car.gap = -6.;
+        assert!(!check(&car, 5.1, 0.4));
     }
 
     #[test]
