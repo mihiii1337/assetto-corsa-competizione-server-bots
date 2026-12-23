@@ -823,6 +823,8 @@ On a straight with a paired grid, the driver does not slow down to stay beside t
 
 On a staggered grid, the second car in each row starts 3 m behind the first car. If the first local driver has the second position in a row, the group limits its speed to keep this gap. The check needs a current report from the other car near its assigned lane. The group can follow a car that moves slowly. It does not use a forward speed of 0.05 m/s or less to follow that car.
 
+During the first 9 m of the start, the controller first looks for a car within 0.5 m of the expected position. If the first report comes late, the other driver can be behind that position. In this case, the controller can also use a measurement of one driver who is still ahead of the first local car in that row. The driver must move forward within 0.5 m of the centre of the assigned lane. If two drivers meet these conditions, the controller does not select one. A projected position alone cannot start this additional check.
+
 If the other car stays on its grid position, the group waits up to one second after release. It continues to wait if the car directly ahead in the same lane also stays on its grid position. The usual traffic checks still apply.
 
 For a partial grid with `formationM`, the driver checks the other cars and keeps the rows together. It does not adjust the pace for a delayed signal.

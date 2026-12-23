@@ -14,6 +14,15 @@ const ROW_TOLERANCE_M: f64 = 2.;
 const SPEED_NOISE_MPS: f64 = 0.05;
 pub(super) const HARD_BRAKING_MPS2: f64 = 20.;
 
+fn following_speed(car: &Body, heading: f64) -> Option<f64> {
+    let (sin, cos) = heading.sin_cos();
+    let forward = car.velocity[0] * cos + car.velocity[1] * sin;
+    ((car.yaw - heading).cos() > 0.98
+        && forward > SPEED_NOISE_MPS
+        && (car.velocity[1] * cos - car.velocity[0] * sin).abs() < forward.min(1.))
+    .then_some(forward)
+}
+
 struct SpeedReport {
     speed: f64,
     age: u32,
@@ -214,7 +223,14 @@ impl Schedule {
 
     // A batch can omit the first sample after release. Match each
     // observed number to a vacant slot while the grid moves off.
-    fn identify(&mut self, lanes: &[Lane; 2], traffic: &[Body], numbers: &[u16], local: f64) {
+    fn identify(
+        &mut self,
+        lanes: &[Lane; 2],
+        traffic: &[Body],
+        numbers: &[u16],
+        local: f64,
+        delayed_front: Option<(usize, f64)>,
+    ) {
         if local > self.pole_m + ROW_M
             || numbers
                 .iter()
@@ -230,20 +246,45 @@ impl Schedule {
             let s = local - self.layout.offset(slot);
             let d = lane.distance(s);
             let [x, y] = lane.line.point(d);
-            for (car, &number) in traffic.iter().zip(numbers) {
-                if (car.center[0] - x).hypot(car.center[1] - y) < 0.5
+            let available = traffic.iter().zip(numbers.iter().copied());
+            let mut matched = available.clone().find(|(car, number)| {
+                (car.center[0] - x).hypot(car.center[1] - y) < 0.5
                     && (car.yaw - lane.line.heading(d)).cos() > 0.98
-                    && !self.partners.iter().any(|p| p.number == number)
-                {
-                    self.partners.push(Partner {
-                        number,
-                        slot,
-                        last_speed: None,
-                        recent_speed: None,
-                        missing_steps: 0,
-                    });
-                    break;
+                    && !self.partners.iter().any(|p| p.number == *number)
+            });
+            // The first measurement can arrive after the two cars have
+            // accelerated at different rates. Accept one moving driver
+            // behind the expected station. Keep the same lateral limit.
+            if let Some((_, first)) =
+                delayed_front.filter(|(id, _)| matched.is_none() && *id == slot)
+            {
+                let lead = self.layout.offset(slot + 1) - self.layout.offset(slot);
+                let mut candidates = available.filter(|(car, number)| {
+                    let state = State {
+                        x_m: car.center[0],
+                        y_m: car.center[1],
+                        ..State::default()
+                    };
+                    let (at, error) = project_near(&lane.path, state, s, lead);
+                    error < 0.5
+                        && at > first
+                        && (0.0..lead).contains(&(s - at))
+                        && following_speed(car, lane.line.heading(lane.distance(at))).is_some()
+                        && !self.partners.iter().any(|p| p.number == *number)
+                });
+                let first = candidates.next();
+                if candidates.next().is_none() {
+                    matched = first;
                 }
+            }
+            if let Some((_, number)) = matched {
+                self.partners.push(Partner {
+                    number,
+                    slot,
+                    last_speed: None,
+                    recent_speed: None,
+                    missing_steps: 0,
+                });
             }
         }
     }
@@ -254,9 +295,9 @@ impl Schedule {
         traffic: &[Body],
         numbers: &[u16],
         local: f64,
+        first: f64,
         step: TrafficStep<'_>,
     ) -> (f64, f64) {
-        self.identify(lanes, traffic, numbers, local);
         // Allow up to one second for the other driver to move off.
         let launch = self.launch_steps > 0;
         self.launch_steps = self.launch_steps.saturating_sub(1);
@@ -271,6 +312,15 @@ impl Schedule {
         } else {
             None
         };
+        self.identify(
+            lanes,
+            traffic,
+            numbers,
+            local,
+            staggered_front
+                .filter(|_| !matches!(step, TrafficStep::Projected))
+                .map(|slot| (slot, first)),
+        );
         let mut waiting = false;
         let mut blocked = false;
         let mut active = self.local;
@@ -296,14 +346,30 @@ impl Schedule {
                 y_m: car.center[1],
                 ..State::default()
             };
-            let (s, error) = project_near(&lane.path, state, station - row, ROW_TOLERANCE_M);
-            // A car outside the formation must not set the pace.
-            // Traffic checks still apply to every car.
-            if error >= 1. || (s + row - station).abs() >= ROW_TOLERANCE_M {
+            let front = staggered_front == Some(partner.slot);
+            let tolerance = if front {
+                self.layout.offset(partner.slot + 1) - row
+            } else {
+                ROW_TOLERANCE_M
+            };
+            let (s, error) = project_near(&lane.path, state, station - row, tolerance);
+            let delta = s + row - station;
+            if error >= 1. || delta <= -tolerance || delta >= ROW_TOLERANCE_M {
                 continue;
             }
             let progress = lane.distance(s);
             let heading = lane.line.heading(progress);
+            // A late first report can leave less than 1 m of the original
+            // 3 m lead. Keep the speed limit while the driver is ahead.
+            // Use the normal row tolerance for all other checks.
+            if front && error < 0.5 && (delta > -ROW_TOLERANCE_M || s + offset > first) {
+                if let Some(speed) = following_speed(&car, heading) {
+                    pace = pace.min(speed + delta / 0.6);
+                }
+            }
+            if delta <= -ROW_TOLERANCE_M {
+                continue;
+            }
             let (sin, cos) = heading.sin_cos();
             let forward = car.velocity[0] * cos + car.velocity[1] * sin;
             // A staggered row starts with 3 m between the cars along the
@@ -317,13 +383,6 @@ impl Schedule {
                     } else if partner.slot + 1 == front {
                         blocked = true;
                     }
-                }
-                if partner.slot == front
-                    && aligned
-                    && forward > SPEED_NOISE_MPS
-                    && (car.velocity[1] * cos - car.velocity[0] * sin).abs() < forward.min(1.)
-                {
-                    pace = pace.min(forward + (s + row - station) / 0.6);
                 }
             }
             if forward < 0.5 {
@@ -472,9 +531,115 @@ mod tests {
                 yaw: lanes[lane].line.heading(pos),
                 ..Vehicle::default().body()
             };
-            plan.limit(&lanes, &[partner], &[76], start, TrafficStep::Measured(&[]));
+            plan.limit(
+                &lanes,
+                &[partner],
+                &[76],
+                start,
+                start - plan.layout.offset(slot as usize - 1),
+                TrafficStep::Measured(&[]),
+            );
             assert_eq!(plan.partner_report(slot).unwrap().index, 0);
         }
+    }
+
+    #[test]
+    fn require_one_measured_driver_ahead_in_the_assigned_lane() {
+        use super::super::GridLayout;
+        use crate::{
+            driver::CircuitLine,
+            dynamics::Vehicle,
+            formation::OFFSET_M,
+            test_course::{course_with_laps, LAP_M},
+        };
+
+        let line = CircuitLine::new(&course_with_laps(1., 4)).unwrap();
+        let lanes = [OFFSET_M, -OFFSET_M].map(|m| Lane::new(&line, m).unwrap());
+        let circuit = Circuit {
+            shift_at_m: 140. + 2. * LAP_M,
+            lap_m: LAP_M,
+        };
+        let start = 140. + LAP_M + 60.;
+        let own = Sample::new(4, 0, &Vehicle::default()).unwrap();
+        let driver = |lane: &Lane, back: f64| {
+            let d = lane.distance(start - back);
+            let yaw = lane.line.heading(d);
+            Body {
+                center: lane.line.point(d),
+                yaw,
+                velocity: [4. * yaw.cos(), 4. * yaw.sin()],
+                ..Vehicle::default().body()
+            }
+        };
+        let identify = |cars: &[Body], step, layout: GridLayout, local| {
+            let mut plan = Schedule::new(None, circuit, &[own], &lanes, Some(150.), 210.);
+            plan.layout = layout;
+            plan.limit(
+                &lanes,
+                cars,
+                &[3, 7][..cars.len()],
+                local,
+                local - layout.offset(3),
+                step,
+            );
+            plan.partner_report(4).map(|report| report.index)
+        };
+        let measured = TrafficStep::Measured(&[]);
+        let find = |cars: &[Body]| identify(cars, measured, GridLayout::Staggered, start);
+        let front = driver(&lanes[1], 15.);
+        assert_eq!(find(&[front]), Some(0));
+        assert_eq!(find(&[driver(&lanes[1], 16.5)]), Some(0));
+        assert_eq!(find(&[driver(&lanes[1], 17.1)]), None);
+        // Another row sets the pace. Slot 4 is 10 cm ahead of its
+        // expected position. The measured car is already behind it.
+        let mut plan = Schedule::new(None, circuit, &[own], &lanes, Some(150.), 210.);
+        plan.layout = GridLayout::Staggered;
+        plan.limit(
+            &lanes,
+            &[driver(&lanes[1], 16.95)],
+            &[3],
+            start,
+            start - 16.90,
+            measured,
+        );
+        assert!(plan.partner_report(4).is_none());
+        assert_eq!(find(&[driver(&lanes[0], 15.)]), None);
+        assert_eq!(find(&[front, driver(&lanes[1], 15.5)]), None);
+        assert_eq!(find(&[front, driver(&lanes[1], 14.)]), Some(1));
+        for velocity in [
+            [0., 0.],
+            front.velocity.map(|v| -v),
+            [-front.velocity[1], front.velocity[0]],
+        ] {
+            assert_eq!(find(&[Body { velocity, ..front }]), None);
+        }
+        assert_eq!(
+            identify(
+                &[front],
+                TrafficStep::Projected,
+                GridLayout::Staggered,
+                start
+            ),
+            None
+        );
+        assert_eq!(
+            identify(
+                &[driver(&lanes[0], ROW_M + 1.)],
+                measured,
+                GridLayout::Paired,
+                start
+            ),
+            None
+        );
+        assert_eq!(
+            identify(
+                &[driver(&lanes[1], 5.)],
+                measured,
+                GridLayout::Staggered,
+                start + 10.
+            ),
+            None
+        );
     }
 
     #[test]
@@ -509,8 +674,15 @@ mod tests {
         let same_lane = stopped(&lanes[0], 3.);
         let other_lane = stopped(&lanes[1], 14.);
         let pace = |plan: &mut Schedule, traffic: &[Body], numbers: &[u16]| {
-            plan.limit(&lanes, traffic, numbers, start, TrafficStep::Measured(&[]))
-                .1
+            plan.limit(
+                &lanes,
+                traffic,
+                numbers,
+                start,
+                start - 17.,
+                TrafficStep::Measured(&[]),
+            )
+            .1
         };
         let mut plan = new_plan(&[car(4)]);
         for _ in 0..HZ {
@@ -562,8 +734,14 @@ mod tests {
             };
             for lap in [0., 1., 2., 3., 4., 8.] {
                 let local = start + lap * LAP_M;
-                let (reference, _) =
-                    plan.limit(&lanes, &[front], &[76], local, TrafficStep::Measured(&[]));
+                let (reference, _) = plan.limit(
+                    &lanes,
+                    &[front],
+                    &[76],
+                    local,
+                    local - ROW_M,
+                    TrafficStep::Measured(&[]),
+                );
                 assert!((local - reference - 0.4).abs() < 0.02, "lap {lap}");
             }
         }

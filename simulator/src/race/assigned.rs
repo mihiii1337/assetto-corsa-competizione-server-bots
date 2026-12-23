@@ -559,6 +559,15 @@ mod tests {
 
     #[test]
     fn stay_behind_the_moving_front_car_of_a_staggered_row() {
+        follow_front_group(0);
+    }
+
+    #[test]
+    fn follow_the_staggered_row_when_the_first_report_arrives_after_launch() {
+        follow_front_group(HZ * 4 / 5);
+    }
+
+    fn follow_front_group(first_report: u32) {
         let course = oval()
             .with_short_green(0.)
             .unwrap()
@@ -577,9 +586,13 @@ mod tests {
                 other.velocity = car.velocity_mps.map(|v| v * 0.8);
                 other.yaw_rate = car.state.yaw_rate_rps * 0.8;
             }
-            local
-                .step_with_numbered_traffic(Phase::Formation, &traffic, &[1, 2, 3])
-                .unwrap();
+            if tick < first_report {
+                local.step(Phase::Formation).unwrap();
+            } else {
+                local
+                    .step_with_numbered_traffic(Phase::Formation, &traffic, &[1, 2, 3])
+                    .unwrap();
+            }
             if tick % 5 != 0 {
                 front.step(Phase::Formation).unwrap();
             }

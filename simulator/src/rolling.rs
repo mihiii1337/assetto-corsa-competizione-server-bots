@@ -543,8 +543,18 @@ impl RollingField {
             .iter()
             .map(|pos| self.station(pos) + pos.row_m)
             .fold(f64::INFINITY, f64::min);
+        // The least advanced row sets the pace reference. Check the
+        // actual station of the first local slot for a late report.
+        let first = if matches!(self.layout, GridLayout::Staggered) {
+            self.positions
+                .iter()
+                .min_by(|a, b| a.row_m.total_cmp(&b.row_m))
+                .map_or(reference, |pos| self.station(pos))
+        } else {
+            reference
+        };
         if let Some(plan) = &mut self.schedule {
-            (reference, pace) = plan.limit(&self.lanes, traffic, numbers, reference, step);
+            (reference, pace) = plan.limit(&self.lanes, traffic, numbers, reference, first, step);
         }
         let rates: &[f64] = match step {
             TrafficStep::Measured(rates) | TrafficStep::Relay(rates, _) => rates,
