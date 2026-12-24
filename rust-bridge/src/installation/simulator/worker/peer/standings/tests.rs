@@ -1,0 +1,125 @@
+use super::super::{local_pair, Peer};
+use serde_json::{json, Value};
+use std::io;
+
+fn frame(body: &[u8]) -> Vec<u8> {
+    let mut bytes = (body.len() as u16).to_le_bytes().to_vec();
+    bytes.extend_from_slice(body);
+    bytes
+}
+
+fn schedule(kind: u8, green: Option<f32>) -> Vec<u8> {
+    let mut body = vec![0x28, 1];
+    for bound in [
+        Some(0.),
+        Some(10.),
+        Some(20.),
+        green,
+        Some(2000.),
+        Some(3000.),
+        None,
+    ] {
+        body.push(u8::from(bound.is_some()));
+        if let Some(v) = bound {
+            body.extend_from_slice(&v.to_le_bytes());
+        }
+    }
+    let mut tail = [0; 23];
+    tail[18] = kind;
+    body.extend(tail);
+    frame(&body)
+}
+
+fn table(rows: &[(u16, u16)], race: bool) -> Vec<u8> {
+    let mut v = vec![0x36, 0, 0, 0, 0, 0, u8::from(race)];
+    v.extend((rows.len() as u16).to_le_bytes());
+    for &(id, laps) in rows {
+        v.extend(id.to_le_bytes());
+        v.extend(99u16.to_le_bytes()); // Same number on both cars. Use the server ID.
+        v.extend([0; 5]);
+        if race {
+            v.push(0);
+        }
+        v.extend([0; 12]); // Two empty lists, driver index and two lap times.
+        v.extend(laps.to_le_bytes());
+        v.extend([0; 10]);
+    }
+    v.extend([u8::from(race), 0]);
+    v
+}
+
+fn order(peer: &Peer) -> Value {
+    peer.formation_report(None, None)["serverOrder"].clone()
+}
+
+#[test]
+fn keep_the_last_table_before_green_after_an_update_at_green() -> io::Result<()> {
+    let (mut p, _s, _t) = local_pair()?;
+    p.ready = true;
+    p.rx = schedule(10, None);
+    let f = frame(&table(&[(7, 0), (p.car, 0)], true));
+    p.rx.extend(&f[..13]);
+    p.parse(91)?;
+    assert_eq!(order(&p)["latest"], Value::Null);
+    p.rx.extend(&f[13..]);
+    p.parse(92)?;
+    let early = json!({"pollMs":92,"position":2,"laps":0,"leaderLaps":0});
+    assert_eq!(order(&p), json!({"latest":early,"beforeGreen":null}));
+    p.rx = schedule(10, Some(100.));
+    p.parse(94)?;
+    assert_eq!(order(&p)["beforeGreen"], early);
+    p.rx = f;
+    p.parse(99)?;
+    p.rx = frame(&table(&[(7, 1), (p.car, 0)], true));
+    p.parse(100)?;
+    assert_eq!(
+        order(&p),
+        json!({
+            "latest":{"pollMs":100,"position":2,"laps":0,"leaderLaps":1},
+            "beforeGreen":{"pollMs":99,"position":2,"laps":0,"leaderLaps":0}
+        })
+    );
+    assert!(p.tx.is_empty() && p.grid.is_none() && p.times.laps == 0);
+    p.rx = schedule(10, Some(98.));
+    p.parse(110)?;
+    assert_eq!(order(&p)["beforeGreen"], Value::Null);
+    p.rx = frame(&[0x40]);
+    p.rx.extend(frame(&table(&[(p.car, 5)], true)));
+    p.parse(112)?;
+    assert_eq!(order(&p), json!({"latest":null,"beforeGreen":null}));
+    Ok(())
+}
+
+#[test]
+fn reject_other_sessions_duplicates_truncation_and_trailing_bytes() -> io::Result<()> {
+    let (mut p, _s, _t) = local_pair()?;
+    p.ready = true;
+    let good = table(&[(p.car, 1), (7, 0)], true);
+    p.rx = schedule(4, Some(100.));
+    p.rx.extend(frame(&good));
+    p.parse(90)?;
+    assert_eq!(order(&p)["latest"], Value::Null);
+    p.rx = schedule(10, Some(100.));
+    p.rx.extend(frame(&good));
+    p.parse(u32::MAX)?;
+    let old = order(&p);
+    assert_eq!(
+        old["beforeGreen"],
+        json!({"pollMs":u32::MAX,"position":1,"laps":1,"leaderLaps":1})
+    );
+    let body = table(&[(7, 1), (p.car, 0)], true);
+    for end in 1..body.len() {
+        p.rx.extend(frame(&body[..end]));
+    }
+    p.rx.extend(frame(&table(&[(p.car, 2)], false)));
+    p.rx.extend(frame(&table(&[(p.car, 3), (p.car, 2)], true)));
+    p.rx.extend(frame(&table(&[(7, 3), (7, 2), (p.car, 1)], true)));
+    p.rx.extend(frame(&table(&[(7, 1)], true)));
+    p.rx.extend(frame(&[body.as_slice(), &[0]].concat()));
+    p.parse(101)?;
+    assert_eq!(order(&p), old);
+    p.rx = schedule(4, Some(150.));
+    p.parse(120)?;
+    assert_eq!(order(&p), json!({"latest":null,"beforeGreen":null}));
+    Ok(())
+}

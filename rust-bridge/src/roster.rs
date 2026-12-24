@@ -19,6 +19,31 @@ pub(crate) struct RaceRow {
     pub best_ms: Option<u32>,
 }
 
+/// Read a live race table. Keep only the local car and the lap count in row one.
+#[cfg(feature = "game")]
+pub(crate) fn race_standing(frame: &[u8], car: u16) -> Option<(RaceRow, u16)> {
+    let mut r = Reader(frame.strip_prefix(&[0x36])?);
+    let mut own = None;
+    let mut leader = None;
+    let mut ids = std::collections::BTreeSet::new();
+    let mut duplicate = false;
+    let race = r
+        .leaderboard(|row| {
+            duplicate |= !ids.insert(row.id);
+            if row.position == 1 {
+                leader = Some(row.laps);
+            }
+            if row.id == car {
+                own = Some(row);
+            }
+        })
+        .ok()?;
+    if !race || duplicate || !r.0.is_empty() {
+        return None;
+    }
+    Some((own?, leader?))
+}
+
 /// A results message contains the previous sessions and then the current
 /// session. Keep only the last leaderboard. Ignore reset messages.
 pub(crate) fn race_results(frame: &[u8], index: u8) -> Result<Vec<RaceRow>> {

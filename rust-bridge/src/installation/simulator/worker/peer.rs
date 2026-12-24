@@ -13,6 +13,8 @@ use std::{
 
 const UDP_BATCH: u16 = 96;
 
+mod standings;
+
 // Keep the crossing times after the local clock moves on to the next lap.
 // Only the local send queue is observable here.
 #[derive(Default, serde::Serialize)]
@@ -37,6 +39,7 @@ pub(super) struct Peer {
     pub session: Session,
     pub times: Times,
     first_race_lap: Option<FirstRaceLap>,
+    standings: standings::History,
     pub seq: u8,
     pub release: Option<u64>,
     pub display: i32,
@@ -107,6 +110,7 @@ impl Peer {
             session: Session::default(),
             times: Times::default(),
             first_race_lap: None,
+            standings: Default::default(),
             seq: 0,
             release: None,
             tcp,
@@ -138,6 +142,7 @@ impl Peer {
             "greenMs": green,
             "lapStartMs": placed.and(lap_start),
             "firstRaceLap": self.first_race_lap,
+            "serverOrder": self.standings,
         })
     }
     fn register(&mut self) -> io::Result<()> {
@@ -218,7 +223,7 @@ impl Peer {
         }
         self.flush()
     }
-    fn parse(&mut self) -> io::Result<()> {
+    fn parse(&mut self, poll_ms: u32) -> io::Result<()> {
         let mut used = 0;
         while self.rx.len() - used >= 2 {
             let length = usize::from(u16::from_le_bytes([self.rx[used], self.rx[used + 1]]));
@@ -230,12 +235,17 @@ impl Peer {
                 break;
             };
             let old = self.session.epoch;
+            let mut schedule_changed = false;
             match data[0] {
                 0x28 if self.ready => {
                     if let Some(s) = Schedule::decode(data) {
                         self.session.update(s);
+                        schedule_changed = true;
                     }
                 }
+                0x36 => self
+                    .standings
+                    .observe(&self.session, data, self.car, poll_ms),
                 0x23 => {
                     if let Ok(spawn) = crate::roster::Reader(&data[1..]).spawn() {
                         self.models.insert(spawn.car, spawn.model);
@@ -262,6 +272,10 @@ impl Peer {
             if self.session.epoch != old {
                 self.times = Times::default();
                 self.first_race_lap = None;
+                self.standings = Default::default();
+            }
+            if schedule_changed {
+                self.standings.schedule(&self.session);
             }
             used = end;
         }
@@ -354,7 +368,7 @@ impl Peer {
                 Ok(0) => return Err(err("Server disconnected the bot")),
                 Ok(n) => {
                     self.rx.extend_from_slice(&buf[..n]);
-                    self.parse()?;
+                    self.parse(stamp)?;
                 }
                 Err(e) if e.kind() == ErrorKind::WouldBlock => break,
                 Err(e) => return Err(e),
@@ -391,6 +405,7 @@ fn local_pair() -> io::Result<(Peer, UdpSocket, TcpStream)> {
         session: Session::default(),
         times: Times::default(),
         first_race_lap: None,
+        standings: Default::default(),
         seq: 0,
         release: None,
         display: 1,
@@ -430,7 +445,8 @@ fn report_the_received_grid_separately_from_local_placement() -> io::Result<()> 
     assert_eq!(
         peer.formation_report(None, Some(900)),
         json!({"welcomeType":0,"assignedSlot":null,"placedSlot":null,
-               "greenMs":null,"lapStartMs":null,"firstRaceLap":null})
+               "greenMs":null,"lapStartMs":null,"firstRaceLap":null,
+               "serverOrder":{"latest":null,"beforeGreen":null}})
     );
     peer.welcome_type = 3;
     // The local car is second on the server grid and first in the pit lane.
@@ -438,25 +454,27 @@ fn report_the_received_grid_separately_from_local_placement() -> io::Result<()> 
     peer.rx.extend_from_slice(&[
         18, 0, 0x3f, 2, 41, 0, 3, 1, 2, 3, 4, 5, a, b, 9, 11, 12, 13, 14, 2,
     ]);
-    peer.parse()?;
+    peer.parse(0)?;
     schedule.kind = 10;
     schedule.present = 7;
     peer.session.update(schedule);
     assert_eq!(
         peer.formation_report(Some(4), None),
         json!({"welcomeType":3,"assignedSlot":2,"placedSlot":4,
-               "greenMs":null,"lapStartMs":null,"firstRaceLap":null})
+               "greenMs":null,"lapStartMs":null,"firstRaceLap":null,
+               "serverOrder":{"latest":null,"beforeGreen":null}})
     );
     schedule.present = 0x3f;
     peer.session.update(schedule);
     assert_eq!(
         peer.formation_report(Some(2), Some(950)),
         json!({"welcomeType":3,"assignedSlot":2,"placedSlot":2,
-               "greenMs":1000.0,"lapStartMs":950,"firstRaceLap":null})
+               "greenMs":1000.0,"lapStartMs":950,"firstRaceLap":null,
+               "serverOrder":{"latest":null,"beforeGreen":null}})
     );
     peer.session.reset(true);
     peer.rx.extend_from_slice(&[2, 0, 0x3f, 0]);
-    peer.parse()?;
+    peer.parse(0)?;
     let report = peer.formation_report(None, None);
     assert_eq!(report["assignedSlot"], Value::Null);
     assert_eq!(report["greenMs"], Value::Null);
@@ -505,7 +523,7 @@ fn keep_the_first_queued_race_lap_until_the_session_changes() -> io::Result<()> 
     assert_eq!(peer.tx.len(), 114);
     assert_eq!(report(&peer), complete);
     peer.rx.extend_from_slice(&[1, 0, 0x40]);
-    peer.parse()?;
+    peer.parse(0)?;
     assert!(report(&peer).is_null());
     peer.session.update(Schedule {
         kind: 4,
