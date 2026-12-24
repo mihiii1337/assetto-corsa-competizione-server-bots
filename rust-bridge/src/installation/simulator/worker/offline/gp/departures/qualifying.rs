@@ -25,16 +25,19 @@ fn qualifying_field(goal: Goal) {
         .map(|(i, id)| Departure::prepare(&mut world, id, i + 1))
         .collect();
     run(&mut world, &mut cars, goal);
+    print_times(&cars);
     let mut times = Vec::with_capacity(FIELD);
     for car in &cars {
         let ms = car.laps.best_ms.expect("Each car must have a valid time");
-        eprintln!(
-            "Driver ID {} (car #{}): best qualifying time {ms} ms",
-            car.id, car.number
-        );
         times.push((car.id, ms));
     }
     eprintln!("ACC_BOT_TEST_RACE_GRID={}", grid_by_time(times));
+}
+
+pub(super) fn print_times(cars: &[Departure]) {
+    for car in cars {
+        eprintln!("{}", car.laps.result_line(car.id, car.number));
+    }
 }
 
 // For equal times, use the lower local ID first. Online, the server assigns the slots.
@@ -62,6 +65,17 @@ pub(super) struct Laps {
 }
 
 impl Laps {
+    fn result_line(&self, id: i32, number: u16) -> String {
+        let driver = format!("Driver ID {id} (car #{number})");
+        match self.best_ms {
+            Some(ms) => format!("{driver}: best qualifying time {ms} ms"),
+            None => format!(
+                "{driver}: no valid time, completed laps = {}",
+                self.completed
+            ),
+        }
+    }
+
     pub(super) fn sample(
         &mut self,
         number: u16,
@@ -170,8 +184,29 @@ fn use_the_fastest_valid_time_in_the_complete_run() {
             ],
         );
         assert_eq!(laps.best_ms, Some(best));
+        assert_eq!(
+            laps.result_line(3, 7),
+            format!("Driver ID 3 (car #7): best qualifying time {best} ms")
+        );
         start = finish;
     }
+}
+
+#[test]
+fn report_missing_times_without_assigning_a_lap_time() {
+    let mut laps = Laps::default();
+    assert_eq!(
+        laps.result_line(12, 35),
+        "Driver ID 12 (car #35): no valid time, completed laps = 0"
+    );
+    let mut finish = report(2, 90, [30; 3]);
+    finish.reason = 4;
+    laps.observe(35, true, finish);
+    assert_eq!(
+        laps.result_line(12, 35),
+        "Driver ID 12 (car #35): no valid time, completed laps = 1"
+    );
+    assert!(!Goal::Qualifying.reached(&laps));
 }
 
 #[test]

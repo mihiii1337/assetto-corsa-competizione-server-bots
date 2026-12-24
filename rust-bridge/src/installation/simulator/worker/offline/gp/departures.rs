@@ -84,7 +84,7 @@ impl Departure {
 
         if goal != Goal::Departure {
             for &event in &events[..count] {
-                if goal == Goal::RepeatedLaps && event.sector == 2 {
+                if event.sector == 2 {
                     eprintln!(
                         "Car #{}: attempt {}, finish {} ms, sectors {:?}, valid for best: {}",
                         self.number,
@@ -250,6 +250,10 @@ fn run(world: &mut Simulator, cars: &mut [Departure], goal: Goal) {
             break;
         }
     }
+    if goal != Goal::Departure {
+        eprintln!("The qualifying test stopped. These results are incomplete.");
+        qualifying::print_times(cars);
+    }
     if departed {
         for c in cars.iter().filter(|c| !goal.reached(&c.laps)) {
             eprintln!(
@@ -258,7 +262,10 @@ fn run(world: &mut Simulator, cars: &mut [Departure], goal: Goal) {
             );
         }
         if goal == Goal::RepeatedLaps {
-            panic!("Each car must complete three laps and set a valid time in {} s", end / 400);
+            panic!(
+                "Each car must complete three laps and set a valid time in {} s",
+                end / 400
+            );
         }
         panic!("Some cars have no valid time after {} s", end / 400);
     }
