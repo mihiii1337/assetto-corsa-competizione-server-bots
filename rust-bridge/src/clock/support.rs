@@ -2,7 +2,9 @@
 //! Only the installed simulator supplies the required wheel observations.
 use super::{Clock, Crossing, Sample, ELIGIBLE, MISSING};
 use crate::course::Course;
+use crate::track::Circuit;
 
+mod crest;
 mod reverse;
 
 const LOW_LOAD: u32 = 3;
@@ -11,6 +13,8 @@ const LOW_LOAD: u32 = 3;
 pub(crate) struct Support {
     pub(crate) first_reset: Option<Reset>,
     on_road: bool,
+    check_crest: bool,
+    rear: Option<crest::Descent>,
     reverse: Option<reverse::Motion>,
     pending: Option<Interval>,
     last_road: Option<[u64; 4]>,
@@ -34,9 +38,17 @@ struct Interval {
     start: Sample,
     first_low: Sample,
     one_loaded: bool,
+    descent: Option<crest::Descent>,
 }
 
 impl Support {
+    pub(crate) fn for_circuit(circuit: Circuit) -> Self {
+        Self {
+            check_crest: circuit == Circuit::MountPanorama,
+            ..Self::default()
+        }
+    }
+
     pub(crate) fn pending_load_tick(&self) -> Option<u64> {
         self.pending.as_ref().map(|span| span.first_low.serial)
     }
@@ -46,7 +58,7 @@ impl Support {
         clock: &mut Clock,
         s: Sample,
         course: &Course,
-        body: impl FnOnce() -> Option<[f64; 3]>,
+        mut body: impl FnMut() -> Option<[f64; 3]>,
         out: &mut [Crossing; 3],
     ) -> usize {
         let report = |clock: &Clock, prev: Sample, cause| {
@@ -64,6 +76,10 @@ impl Support {
         let before = self.on_road;
         let inside = course.inside_road();
         self.on_road = inside && s.reason == ELIGIBLE;
+        let rear = self.rear.take();
+        if self.check_crest && self.on_road {
+            self.rear = crest::Descent::start(course, &mut body);
+        }
         let last_road = self.last_road.take();
         if self.on_road {
             self.last_road = course.loaded_materials();
@@ -74,7 +90,7 @@ impl Support {
             clock,
             s,
             last_road.is_some() && self.last_road.is_some(),
-            body,
+            &mut body,
         );
 
         // Delay only the lap decision. The controls see the original sample.
@@ -96,12 +112,13 @@ impl Support {
                 start: previous,
                 first_low: s,
                 one_loaded: false,
+                descent: rear,
             });
         }
         if let Some(mut span) = interval {
             // Keep the original sample for the control system. Only delay
             // the lap verdict. No split or finish can occur during the delay.
-            if inside && span.continuous(clock, s) {
+            if inside && adjacent(clock, s) && span.in_range(clock, s, course, body) {
                 if s.reason == LOW_LOAD {
                     span.one_loaded |= course.has_load();
                     self.pending = Some(span);
@@ -118,10 +135,26 @@ impl Support {
 }
 
 impl Interval {
-    fn continuous(&self, clock: &Clock, s: Sample) -> bool {
-        adjacent(clock, s)
-            && s.time - self.start.time <= 60.001
-            && (s.position - self.start.position) * clock.length <= 4.
+    fn in_range(
+        &mut self,
+        clock: &Clock,
+        s: Sample,
+        course: &Course,
+        body: impl FnOnce() -> Option<[f64; 3]>,
+    ) -> bool {
+        // Check the entire descent, including the samples inside the normal limits.
+        self.descent = self.descent.take().and_then(|d| d.next(course, body));
+        let elapsed = s.time - self.start.time;
+        let distance = (s.position - self.start.position) * clock.length;
+        if elapsed <= 60.001 && distance <= 4. {
+            return true;
+        }
+        elapsed <= 110.001
+            && distance <= 7.
+            && self
+                .descent
+                .as_ref()
+                .is_some_and(|d| s.reason == LOW_LOAD || d.confirmed(course))
     }
 }
 

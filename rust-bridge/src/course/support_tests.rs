@@ -1,6 +1,8 @@
 use super::*;
 use crate::clock::{support::Support, Clock, Crossing, Sample};
 
+mod crest;
+
 impl Course {
     fn test_road() -> Self {
         let mut road = Course {

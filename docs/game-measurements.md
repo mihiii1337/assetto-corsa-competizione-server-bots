@@ -288,6 +288,16 @@ For example, a report can show four loaded tyres, three tyres on the road and on
 
 For a lap with the reason `Fewer than two loaded tyres`, check `lastMeasuredLap.issue.lowLoad`. This optional record gives the distances and the tyre counts at the first sample that determined the result. If the timing system accepts a short loss of load, that loss does not give a lap issue.
 
+The usual limits for a short loss of load are 60 ms and 4 m. At the Mount Panorama crest only, the Game Engine can accept an interval of up to 110 ms and 7 m. Both limits include the samples at the start and the end. These limits come from local measurements. They do not specify the rules of a race server.
+
+For the longer interval, check all these conditions.
+
+- The car stays between 52.6% and 52.8% of the lap. The upper limit is exclusive. The centre of the car stays at least 3 m from each edge. All four surface records show road.
+- Only the rear tyres have load at the start. All four tyres lose load for one continuous period of 3 to 8 samples. At least one sample in the interval shows one loaded tyre. At the end, at least two tyres have load. One or both front tyres must have load.
+- The car moves forward. The body moves 0.30 to 0.90 m in the horizontal plane and down 1 to 6 cm per 10 ms sample. No sample is missing. The car does not cross a timing line in the interval.
+
+The check affects only the lap decision. The driver still gets the original tyre data. A later track limit violation can still invalidate the lap.
+
 In the garage, put the pointer on the reason for the last measured lap. If the report includes `tyreStates`, the display gives the state of each tyre. The order in the file is front left, front right, rear left and rear right.
 
 | Value in the file | Meaning |
