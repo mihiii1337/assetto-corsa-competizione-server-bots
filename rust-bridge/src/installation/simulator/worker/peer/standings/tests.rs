@@ -91,6 +91,69 @@ fn keep_the_last_table_before_green_after_an_update_at_green() -> io::Result<()>
 }
 
 #[test]
+fn keep_the_first_one_lap_gap_even_if_the_next_table_clears_it() -> io::Result<()> {
+    let (mut p, _s, _t) = local_pair()?;
+    p.ready = true;
+    let gap = frame(&table(&[(7, 1), (p.car, 0)], true));
+    let equal = frame(&table(&[(p.car, 0), (7, 0)], true));
+    let key = "firstOneLapGapBeforeGreen";
+    p.rx = schedule(10, None);
+    p.rx.extend(frame(&table(&[(7, 2), (p.car, 0)], true)));
+    p.rx.extend(frame(&table(&[(7, 0), (p.car, 1)], true)));
+    p.parse(90)?;
+    p.rx = gap.clone();
+    p.rx.extend(&equal);
+    p.parse(91)?;
+    assert!(order(&p).get(key).is_none());
+    p.rx = schedule(10, Some(100.));
+    p.rx.extend(&gap);
+    p.parse(92)?;
+    p.rx = equal.clone();
+    p.parse(93)?;
+    p.rx = equal;
+    p.parse(110)?;
+    let first = json!({"pollMs":91,"position":2,"laps":0,"leaderLaps":1});
+    assert_eq!(order(&p)[key], first);
+    assert_eq!(order(&p)["beforeGreen"]["pollMs"], 93);
+    assert_eq!(order(&p)["latest"]["pollMs"], 110);
+    assert_eq!(order(&p)["beforeGreen"]["leaderLaps"], 0);
+    assert!(p.tx.is_empty() && p.grid.is_none() && p.times.laps == 0);
+
+    p.rx = schedule(10, Some(91.));
+    p.parse(111)?;
+    assert!(order(&p).get(key).is_none());
+    p.rx = schedule(10, Some(95.));
+    p.parse(112)?;
+    assert_eq!(order(&p)[key], first);
+    p.rx = schedule(4, Some(200.));
+    p.rx.extend(schedule(10, Some(200.)));
+    p.parse(120)?;
+    assert!(order(&p).get(key).is_none());
+    p.rx = gap;
+    p.parse(200)?;
+    assert!(order(&p).get(key).is_none());
+    Ok(())
+}
+
+#[test]
+fn check_a_gap_across_clock_wrap_and_clear_it_on_reset() -> io::Result<()> {
+    let (mut p, _s, _t) = local_pair()?;
+    p.ready = true;
+    let key = "firstOneLapGapBeforeGreen";
+    p.rx = schedule(10, Some(100.));
+    p.rx.extend(frame(&table(&[(7, 1), (p.car, 0), (p.car, 0)], true)));
+    p.parse(u32::MAX - 1)?;
+    assert!(order(&p).get(key).is_none());
+    p.rx = frame(&table(&[(7, 1), (p.car, 0)], true));
+    p.parse(u32::MAX)?;
+    assert_eq!(order(&p)[key]["pollMs"], u32::MAX);
+    p.rx = frame(&[0x40]);
+    p.parse(1)?;
+    assert!(order(&p).get(key).is_none());
+    Ok(())
+}
+
+#[test]
 fn reject_other_sessions_duplicates_truncation_and_trailing_bytes() -> io::Result<()> {
     let (mut p, _s, _t) = local_pair()?;
     p.ready = true;

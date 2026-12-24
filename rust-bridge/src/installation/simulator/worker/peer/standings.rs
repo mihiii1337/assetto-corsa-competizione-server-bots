@@ -21,6 +21,11 @@ pub(super) struct History {
     active: bool,
     latest: Option<Standing>,
     before_green: Option<Standing>,
+    // The schedule can arrive after the first table or change later.
+    #[serde(skip)]
+    first_deficit: Option<Standing>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    first_one_lap_gap_before_green: Option<Standing>,
 }
 
 impl History {
@@ -31,12 +36,16 @@ impl History {
         let Some((row, leader_laps)) = crate::roster::race_standing(data, car) else {
             return;
         };
-        self.latest = Some(Standing {
+        let sample = Standing {
             poll_ms,
             position: row.position,
             laps: row.laps,
             leader_laps,
-        });
+        };
+        self.latest = Some(sample);
+        if leader_laps.checked_sub(row.laps) == Some(1) {
+            self.first_deficit.get_or_insert(sample);
+        }
         self.update_green(session);
     }
 
@@ -51,9 +60,11 @@ impl History {
     fn update_green(&mut self, session: &Session) {
         if session.valid == 0 || session.schedule.kind != 10 {
             self.before_green = None;
+            self.first_one_lap_gap_before_green = None;
             return;
         }
         let before = |s: &Standing| relative(f64::from(s.poll_ms), session.schedule.bounds[3]) < 0.;
+        self.first_one_lap_gap_before_green = self.first_deficit.filter(before);
         self.before_green = self
             .latest
             .filter(before)
