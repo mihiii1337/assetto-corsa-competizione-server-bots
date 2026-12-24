@@ -3,6 +3,12 @@ use crate::track::Circuit;
 
 // At step 6964 the car is at 69.63% of the lap.
 const START: u64 = 6964;
+const LEFT: u64 = 3394;
+
+fn left_pair(road: &mut Course) {
+    road.wheels.swap(0, 1);
+    road.wheels.swap(2, 3);
+}
 
 fn lap(
     circuit: Circuit,
@@ -80,6 +86,62 @@ fn only_accept_the_measured_right_front_interval_at_paul_ricard() {
             (4, Some((start + 1) * 4))
         );
     }
+}
+
+#[test]
+fn check_the_shorter_interval_on_the_left_at_paul_ricard() {
+    for circuit in Circuit::ALL {
+        let result = lap(circuit, LEFT, 5, 5900., |_, road, _| {
+            left_pair(road);
+            road.right = 2.;
+        });
+        if circuit == Circuit::PaulRicard {
+            assert_eq!(result, (1, None));
+        } else {
+            assert_eq!(result, (4, Some((LEFT + 1) * 4)), "{circuit:?}");
+        }
+    }
+    for (start, steps, length) in [
+        (LEFT, 6, 4500.),
+        (LEFT, 5, 6200.),
+        (3390, 4, 5900.),
+        (3406, 5, 5900.),
+    ] {
+        assert_eq!(
+            lap(Circuit::PaulRicard, start, steps, length, |_, road, _| {
+                left_pair(road)
+            }),
+            (4, Some((start + 1) * 4))
+        );
+    }
+    for case in 0..8 {
+        let result = lap(Circuit::PaulRicard, LEFT, 5, 5900., |step, road, s| {
+            if case != 0 {
+                left_pair(road);
+            }
+            match (case, step) {
+                (1, 0) => road.left = 1.99,
+                (2, 5) => road.right = 1.99,
+                (3, 3) => road.wheels[0].material.address = 0,
+                (4, 2) => road.wheels[2].load = 0.,
+                (5, 2) => s.serial += 1,
+                (6, 3) => road.wheels[1].material.pit = 1,
+                (7, 3) => road.wheels[0].material.course = 0,
+                _ => {}
+            }
+        });
+        assert_eq!(result, (4, Some((LEFT + 1) * 4)), "case {case}");
+    }
+    assert_eq!(
+        lap(
+            Circuit::PaulRicard,
+            START,
+            4,
+            5900.,
+            |_, road, _| left_pair(road)
+        ),
+        (4, Some((START + 1) * 4))
+    );
 }
 
 #[test]
