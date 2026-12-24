@@ -97,13 +97,32 @@ impl Check {
             return;
         }
         let base = self.base;
-        self.update(tick, changes.checked_sub(last).unwrap(), |i| {
+        let first = self.update(tick, changes.checked_sub(last).unwrap(), |i| {
             g.read::<[u32; FIELD]>(base + 20 + ROW_BYTES * i as u64)
                 .unwrap()
         });
+        // A later failure can stop the test before it prints the summaries.
+        for (i, j, step) in first {
+            let phase = if self.green.is_some() {
+                "race"
+            } else {
+                "formation"
+            };
+            eprintln!(
+                "First {phase} contact at step {step}: {} and {}",
+                self.describe(world, i),
+                self.describe(world, j)
+            );
+        }
     }
 
-    fn update(&mut self, tick: u32, changes: u64, mut read: impl FnMut(usize) -> [u32; FIELD]) {
+    fn update(
+        &mut self,
+        tick: u32,
+        changes: u64,
+        mut read: impl FnMut(usize) -> [u32; FIELD],
+    ) -> Vec<(usize, usize, u32)> {
+        let mut first = Vec::new();
         let mut delta = 0u64;
         for (i, row) in self.previous.iter_mut().enumerate() {
             let next = read(i);
@@ -113,16 +132,18 @@ impl Check {
                     delta += u64::from(value.checked_sub(row[j]).unwrap());
                     // Keep all counter changes in the audit, including those after the finish.
                     let pair = (i.min(j), i.max(j));
-                    if let Some(green) = self.green {
-                        if !self.finished[i] && !self.finished[j] {
-                            self.race_pairs
-                                .entry(pair)
-                                .or_default()
-                                .step(tick - green + 1);
+                    let (contact, step) = if let Some(green) = self.green {
+                        if self.finished[i] || self.finished[j] {
+                            continue;
                         }
+                        (self.race_pairs.entry(pair).or_default(), tick - green + 1)
                     } else {
-                        self.pairs.entry(pair).or_default().step(tick);
+                        (self.pairs.entry(pair).or_default(), tick)
+                    };
+                    if contact.steps == 0 {
+                        first.push((pair.0, pair.1, step));
                     }
+                    contact.step(step);
                 }
             }
             *row = next;
@@ -131,6 +152,15 @@ impl Check {
             delta, changes,
             "Contact count does not match the local field"
         );
+        first
+    }
+
+    fn describe(&self, world: &Simulator, i: usize) -> String {
+        let id = self.ids[i];
+        format!(
+            "#{} (ID {id}, slot {})",
+            world.models[&id]["raceNumber"], world.grid_slots[&id]
+        )
     }
 
     pub(super) fn stop(&self, world: &Simulator) {
@@ -146,13 +176,7 @@ impl Check {
         g.write(graph + OTHER, [0u64; FIELD]).unwrap();
         g.write(base, [0u64; 2]).unwrap();
         g.write(base + 20, [0u32; 4096]).unwrap();
-        let describe = |i: usize| {
-            let id = self.ids[i];
-            format!(
-                "#{} (ID {id}, slot {})",
-                world.models[&id]["raceNumber"], world.grid_slots[&id]
-            )
-        };
+        let describe = |i| self.describe(world, i);
         for (&(i, j), c) in &self.pairs {
             eprintln!(
                 "Formation contact: {} and {}, steps {} to {}, {} steps with contact",
@@ -186,6 +210,29 @@ impl Check {
             assert!(self.race_pairs.is_empty(), "Check the contacts after green");
         }
     }
+}
+
+#[test]
+fn report_each_pair_once_per_phase_before_the_final_summary() {
+    let mut c = Check {
+        ids: std::array::from_fn(|i| i as i32 + 1),
+        ..Check::default()
+    };
+    let mut counts = [[0; FIELD]; FIELD];
+    counts[2][1] = 2;
+    counts[1][2] = 2;
+    counts[4][0] = 1;
+    assert_eq!(c.update(0, 5, |i| counts[i]), [(1, 2, 0), (0, 4, 0)]);
+    counts[2][1] += 1;
+    assert!(c.update(7, 1, |i| counts[i]).is_empty());
+    c.start_race(8);
+    counts[2][1] += 1;
+    assert_eq!(c.update(8, 1, |i| counts[i]), [(1, 2, 1)]);
+    c.finish(c.ids[4]);
+    counts[4][0] += 1;
+    counts[1][2] += 1;
+    counts[3][0] = 1;
+    assert_eq!(c.update(12, 3, |i| counts[i]), [(0, 3, 5)]);
 }
 
 #[test]

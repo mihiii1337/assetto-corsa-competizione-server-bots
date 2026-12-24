@@ -214,6 +214,8 @@ cargo test --locked --manifest-path .\rust-bridge\Cargo.toml --lib --profile rel
 
 The test adds a contact check to the three-lap test. It fails if two local car bodies touch during formation or during the race. It excludes the road and barriers. Each pair stays under observation through the step when the lap monitor first records the required finish of either car. The monitor reads the lap clock every 10 ms. Other pairs stay under observation until their respective finishes.
 
+The test prints the first contact for each pair during formation and again during the race. If the test stops before the final summaries, use these lines to identify the cars and the step. A first contact does not give the duration of contact.
+
 Read the two summaries separately. Formation step 0 starts on the grid. Race step 1 is the first physics step after green. Each step takes 2.5 ms. A contact across green contributes to both summaries. Each pair contributes at most one count per step. The first and last steps can include gaps. The count gives the number of steps with contact. It does not give the number of collisions.
 
 ### Compare two race grids
