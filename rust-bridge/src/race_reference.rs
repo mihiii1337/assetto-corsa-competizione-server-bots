@@ -82,10 +82,6 @@ pub(crate) struct StartingCar<'a> {
     pub side: i32,
 }
 impl Grid {
-    pub(crate) fn starting_positions(&self) -> &[f64] {
-        &self.reference.progress
-    }
-
     /// Express travel from a local slot in the same coordinates as the
     /// recorded close-order point. This does not move a car or set its clock.
     pub(crate) fn formation_progress(&self, slot: usize, position: f64) -> Result<f64> {
