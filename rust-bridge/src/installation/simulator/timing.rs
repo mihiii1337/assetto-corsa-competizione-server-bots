@@ -151,12 +151,12 @@ struct CarTiming {
 }
 
 impl CarTiming {
-    fn new(gates: [f64; 3], length: f64) -> Result<Self> {
+    fn new(gates: [f64; 3], length: f64, circuit: Circuit) -> Result<Self> {
         Ok(Self {
             opening: Opening::default(),
             clock: Clock::new(gates, length).ok_or(INVALID)?,
             last: None,
-            support: Support::default(),
+            support: Support::for_circuit(circuit),
             limits: limits::History::default(),
             #[cfg(test)]
             outside: false,
@@ -207,7 +207,7 @@ impl Timing {
         let cars = s
             .drivers
             .keys()
-            .map(|id| Ok((*id, CarTiming::new(gates, length)?)))
+            .map(|id| Ok((*id, CarTiming::new(gates, length, s.circuit)?)))
             .collect::<Result<_>>()?;
         Ok(Self {
             gates,
@@ -410,7 +410,8 @@ pub extern "C" fn bridge_simulator_timing_reset(s: &mut Simulator, id: i32) -> i
             }
         }
         let timing = s.timing.as_mut().ok_or(INVALID)?;
-        *timing.cars.get_mut(&id).ok_or(INVALID)? = CarTiming::new(timing.gates, timing.length)?;
+        *timing.cars.get_mut(&id).ok_or(INVALID)? =
+            CarTiming::new(timing.gates, timing.length, s.circuit)?;
         Ok(())
     })())
 }

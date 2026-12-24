@@ -421,6 +421,7 @@ mod tests {
                 if event.sector == 2 {
                     assert_eq!(event.splits, [340, 380, 280]);
                     assert_eq!(event.reason, ELIGIBLE);
+                    assert_eq!(clock.lap_start(), Some(event.stamp));
                     finishes.push(event.stamp);
                 }
             }

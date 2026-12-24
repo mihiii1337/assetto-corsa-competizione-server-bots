@@ -102,6 +102,14 @@ impl Course {
     pub(crate) fn has_load(&self) -> bool {
         self.wheels.iter().any(|wheel| wheel.load > 0.)
     }
+
+    pub(crate) fn loaded_wheels(&self) -> [bool; 4] {
+        self.wheels.map(|wheel| wheel.load > 0.)
+    }
+
+    pub(crate) fn crest_clearance(&self) -> bool {
+        self.valid_width() && self.left + self.offset >= 3. && self.right - self.offset >= 3.
+    }
 }
 
 impl Course {
