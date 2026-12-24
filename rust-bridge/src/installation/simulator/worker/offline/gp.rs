@@ -441,6 +441,15 @@ fn check_start(root: &Path, track: Circuit, order: Order, test: StartTest) {
     test(&mut world, session, &ids, &grid);
     world.end_grid().expect("End the race");
     if world.spacing.is_some() {
+        assert_eq!(
+            world
+                .adapters
+                .as_ref()
+                .unwrap()
+                .start_flags(&world.g)
+                .unwrap(),
+            [0; 25]
+        );
         let (length, lift) = world.adapters.as_ref().unwrap().spacing_data().unwrap();
         assert_eq!(world.g.read::<f64>(length).unwrap(), 0.);
         assert_eq!(world.g.read::<[f32; 25]>(lift).unwrap(), [0.; 25]);
@@ -565,6 +574,21 @@ fn measured_start<const LAPS: u32, const CONTACTS: bool>(
             if last != Some((cmd.mode, cmd.command)) {
                 let expected = if tick >= green { metres } else { 0. };
                 assert_eq!(world.g.read::<f64>(length).unwrap(), expected);
+                let mut flags = [0; 25];
+                if tick == green && world.spacing.unwrap().1[0][2] == crate::spacing::START {
+                    for &id in ids {
+                        flags[id as usize] = 1;
+                    }
+                }
+                assert_eq!(
+                    world
+                        .adapters
+                        .as_ref()
+                        .unwrap()
+                        .start_flags(&world.g)
+                        .unwrap(),
+                    flags
+                );
             }
             // No driver uses index 0. A second update after green must keep the limit.
             if tick == green {
@@ -696,6 +720,17 @@ fn measured_start<const LAPS: u32, const CONTACTS: bool>(
     }
     if let Some((metres, (length, lift))) = spacing {
         // Check both resets after the last step. Do not change any driver input in the test.
+        if race {
+            assert_eq!(
+                world
+                    .adapters
+                    .as_ref()
+                    .unwrap()
+                    .start_flags(&world.g)
+                    .unwrap(),
+                [0; 25]
+            );
+        }
         world.g.write(lift, [0.25f32; 25]).unwrap();
         world
             .adapters

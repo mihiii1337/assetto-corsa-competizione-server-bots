@@ -161,14 +161,25 @@ impl Adapters {
         Ok(())
     }
     #[cfg(test)]
+    pub(super) fn start_flags(&self, g: &Guest) -> Result<[u8; 25]> {
+        g.read(self.race.at("spacing_start")?)
+    }
+    #[cfg(test)]
     pub(super) fn spacing_data(&self) -> Result<(u64, u64)> {
         Ok((
             self.race.at("spacing_length")?,
             self.race.at("spacing_lift")?,
         ))
     }
-    pub(super) fn spacing_phase(&self, g: &Guest, green: bool) -> Result<()> {
+    pub(super) fn cancel_start(&self, g: &Guest, id: i32) -> Result<()> {
+        if self.spacing.is_some() && (1..=24).contains(&id) {
+            g.write(self.race.at("spacing_start")? + id as u64, 0u8)?;
+        }
+        Ok(())
+    }
+    pub(super) fn spacing_phase(&self, g: &Guest, green: bool, starters: [u8; 25]) -> Result<()> {
         if let Some(length) = self.spacing {
+            g.write(self.race.at("spacing_start")?, starters)?;
             g.write(self.race.at("spacing_lift")?, [0f32; 25])?;
             g.write(
                 self.race.at("spacing_length")?,
@@ -209,6 +220,7 @@ impl Adapters {
         if !(1..=24).contains(&id) {
             return Err(INVALID);
         }
+        self.cancel_start(g, id)?;
         if origin.is_none() {
             self.pit_lane(g, id, false)?;
         }

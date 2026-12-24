@@ -89,6 +89,7 @@ impl Simulator {
             ],
         )?;
         if let Some(backend) = &mut self.adapters {
+            backend.cancel_start(&self.g, id)?;
             // A command may complete on any tick, including one with no network poll.
             backend.sync_roster(&self.g, self.engine)?;
         }

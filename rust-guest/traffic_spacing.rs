@@ -9,6 +9,8 @@ pub static mut spacing_length: f64 = 0.;
 pub static mut spacing_field: [[u64; 2]; 25] = [[0; 2]; 25];
 #[no_mangle]
 pub static mut spacing_lift: [Lift; 25] = [Lift::NEW; 25];
+#[no_mangle]
+pub static mut spacing_start: [u8; 25] = [0; 25];
 
 pub(super) unsafe fn enabled() -> bool {
     spacing_length > 0.
@@ -34,13 +36,15 @@ unsafe fn sample(car: *mut u8, body: *mut u8) -> Car {
 // The control callback checks the simulation ID before it calls this function.
 pub(super) unsafe fn update(id: usize, car: *mut u8, inputs: *mut u8, active: bool) {
     let lift = &mut spacing_lift[id];
+    let start = &mut spacing_start[id];
     if !active {
+        *start = 0;
         lift.reset();
         return;
     }
     let windows = &*core::ptr::addr_of!(spacing_windows);
     let u = car.add(0x5ff8).cast::<f32>().read_unaligned();
-    let zone = spacing::select(windows, u);
+    let zone = spacing::select_after_green(windows, u, start);
     if zone.is_none() && !lift.reducing() {
         return;
     }
@@ -50,6 +54,7 @@ pub(super) unsafe fn update(id: usize, car: *mut u8, inputs: *mut u8, active: bo
     }
     let field = &*core::ptr::addr_of!(spacing_field);
     let Some(&[_, body]) = field.iter().find(|&&[c, b]| c == car as u64 && b != 0) else {
+        *start = 0;
         lift.reset();
         return;
     };
@@ -143,6 +148,21 @@ mod tests {
             spacing_field[0] = [a as u64, bodies[0].as_ptr() as u64];
         }
         assert_eq!(apply(1, 1., true), 1.);
+        unsafe {
+            spacing_windows[0] = [0.94, 0.055, spacing::START];
+            spacing_start[1] = 1;
+        }
+        // The test car is at 0.98, then 0.02, then outside the section.
+        assert!(apply(16000, 1., true) < 1.);
+        assert!(apply(-16000, 1., true) < 1.);
+        assert_eq!(apply(0, 0., true), 0.);
+        assert_eq!(apply(16000, 1., true), 1.);
+        unsafe {
+            spacing_start[1] = 1;
+        }
+        assert!(apply(16000, 1., true) < 1.);
+        assert_eq!(apply(16000, 1., false), 1.);
+        assert_eq!(apply(16000, 1., true), 1.);
         unsafe {
             spacing_field = [[0; 2]; 25];
             spacing_windows = [[0.; 3]; spacing::COUNT];

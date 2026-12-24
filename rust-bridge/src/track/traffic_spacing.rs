@@ -1,6 +1,6 @@
 //! Optional controls for short sections of a measured race line.
 use crate::{
-    spacing::{Windows, COUNT},
+    spacing::{Windows, COUNT, START},
     Result, INVALID,
 };
 use serde::Deserialize;
@@ -24,6 +24,7 @@ struct Section {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 enum Mode {
+    RaceStart,
     Braking,
     SlowCorner,
     ReturnToLine,
@@ -39,23 +40,33 @@ impl Plan {
         }
         let mut table = [[0.; 3]; COUNT];
         let mut previous = 0.;
-        for (row, section) in table.iter_mut().zip(self.windows) {
+        let mut last = 1.;
+        for (index, (row, section)) in table.iter_mut().zip(self.windows).enumerate() {
             let Section { start, end, mode } = section;
-            if !(previous..=1.).contains(&start)
-                || !(0.0..=1.).contains(&end)
+            let kind = match mode {
+                Mode::RaceStart => {
+                    if index != 0
+                        || !(0.92..=0.99).contains(&start)
+                        || !(0.01..=0.08).contains(&end)
+                    {
+                        return Err(INVALID);
+                    }
+                    *row = [start, end, START];
+                    previous = end;
+                    last = start;
+                    continue;
+                }
+                Mode::Braking => 1.,
+                Mode::SlowCorner => 3.,
+                Mode::ReturnToLine => 2.,
+            };
+            if !(previous..=last).contains(&start)
+                || !(0.0..=last).contains(&end)
                 || !(0.0099999..=0.0800001).contains(&(end - start))
             {
                 return Err(INVALID);
             }
-            *row = [
-                start,
-                end,
-                match mode {
-                    Mode::Braking => 1.,
-                    Mode::SlowCorner => 3.,
-                    Mode::ReturnToLine => 2.,
-                },
-            ];
+            *row = [start, end, kind];
             previous = end;
         }
         Ok((self.length_m, table))
@@ -103,6 +114,41 @@ mod tests {
         let mut unknown = table;
         unknown[1][2] = 4.;
         assert!(select(&unknown, 0.75).is_none());
+    }
+
+    #[test]
+    fn reserve_both_sides_of_the_line_for_one_start_section() {
+        let mut p = plan();
+        let opening = json!({"start":0.94,"end":0.055,"mode":"raceStart"});
+        p["windows"]
+            .as_array_mut()
+            .unwrap()
+            .insert(0, opening.clone());
+        let table = read(p.clone()).unwrap();
+        assert_eq!(table[0], [0.94, 0.055, START]);
+        assert!(select(&table, 0.99).is_none());
+        assert_eq!(select(&table, 0.22).unwrap().mode, Behavior::ReturnToLine);
+        for (i, key, value) in [
+            (0, "start", json!(0.91)),
+            (0, "start", json!(1.0)),
+            (0, "end", json!(0.0)),
+            (0, "end", json!(0.081)),
+            (1, "start", json!(0.05)),
+        ] {
+            let mut bad = p.clone();
+            bad["windows"][i][key] = value;
+            assert!(read(bad).is_none());
+        }
+        let mut bad = p.clone();
+        bad["windows"][1] = json!({"start":0.05,"end":0.10,"mode":"braking"});
+        assert!(read(bad).is_none());
+        p["windows"][2] = json!({"start":0.90,"end":0.95,"mode":"slowCorner"});
+        assert!(read(p.clone()).is_none());
+        p["windows"][2] = opening.clone();
+        assert!(read(p).is_none());
+        let mut late = plan();
+        late["windows"][1] = opening;
+        assert!(read(late).is_none());
     }
 
     #[test]

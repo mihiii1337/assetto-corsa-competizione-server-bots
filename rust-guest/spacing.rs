@@ -5,6 +5,7 @@ pub enum Mode {
     Braking,
     SlowCorner,
     ReturnToLine,
+    RaceStart,
 }
 
 #[derive(Clone, Copy)]
@@ -31,15 +32,41 @@ pub struct Window {
 
 impl Window {
     pub fn contains(self, position: f32) -> bool {
+        if self.mode == Mode::RaceStart {
+            return (0.0..=1.0).contains(&position)
+                && (position >= self.start || position < self.end);
+        }
         self.start >= 0. && self.end <= 1. && position >= self.start && position < self.end
     }
 }
 
 pub const COUNT: usize = 8;
 pub type Windows = [[f32; 3]; COUNT];
+pub const START: f32 = 4.;
+
+// The first row can straddle the line. Consume the permission on the first
+// exit. Reverse travel and the next lap must not enable it again.
+pub fn select_after_green(windows: &Windows, position: f32, armed: &mut u8) -> Option<Window> {
+    if *armed != 0 {
+        let [start, end, kind] = windows[0];
+        let window = Window {
+            start,
+            end,
+            mode: Mode::RaceStart,
+        };
+        if kind == START && window.contains(position) {
+            return Some(window);
+        }
+        *armed = 0;
+    }
+    select(windows, position)
+}
 
 pub fn select(windows: &Windows, position: f32) -> Option<Window> {
     for &[start, end, kind] in windows {
+        if kind == START {
+            continue;
+        }
         if end == 0. || position < start {
             break;
         }
@@ -109,10 +136,12 @@ impl Lift {
         }
         let mut demand = 0.0_f64;
         let merge = zone.mode == Mode::ReturnToLine;
-        let slow = zone.mode == Mode::SlowCorner;
-        let horizon = if slow { 34. } else { 22. };
-        let seconds = if slow { 0.46 } else { 0.23 };
-        if car.speed > 45. && (!merge || car.offset.abs() <= 1.5) {
+        let (threshold, horizon, seconds) = match zone.mode {
+            Mode::RaceStart => (20., 34., 0.34),
+            Mode::SlowCorner => (45., 34., 0.46),
+            Mode::Braking | Mode::ReturnToLine => (45., 22., 0.23),
+        };
+        if car.speed > threshold && (!merge || car.offset.abs() <= 1.5) {
             for other in others {
                 if !other.valid() {
                     continue;
@@ -143,7 +172,11 @@ impl Lift {
                 demand = demand.max((error / 6.).clamp(0., 1.));
             }
         }
-        let fade = ((zone.end - car.position) / 0.003).clamp(0., 1.);
+        let fade = if zone.mode == Mode::RaceStart && car.position >= zone.start {
+            1.
+        } else {
+            ((zone.end - car.position) / 0.003).clamp(0., 1.)
+        };
         self.0 = (demand as f32 * fade)
             .max(self.0 - Self::STEP)
             .min(self.0 + Self::STEP);
@@ -178,6 +211,61 @@ mod tests {
             1.,
         )
     }
+    #[test]
+    fn use_the_start_section_once_and_keep_later_sections() {
+        let mut table = [[0.; 3]; COUNT];
+        table[0] = [0.94, 0.055, START];
+        table[1] = [0.35, 0.40, 1.];
+        let mut armed = 1;
+        for u in [0.94, 0.99999, 1., 0., 0.054] {
+            assert_eq!(
+                select_after_green(&table, u, &mut armed).unwrap().mode,
+                Mode::RaceStart
+            );
+        }
+        for u in [0.055, 0.054, 0.95, 0., 0.04] {
+            assert!(select_after_green(&table, u, &mut armed).is_none());
+        }
+        assert_eq!(
+            select_after_green(&table, 0.366, &mut armed).unwrap().mode,
+            Mode::Braking
+        );
+        for u in [0.4, -0.001, 1.01, f32::NAN] {
+            let mut armed = 1;
+            assert!(select_after_green(&table, u, &mut armed).is_none());
+            assert_eq!(armed, 0);
+        }
+    }
+
+    #[test]
+    fn use_the_lower_speed_threshold_only_at_the_race_start() {
+        let zone = Some(Window {
+            start: 0.94,
+            end: 0.055,
+            mode: Mode::RaceStart,
+        });
+        let mut control = Lift::NEW;
+        let mut apply = |u: f32, speed: f64, gap: f32| {
+            let us = Car {
+                position: u,
+                speed,
+                offset: 0.,
+            };
+            let other = Car {
+                position: (u + gap / 5000.) % 1.,
+                ..us
+            };
+            control.limit(zone, 5000., us, [other].into_iter(), 1.)
+        };
+        assert_eq!(apply(0.99, 20., 4.), 1.);
+        assert_eq!(apply(0.99, 30., 11.), 1.);
+        assert!(apply(0.9999, 30., 10.) < 1.);
+        let at_line = apply(1., 30., 5.);
+        assert!(at_line < 0.995);
+        assert!(apply(0., 30., 5.) < at_line);
+        assert_eq!(apply(0.055, 30., 5.), 1.);
+    }
+
     #[test]
     fn reserve_more_space_only_on_the_approach_to_a_slow_corner() {
         let ahead = car(21., 52., 0.);

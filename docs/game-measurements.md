@@ -297,12 +297,20 @@ A local Game Engine scene can contain a top-level object named `trafficSpacing`.
 | `version` | 1 |
 | `lengthM` | Circuit length in metres, from 500 to 50000. |
 | `windows` | One to eight sections in the direction of travel. Do not overlap the sections. |
-| `start`, `end` in each section | Track fractions from 0 to 1. Use a span from 0.01 to 0.08. Do not cross the finish line. |
-| `mode` in each section | Use `braking` before a braking point. Use `slowCorner` when the gap decreases too much during braking for a slow corner. Use `returnToLine` where a faster car can pass and return to the line. |
+| `start`, `end` in each section | Track fractions from 0 to 1. A section that repeats each lap must have a span from 0.01 to 0.08. Only `raceStart` can cross the finish line. |
+| `mode` in each section | Use `raceStart` for one section at the start of the race. Use `braking` before a braking point. Use `slowCorner` when the gap decreases too much during braking for a slow corner. Use `returnToLine` where a faster car can pass and return to the line. |
 
 After green, a driver above 162 km/h can reduce the throttle to increase the distance to a car ahead. The control uses the speed difference and the time gap. In `braking` and `returnToLine` modes, the target is 0.23 seconds. The distance range is 1 m to less than 22 m. In `slowCorner` mode, the target is 0.46 seconds. The distance range is 1 m to less than 34 m. In `returnToLine` mode, the driver must be near the line. The car ahead must be faster and away from the line. A car close behind prevents a new reduction in this mode. The control does not apply the brakes or change the steering.
 
-Check both the grid order and other start positions before you use a new section. Compare contacts, valid laps and finish times. Earlier versions of the program reject a profile that contains `slowCorner`.
+For an optional section at the race start, put `raceStart` first in `windows`. Set `start` from 0.92 to 0.99 and `end` from 0.01 to 0.08. This section crosses the finish line. Keep the other sections between its end and its start. For example, the following section starts at 94% of the lap and ends at 5.5% of the next lap.
+
+```json
+{"mode": "raceStart", "start": 0.94, "end": 0.055}
+```
+
+Only active grid cars that go from formation to green can use this section. The control can decrease throttle above 72 km/h. The target gap is 0.34 seconds. The distance range is 1 m to less than 34 m. The control releases the throttle limit as the car leaves the section. The car cannot use the section again in the same race. A car that joins later cannot use it.
+
+Check both the grid order and other start positions before you use a new section. Compare contacts, valid laps and finish times. Earlier versions of the program reject a profile with an unknown mode.
 
 If the driver keeps the throttle open after a section, the remaining reduction decreases by 0.5 percentage points per step. If the driver closes the throttle outside the section, the limit clears. The next acceleration starts without this limit. At 400 steps per second, a full reduction clears in 0.5 seconds. Only a new section can increase the reduction. A pit departure, a roster change or the end of the race clears the limit immediately.
 
