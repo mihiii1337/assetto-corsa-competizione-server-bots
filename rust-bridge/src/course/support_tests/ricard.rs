@@ -14,6 +14,7 @@ fn lap(
     let mut support = Support::for_circuit(circuit);
     let mut clock = Clock::new([0.25, 0.75, 1.], length).unwrap();
     let mut events = [Crossing::default(); 3];
+    let mut deferred = Vec::new();
     for i in 0..=10001 {
         let mut s = Sample {
             serial: i * 4,
@@ -40,10 +41,14 @@ fn lap(
         assert_eq!(clock.eligible_at(s.serial), s.reason == 1);
         if let Some(tick) = support.pending_load_tick() {
             assert_eq!(tick, (start + 1) * 4);
+            deferred.push(i);
         }
         for &event in &events[..n] {
             if event.sector == 2 {
                 assert!(support.pending_load_tick().is_none());
+                if event.reason == 1 {
+                    assert_eq!(deferred, (start + 1..start + steps).collect::<Vec<_>>());
+                }
                 assert_eq!(event.splits, [25000, 50000, 25000]);
                 return (event.reason, clock.lap_issue(event).map(|x| x.tick));
             }
