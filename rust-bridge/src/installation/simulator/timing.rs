@@ -171,9 +171,9 @@ pub(super) struct Timing {
     cars: BTreeMap<i32, CarTiming>,
 }
 impl Timing {
-    pub(super) fn set_grid(&mut self, id: i32, slots: &[f64]) -> Result<()> {
+    pub(super) fn set_grid(&mut self, id: i32, position: f64) -> Result<()> {
         let timed = self.cars.get_mut(&id).ok_or(INVALID)?;
-        timed.opening = Opening::for_grid(slots, self.gates);
+        timed.opening = Opening::for_slot(position, self.gates);
         Ok(())
     }
 

@@ -1,5 +1,5 @@
-//! Measure the short race segment when all grid places are past the line.
-//! Keep the normal clock for any grid that can cross the line in formation.
+//! Measure the short race segment for each car that starts past the line.
+//! Cars on the other side of the line can cross it in formation.
 use super::{Clock, Sample};
 use crate::schedule::{relative, Formation, Session};
 
@@ -17,9 +17,11 @@ fn in_first_sector(position: f64, gates: [f64; 3]) -> bool {
 }
 
 impl Opening {
-    pub(crate) fn for_grid(slots: &[f64], gates: [f64; 3]) -> Self {
+    // Grid validation checks all 25 positions. Use the assigned position
+    // that the simulator used to place this car, even after a change of order.
+    pub(crate) fn for_slot(position: f64, gates: [f64; 3]) -> Self {
         Self {
-            enabled: slots.len() == 25 && slots.iter().all(|&p| in_first_sector(p, gates)),
+            enabled: in_first_sector(position, gates),
             before: None,
         }
     }
@@ -140,7 +142,7 @@ mod tests {
         f
     }
     fn ready(s: &Session) -> (Opening, Clock) {
-        let mut opening = Opening::for_grid(&[0.995; 25], GATES);
+        let mut opening = Opening::for_slot(0.995, GATES);
         let mut clock = Clock::new(GATES, 100.).unwrap();
         opening.observe(&mut clock, step(0), s, true, Some(close()));
         assert_eq!(clock.observe(step(0), &mut [Crossing::default(); 3]), 0);
@@ -196,7 +198,7 @@ mod tests {
             (0., 1., false),
         ] {
             let mut clock = Clock::new(GATES, 7000.).unwrap();
-            let mut op = Opening::for_grid(&[0.995; 25], GATES);
+            let mut op = Opening::for_slot(0.995, GATES);
             for (i, position) in [(0, a), (1, b)] {
                 let sample = Sample {
                     position,
@@ -212,17 +214,46 @@ mod tests {
     }
 
     #[test]
-    fn require_the_whole_grid_to_be_in_sector_one() {
-        let mut slots = [0.01; 25];
-        slots[24] = 1.;
-        slots[23] = 0.;
-        assert!(Opening::for_grid(&slots, GATES).enabled);
-        for bad in [0.8, 0.3, 0.99, f64::NAN, -0.1, 1.1] {
-            slots[12] = bad;
-            assert!(!Opening::for_grid(&slots, GATES).enabled);
+    fn require_the_assigned_slot_to_be_in_sector_one() {
+        for p in [0.01, 1., 0., 0.995] {
+            assert!(Opening::for_slot(p, GATES).enabled);
         }
-        assert!(!Opening::for_grid(&[0.01; 24], GATES).enabled);
-        assert!(!Opening::for_grid(&[0.; 25], [0.3, 0.7, 1.]).enabled);
+        for bad in [0.8, 0.3, 0.99, f64::NAN, -0.1, 1.1] {
+            assert!(!Opening::for_slot(bad, GATES).enabled);
+        }
+        assert!(!Opening::for_slot(0., [0.3, 0.7, 1.]).enabled);
+    }
+
+    #[test]
+    fn count_one_finish_on_each_side_of_the_same_start_line() {
+        let s = session(1025.);
+        for (position, offset, start, reason) in
+            [(0.01, 1, 1025, PARTIAL), (0.98, 98, 1010, ELIGIBLE)]
+        {
+            let mut op = Opening::for_slot(position, GATES);
+            let mut clock = Clock::new(GATES, 100.).unwrap();
+            let mut times = Times::default();
+            let mut frames = Vec::new();
+            for i in 0..=101 {
+                let sample = Sample {
+                    position: ((i + offset) % 100) as f64 / 100.,
+                    ..step(i)
+                };
+                op.observe(&mut clock, sample, &s, true, Some(close()));
+                let mut events = [Crossing::default(); 3];
+                let n = clock.observe(sample, &mut events);
+                for &c in &events[..n] {
+                    assert!(c.stamp > 1025);
+                    times.clock_crossing(&s, c, clock.lap_start(), &mut frames);
+                    if c.sector == 2 {
+                        assert_eq!(c.reason, reason);
+                        assert_eq!(c.splits.iter().sum::<i64>(), c.stamp - start);
+                    }
+                }
+            }
+            assert_eq!((times.sectors, times.laps), (3, 1));
+            assert_eq!(times.eligible, u32::from(reason == ELIGIBLE));
+        }
     }
 
     #[test]
@@ -242,7 +273,7 @@ mod tests {
                 7 => b.position = 0.35,
                 8 => clock.count = 1,
                 9 => clock.completed = 1,
-                10 => op = Opening::for_grid(&[0.02; 25], GATES),
+                10 => op = Opening::for_slot(0.02, GATES),
                 11 => s.schedule.present = 15,
                 _ => (),
             }
@@ -255,7 +286,7 @@ mod tests {
     fn require_close_formation_before_green_and_handle_clock_wrap() {
         for mode in [1, 5, 6] {
             let s = session(2.);
-            let mut op = Opening::for_grid(&[0.995; 25], GATES);
+            let mut op = Opening::for_slot(0.995, GATES);
             let mut clock = Clock::new(GATES, 100.).unwrap();
             for i in 0..2 {
                 let mut sample = step(i);

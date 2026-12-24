@@ -186,9 +186,11 @@ To check the first timed race lap for each of the 24 cars, use the same profile.
 cargo test --locked --manifest-path .\rust-bridge\Cargo.toml --lib --profile release-test measured_race_lap -- --ignored --nocapture --test-threads 1
 ```
 
-If the entire grid is past the timing line in sector one, check the opening report for each car. The Game Engine must observe the same start signal in two consecutive samples, one before green and one at or after green. The car must move forward from close formation. The clock measures the first interval from the signal to the first sector line. It then measures the other two sectors. The driver sends a lap report only after the car crosses the finish line. This short lap cannot set a best time.
+If the timing line goes through the grid, check each assigned position separately. A car that starts before the line uses its own crossing time. A car that starts past the line in sector one can have a short opening lap. Check this procedure for each such car, including a car that changed its grid position after qualifying.
 
-The test prints this result as `opening lap`. It checks the three sectors and the time from green. The first full lap starts at this finish. The short lap does not replace a full lap in the test. A grid that includes a place before the line uses the usual timing procedure. The driver does not use the signal to replace a missing measurement.
+The Game Engine must observe the same start signal in two consecutive samples, one before green and one at or after green. The car must move forward from close formation. The clock measures the first interval from the signal to the first sector line. It then measures the other two sectors. The driver sends a lap report only after the car crosses the finish line. This short lap cannot set a best time.
+
+The test prints this result as `opening lap`. It checks the three sectors and the time from green. The first full lap starts at this finish. The short lap does not replace a full lap in the test. The driver does not use the signal to replace a missing measurement.
 
 The single and three lap race tests also check the measured track width from green until the required finish for each car. A car can move slowly outside the track for a long time. The test fails after 20 seconds of consecutive samples at or beyond an edge. A gap, an in-bounds sample, a sample with no valid width or a pit flag resets this check. This check does not change the lap result or the controls.
 

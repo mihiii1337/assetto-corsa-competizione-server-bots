@@ -160,6 +160,7 @@ impl Simulator {
         let grid = self.race_grid.as_ref().ok_or(INVALID)?;
         let mut header = grid.header()?;
         let start = grid.starting_car(identity, slot)?;
+        let grid_position = start.progress;
         let steering = &start.sample["steeringReference"];
         let session = i32::try_from(integer(&steering["session"])?).map_err(|_| INVALID)?;
         let enabled =
@@ -180,7 +181,7 @@ impl Simulator {
             &start.saved,
             &mut header,
             start.sample,
-            start.progress,
+            grid_position,
             self.align_grid_control_time.then_some(grid_ms),
         )?;
         check(bridge_vehicle_start_command(self.g.vm, GAME, car, 0))?;
@@ -198,8 +199,10 @@ impl Simulator {
         }
         if self.timing.is_some() {
             check(timing::bridge_simulator_timing_reset(self, id))?;
-            let slots = self.race_grid.as_ref().ok_or(INVALID)?.starting_positions();
-            self.timing.as_mut().ok_or(INVALID)?.set_grid(id, slots)?;
+            self.timing
+                .as_mut()
+                .ok_or(INVALID)?
+                .set_grid(id, grid_position)?;
         }
         if let Some(adapter) = &self.adapters {
             adapter.pit_launch(&self.g, id, None)?;
