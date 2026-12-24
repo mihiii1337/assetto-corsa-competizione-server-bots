@@ -23,6 +23,16 @@ pub struct Fleet {
     members: BTreeMap<u32, Parts>,
 }
 
+fn unchanged_positions(current: [[f64; 3]; 6], expected: [[f64; 3]; 6]) -> bool {
+    // A disconnected car can have a NaN. Check for a change to the stored
+    // coordinates even in that case. Keep the two signs of zero equivalent.
+    current
+        .iter()
+        .flatten()
+        .zip(expected.iter().flatten())
+        .all(|(a, b)| a == b || a.to_bits() == b.to_bits())
+}
+
 impl Parts {
     fn read(g: &Guest, car: &Participant) -> Result<Self> {
         if car.car == 0 || car.chassis == 0 {
@@ -113,7 +123,7 @@ impl Parts {
     }
     fn check_parked(&self, g: &Guest) -> Result<()> {
         let expected = self.parked.ok_or(INVALID)?;
-        if self.positions(g)? != expected {
+        if !unchanged_positions(self.positions(g)?, expected) {
             return Err(INVALID);
         }
         for body in self.bodies {
@@ -205,4 +215,21 @@ pub extern "C" fn bridge_fleet_check(
             .ok_or(INVALID)?
             .check_parked(&Guest::new(vm, base)?)
     })())
+}
+
+#[test]
+fn check_all_parked_bodies_after_a_non_finite_position() {
+    let mut parked = [[0.; 3]; 6];
+    parked[0][0] = f64::NAN;
+    assert!(unchanged_positions(parked, parked));
+    let mut observed = parked;
+    observed[5][2] = -0.;
+    assert!(unchanged_positions(observed, parked));
+    observed[5][2] = 0.01;
+    assert!(!unchanged_positions(observed, parked));
+    observed = parked;
+    observed[0][0] = f64::from_bits(f64::NAN.to_bits() ^ 1);
+    assert!(!unchanged_positions(observed, parked));
+    observed[0][0] = 0.;
+    assert!(!unchanged_positions(observed, parked));
 }
