@@ -138,6 +138,13 @@ impl Lap {
                         serde_json::to_string(&sample).unwrap()
                     );
                 }
+                if let Some(sample) = issue.missing_surface {
+                    eprintln!(
+                        "Missing surface for car {id} at step {}: {}",
+                        issue.tick,
+                        serde_json::to_string(&sample).unwrap()
+                    );
+                }
             }
         }
     }

@@ -110,6 +110,14 @@ impl Departure {
                             serde_json::to_string(&sample).unwrap()
                         );
                     }
+                    if let Some(sample) = issue.missing_surface {
+                        eprintln!(
+                            "Missing surface for car #{} at step {}: {}",
+                            self.number,
+                            issue.tick,
+                            serde_json::to_string(&sample).unwrap()
+                        );
+                    }
                 }
             }
             self.laps.sample(

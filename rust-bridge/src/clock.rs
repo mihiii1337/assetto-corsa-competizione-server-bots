@@ -27,6 +27,15 @@ pub(crate) struct LimitSample {
     pub(crate) road_tyres: u8,
 }
 
+/// The read was complete, but at least one loaded tyre had no surface.
+#[derive(Clone, Copy, Debug, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct MissingSurface {
+    #[serde(flatten)]
+    pub(crate) sample: LimitSample,
+    pub(crate) missing_tyres: u8,
+}
+
 /// First observation that determined the final lap result. No game identifiers.
 #[derive(Clone, Copy, Debug, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -36,6 +45,8 @@ pub(crate) struct LapIssue {
     pub(crate) limit_check: Option<&'static str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) limit_sample: Option<LimitSample>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) missing_surface: Option<MissingSurface>,
     pub(crate) tick: u64,
     pub(crate) track_fraction: f64,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -81,9 +92,15 @@ pub struct Clock {
 
 impl Clock {
     #[cfg(feature = "game")]
-    pub(crate) fn pending_limit_tick(&self) -> Option<u64> {
-        (self.count != 0 && self.first_invalid.reason == OUTSIDE)
-            .then_some(self.first_invalid.serial)
+    pub(crate) fn pending_detail_tick(&self) -> Option<u64> {
+        if self.count == 0 {
+            return None;
+        }
+        match self.first_invalid.reason {
+            OUTSIDE => Some(self.first_invalid.serial),
+            0 if self.first_issue.reason == MISSING => Some(self.first_issue.serial),
+            _ => None,
+        }
     }
 
     pub(crate) fn lap_start(&self) -> Option<i64> {
@@ -126,6 +143,7 @@ impl Clock {
             reason,
             limit_check: None,
             limit_sample: None,
+            missing_surface: None,
             tick: first.serial,
             track_fraction: first.position,
             gap_ms: (first.reason == GAP).then_some(first.gap_ms),

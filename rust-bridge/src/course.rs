@@ -111,6 +111,23 @@ impl Course {
         if self.reason != 4 || !self.valid_width() {
             return None;
         }
+        let (sample, missing) = self.contact_counts()?;
+        (missing == 0).then_some(sample)
+    }
+
+    pub(crate) fn missing_surface(&self) -> Option<crate::clock::MissingSurface> {
+        if self.reason != 2 || self.has_evidence == 0 || !self.valid_width() {
+            return None;
+        }
+        let (sample, missing_tyres) = self.contact_counts()?;
+        (missing_tyres > 0).then_some(crate::clock::MissingSurface {
+            sample,
+            missing_tyres,
+        })
+    }
+
+    fn contact_counts(&self) -> Option<(crate::clock::LimitSample, u8)> {
+        let mut missing = 0;
         let mut loaded = 0;
         let mut road = 0;
         for w in self.wheels {
@@ -121,18 +138,26 @@ impl Course {
                 continue;
             }
             let m = w.material;
+            if m.address == 0 && m.category == 0 && m.course == 0 && m.pit == 0 {
+                missing += 1;
+                loaded += 1;
+                continue;
+            }
             if m.address == 0 || !matches!(m.category, 1 | 2) || m.course > 1 || m.pit != 0 {
                 return None;
             }
             loaded += 1;
             road += u8::from(m.is_road());
         }
-        Some(crate::clock::LimitSample {
-            left_margin_m: f64::from(self.left) + f64::from(self.offset),
-            right_margin_m: f64::from(self.right) - f64::from(self.offset),
-            loaded_tyres: loaded,
-            road_tyres: road,
-        })
+        Some((
+            crate::clock::LimitSample {
+                left_margin_m: f64::from(self.left) + f64::from(self.offset),
+                right_margin_m: f64::from(self.right) - f64::from(self.offset),
+                loaded_tyres: loaded,
+                road_tyres: road,
+            },
+            missing,
+        ))
     }
 
     pub(crate) fn limit_reason(&self) -> Option<&'static str> {
@@ -254,6 +279,53 @@ pub unsafe extern "C" fn bridge_course(
         s.has_evidence = u32::from(s.reason != 1);
         Ok(())
     })())
+}
+
+#[test]
+fn count_only_loaded_tyres_with_a_missing_surface_after_a_complete_read() {
+    let mut s = Course {
+        left: 4.,
+        right: 6.,
+        offset: 2.5,
+        has_evidence: 1,
+        wheels: [Wheel {
+            load: 4.,
+            material: Material {
+                address: 3,
+                category: 1,
+                course: 1,
+                pit: 0,
+            },
+        }; 4],
+        ..Course::default()
+    };
+    s.wheels[0].material = Material::default();
+    s.wheels[1].material = Material::default();
+    s.wheels[1].load = 0.;
+    s.reason = verdict(&s);
+    assert_eq!(s.reason, 2);
+    let d = serde_json::to_value(s.missing_surface().unwrap()).unwrap();
+    assert_eq!(
+        d,
+        serde_json::json!({
+            "loadedTyres": 3, "roadTyres": 2, "missingTyres": 1,
+            "leftMarginM": 6.5, "rightMarginM": 3.5
+        })
+    );
+    assert!(s.limit_sample().is_none());
+    s.has_evidence = 0;
+    assert!(s.missing_surface().is_none());
+    s.has_evidence = 1;
+    s.wheels[1].load = 1.;
+    assert_eq!(s.missing_surface().unwrap().missing_tyres, 2);
+    s.wheels[2].material.pit = 1;
+    assert!(s.missing_surface().is_none());
+    s.wheels[2].material.pit = 0;
+    s.wheels[2].load = f32::NAN;
+    assert!(s.missing_surface().is_none());
+    s.wheels[2].load = 1.;
+    s.left = 0.;
+    assert!(s.missing_surface().is_none());
 }
 
 #[test]
