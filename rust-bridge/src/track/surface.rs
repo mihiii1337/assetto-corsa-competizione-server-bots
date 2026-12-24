@@ -14,6 +14,10 @@ pub(super) struct Surface {
     surface_data_hex: String,
 }
 impl Surface {
+    pub(super) fn triangles(&self) -> usize {
+        self.indices.len() / 3
+    }
+
     fn descriptor(&self) -> Result<[u8; 80]> {
         if !(3..=65536).contains(&self.vertices.len())
             || self.indices.is_empty()

@@ -201,7 +201,7 @@ impl Simulator {
         format!("{pc:x} ({service:?}), stack {stack:x?}")
     }
     pub(super) fn scene(&mut self, cache: &Path) -> Result<()> {
-        self.scene_for_profile(cache, None, || false, |_, _| true)
+        self.scene_for_profile(cache, None, || false, |_| true)
             .map(|_| ())
     }
     fn scene_for_profile(
@@ -209,7 +209,7 @@ impl Simulator {
         cache: &Path,
         expected: Option<&[String; 4]>,
         stop: fn() -> bool,
-        progress: impl FnMut(usize, usize) -> bool,
+        progress: impl FnMut(crate::track::scene::SurfaceProgress) -> bool,
     ) -> Result<bool> {
         if self.loaded {
             return Err(INVALID);
