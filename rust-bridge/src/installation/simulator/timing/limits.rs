@@ -6,6 +6,7 @@ use crate::course::Course;
 pub(super) enum Detail {
     Limit(&'static str, Option<LimitSample>),
     Missing(MissingSurface),
+    LowLoad(LimitSample),
 }
 
 impl Detail {
@@ -13,7 +14,10 @@ impl Detail {
         if let Some(check) = course.limit_reason() {
             return Some(Self::Limit(check, course.limit_sample()));
         }
-        course.missing_surface().map(Self::Missing)
+        course
+            .missing_surface()
+            .map(Self::Missing)
+            .or_else(|| course.low_load().map(Self::LowLoad))
     }
 }
 
@@ -22,6 +26,7 @@ type Reading = (u64, Detail);
 #[derive(Default)]
 pub(super) struct History {
     previous: Option<Reading>,
+    deferred: Option<Reading>,
     active: Option<Reading>,
     finished: Option<Reading>,
 }
@@ -32,17 +37,20 @@ impl History {
         clock: &Clock,
         tick: u64,
         detail: Option<Detail>,
+        pending_load_tick: Option<u64>,
         events: &[Crossing],
     ) {
         let current = detail.map(|d| (tick, d));
         // A crossing can use the same sample for both laps. Match the clock's
         // exact tick before we replace either of the old readings.
-        let readings = [self.active, self.previous, current];
+        let readings = [self.active, self.deferred, self.previous, current];
         let find = |tick| readings.into_iter().flatten().find(|r| r.0 == tick);
         for &event in events.iter().filter(|event| event.sector == 2) {
             self.finished = clock.lap_issue(event).and_then(|issue| find(issue.tick));
         }
         self.active = clock.pending_detail_tick().and_then(find);
+        // The clock can defer the first low load for several samples.
+        self.deferred = pending_load_tick.and_then(find);
         self.previous = current;
     }
 
@@ -55,6 +63,9 @@ impl History {
                 }
                 ("Missing evidence", Detail::Missing(surface)) => {
                     issue.missing_surface = Some(surface)
+                }
+                ("Fewer than two loaded tyres", Detail::LowLoad(sample)) => {
+                    issue.low_load = Some(sample)
                 }
                 _ => {}
             }
@@ -90,11 +101,18 @@ fn match_the_first_limit_on_both_sides_of_the_finish() {
             right_margin_m: 0.,
             loaded_tyres: 4,
             road_tyres: 1,
+            tyre_states: [
+                crate::clock::TyreState::Road,
+                crate::clock::TyreState::OffRoad,
+                crate::clock::TyreState::OffRoad,
+                crate::clock::TyreState::OffRoad,
+            ],
         });
         log.record(
             &clock,
             serial,
             limit.map(|name| Detail::Limit(name, contact)),
+            None,
             events,
         );
         for &event in events {
@@ -137,6 +155,12 @@ fn keep_only_the_missing_surface_that_determined_the_lap_result() {
                 sample: LimitSample {
                     loaded_tyres: 4,
                     road_tyres: 3,
+                    tyre_states: [
+                        crate::clock::TyreState::Road,
+                        crate::clock::TyreState::Road,
+                        crate::clock::TyreState::Road,
+                        crate::clock::TyreState::MissingSurface,
+                    ],
                     left_margin_m: serial as f64 / 1000.,
                     right_margin_m: 5.,
                 },
@@ -155,7 +179,7 @@ fn keep_only_the_missing_surface_that_determined_the_lap_result() {
         let mut out = [Crossing::default(); 3];
         let n = unsafe { bridge_clock_observe(&mut clock, &sample, &mut out) };
         let events = &out[..n as usize];
-        log.record(&clock, serial, data, events);
+        log.record(&clock, serial, data, None, events);
         for &event in events {
             if let Some(issue) = clock.lap_issue(event) {
                 let detail = log.describe(issue);
@@ -201,7 +225,13 @@ fn match_deferred_contacts_across_a_reset_and_two_finishes() {
         };
         let mut out = [Crossing::default(); 3];
         let n = support.observe(&mut clock, sample, &road, || None, &mut out);
-        log.record(&clock, sample.serial, Detail::read(&road), &out[..n]);
+        log.record(
+            &clock,
+            sample.serial,
+            Detail::read(&road),
+            support.pending_load_tick(),
+            &out[..n],
+        );
         if matches!(i, 170 | 171 | 330 | 331 | 490) {
             assert!(log.active.is_none());
         }
@@ -226,6 +256,64 @@ fn match_deferred_contacts_across_a_reset_and_two_finishes() {
 }
 
 #[test]
+fn keep_the_first_low_load_only_if_it_determines_the_result() {
+    use crate::clock::{support::Support, Sample};
+    let mut clock = Clock::new([0.25, 0.5, 0.75], 80.).unwrap();
+    let mut support = Support::default();
+    let mut log = History::default();
+    let mut reports = Vec::new();
+    for i in 0..=600 {
+        // The first interruption ends in time. The next one is too long.
+        // The last one starts with no load and continues across a gate.
+        let road = Course::test_loads(match i {
+            170 | 330 | 359 | 479 => 1,
+            171 | 331..=336 | 478 => 0,
+            _ => 4,
+        });
+        let sample = Sample {
+            serial: i * 4,
+            time: i as f64 * 10.,
+            position: (i % 160) as f64 / 160.,
+            reason: road.reason,
+            ..Sample::default()
+        };
+        let mut out = [Crossing::default(); 3];
+        let n = support.observe(&mut clock, sample, &road, || None, &mut out);
+        log.record(
+            &clock,
+            sample.serial,
+            Detail::read(&road),
+            support.pending_load_tick(),
+            &out[..n],
+        );
+        for &event in out[..n].iter().filter(|event| event.sector == 2) {
+            let result = clock.lap_issue(event).map(|issue| {
+                let record = serde_json::to_value(log.describe(issue)).unwrap();
+                assert_eq!(record["reason"], "Fewer than two loaded tyres");
+                assert!(record.get("limitSample").is_none());
+                assert!(record.get("missingSurface").is_none());
+                (issue.tick, record["lowLoad"]["tyreStates"].clone())
+            });
+            reports.push(result);
+        }
+    }
+    assert_eq!(
+        reports,
+        [
+            None,
+            Some((
+                330 * 4,
+                serde_json::json!(["road", "noLoad", "noLoad", "noLoad"])
+            )),
+            Some((
+                478 * 4,
+                serde_json::json!(["noLoad", "noLoad", "noLoad", "noLoad"])
+            )),
+        ]
+    );
+}
+
+#[test]
 fn omit_the_detail_when_the_step_or_reason_does_not_match() {
     let log = History {
         finished: Some((
@@ -237,6 +325,7 @@ fn omit_the_detail_when_the_step_or_reason_does_not_match() {
                     right_margin_m: -0.5,
                     loaded_tyres: 4,
                     road_tyres: 4,
+                    tyre_states: [crate::clock::TyreState::Road; 4],
                 }),
             ),
         )),
@@ -249,6 +338,7 @@ fn omit_the_detail_when_the_step_or_reason_does_not_match() {
             limit_check: None,
             limit_sample: None,
             missing_surface: None,
+            low_load: None,
             track_fraction: 0.25,
             gap_ms: None,
         };

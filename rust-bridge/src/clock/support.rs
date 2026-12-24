@@ -37,6 +37,10 @@ struct Interval {
 }
 
 impl Support {
+    pub(crate) fn pending_load_tick(&self) -> Option<u64> {
+        self.pending.as_ref().map(|span| span.first_low.serial)
+    }
+
     pub(crate) fn observe(
         &mut self,
         clock: &mut Clock,

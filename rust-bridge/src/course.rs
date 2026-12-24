@@ -126,11 +126,22 @@ impl Course {
         })
     }
 
+    pub(crate) fn low_load(&self) -> Option<crate::clock::LimitSample> {
+        if self.reason != 3 || self.has_evidence == 0 || !self.valid_width() || outside_width(self)
+        {
+            return None;
+        }
+        let (sample, missing) = self.contact_counts()?;
+        (missing == 0 && sample.loaded_tyres < 2).then_some(sample)
+    }
+
     fn contact_counts(&self) -> Option<(crate::clock::LimitSample, u8)> {
+        use crate::clock::TyreState;
         let mut missing = 0;
         let mut loaded = 0;
         let mut road = 0;
-        for w in self.wheels {
+        let mut tyre_states = [TyreState::NoLoad; 4];
+        for (state, w) in tyre_states.iter_mut().zip(self.wheels) {
             if !w.load.is_finite() || w.load < 0. {
                 return None;
             }
@@ -139,6 +150,7 @@ impl Course {
             }
             let m = w.material;
             if m.address == 0 && m.category == 0 && m.course == 0 && m.pit == 0 {
+                *state = TyreState::MissingSurface;
                 missing += 1;
                 loaded += 1;
                 continue;
@@ -147,7 +159,12 @@ impl Course {
                 return None;
             }
             loaded += 1;
-            road += u8::from(m.is_road());
+            if m.is_road() {
+                road += 1;
+                *state = TyreState::Road;
+            } else {
+                *state = TyreState::OffRoad;
+            }
         }
         Some((
             crate::clock::LimitSample {
@@ -155,6 +172,7 @@ impl Course {
                 right_margin_m: f64::from(self.right) - f64::from(self.offset),
                 loaded_tyres: loaded,
                 road_tyres: road,
+                tyre_states,
             },
             missing,
         ))
@@ -309,6 +327,7 @@ fn count_only_loaded_tyres_with_a_missing_surface_after_a_complete_read() {
         d,
         serde_json::json!({
             "loadedTyres": 3, "roadTyres": 2, "missingTyres": 1,
+            "tyreStates": ["missingSurface", "noLoad", "road", "road"],
             "leftMarginM": 6.5, "rightMarginM": 3.5
         })
     );
@@ -326,6 +345,29 @@ fn count_only_loaded_tyres_with_a_missing_surface_after_a_complete_read() {
     s.wheels[2].load = 1.;
     s.left = 0.;
     assert!(s.missing_surface().is_none());
+}
+
+#[test]
+fn report_the_unloaded_wheel_separately_from_both_off_road_tyres() {
+    let mut sample = Course::test_loads(4);
+    for i in [0, 2] {
+        sample.wheels[i].material.course = 0;
+    }
+    sample.wheels[1].load = 0.;
+    sample.reason = verdict(&sample);
+    sample.has_evidence = 1;
+    assert_eq!(sample.reason, 4);
+    let report = serde_json::to_value(sample.limit_sample().unwrap()).unwrap();
+    assert_eq!(report["loadedTyres"], 3);
+    assert_eq!(report["roadTyres"], 1);
+    assert_eq!(
+        report["tyreStates"],
+        serde_json::json!(["offRoad", "noLoad", "offRoad", "road"])
+    );
+    assert!(sample.low_load().is_none());
+    let mut low = Course::test_loads(1);
+    low.has_evidence = 0;
+    assert!(low.low_load().is_none());
 }
 
 #[test]

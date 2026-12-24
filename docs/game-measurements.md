@@ -284,6 +284,19 @@ For a lap with the reason `Missing evidence`, check `lastMeasuredLap.issue.missi
 
 For example, a report can show four loaded tyres, three tyres on the road and one tyre with no surface data. If the read was incomplete or the load was invalid, the record is absent. A later track limit failure can determine the result instead. In that case, check `limitSample`.
 
+For a lap with the reason `Fewer than two loaded tyres`, check `lastMeasuredLap.issue.lowLoad`. This optional record gives the distances and the tyre counts at the first sample that determined the result. If the timing system accepts a short loss of load, that loss does not give a lap issue.
+
+In the garage, put the pointer on the reason for the last measured lap. If the report includes `tyreStates`, the display gives the state of each tyre. The order in the file is front left, front right, rear left and rear right.
+
+| Value in the file | Meaning |
+| --- | --- |
+| `road` | The tyre had load on the road. |
+| `offRoad` | The tyre had load off the road. |
+| `noLoad` | The measured load was zero. Do not use this value to identify the surface. |
+| `missingSurface` | The tyre had load. The surface data was missing. |
+
+Earlier reports can give only the totals. Do not use a total to identify a specific tyre. These reports do not change the lap time or the result.
+
 These tests use no server. Check a full race lap and the drive back to the pits separately. The tests do not measure the position error against a live player.
 
 ### Optional corner approach

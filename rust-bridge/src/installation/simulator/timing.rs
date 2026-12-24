@@ -219,7 +219,13 @@ impl Timing {
 }
 impl Simulator {
     pub(super) fn first_clock_reset(&self, id: i32) -> Option<&crate::clock::support::Reset> {
-        self.timing.as_ref()?.cars.get(&id)?.support.first_reset.as_ref()
+        self.timing
+            .as_ref()?
+            .cars
+            .get(&id)?
+            .support
+            .first_reset
+            .as_ref()
     }
 
     #[cfg(test)]
@@ -328,7 +334,13 @@ impl Simulator {
                 || Self::body_position(&self.g, car).ok(),
                 out,
             );
-            limits.record(clock, self.tick, limits::Detail::read(&sample), &out[..n]);
+            limits.record(
+                clock,
+                self.tick,
+                limits::Detail::read(&sample),
+                support.pending_load_tick(),
+                &out[..n],
+            );
             #[cfg(test)]
             {
                 *outside = sample.outside_race_width();
