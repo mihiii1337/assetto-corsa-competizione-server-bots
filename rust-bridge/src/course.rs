@@ -21,6 +21,12 @@ pub struct Wheel {
     load: f32,
 }
 
+#[derive(Clone, Copy)]
+pub(crate) enum RoadSide {
+    Left,
+    Right,
+}
+
 #[repr(C)]
 #[derive(Default)]
 pub struct Course {
@@ -111,17 +117,21 @@ impl Course {
         self.valid_width() && self.left + self.offset >= 3. && self.right - self.offset >= 3.
     }
 
-    // Both right tyres must still report road. Only the front right can lose load.
-    pub(crate) fn right_pair_on_road(&self) -> bool {
-        self.three_metre_clearance()
+    // Both tyres on the selected side must report road. Only the front tyre can lose load.
+    pub(crate) fn pair_on_road(&self, side: RoadSide) -> bool {
+        let (front, clear) = match side {
+            RoadSide::Left => (0, self.valid_width() && self.clear_of_edges()),
+            RoadSide::Right => (1, self.three_metre_clearance()),
+        };
+        clear
             && self.wheels.iter().enumerate().all(|(i, wheel)| {
                 let m = wheel.material;
                 m.address != 0
                     && m.category == 1
                     && m.pit == 0
-                    && m.course == (i % 2) as u8
+                    && m.course == u8::from(i % 2 == front)
                     && wheel.load.is_finite()
-                    && if i == 1 && self.reason == 4 {
+                    && if i == front && self.reason == 4 {
                         wheel.load == 0. && self.has_evidence != 0 && self.location == 0
                     } else {
                         wheel.load > 0.

@@ -298,11 +298,16 @@ For the longer interval, check all these conditions.
 
 The check affects only the lap decision. The driver still gets the original tyre data. A later track limit violation can still invalidate the lap.
 
-At Paul Ricard, the Game Engine has a separate check for a short loss of load on the front right tyre. This check applies only from 69.62% to 69.72% of the lap.
+At Paul Ricard, the Game Engine checks for a short loss of load on one front tyre in two sections. The limits include the two samples with full load.
 
-- All four tyres must have load before and after the interval. Only the front right tyre can lose load. At least one sample with no load on this tyre must occur from 69.64% to less than 69.70% of the lap.
-- At each sample, both right tyres must show road and both left tyres must show a surface outside the road. All four surface records must be available. A pit surface is not permitted. The centre of the car must stay at least 3 m from each edge.
-- The car must move forward by a maximum of 1 m per 10 ms sample. No sample can be missing. The car must not cross a timing line. The limits are 80 ms and 5 m along the circuit. Both limits include the two samples with full load.
+| Section of the lap | Front tyre | Minimum distance from each edge | Maximum time | Maximum distance along the circuit |
+| --- | --- | --- | --- | --- |
+| From 33.9% to less than 34.1% | Left | 2 m | 50 ms | 3 m |
+| From 69.62% to 69.72% | Right | 3 m | 80 ms | 5 m |
+
+- All four tyres must have load before and after the interval. Only the specified front tyre can lose load. For the right tyre, at least one sample with no load must occur from 69.64% to less than 69.70% of the lap.
+- At each sample, both tyres on the specified side must show road. Both tyres on the other side must show a surface outside the road. All four surface records must be available. A pit surface is not permitted. Measure the distance to each edge from the centre of the car.
+- The car must move forward by a maximum of 1 m per 10 ms sample. No sample can be missing. The car must not cross a timing line.
 
 If a condition fails, the timing system keeps the first track limit observation. This check does not change the tyre data for the driver.
 
