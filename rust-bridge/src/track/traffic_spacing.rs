@@ -1,6 +1,6 @@
 //! Optional controls for short sections of a measured race line.
 use crate::{
-    spacing::{Windows, CLOSING, COUNT, START},
+    spacing::{Windows, CLOSING, COUNT, PAIRED, START},
     Result, INVALID,
 };
 use serde::Deserialize;
@@ -28,6 +28,7 @@ enum Mode {
     Braking,
     SlowCorner,
     Closing,
+    Paired,
     ReturnToLine,
 }
 
@@ -59,6 +60,7 @@ impl Plan {
                 }
                 Mode::Braking => 1.,
                 Mode::Closing => CLOSING,
+                Mode::Paired => PAIRED,
                 Mode::SlowCorner => 3.,
                 Mode::ReturnToLine => 2.,
             };
@@ -104,6 +106,15 @@ mod tests {
         for pos in [0., 0.19, 0.25, 0.76, 1., f32::NAN] {
             assert!(select(&table, pos).is_none());
         }
+    }
+    #[test]
+    fn select_paired_only_in_the_specified_section() {
+        let mut p = plan();
+        p["windows"][0]["mode"] = json!("paired");
+        let table = read(p).unwrap();
+        assert_eq!(select(&table, 0.2).unwrap().mode, Behavior::Paired);
+        assert!(select(&table, 0.25).is_none());
+        assert_eq!(select(&table, 0.7).unwrap().mode, Behavior::Braking);
     }
     #[test]
     fn use_closing_only_in_the_specified_section() {
