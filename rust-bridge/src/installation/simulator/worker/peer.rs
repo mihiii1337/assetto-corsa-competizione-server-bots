@@ -53,6 +53,7 @@ pub(super) struct Peer {
     pub(super) connected: Instant,
     ready: bool,
     pub stopped_since: Option<Instant>,
+    pub low_rpm: bool,
     pub last_pos: Option<[f64; 3]>,
     pub step_position: Option<[f64; 3]>,
 }
@@ -124,6 +125,7 @@ impl Peer {
             connected: now,
             ready: false,
             stopped_since: None,
+            low_rpm: false,
             last_pos: None,
             step_position: None,
         };
@@ -137,6 +139,7 @@ impl Peer {
         self.step_position = Some(position);
         self.last_pos = None;
         self.stopped_since = None;
+        self.low_rpm = false;
     }
 
     /// The server can change the assignment before the simulator places the car.
@@ -428,6 +431,7 @@ fn local_pair() -> io::Result<(Peer, UdpSocket, TcpStream)> {
         connected: now,
         ready: false,
         stopped_since: None,
+        low_rpm: false,
         last_pos: None,
         step_position: None,
     };
@@ -623,8 +627,9 @@ fn allow_grid_and_pit_placement_but_check_the_first_step() -> io::Result<()> {
         let p = peers.get_mut(&1).unwrap();
         p.last_pos = Some([0.; 3]);
         p.stopped_since = Some(Instant::now());
+        p.low_rpm = true;
         p.placed([x, 0., 0.]);
-        assert!(p.last_pos.is_none() && p.stopped_since.is_none());
+        assert!(p.last_pos.is_none() && p.stopped_since.is_none() && !p.low_rpm);
         assert!(check_positions(&mut peers, |_| Ok([x + 0.1, 0., 0.]))?.is_empty());
     }
     peers.get_mut(&1).unwrap().placed([12., 0., 0.]);
