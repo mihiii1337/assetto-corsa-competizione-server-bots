@@ -13,6 +13,7 @@ use std::{
     io::{self, Read, Write},
     net::{Shutdown, TcpStream, UdpSocket},
     sync::mpsc::{self, Receiver},
+    sync::{Arc, OnceLock},
     thread,
     time::{Duration, Instant},
 };
@@ -66,6 +67,7 @@ impl Heartbeat {
 }
 
 pub(super) struct Peer {
+    pub(super) start_tables: Arc<StartTables>,
     heartbeat: Heartbeat,
     reads: diagnostics::Reads,
     send_error: Option<io::Error>,
@@ -145,13 +147,41 @@ fn check_assignment(
     Ok(())
 }
 
-fn read_frames(tcp: &TcpStream, number: u16) -> io::Result<Receiver<Vec<u8>>> {
+// A group can enter only one race. Keep two receipt times per connection.
+// Do not send live tables through the queue for the clock and the grid.
+#[derive(Default)]
+pub(super) struct StartTables {
+    pub(super) first: OnceLock<(u8, Instant)>,
+    pub(super) gap: OnceLock<(u8, Instant)>,
+}
+
+impl StartTables {
+    fn observe(&self, index: u8, frame: &[u8], id: u16, now: Instant) {
+        if self.gap.get().is_some() {
+            return;
+        }
+        if let Some((row, leader)) = crate::roster::race_standing(frame, id) {
+            self.first.get_or_init(|| (index, now));
+            if leader.checked_sub(row.laps) == Some(1) {
+                self.gap.get_or_init(|| (index, now));
+            }
+        }
+    }
+}
+
+fn read_frames(
+    tcp: &TcpStream,
+    number: u16,
+    id: u16,
+    tables: Arc<StartTables>,
+) -> io::Result<Receiver<Vec<u8>>> {
     let mut input = tcp.try_clone()?;
     let (tx, incoming) = mpsc::sync_channel(64);
     thread::Builder::new()
         .name(format!("field-{number}"))
         .spawn(move || {
             let mut length = [0; 2];
+            let mut race = None;
             while input.read_exact(&mut length).is_ok() {
                 let mut packet = vec![0; usize::from(u16::from_le_bytes(length))];
                 if packet.is_empty() {
@@ -161,6 +191,20 @@ fn read_frames(tcp: &TcpStream, number: u16) -> io::Result<Receiver<Vec<u8>>> {
                 }
                 if input.read_exact(&mut packet).is_err() {
                     break;
+                }
+                match packet[0] {
+                    0x28 => {
+                        race = Schedule::decode(&packet)
+                            .filter(|s| s.kind == 10 && s.present != 0)
+                            .map(|s| s.index)
+                    }
+                    0x36 => {
+                        if let Some(index) = race {
+                            tables.observe(index, &packet, id, Instant::now());
+                        }
+                    }
+                    0x40 => race = None,
+                    _ => {}
                 }
                 if matches!(packet[0], 40 | 62..=64) && tx.send(packet).is_err() {
                     break;
@@ -200,8 +244,10 @@ impl Peer {
         tcp.set_nodelay(true)?;
         tcp.set_write_timeout(Some(Duration::from_secs(1)))?;
         udp.set_nonblocking(true)?;
-        let incoming = read_frames(&tcp, car.number)?;
+        let start_tables = Arc::new(StartTables::default());
+        let incoming = read_frames(&tcp, car.number, car.car_id, start_tables.clone())?;
         Ok(Self {
+            start_tables,
             reads: diagnostics::Reads::default(),
             heartbeat: Heartbeat {
                 start: None,

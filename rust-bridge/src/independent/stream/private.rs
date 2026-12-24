@@ -224,6 +224,9 @@ impl PrivateSession {
                     lost,
                     order,
                 } = peer::poll_group(&mut peers, heartbeat, origin, &mut outside)?;
+                if state.kind == 10 {
+                    record.start_order(&peers, state.index, origin);
+                }
                 ready = connected;
                 if !lost.is_empty() {
                     for (_, error) in &lost {

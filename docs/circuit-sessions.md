@@ -222,6 +222,18 @@ For **Native Engine** in **Server Bots.exe**, open `data/native-stops` next to t
 
 `last.initialFormationType` gives the start procedure from the server welcome for the first car in the initial group. The value is null if the worker did not enter the clock wait. Zero is a procedure code. Keep this code and the length of the formation separate when you report a start problem.
 
+For a race, check `last.startOrder`. The three times use the same local clock in milliseconds. This clock starts after the initial connections. It does not include setup time.
+
+| Field | Meaning |
+|---|---|
+| `firstTableMs` | First receipt of a valid race table that includes the local car on that connection. |
+| `firstOneLapGapMs` | First receipt of a table in which the leader has exactly one more lap than the local car. |
+| `greenMs` | Time for green from the group clock. A revised schedule can change this value. |
+
+The worker keeps the earliest receipt across the group. The two tables can come from different connections. A later correction does not erase the first gap. A null value means that the worker did not record the item. If the worker stops early, the object can be absent.
+
+Compare `firstOneLapGapMs` with `greenMs` only if both values are available. A lower value indicates receipt before green. Receipt times have a resolution of 1 ms. Treat a difference of less than 1 ms as uncertain. The record does not show the time of transmission or the game display. It does not change the grid or add a lap.
+
 `heartbeatTimeouts` counts timeouts after a car receives its first UDP heartbeat. If a car receives no initial heartbeat, the worker reports a startup error. This error does not increase the count. A timeout cannot identify where the signal was lost.
 
 For a race, compare `firstDeadlineMs` and `extendedDeadlineMs`. Both use milliseconds from the local race start. A null value means that the worker did not record that deadline. Only a matching result sets `serverResults` to true.
