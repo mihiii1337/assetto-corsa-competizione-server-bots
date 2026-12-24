@@ -5,6 +5,7 @@ pub enum Mode {
     Braking,
     SlowCorner,
     Closing,
+    Paired,
     ReturnToLine,
     RaceStart,
 }
@@ -17,6 +18,39 @@ pub struct Car {
 }
 
 impl Car {
+    /// Signed distance along the circuit. The nearest car can be across the line.
+    fn gap(self, other: Self, length: f64) -> f64 {
+        let delta = other.position - self.position;
+        let signed = if delta > 0.5 {
+            delta - 1.
+        } else if delta < -0.5 {
+            delta + 1.
+        } else {
+            delta
+        };
+        f64::from(signed) * length
+    }
+
+    /// Check the second car only when we approach a slower car on our path.
+    fn alongside(
+        self,
+        lead: Self,
+        gap: f64,
+        length: f64,
+        mut others: impl Iterator<Item = Self>,
+    ) -> bool {
+        let range = 5.0..=self.speed * 0.34;
+        range.contains(&gap)
+            && others.any(|peer| {
+                let ahead = self.gap(peer, length);
+                peer.valid()
+                    && peer.speed > lead.speed
+                    && range.contains(&ahead)
+                    && (ahead - gap).abs() < 5.
+                    && (2.0..=6.0).contains(&(lead.offset - peer.offset).abs())
+            })
+    }
+
     fn valid(self) -> bool {
         (0.0..=1.0).contains(&self.position)
             && (0.0..=120.0).contains(&self.speed)
@@ -45,6 +79,7 @@ pub const COUNT: usize = 8;
 pub type Windows = [[f32; 3]; COUNT];
 pub const START: f32 = 4.;
 pub const CLOSING: f32 = 5.;
+pub const PAIRED: f32 = 6.;
 
 // The first row can straddle the line. Consume the permission on the first
 // exit. Reverse travel and the next lap must not enable it again.
@@ -81,6 +116,8 @@ pub fn select(windows: &Windows, position: f32) -> Option<Window> {
                 Mode::SlowCorner
             } else if kind == CLOSING {
                 Mode::Closing
+            } else if kind == PAIRED {
+                Mode::Paired
             } else {
                 return None;
             };
@@ -127,7 +164,7 @@ impl Lift {
         window: Option<Window>,
         length: f64,
         car: Car,
-        others: impl Iterator<Item = Car>,
+        others: impl Iterator<Item = Car> + Clone,
         input: f32,
     ) -> f32 {
         let Some(zone) = window.filter(|w| w.contains(car.position)) else {
@@ -143,23 +180,14 @@ impl Lift {
         let (threshold, horizon, seconds) = match zone.mode {
             Mode::RaceStart => (20., 34., 0.34),
             Mode::SlowCorner => (45., 34., 0.46),
-            Mode::Braking | Mode::Closing | Mode::ReturnToLine => (45., 22., 0.23),
+            Mode::Braking | Mode::Closing | Mode::Paired | Mode::ReturnToLine => (45., 22., 0.23),
         };
         if car.speed > threshold && (!merge || car.offset.abs() <= 1.5) {
-            for other in others {
+            for other in others.clone() {
                 if !other.valid() {
                     continue;
                 }
-                // A section ends at the line, but the nearest car can be across it.
-                let delta = other.position - car.position;
-                let signed = if delta > 0.5 {
-                    delta - 1.
-                } else if delta < -0.5 {
-                    delta + 1.
-                } else {
-                    delta
-                };
-                let gap = f64::from(signed) * length;
+                let gap = car.gap(other, length);
                 if merge && gap < 0. && -gap < car.speed * 0.25 {
                     demand = 0.;
                     break;
@@ -168,14 +196,19 @@ impl Lift {
                     continue;
                 }
                 let closing = car.speed - other.speed;
-                // Only consider a car on a similar path. Use the current
-                // speeds to estimate the gap after five seconds.
-                if zone.mode == Mode::Closing
-                    && (closing <= 0.
-                        || (car.offset - other.offset).abs() >= 1.9
-                        || gap - 5. * closing >= 5.)
-                {
-                    continue;
+                if matches!(zone.mode, Mode::Closing | Mode::Paired) {
+                    if closing <= 0. || (car.offset - other.offset).abs() >= 1.9 {
+                        continue;
+                    }
+                    // Leave space for the pass even if the projected gap is large.
+                    if zone.mode == Mode::Paired
+                        && car.alongside(other, gap, length, others.clone())
+                    {
+                        demand = demand.max(((0.30 * car.speed - gap) / 6.).clamp(0., 1.));
+                    }
+                    if gap - 5. * closing >= 5. {
+                        continue;
+                    }
                 }
                 let desired = seconds * car.speed;
                 if merge && (other.offset.abs() < 2.5 || closing >= 0. || gap > desired) {
@@ -223,6 +256,55 @@ mod tests {
             others.iter().copied(),
             1.,
         )
+    }
+    #[test]
+    fn paired_cars_leave_room_for_the_pass() {
+        let a = car(13., 51., 0.);
+        let b = car(10., 52., 3.);
+        assert_eq!(once(Mode::Closing, &[a, b]), 1.);
+        assert!(once(Mode::Paired, &[a, b]) < 1.);
+        assert_eq!(once(Mode::Paired, &[a, b]), once(Mode::Paired, &[b, a]));
+        assert_eq!(once(Mode::Paired, &[a]), 1.);
+        assert_eq!(once(Mode::Paired, &[a, car(10., 51., 3.)]), 1.);
+        assert_eq!(once(Mode::Paired, &[a, car(10., 53., 7.)]), 1.);
+        assert_eq!(once(Mode::Paired, &[a, car(-1., 53., 3.)]), 1.);
+        assert_eq!(once(Mode::Paired, &[a, car(7., 53., 3.)]), 1.);
+        assert_eq!(once(Mode::Paired, &[a, car(10., f64::NAN, 3.)]), 1.);
+        assert_eq!(
+            once(Mode::Paired, &[car(13., 52., 0.), car(10., 53., 3.)]),
+            1.
+        );
+        let single = car(13., 50., 0.);
+        assert_eq!(
+            once(Mode::Paired, &[single]),
+            once(Mode::Closing, &[single])
+        );
+    }
+
+    #[test]
+    fn release_the_extra_limit_after_a_pass() {
+        let mut lift = Lift::NEW;
+        let a = car(13., 51., 0.);
+        let b = car(10., 52., 3.);
+        let mut apply = |peers: &[Car], input| {
+            lift.limit(
+                window(Mode::Paired),
+                5000.,
+                car(0., 52., 0.),
+                peers.iter().copied(),
+                input,
+            )
+        };
+        for _ in 0..100 {
+            assert_eq!(apply(&[a, b], 0.2), 0.2);
+        }
+        let capped = apply(&[a, b], 1.);
+        assert!((capped - (1. - (0.30 * 52. - 13.) / 6.)).abs() < 0.0001);
+        assert!(apply(&[a], 1.) > capped);
+        for _ in 0..100 {
+            apply(&[a], 1.);
+        }
+        assert_eq!(apply(&[a], 1.), 1.);
     }
     #[test]
     fn closing_section_checks_the_path_and_the_speed_of_the_other_car() {

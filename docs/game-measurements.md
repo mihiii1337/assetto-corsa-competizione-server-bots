@@ -333,7 +333,7 @@ A local Game Engine scene can contain a top-level object named `trafficSpacing`.
 | `lengthM` | Circuit length in metres, from 500 to 50000. |
 | `windows` | One to eight sections in the direction of travel. Do not overlap the sections. |
 | `start`, `end` in each section | Track fractions from 0 to 1. A section that repeats each lap must have a span from 0.01 to 0.08. Only `raceStart` can cross the finish line. |
-| `mode` in each section | Use `raceStart` for one section at the start of the race. Use `braking` before a braking point. Use `closing` on a straight before a braking point to check the path and speed of the car ahead. Use `slowCorner` when the gap decreases too much during braking for a slow corner. Use `returnToLine` where a faster car can pass and return to the line. |
+| `mode` in each section | Use `raceStart` for one section at the start of the race. Use `braking` before a braking point. Use `closing` on a straight before a braking point to check the path and speed of the car ahead. Use `paired` on a straight to also give space to two cars that are side by side. Use `slowCorner` when the gap decreases too much during braking for a slow corner. Use `returnToLine` where a faster car can pass and return to the line. |
 
 After green, a driver above 162 km/h can reduce the throttle to increase the distance to a car ahead. The control uses the speed difference and the time gap. In `braking` and `returnToLine` modes, the target is 0.23 seconds. The distance range is 1 m to less than 22 m. In `slowCorner` mode, the target is 0.46 seconds. The distance range is 1 m to less than 34 m. In `returnToLine` mode, the driver must be near the line. The car ahead must be faster and away from the line. A car close behind prevents a new reduction in this mode. The control does not apply the brakes or change the steering.
 
@@ -344,6 +344,14 @@ The optional `closing` mode uses the speed threshold, distance range and target 
 - At the current speeds, the gap will decrease to less than 5 m within 5 seconds.
 
 The estimate uses the distance along the circuit. It does not predict steering or braking. If no car meets these conditions, the control gradually removes the throttle limit. Use this mode only on a straight. Check the results with different grids. This mode cannot prevent all contact.
+
+The optional `paired` mode includes the `closing` control. It can also reduce the throttle before the five-second estimate indicates a risk. This additional control has a target gap of 0.30 seconds. It applies only when all the conditions below are true.
+
+- The driver approaches a slower car less than 22 m ahead. The difference between their lateral offsets is less than 1.9 m.
+- A second car moves faster than the slower car. Their lateral offsets differ by 2 to 6 m. The distance between them along the circuit is less than 5 m.
+- Both cars are at least 5 m ahead of the driver. At the current speed of the driver, the time to reach each position is 0.34 seconds or less.
+
+The driver uses the lower of the two throttle limits. Use this mode only on a straight above 162 km/h. Test the section with different grids before use.
 
 For an optional section at the race start, put `raceStart` first in `windows`. Set `start` from 0.92 to 0.99 and `end` from 0.01 to 0.08. This section crosses the finish line. Keep the other sections between its end and its start. For example, the following section starts at 94% of the lap and ends at 5.5% of the next lap.
 
