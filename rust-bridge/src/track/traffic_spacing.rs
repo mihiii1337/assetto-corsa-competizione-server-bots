@@ -1,6 +1,6 @@
 //! Optional controls for short sections of a measured race line.
 use crate::{
-    spacing::{Windows, COUNT, START},
+    spacing::{Windows, CLOSING, COUNT, START},
     Result, INVALID,
 };
 use serde::Deserialize;
@@ -27,6 +27,7 @@ enum Mode {
     RaceStart,
     Braking,
     SlowCorner,
+    Closing,
     ReturnToLine,
 }
 
@@ -57,6 +58,7 @@ impl Plan {
                     continue;
                 }
                 Mode::Braking => 1.,
+                Mode::Closing => CLOSING,
                 Mode::SlowCorner => 3.,
                 Mode::ReturnToLine => 2.,
             };
@@ -103,6 +105,18 @@ mod tests {
             assert!(select(&table, pos).is_none());
         }
     }
+    #[test]
+    fn use_closing_only_in_the_specified_section() {
+        let mut p = plan();
+        p["windows"][0]["mode"] = json!("closing");
+        let table = read(p.clone()).unwrap();
+        assert_eq!(select(&table, 0.2).unwrap().mode, Behavior::Closing);
+        assert!(select(&table, 0.25).is_none());
+        assert_eq!(select(&table, 0.7).unwrap().mode, Behavior::Braking);
+        p["windows"][0]["end"] = json!(0.19);
+        assert!(read(p).is_none());
+    }
+
     #[test]
     fn use_the_slow_corner_mode_only_in_the_selected_section() {
         let mut p = plan();
