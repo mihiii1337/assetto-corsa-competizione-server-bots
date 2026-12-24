@@ -103,7 +103,7 @@ impl Watch {
             self.stationary = None;
             None
         };
-        if s.omega > 50. && s.speed > 2. {
+        if !s.starter && s.omega > 50. && s.speed > 2. {
             self.attempted = false;
         }
         let can_start = !self.attempted
@@ -292,6 +292,9 @@ mod tests {
         assert!(monitor.track_engine(22, false));
         let watch = monitor.watch.get_mut(&22).unwrap();
         assert!(!watch.observe(&car, 1000., true).1);
+        car.omega = 51.;
+        assert!(!watch.observe(&car, 1500., true).1);
+        assert!(watch.attempted);
         car.starter = false;
         car.omega = 0.;
         for t in [2000., 3000., 4000., 5000.] {
