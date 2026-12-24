@@ -32,6 +32,53 @@ impl Survey {
             .collect()
     }
 
+    // A change in slope can prevent a fit even on a well measured road.
+    // Use only the original neighbours. Never extend the edge of the survey.
+    pub(super) fn check_road_gaps(&self, surface: &mut Surface) {
+        let mut extra = Surface::new();
+        for &key @ (i, j) in self.buckets.keys() {
+            let neighbours = [(i - 1, j), (i + 1, j), (i, j - 1), (i, j + 1)];
+            if surface.contains_key(&key) || !neighbours.iter().all(|p| surface.contains_key(p)) {
+                continue;
+            }
+            if let Some(h) = self.local_height(key) {
+                if neighbours.iter().all(|p| (surface[p] - h).abs() < 0.4) {
+                    extra.insert(key, h);
+                }
+            }
+        }
+        surface.append(&mut extra);
+    }
+
+    fn local_height(&self, (i, j): Key) -> Option<f64> {
+        let mut fit = Plane::default();
+        let mut centre = false;
+        for x in i - 1..=i {
+            for z in j - 1..=j {
+                let mut count = 0;
+                for &[px, py, pz] in self.buckets.get(&(x, z))? {
+                    let a = px - i as f64;
+                    let b = pz - j as f64;
+                    let r2 = a * a + b * b;
+                    if r2 < 1. {
+                        fit.add([a, py, b]);
+                        centre |= r2 <= 0.25 * 0.25;
+                        if a != 0. && b != 0. {
+                            count += 1;
+                        }
+                    }
+                }
+                if count < 8 {
+                    return None;
+                }
+            }
+        }
+        if !centre {
+            return None;
+        }
+        fit.height()
+    }
+
     fn fit(&self, (i, j): Key) -> Option<f64> {
         let mut fit = Plane::default();
         // Extend the radius if the first disc contains too few points.
@@ -133,5 +180,76 @@ mod tests {
             }
         }
         assert!(survey.surface().is_empty());
+    }
+
+    fn dense_road() -> Survey {
+        let mut survey = Survey::default();
+        for i in -9..=9 {
+            for j in -9..=9 {
+                let (x, z) = (i as f64 / 10., j as f64 / 10.);
+                survey.add([x, 2. + x / 10., z]);
+            }
+        }
+        survey
+    }
+
+    fn neighbours() -> Surface {
+        Surface::from([((-1, 0), 1.9), ((1, 0), 2.1), ((0, -1), 2.), ((0, 1), 2.)])
+    }
+
+    #[test]
+    fn use_the_small_disc_only_inside_an_existing_road() {
+        let mut survey = dense_road();
+        // The larger discs also contain a different slope.
+        for i in 0..32 {
+            survey.add([1.3, 2.3, i as f64 / 100.]);
+        }
+        assert!(survey.fit((0, 0)).is_none());
+        let mut s = neighbours();
+        survey.check_road_gaps(&mut s);
+        assert!((s[&(0, 0)] - 2.).abs() < 1e-9);
+        s.remove(&(0, 0));
+        assert_eq!(s, neighbours());
+        s.remove(&(1, 0));
+        survey.check_road_gaps(&mut s);
+        assert!(!s.contains_key(&(0, 0)));
+        s.insert((1, 0), 3.);
+        survey.check_road_gaps(&mut s);
+        assert!(!s.contains_key(&(0, 0)));
+        s.insert((0, 0), 2.01);
+        s.insert((1, 0), 2.1);
+        survey.check_road_gaps(&mut s);
+        assert_eq!(s[&(0, 0)], 2.01);
+    }
+
+    #[test]
+    fn require_the_centre_and_all_four_quadrants_at_one_level() {
+        let mut survey = dense_road();
+        survey.buckets.remove(&(-1, -1));
+        assert!(survey.local_height((0, 0)).is_none());
+        let mut survey = dense_road();
+        for points in survey.buckets.values_mut() {
+            points.retain(|[x, _, z]| x.hypot(*z) > 0.25);
+        }
+        assert!(survey.local_height((0, 0)).is_none());
+        let mut survey = dense_road();
+        for points in survey.buckets.values_mut() {
+            let upper: Vec<_> = points.iter().map(|&[x, y, z]| [x, y + 1., z]).collect();
+            points.extend(upper);
+        }
+        assert!(survey.local_height((0, 0)).is_none());
+    }
+
+    #[test]
+    fn exclude_the_axes_from_the_quadrant_count() {
+        let mut survey = dense_road();
+        let points = survey.buckets.get_mut(&(0, 0)).unwrap();
+        points.retain(|&[x, _, z]| x == 0. || z == 0.);
+        for i in 1..=7 {
+            survey.add([0.1, 2.01, i as f64 / 10.]);
+        }
+        assert!(survey.local_height((0, 0)).is_none());
+        survey.add([0.1, 2.01, 0.8]);
+        assert!(survey.local_height((0, 0)).is_some());
     }
 }

@@ -182,7 +182,10 @@ fn run(args: &[PathBuf]) -> io::Result<()> {
             survey.add(point);
         })?;
     }
-    let s = survey.surface();
+    let mut s = survey.surface();
+    if matches!(area, Area::Road) {
+        survey.check_road_gaps(&mut s);
+    }
     let report = check(&s, area, reference, training)?;
     let data = SurveyFile {
         report,
