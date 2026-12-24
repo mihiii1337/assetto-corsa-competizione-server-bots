@@ -107,8 +107,26 @@ impl Course {
         self.wheels.map(|wheel| wheel.load > 0.)
     }
 
-    pub(crate) fn crest_clearance(&self) -> bool {
+    pub(crate) fn three_metre_clearance(&self) -> bool {
         self.valid_width() && self.left + self.offset >= 3. && self.right - self.offset >= 3.
+    }
+
+    // Both right tyres must still report road. Only the front right can lose load.
+    pub(crate) fn right_pair_on_road(&self) -> bool {
+        self.three_metre_clearance()
+            && self.wheels.iter().enumerate().all(|(i, wheel)| {
+                let m = wheel.material;
+                m.address != 0
+                    && m.category == 1
+                    && m.pit == 0
+                    && m.course == (i % 2) as u8
+                    && wheel.load.is_finite()
+                    && if i == 1 && self.reason == 4 {
+                        wheel.load == 0. && self.has_evidence != 0 && self.location == 0
+                    } else {
+                        wheel.load > 0.
+                    }
+            })
     }
 }
 
