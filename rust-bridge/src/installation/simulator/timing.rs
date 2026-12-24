@@ -328,13 +328,7 @@ impl Simulator {
                 || Self::body_position(&self.g, car).ok(),
                 out,
             );
-            limits.record(
-                clock,
-                self.tick,
-                sample.limit_reason(),
-                sample.limit_sample(),
-                &out[..n],
-            );
+            limits.record(clock, self.tick, limits::Detail::read(&sample), &out[..n]);
             #[cfg(test)]
             {
                 *outside = sample.outside_race_width();

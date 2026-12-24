@@ -280,6 +280,10 @@ For the Game Engine, read `lastMeasuredLap.issue.limitSample` in the car entry i
 
 For example, a car can exceed the right limit with four loaded tyres on the road. Another car can stay between the two limits with all four tyres off the road. Keep these cases separate. If the sample is absent, do not assume that the tyre count was zero. These measurements do not change the lap result.
 
+For a lap with the reason `Missing evidence`, check `lastMeasuredLap.issue.missingSurface`. In the offline race and qualifying tests, look for `Missing surface`. This optional record identifies a loaded tyre with no surface data at the step that determined the result. It gives the two distances and the tyre counts described above. The count `loadedTyres` includes the tyres with no surface data. The count `missingTyres` gives their number. Do not count these tyres as off the road.
+
+For example, a report can show four loaded tyres, three tyres on the road and one tyre with no surface data. If the read was incomplete or the load was invalid, the record is absent. A later track limit failure can determine the result instead. In that case, check `limitSample`.
+
 These tests use no server. Check a full race lap and the drive back to the pits separately. The tests do not measure the position error against a live player.
 
 ### Optional corner approach

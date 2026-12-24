@@ -1,7 +1,23 @@
-//! Keep the first failed limit check without changing the lap verdict.
-use crate::clock::{Clock, Crossing, LapIssue, LimitSample};
+//! Keep the first observation for the final lap verdict.
+use crate::clock::{Clock, Crossing, LapIssue, LimitSample, MissingSurface};
+use crate::course::Course;
 
-type Reading = (u64, &'static str, Option<LimitSample>);
+#[derive(Clone, Copy)]
+pub(super) enum Detail {
+    Limit(&'static str, Option<LimitSample>),
+    Missing(MissingSurface),
+}
+
+impl Detail {
+    pub(super) fn read(course: &Course) -> Option<Self> {
+        if let Some(check) = course.limit_reason() {
+            return Some(Self::Limit(check, course.limit_sample()));
+        }
+        course.missing_surface().map(Self::Missing)
+    }
+}
+
+type Reading = (u64, Detail);
 
 #[derive(Default)]
 pub(super) struct History {
@@ -15,11 +31,10 @@ impl History {
         &mut self,
         clock: &Clock,
         tick: u64,
-        limit: Option<&'static str>,
-        sample: Option<LimitSample>,
+        detail: Option<Detail>,
         events: &[Crossing],
     ) {
-        let current = limit.map(|reason| (tick, reason, sample));
+        let current = detail.map(|d| (tick, d));
         // A crossing can use the same sample for both laps. Match the clock's
         // exact tick before we replace either of the old readings.
         let readings = [self.active, self.previous, current];
@@ -27,15 +42,21 @@ impl History {
         for &event in events.iter().filter(|event| event.sector == 2) {
             self.finished = clock.lap_issue(event).and_then(|issue| find(issue.tick));
         }
-        self.active = clock.pending_limit_tick().and_then(find);
+        self.active = clock.pending_detail_tick().and_then(find);
         self.previous = current;
     }
 
     pub(super) fn describe(&self, mut issue: LapIssue) -> LapIssue {
-        if let Some((tick, reason, sample)) = self.finished {
-            if issue.tick == tick && issue.reason == "Track limits" {
-                issue.limit_check = Some(reason);
-                issue.limit_sample = sample;
+        if let Some((_, detail)) = self.finished.filter(|(tick, _)| *tick == issue.tick) {
+            match (issue.reason, detail) {
+                ("Track limits", Detail::Limit(reason, sample)) => {
+                    issue.limit_check = Some(reason);
+                    issue.limit_sample = sample;
+                }
+                ("Missing evidence", Detail::Missing(surface)) => {
+                    issue.missing_surface = Some(surface)
+                }
+                _ => {}
             }
         }
         issue
@@ -70,7 +91,12 @@ fn match_the_first_limit_on_both_sides_of_the_finish() {
             loaded_tyres: 4,
             road_tyres: 1,
         });
-        log.record(&clock, serial, limit, contact, events);
+        log.record(
+            &clock,
+            serial,
+            limit.map(|name| Detail::Limit(name, contact)),
+            events,
+        );
         for &event in events {
             if let Some(issue) = clock.lap_issue(event) {
                 assert_eq!(event.reason, 4);
@@ -94,17 +120,81 @@ fn match_the_first_limit_on_both_sides_of_the_finish() {
 }
 
 #[test]
+fn keep_only_the_missing_surface_that_determined_the_lap_result() {
+    use crate::clock::{bridge_clock_observe, Sample};
+    let mut clock = Clock::new([0.3, 0.6, 1.], 1000.).unwrap();
+    let mut log = History::default();
+    let mut reports = Vec::new();
+    for serial in 0..=6000 {
+        let reason = match serial {
+            1080 | 1081 | 2050 | 3000 | 5100 | 5200 => 2,
+            2090 => 4,
+            _ => 1,
+        };
+        let data = match (reason, serial) {
+            (2, 5100) => None,
+            (2, _) => Some(Detail::Missing(MissingSurface {
+                sample: LimitSample {
+                    loaded_tyres: 4,
+                    road_tyres: 3,
+                    left_margin_m: serial as f64 / 1000.,
+                    right_margin_m: 5.,
+                },
+                missing_tyres: 1,
+            })),
+            (4, _) => Some(Detail::Limit("width", None)),
+            _ => None,
+        };
+        let sample = Sample {
+            time: serial as f64 * 10.,
+            position: (serial % 1000) as f64 / 1000.,
+            serial,
+            reason,
+            ..Sample::default()
+        };
+        let mut out = [Crossing::default(); 3];
+        let n = unsafe { bridge_clock_observe(&mut clock, &sample, &mut out) };
+        let events = &out[..n as usize];
+        log.record(&clock, serial, data, events);
+        for &event in events {
+            if let Some(issue) = clock.lap_issue(event) {
+                let detail = log.describe(issue);
+                if let Some(surface) = detail.missing_surface {
+                    assert_eq!(surface.sample.left_margin_m, issue.tick as f64 / 1000.);
+                }
+                reports.push((
+                    issue.tick,
+                    detail.missing_surface.is_some(),
+                    detail.limit_check,
+                ));
+            }
+        }
+    }
+    assert_eq!(
+        reports,
+        [
+            (1080, true, None),
+            (2090, false, Some("width")),
+            (3000, true, None),
+            (5100, false, None)
+        ]
+    );
+}
+
+#[test]
 fn omit_the_detail_when_the_step_or_reason_does_not_match() {
     let log = History {
         finished: Some((
             400,
-            "width",
-            Some(LimitSample {
-                left_margin_m: 1.,
-                right_margin_m: -0.5,
-                loaded_tyres: 4,
-                road_tyres: 4,
-            }),
+            Detail::Limit(
+                "width",
+                Some(LimitSample {
+                    left_margin_m: 1.,
+                    right_margin_m: -0.5,
+                    loaded_tyres: 4,
+                    road_tyres: 4,
+                }),
+            ),
         )),
         ..History::default()
     };
@@ -114,6 +204,7 @@ fn omit_the_detail_when_the_step_or_reason_does_not_match() {
             reason,
             limit_check: None,
             limit_sample: None,
+            missing_surface: None,
             track_fraction: 0.25,
             gap_ms: None,
         };

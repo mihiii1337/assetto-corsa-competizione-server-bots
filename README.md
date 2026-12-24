@@ -121,7 +121,7 @@ In **Drivers**, read **Reason and lap position**. The percentage gives the posit
 | Track limits | The report does not identify which of the two checks failed. The published v0.1.1 Windows ZIP uses this general message. |
 | Pit surface | The sample included a pit surface. |
 | Fewer than two loaded tyres | The sample had too few loaded tyres to confirm track contact. |
-| Missing evidence | The client could not verify the sample. |
+| Missing evidence | The client could not verify the sample. Put the pointer on the message to see the tyre counts if surface data was missing. |
 | Timing gap | More than 20 ms elapsed between samples in simulation time. |
 
 In a build from this branch, move the pointer over a track limit message in the driver list. If the first failed check has complete tyre data, the box shows the number of loaded tyres and the number of these tyres on the road. It also shows the distance from the car centre to each measured limit. These values apply to one sample. They do not show the maximum distance during the incident.

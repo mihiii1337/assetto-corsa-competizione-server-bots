@@ -77,15 +77,25 @@ fn lap_detail(car: &serde_json::Value) -> Option<String> {
 
 fn limit_detail(car: &serde_json::Value) -> Option<String> {
     let issue = &car["lastMeasuredLap"]["issue"];
-    if issue["reason"] != "Track limits" {
-        return None;
-    }
-    let sample = &issue["limitSample"];
+    let (sample, missing) = match issue["reason"].as_str()? {
+        "Track limits" => (&issue["limitSample"], false),
+        "Missing evidence" => (&issue["missingSurface"], true),
+        _ => return None,
+    };
     let loaded = sample["loadedTyres"].as_u64()?;
     let road = sample["roadTyres"].as_u64()?;
     if loaded > 4 || road > loaded {
         return None;
     }
+    let surface = if missing {
+        let count = sample["missingTyres"].as_u64()?;
+        if count == 0 || count > loaded - road {
+            return None;
+        }
+        format!("\nLoaded tyres without surface data: {count}")
+    } else {
+        String::new()
+    };
     let margin = |key: &str| {
         let metres = sample[key].as_f64()?;
         let mm = metres.abs() * 1000.;
@@ -105,7 +115,7 @@ fn limit_detail(car: &serde_json::Value) -> Option<String> {
         })
     };
     Some(format!(
-        "First failed check\nLoaded tyres: {loaded} of 4\nLoaded tyres on the road: {road}\n\nCar centre\nLeft: {}\nRight: {}",
+        "First failed check\nLoaded tyres: {loaded} of 4\nLoaded tyres on the road: {road}{surface}\n\nCar centre\nLeft: {}\nRight: {}",
         margin("leftMarginM")?, margin("rightMarginM")?
     ))
 }
@@ -970,6 +980,27 @@ mod tests {
         assert_eq!(lap_detail(&car), None);
         car["lastMeasuredLap"]["issue"] = json!(null);
         assert_eq!(lap_detail(&car), None);
+    }
+
+    #[test]
+    fn show_missing_surface_data_only_for_consistent_counts() {
+        use serde_json::json;
+        let mut car = json!({"lastMeasuredLap":{"issue":{
+            "reason":"Missing evidence","missingSurface":{
+                "leftMarginM":7.5,"rightMarginM":1.6,
+                "loadedTyres":4,"roadTyres":3,"missingTyres":1
+            }
+        }}});
+        let text = limit_detail(&car).unwrap();
+        assert!(text.contains("Loaded tyres without surface data: 1"));
+        assert!(text.contains("Loaded tyres on the road: 3"));
+        for count in [json!(0), json!(2), json!(null), json!(u64::MAX)] {
+            car["lastMeasuredLap"]["issue"]["missingSurface"]["missingTyres"] = count;
+            assert!(limit_detail(&car).is_none());
+        }
+        car["lastMeasuredLap"]["issue"]["missingSurface"]["missingTyres"] = json!(1);
+        car["lastMeasuredLap"]["issue"]["reason"] = json!("Track limits");
+        assert!(limit_detail(&car).is_none());
     }
 
     #[test]
