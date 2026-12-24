@@ -95,7 +95,7 @@ struct Watch {
     attempted: bool,
 }
 impl Watch {
-    fn observe(&mut self, s: &Condition, now: f64) -> (Option<f64>, bool) {
+    fn observe(&mut self, s: &Condition, now: f64, rolling: bool) -> (Option<f64>, bool) {
         let stopped = if s.speed <= 1. {
             let age = now - *self.stationary.get_or_insert(now);
             (age >= 2500.).then_some(age)
@@ -108,7 +108,9 @@ impl Watch {
         }
         let can_start = !self.attempted
             && s.omega <= 2.
-            && s.speed <= 1.
+            // A car can roll down a slope after an engine stop. Keep the
+            // stationary threshold for all other callers and for reports.
+            && s.speed <= if rolling { 12. } else { 1. }
             && matches!(s.command, 1 | 2)
             && s.ignition
             && s.life > 0.
@@ -150,11 +152,31 @@ pub struct Starters {
     pub(crate) stationary: BTreeMap<u32, Observation>,
 }
 impl Starters {
+    // The starter can raise the reported speed before the engine runs.
+    // Keep the attempt until Watch sees the engine run under its own power.
+    pub(crate) fn track_engine(&self, number: u16, low_rpm: bool) -> bool {
+        low_rpm
+            || self
+                .watch
+                .get(&u32::from(number))
+                .is_some_and(|w| w.attempted)
+    }
+
     pub(crate) fn forget(&mut self, n: u16) {
         self.watch.remove(&u32::from(n));
         self.stationary.remove(&u32::from(n));
     }
     pub(crate) fn update(&mut self, g: &Guest, now: f64, cars: &[Car]) -> Result<()> {
+        self.update_with_rolling(g, now, cars, &BTreeSet::new())
+    }
+
+    pub(crate) fn update_with_rolling(
+        &mut self,
+        g: &Guest,
+        now: f64,
+        cars: &[Car],
+        rolling: &BTreeSet<u32>,
+    ) -> Result<()> {
         if !now.is_finite() {
             return Err(INVALID);
         }
@@ -170,7 +192,7 @@ impl Starters {
         self.stationary.clear();
         for (car, state) in samples {
             let watch = self.watch.entry(car.number).or_default();
-            let (stationary, start) = watch.observe(&state, now);
+            let (stationary, start) = watch.observe(&state, now, rolling.contains(&car.number));
             if let Some(age) = stationary {
                 self.stationary.insert(
                     car.number,
@@ -249,6 +271,81 @@ pub unsafe extern "C" fn bridge_starters_close(s: *mut Starters) {
 mod tests {
     use super::*;
     #[test]
+    fn keep_a_failed_attempt_when_cranking_raises_the_reported_speed() {
+        let mut monitor = Starters::default();
+        let mut car = Condition {
+            omega: 25.,
+            speed: 9.,
+            command: 2,
+            ignition: true,
+            starter: true,
+            throttle: 1.,
+            brake: 0.,
+            fuel: 39.,
+            life: 1000.,
+            up: 1.,
+        };
+        assert!(monitor.track_engine(22, true));
+        assert!(!monitor.track_engine(22, false));
+        monitor.watch.entry(22).or_default().attempted = true;
+        assert!(!monitor.track_engine(23, false));
+        assert!(monitor.track_engine(22, false));
+        let watch = monitor.watch.get_mut(&22).unwrap();
+        assert!(!watch.observe(&car, 1000., true).1);
+        car.starter = false;
+        car.omega = 0.;
+        for t in [2000., 3000., 4000., 5000.] {
+            assert!(!watch.observe(&car, t, true).1);
+        }
+        car.omega = 150.;
+        assert!(!watch.observe(&car, 6000., true).1);
+        assert!(!monitor.track_engine(22, false));
+    }
+
+    #[test]
+    fn allow_one_start_while_coasting_without_reporting_a_stop() {
+        let mut car = Condition {
+            omega: 0.,
+            speed: 9.5,
+            command: 2,
+            ignition: true,
+            starter: false,
+            throttle: 1.,
+            brake: 0.,
+            fuel: 39.,
+            life: 1000.,
+            up: 1.,
+        };
+        let mut watch = Watch::default();
+        for t in [0., 3000.] {
+            assert_eq!(watch.observe(&car, t, false), (None, false));
+        }
+        for t in [4000., 5000., 6000.] {
+            assert_eq!(watch.observe(&car, t, true), (None, false));
+        }
+        assert_eq!(watch.observe(&car, 7000., true), (None, true));
+        watch.attempted = true;
+        assert_eq!(watch.observe(&car, 10000., true), (None, false));
+        car.omega = 180.;
+        assert_eq!(watch.observe(&car, 11000., true), (None, false));
+        assert!(!watch.attempted);
+        car.omega = 0.;
+        car.speed = 12.;
+        assert!(!watch.observe(&car, 12000., true).1);
+        car.speed = 12.1;
+        assert!(!watch.observe(&car, 15000., true).1);
+        car.speed = 12.;
+        assert!(!watch.observe(&car, 16000., true).1);
+        car.brake = 0.7;
+        assert!(!watch.observe(&car, 19000., true).1);
+        car.brake = 0.;
+        car.throttle = 0.;
+        assert!(!watch.observe(&car, 20000., true).1);
+        car.throttle = 1.;
+        assert!(watch.observe(&car, 21000., true).1);
+    }
+
+    #[test]
     fn stationary_car_against_barrier_never_requests_the_starter() {
         let mut watch = Watch::default();
         let mut state = Condition {
@@ -264,12 +361,12 @@ mod tests {
             up: 1.,
         };
         for second in 0..120 {
-            assert!(!watch.observe(&state, f64::from(second) * 1000.).1);
+            assert!(!watch.observe(&state, f64::from(second) * 1000., false).1);
         }
         state.omega = 0.;
-        assert!(!watch.observe(&state, 120000.).1);
-        assert!(!watch.observe(&state, 122000.).1);
-        assert!(watch.observe(&state, 123000.).1);
+        assert!(!watch.observe(&state, 120000., false).1);
+        assert!(!watch.observe(&state, 122000., false).1);
+        assert!(watch.observe(&state, 123000., false).1);
     }
     #[test]
     fn stalled_car_requires_intent_and_can_rearm_after_driving() {
@@ -286,20 +383,20 @@ mod tests {
             life: 1000.,
             up: 1.,
         };
-        assert_eq!(w.observe(&car, 0.), (None, false));
+        assert_eq!(w.observe(&car, 0., false), (None, false));
         car.brake = 1.;
-        assert_eq!(w.observe(&car, 2500.), (Some(2500.), false));
+        assert_eq!(w.observe(&car, 2500., false), (Some(2500.), false));
         car.brake = 0.;
-        assert!(w.observe(&car, 2600.).1);
+        assert!(w.observe(&car, 2600., false).1);
         w.attempted = true;
-        assert!(!w.observe(&car, 6000.).1);
+        assert!(!w.observe(&car, 6000., false).1);
         car.speed = 3.;
         car.omega = 51.;
-        assert_eq!(w.observe(&car, 6500.), (None, false));
+        assert_eq!(w.observe(&car, 6500., false), (None, false));
         assert!(!w.attempted);
         car.speed = 0.;
         car.omega = 0.;
         car.fuel = 0.;
-        assert!(!w.observe(&car, 7000.).1 && !w.observe(&car, 10000.).1);
+        assert!(!w.observe(&car, 7000., false).1 && !w.observe(&car, 10000., false).1);
     }
 }

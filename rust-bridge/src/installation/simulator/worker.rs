@@ -928,6 +928,7 @@ fn run(c: Config, data: &Path) -> io::Result<()> {
                         (stamp + 2.5).round_ties_even() as i64 as u32,
                     )
                     .at("motion")?;
+                p.low_rpm = recovery::low_rpm(&packet);
                 if let Err(e) = p.send(&packet) {
                     control.last_message = format!("#{n}: {e}");
                     eprintln!("{}", control.last_message);

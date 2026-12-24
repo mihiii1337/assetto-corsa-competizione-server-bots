@@ -1,5 +1,5 @@
 //! Use the worker starter after green. The offline clock runs at 400 steps per second.
-use super::super::super::recovery::Monitor;
+use super::super::super::recovery::{low_rpm, Monitor};
 use super::{dist, race_lap::Lap, Instant, Position, Simulator};
 use crate::world::starter::Car;
 
@@ -87,13 +87,29 @@ impl Recovery {
     pub(super) fn step(&mut self, world: &Simulator, tick: u32, green: u32, laps: &[Lap]) {
         // Keep the monitor schedule through formation. Do not start a car before green.
         if self.monitor.due(world.tick, 0.) && tick >= green {
-            let stopped = self
+            let candidates: Vec<_> = self
                 .cars
                 .iter()
-                .filter(|(_, _, motion)| motion.stopped(world.tick))
-                .map(|&(number, id, _)| (number, id, self.session, 1));
-            self.monitor.sample(world, stopped);
-            assert_eq!(self.monitor.errors, 0, "Cannot check a stopped race car");
+                .zip(laps)
+                .filter_map(|(&(number, id, ref motion), lap)| {
+                    if lap.finish.is_some() {
+                        return None;
+                    }
+                    let packet = world
+                        .motion(id, 1, id as u16, tick as u8, tick)
+                        .expect("Read race engine speed");
+                    let rolling = self.monitor.starters.track_engine(number, low_rpm(&packet));
+                    (rolling || motion.stopped(world.tick)).then_some((
+                        number,
+                        id,
+                        self.session,
+                        1,
+                        rolling,
+                    ))
+                })
+                .collect();
+            self.monitor.check(world, candidates.into_iter());
+            assert_eq!(self.monitor.errors, 0, "Cannot check a race car");
         }
         // The worker checks motion every 30 ms, after it checks the starter.
         if tick >= green && tick.is_multiple_of(12) {
