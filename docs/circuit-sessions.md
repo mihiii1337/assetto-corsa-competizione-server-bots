@@ -228,7 +228,7 @@ For a race, check `last.startOrder`. The three times use the same local clock in
 |---|---|
 | `firstTableMs` | First receipt of a valid race table that includes the local car on that connection. |
 | `firstOneLapGapMs` | First receipt of a table in which the leader has exactly one more lap than the local car. |
-| `greenMs` | Time for green from the group clock. A revised schedule can change this value. |
+| `greenMs` | Time for green that the engine accepted. The engine keeps the original release time if a later clock message changes the offset. |
 
 The worker keeps the earliest receipt across the group. The two tables can come from different connections. A later correction does not erase the first gap. A null value means that the worker did not record the item. If the worker stops early, the object can be absent.
 

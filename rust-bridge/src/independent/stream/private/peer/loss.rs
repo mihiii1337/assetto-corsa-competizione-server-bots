@@ -629,31 +629,61 @@ fn keep_receipt_times_when_a_later_table_clears_the_gap() {
 }
 
 #[test]
-fn compare_the_first_gap_with_the_revised_group_clock() {
+fn do_not_assign_receipts_to_a_different_race() {
     let mut record = crate::independent::SessionRecord::default();
-    let (mut peer, _server) = car(2, 4);
+    let (peer, _server) = car(2, 4);
     let now = Instant::now();
     let origin = now - Duration::from_millis(4000);
     peer.start_tables.observe(8, &live_table(1, 0), 172, now);
     let snapshot = |r: &crate::independent::SessionRecord| {
         serde_json::to_value(r).unwrap()["startOrder"].clone()
     };
-    let mut sample = |r: &mut crate::independent::SessionRecord, index, clock: Vec<u8>| {
-        peer.schedule = Some((Schedule::decode(&clock).unwrap(), clock));
-        r.start_order(std::slice::from_ref(&peer), index, origin);
-        snapshot(r)
-    };
-    let other = sample(&mut record, 7, race_clock(6));
+    record.start_order(std::slice::from_ref(&peer), 7, origin);
+    let other = snapshot(&record);
     assert!(other["firstTableMs"].is_null() && other["firstOneLapGapMs"].is_null());
-    let early = sample(&mut record, 8, race_clock(2));
+    record.start_order(&[peer], 8, origin);
+    let early = snapshot(&record);
     assert!(early["greenMs"].is_null());
     assert_eq!(early["firstTableMs"], 4000);
-    let late = sample(&mut record, 8, race_clock(6));
-    assert_eq!(late["greenMs"], 3200.);
-    assert_eq!(late["firstOneLapGapMs"], 4000);
-    let changed = sample(&mut record, 8, race_frame(1000., 6, 60000., 70000.));
-    assert_eq!(changed["greenMs"], 4200.);
-    assert_eq!(changed["firstOneLapGapMs"], 4000);
+    assert_eq!(early["firstOneLapGapMs"], 4000);
+}
+
+#[test]
+fn use_the_accepted_green_time_when_the_server_clock_moves() {
+    let mut record = crate::independent::SessionRecord::default();
+    let mut stage = 0;
+    let mut start = 0.;
+    recorded(4, 2, &mut record, |servers, row, _| {
+        match stage {
+            0 if row["phase"] == "open" => {
+                start = servers[0].race_start_ms.unwrap();
+                start_race(servers);
+            }
+            1 if row["session"] == "race" => {
+                // The projection moves by 1 s. The interval from release
+                // to green is still 2 s. Keep the original release.
+                for s in servers {
+                    send_frame(s, &race_frame(start + 1000., 6, 60000., 70000.));
+                }
+            }
+            2 if row["phase"] == "green" => {
+                for s in servers {
+                    send_frame(s, &live_table(1, 0));
+                    send_frame(s, &race_frame(start + 2000., 6, 60000., 70000.));
+                }
+            }
+            3 if row["phase"] == "green" => return true,
+            _ => return false,
+        }
+        stage += 1;
+        false
+    })
+    .unwrap();
+    assert_eq!(stage, 3);
+    let value = serde_json::to_value(record).unwrap();
+    let order = &value["startOrder"];
+    assert_eq!(order["greenMs"], f64::from(start) + 3200.);
+    assert!(order["firstOneLapGapMs"].as_u64().unwrap() >= start as u64 + 3200);
 }
 
 #[test]

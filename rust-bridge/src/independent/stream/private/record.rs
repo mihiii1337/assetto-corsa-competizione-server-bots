@@ -115,14 +115,6 @@ impl SessionRecord {
     // arrive before the time for green. Keep the observations separate.
     pub(super) fn start_order(&mut self, peers: &[Peer], index: u8, origin: Instant) {
         let order = self.start_order.get_or_insert_with(StartOrder::default);
-        if let Some((clock, _)) = peers.first().and_then(|p| p.schedule.as_ref()) {
-            if clock.kind == 10 && clock.index == index {
-                order.green_ms = (clock.present & 8 != 0).then(|| {
-                    let now = origin.elapsed().as_millis() as u64;
-                    now as f64 + crate::schedule::relative(clock.bounds[3], f64::from(now as u32))
-                });
-            }
-        }
         for p in peers {
             StartOrder::earliest(
                 &mut order.first_table_ms,
@@ -136,6 +128,19 @@ impl SessionRecord {
                 index,
                 origin,
             );
+        }
+    }
+
+    // The worker keeps the original release when a new projection moves
+    // the clock. Use its accepted time, not the raw time from a connection.
+    pub(super) fn accepted_green(&mut self, clock: crate::schedule::Schedule, origin: Instant) {
+        if clock.present & 8 != 0 {
+            let now = origin.elapsed().as_millis() as u64;
+            let green =
+                now as f64 + crate::schedule::relative(clock.bounds[3], f64::from(now as u32));
+            self.start_order
+                .get_or_insert_with(StartOrder::default)
+                .green_ms = Some(green);
         }
     }
 

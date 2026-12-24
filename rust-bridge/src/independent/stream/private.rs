@@ -330,6 +330,7 @@ impl PrivateSession {
             let mut row = reply.fields;
             if !advancing {
                 if let Some(Active::Race(worker)) = field.as_ref() {
+                    record.accepted_green(worker.schedule, origin);
                     record.deadline(worker.session.closing.as_ref());
                 }
             }
