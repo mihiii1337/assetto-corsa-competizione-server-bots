@@ -413,13 +413,24 @@ impl Control {
 }
 // Report time from one monotonic clock. The launcher can miss short stages
 // between polls. The worker log keeps the start time of each stage.
-fn loading_status(stage: &str, car: Option<(usize, usize)>, elapsed: Duration) -> Value {
+fn loading_status(stage: &str, counts: Option<(usize, usize)>, elapsed: Duration) -> Value {
     let mut report = json!({"phase":"loading-world","stage":stage,"elapsedMs":elapsed.as_millis()});
-    if let Some((current, total)) = car {
-        report["car"] = json!(current);
+    if let Some((current, total)) = counts {
+        let field = if stage == "circuit" {
+            "surfacesLoaded"
+        } else {
+            "car"
+        };
+        report[field] = json!(current);
         report["total"] = json!(total);
     }
     report
+}
+
+// A circuit can have hundreds of surfaces. Limit status file writes, but
+// continue to check for a stop request between all surfaces.
+fn report_surface(done: usize, total: usize, since_report: Duration) -> bool {
+    done == 1 || done == total || since_report >= Duration::from_secs(1)
 }
 
 #[test]
@@ -435,6 +446,22 @@ fn distinguish_the_simulated_field_from_connected_drivers() {
     assert!(report.get("car").is_none() && report.get("total").is_none());
 }
 
+#[test]
+fn report_completed_surfaces_separately_from_cars() {
+    assert!(report_surface(1, 280, Duration::ZERO));
+    assert!(!report_surface(2, 280, Duration::from_millis(999)));
+    assert!(report_surface(3, 280, Duration::from_secs(1)));
+    assert!(report_surface(280, 280, Duration::ZERO));
+    let report = loading_status("circuit", Some((3, 280)), Duration::from_millis(1225));
+    assert_eq!(
+        report,
+        json!({
+            "phase":"loading-world", "stage":"circuit", "elapsedMs":1225,
+            "surfacesLoaded":3, "total":280
+        })
+    );
+}
+
 // Read the grid before the simulator builds the surface and the drivers.
 // The scene and race records must come from the same verified profile.
 fn open_world(
@@ -443,25 +470,42 @@ fn open_world(
     profile: &Path,
     scene: &Path,
     expected: &[String; 4],
-    mut begin: impl FnMut(&str) -> io::Result<bool>,
+    mut begin: impl FnMut(&str, Option<(usize, usize)>) -> io::Result<bool>,
     stopped: fn() -> bool,
 ) -> io::Result<Option<Box<Simulator>>> {
-    if !begin("grid")? {
+    if !begin("grid", None)? {
         return Ok(None);
     }
     let grid = crate::race_reference::Grid::open(&profile.join("race-start"), scene, track)
         .at("race reference")?;
-    if !begin("engine")? {
+    if !begin("engine", None)? {
         return Ok(None);
     }
     let mut world = Simulator::for_circuit(game, track).at("installed game")?;
-    if !begin("circuit")? {
+    if !begin("circuit", None)? {
         return Ok(None);
     }
-    if !world
-        .scene_for_profile(scene, Some(expected), stopped)
-        .at("scene")?
-    {
+    let mut last = Instant::now();
+    let mut report_error = Ok(());
+    let loaded = world
+        .scene_for_profile(scene, Some(expected), stopped, |done, total| {
+            if !report_surface(done, total, last.elapsed()) {
+                return true;
+            }
+            match begin("circuit", Some((done, total))) {
+                Ok(keep_loading) => {
+                    last = Instant::now();
+                    keep_loading
+                }
+                Err(error) => {
+                    report_error = Err(error);
+                    false
+                }
+            }
+        })
+        .at("scene")?;
+    report_error?;
+    if !loaded {
         return Ok(None);
     }
     world.race_grid = Some(grid);
@@ -598,11 +642,11 @@ fn run(c: Config, data: &Path) -> io::Result<()> {
     let session = c.live_session()?;
     let started = Instant::now();
     let expected = c.profile.verify(c.track, &c.scene)?;
-    let begin = |stage: &str, car| -> io::Result<bool> {
+    let begin = |stage: &str, counts| -> io::Result<bool> {
         if stop() {
             return Ok(false);
         }
-        let report = loading_status(stage, car, started.elapsed());
+        let report = loading_status(stage, counts, started.elapsed());
         eprintln!("Startup {report}");
         status(Some(c.track), report)?;
         Ok(true)
@@ -613,7 +657,7 @@ fn run(c: Config, data: &Path) -> io::Result<()> {
         &c.profile.directory,
         &c.scene,
         &expected,
-        |stage| begin(stage, None),
+        begin,
         stop,
     )?
     else {

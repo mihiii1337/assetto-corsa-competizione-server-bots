@@ -201,13 +201,15 @@ impl Simulator {
         format!("{pc:x} ({service:?}), stack {stack:x?}")
     }
     pub(super) fn scene(&mut self, cache: &Path) -> Result<()> {
-        self.scene_for_profile(cache, None, || false).map(|_| ())
+        self.scene_for_profile(cache, None, || false, |_, _| true)
+            .map(|_| ())
     }
     fn scene_for_profile(
         &mut self,
         cache: &Path,
         expected: Option<&[String; 4]>,
         stop: fn() -> bool,
+        progress: impl FnMut(usize, usize) -> bool,
     ) -> Result<bool> {
         if self.loaded {
             return Err(INVALID);
@@ -225,8 +227,15 @@ impl Simulator {
             .map(|plan| plan.validate())
             .transpose()?;
         (self.measured_lines, self.marker_supplement) = scene.take_timing()?;
-        let Some(models) =
-            crate::track::scene::restore(&mut b, &self.game, scene, self.engine, self.track, stop)?
+        let Some(models) = crate::track::scene::restore(
+            &mut b,
+            &self.game,
+            scene,
+            self.engine,
+            self.track,
+            stop,
+            progress,
+        )?
         else {
             return Ok(false);
         };

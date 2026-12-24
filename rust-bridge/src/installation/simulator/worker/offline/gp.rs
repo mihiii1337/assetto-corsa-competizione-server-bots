@@ -95,9 +95,17 @@ fn cold_world(root: &Path, track: Circuit) -> Box<Simulator> {
         &scene,
     )
     .expect("Check the circuit profile");
-    let mut world = super::open_world(&game, track, root, &scene, &hashes, |_| Ok(true), || false)
-        .expect("Open the measured world")
-        .expect("The offline test always continues");
+    let mut world = super::open_world(
+        &game,
+        track,
+        root,
+        &scene,
+        &hashes,
+        |_, _| Ok(true),
+        || false,
+    )
+    .expect("Open the measured world")
+    .expect("The offline test always continues");
     let ids: Vec<_> = world.models.keys().copied().collect();
     assert_eq!(ids.len(), FIELD);
     let mut preflight = crate::installation::simulator::preflight::Preflight::default();

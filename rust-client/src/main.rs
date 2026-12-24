@@ -27,6 +27,34 @@ use std::{
 const TITLE: &str = "Assetto Corsa Competizione Server Bots";
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 
+fn surface_progress(state: &serde_json::Value) -> Option<(u64, u64)> {
+    if state["phase"] != "loading-world" || state["stage"] != "circuit" {
+        return None;
+    }
+    let done = state["surfacesLoaded"].as_u64()?;
+    let total = state["total"].as_u64()?;
+    (total > 0 && done <= total).then_some((done, total))
+}
+
+fn loading_panel(ui: &mut egui::Ui, state: &serde_json::Value, can_cancel: bool) -> bool {
+    let cancel = ui
+        .horizontal_wrapped(|ui| {
+            ui.spinner();
+            caption(ui, &load_message(state));
+            can_cancel && smallbtn(ui, "Cancel")
+        })
+        .inner;
+    if let Some((done, total)) = surface_progress(state) {
+        ui.add(
+            egui::ProgressBar::new(done as f32 / total as f32)
+                .desired_width(ui.available_width())
+                .desired_height(6.)
+                .fill(GREEN),
+        );
+    }
+    cancel
+}
+
 fn load_message(state: &serde_json::Value) -> String {
     match state["phase"].as_str().unwrap_or_default() {
         "preparing-game" => "Preparing local session files…",
@@ -34,7 +62,16 @@ fn load_message(state: &serde_json::Value) -> String {
         "loading-world" => match state["stage"].as_str().unwrap_or_default() {
             "grid" => "Reading the starting grid…",
             "engine" => "Starting the Game Engine…",
-            "circuit" => "Loading the circuit and road surfaces…",
+            "circuit" => {
+                if let Some((done, total)) = surface_progress(state) {
+                    let mut text = format!("Road surfaces loaded: {done} of {total}");
+                    if let Some(ms) = state["elapsedMs"].as_u64() {
+                        text.push_str(&format!("  ·  {} s since start", ms / 1000));
+                    }
+                    return text;
+                }
+                "Loading the circuit and road surfaces…"
+            }
             "cars" => {
                 if let (Some(current), Some(total)) =
                     (state["car"].as_u64(), state["total"].as_u64())
@@ -655,10 +692,7 @@ impl Garage {
             frame(Color32::WHITE, 14).stroke(Stroke::new(1.0_f32, LINE)).show(ui, |ui| {
                 ui.set_min_width(ui.available_width());
                 if busy {
-                    ui.horizontal(|ui| {
-                        ui.spinner();
-                        caption(ui, &load_message(&self.state));
-                    });
+                    loading_panel(ui, &self.state, false);
                 } else {
                     caption(ui, "Connected bots and their lap times appear here when a session is running.");
                 }
@@ -721,14 +755,8 @@ impl Garage {
             });
         });
         ui.add_space(6.);
-        if busy && self.checking {
-            ui.horizontal(|ui| {
-                ui.spinner();
-                ui.label(load_message(&self.state));
-                if smallbtn(ui, "Cancel") {
-                    self.stop();
-                }
-            });
+        if busy && self.checking && loading_panel(ui, &self.state, true) {
+            self.stop();
         }
         ui.add_space(8.);
         caption(
@@ -1154,6 +1182,73 @@ mod tests {
             }
         }
         assert!(checked);
+    }
+
+    #[test]
+    fn show_only_valid_surface_counts_during_circuit_loading() {
+        use serde_json::json;
+        let mut s = json!({"phase":"loading-world","stage":"circuit","surfacesLoaded":37,
+            "total":280,"elapsedMs":25765});
+        assert_eq!(surface_progress(&s), Some((37, 280)));
+        assert_eq!(
+            load_message(&s),
+            "Road surfaces loaded: 37 of 280  ·  25 s since start"
+        );
+        s["elapsedMs"] = json!(null);
+        s["surfacesLoaded"] = json!(280);
+        assert_eq!(load_message(&s), "Road surfaces loaded: 280 of 280");
+        for total in [json!(0), json!(279), json!(null), json!(-1)] {
+            s["total"] = total;
+            assert_eq!(surface_progress(&s), None);
+            assert_eq!(load_message(&s), "Loading the circuit and road surfaces…");
+        }
+        s["total"] = json!(280);
+        s["stage"] = json!("cars");
+        assert_eq!(surface_progress(&s), None);
+        s["stage"] = json!("circuit");
+        s["phase"] = json!("driving");
+        assert_eq!(surface_progress(&s), None);
+    }
+
+    #[test]
+    fn keep_the_surface_count_and_cancel_button_in_the_panel() {
+        let state = serde_json::json!({"phase":"loading-world","stage":"circuit",
+            "surfacesLoaded":279,"total":280,"elapsedMs":105765});
+        let ctx = egui::Context::default();
+        apply_style(&ctx);
+        for can_cancel in [false, true] {
+            let output = ctx.run(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(Pos2::ZERO, Vec2::new(520., 140.))),
+                    ..Default::default()
+                },
+                |ctx| {
+                    egui::CentralPanel::default().show(ctx, |ui| {
+                        assert!(!loading_panel(ui, &state, can_cancel));
+                    });
+                },
+            );
+            let mut label = false;
+            let mut cancel = false;
+            let mut bar = false;
+            for clipped in output.shapes {
+                match clipped.shape {
+                    egui::Shape::Text(t) => {
+                        let rect = egui::Rect::from_min_size(t.pos, t.galley.size());
+                        assert!(clipped.clip_rect.expand(1.).contains_rect(rect));
+                        label |= t.galley.text() == load_message(&state);
+                        cancel |= t.galley.text() == "Cancel";
+                    }
+                    egui::Shape::Rect(r) if r.fill == GREEN && r.rect.width() > 450. => {
+                        assert!(clipped.clip_rect.expand(1.).contains_rect(r.rect));
+                        bar = true;
+                    }
+                    _ => {}
+                }
+            }
+            assert!(label && bar);
+            assert_eq!(cancel, can_cancel);
+        }
     }
 
     #[test]

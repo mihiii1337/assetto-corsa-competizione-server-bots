@@ -187,9 +187,10 @@ fn load_parts<T>(
     parts: impl IntoIterator<Item = T>,
     stop: impl Fn() -> bool,
     mut load: impl FnMut(T) -> Result<bool>,
+    mut completed: impl FnMut(usize) -> bool,
 ) -> Result<bool> {
-    for part in parts {
-        if stop() || !load(part)? {
+    for (index, part) in parts.into_iter().enumerate() {
+        if stop() || !load(part)? || !completed(index + 1) {
             return Ok(false);
         }
     }
@@ -203,6 +204,7 @@ pub(crate) fn restore(
     engine: u64,
     track: u64,
     stop: fn() -> bool,
+    mut progress: impl FnMut(usize, usize) -> bool,
 ) -> Result<Option<BTreeMap<i32, Json>>> {
     let Cache {
         identity,
@@ -245,11 +247,17 @@ pub(crate) fn restore(
         },
     )?;
     let core = builder.g.read::<u64>(engine + 0x228)?;
-    if !load_parts(scene.surfaces, stop, |s| {
-        builder
-            .surface(core, track, s, Some(stop))
-            .map(|p| p.is_some())
-    })? {
+    let total = scene.surfaces.len();
+    if !load_parts(
+        scene.surfaces,
+        stop,
+        |s| {
+            builder
+                .surface(core, track, s, Some(stop))
+                .map(|p| p.is_some())
+        },
+        |done| progress(done, total),
+    )? {
         return Ok(None);
     }
     builder.environment(engine, track, scene.environment)?;
@@ -262,6 +270,7 @@ fn stop_before_the_first_surface_between_surfaces_and_after_the_last_surface() {
     use std::cell::Cell;
     for limit in 0..=4 {
         let loaded = Cell::new(0);
+        let mut counts = Vec::new();
         let done = load_parts(
             0..3,
             || loaded.get() == limit,
@@ -270,12 +279,17 @@ fn stop_before_the_first_surface_between_surfaces_and_after_the_last_surface() {
                 loaded.set(i + 1);
                 Ok(true)
             },
+            |done| {
+                counts.push(done);
+                true
+            },
         )
         .unwrap();
         assert_eq!(loaded.get(), limit.min(3));
+        assert_eq!(counts, (1..=loaded.get()).collect::<Vec<_>>());
         assert_eq!(done, limit > 3);
     }
-    assert!(load_parts([1], || false, |_| Err(INVALID)).is_err());
+    assert!(load_parts([1], || false, |_| Err(INVALID), |_| unreachable!()).is_err());
     let completed = load_parts(
         [1, 2],
         || false,
@@ -283,7 +297,18 @@ fn stop_before_the_first_surface_between_surfaces_and_after_the_last_surface() {
             assert_eq!(index, 1);
             Ok(false)
         },
+        |_| unreachable!(),
     )
     .unwrap();
     assert!(!completed);
+    assert!(!load_parts(
+        [1, 2],
+        || false,
+        |i| {
+            assert_eq!(i, 1);
+            Ok(true)
+        },
+        |_| false
+    )
+    .unwrap());
 }
