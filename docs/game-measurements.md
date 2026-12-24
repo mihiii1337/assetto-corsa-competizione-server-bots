@@ -6,7 +6,9 @@ Use this checklist for one layout at a time. **Native Engine** has measurements 
 
 During setup and at session start, the Game Engine reports the number of road surfaces that it loaded. In `status.json`, check `phase` = `loading-world` and `stage` = `circuit`. The first report for this stage has no count. After the first surface, `surfacesLoaded` gives the number of complete surfaces. The field `total` gives the number of surfaces in the profile. The field `elapsedMs` gives the time in milliseconds since the driver started setup.
 
-The application shows a progress bar for the surfaces. Large surfaces can take more time than small surfaces. The bar does not give the remaining time. After the last surface, the driver must still prepare the cars and check the physics rate.
+The progress bar shows the fraction of road geometry that is complete. The driver counts the triangles in complete surfaces (`trianglesLoaded`) and in all surfaces (`trianglesTotal`). One large surface can contain more triangles than many small surfaces. If an older driver gives only surface counts, the bar uses those counts.
+
+The bar does not give the remaining time. After the last surface, the driver must still prepare the cars and check the physics rate.
 
 - [ ] Record the layout ID, game version, car models, weather and track conditions. Keep all recordings, saves and profiles outside Git.
 - [ ] Use a licensed installation. Let the loader read the installed racing line in place. Do not copy game files, meshes or material data into the survey.

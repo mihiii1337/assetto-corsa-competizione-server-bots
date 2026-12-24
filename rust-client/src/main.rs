@@ -36,6 +36,19 @@ fn surface_progress(state: &serde_json::Value) -> Option<(u64, u64)> {
     (total > 0 && done <= total).then_some((done, total))
 }
 
+// Each complete surface has at least one triangle. Older drivers report only
+// the surface count. Use that count if either triangle count is missing or invalid.
+fn road_geometry(state: &serde_json::Value, done: u64, total: u64) -> Option<(u64, u64)> {
+    let loaded = state["trianglesLoaded"].as_u64()?;
+    let all = state["trianglesTotal"].as_u64()?;
+    let remaining = all.checked_sub(loaded)?;
+    (loaded >= done
+        && remaining >= total - done
+        && (loaded == 0) == (done == 0)
+        && (remaining == 0) == (total == done))
+        .then_some((loaded, all))
+}
+
 fn loading_panel(ui: &mut egui::Ui, state: &serde_json::Value, can_cancel: bool) -> bool {
     let cancel = ui
         .horizontal_wrapped(|ui| {
@@ -45,6 +58,7 @@ fn loading_panel(ui: &mut egui::Ui, state: &serde_json::Value, can_cancel: bool)
         })
         .inner;
     if let Some((done, total)) = surface_progress(state) {
+        let (done, total) = road_geometry(state, done, total).unwrap_or((done, total));
         ui.add(
             egui::ProgressBar::new(done as f32 / total as f32)
                 .desired_width(ui.available_width())
@@ -64,7 +78,13 @@ fn load_message(state: &serde_json::Value) -> String {
             "engine" => "Starting the Game Engine…",
             "circuit" => {
                 if let Some((done, total)) = surface_progress(state) {
-                    let mut text = format!("Road surfaces loaded: {done} of {total}");
+                    let mut text = match road_geometry(state, done, total) {
+                        Some((loaded, all)) => {
+                            let percent = u128::from(loaded) * 100 / u128::from(all);
+                            format!("Road geometry {percent}%  ·  {done} of {total} surfaces")
+                        }
+                        None => format!("Road surfaces loaded: {done} of {total}"),
+                    };
                     if let Some(ms) = state["elapsedMs"].as_u64() {
                         text.push_str(&format!("  ·  {} s since start", ms / 1000));
                     }
@@ -1211,9 +1231,42 @@ mod tests {
     }
 
     #[test]
+    fn use_the_geometry_of_complete_surfaces_and_keep_the_old_count_as_a_fallback() {
+        use serde_json::json;
+        let mut state = json!({"phase":"loading-world","stage":"circuit",
+            "surfacesLoaded":1, "total":3, "trianglesLoaded":90, "trianglesTotal":100});
+        assert_eq!(
+            load_message(&state),
+            "Road geometry 90%  ·  1 of 3 surfaces"
+        );
+        for bad in [
+            json!(0),
+            json!(99),
+            json!(100),
+            json!(101),
+            json!(-1),
+            json!(null),
+        ] {
+            state["trianglesLoaded"] = bad;
+            assert_eq!(load_message(&state), "Road surfaces loaded: 1 of 3");
+        }
+        state["surfacesLoaded"] = json!(3);
+        state["trianglesLoaded"] = json!(99);
+        assert_eq!(load_message(&state), "Road surfaces loaded: 3 of 3");
+        state["trianglesLoaded"] = json!(100);
+        assert_eq!(
+            load_message(&state),
+            "Road geometry 100%  ·  3 of 3 surfaces"
+        );
+        state["trianglesTotal"] = json!(null);
+        assert_eq!(load_message(&state), "Road surfaces loaded: 3 of 3");
+    }
+
+    #[test]
     fn keep_the_surface_count_and_cancel_button_in_the_panel() {
         let state = serde_json::json!({"phase":"loading-world","stage":"circuit",
-            "surfacesLoaded":279,"total":280,"elapsedMs":105765});
+            "surfacesLoaded":118,"total":280,"elapsedMs":105765,
+            "trianglesLoaded":97200, "trianglesTotal":100000});
         let ctx = egui::Context::default();
         apply_style(&ctx);
         for can_cancel in [false, true] {

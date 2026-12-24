@@ -4,6 +4,7 @@ use crate::{
     clock::Crossing,
     join::{Join, Rejection},
     reference_files,
+    track::scene::SurfaceProgress,
     world::starter::{Car, Starters},
 };
 use serde::Deserialize;
@@ -411,18 +412,27 @@ impl Control {
         Ok(())
     }
 }
+enum LoadCount {
+    Road(SurfaceProgress),
+    Car(usize, usize),
+}
+
 // Report time from one monotonic clock. The launcher can miss short stages
 // between polls. The worker log keeps the start time of each stage.
-fn loading_status(stage: &str, counts: Option<(usize, usize)>, elapsed: Duration) -> Value {
+fn loading_status(stage: &str, counts: Option<LoadCount>, elapsed: Duration) -> Value {
     let mut report = json!({"phase":"loading-world","stage":stage,"elapsedMs":elapsed.as_millis()});
-    if let Some((current, total)) = counts {
-        let field = if stage == "circuit" {
-            "surfacesLoaded"
-        } else {
-            "car"
-        };
-        report[field] = json!(current);
-        report["total"] = json!(total);
+    match counts {
+        Some(LoadCount::Road(p)) => {
+            report["surfacesLoaded"] = json!(p.loaded);
+            report["total"] = json!(p.total);
+            report["trianglesLoaded"] = json!(p.triangles);
+            report["trianglesTotal"] = json!(p.total_triangles);
+        }
+        Some(LoadCount::Car(current, total)) => {
+            report["car"] = json!(current);
+            report["total"] = json!(total);
+        }
+        None => {}
     }
     report
 }
@@ -435,7 +445,11 @@ fn report_surface(done: usize, total: usize, since_report: Duration) -> bool {
 
 #[test]
 fn distinguish_the_simulated_field_from_connected_drivers() {
-    let report = loading_status("cars", Some((10, 24)), Duration::from_millis(32755));
+    let report = loading_status(
+        "cars",
+        Some(LoadCount::Car(10, 24)),
+        Duration::from_millis(32755),
+    );
     assert_eq!(
         report,
         json!({
@@ -452,12 +466,21 @@ fn report_completed_surfaces_separately_from_cars() {
     assert!(!report_surface(2, 280, Duration::from_millis(999)));
     assert!(report_surface(3, 280, Duration::from_secs(1)));
     assert!(report_surface(280, 280, Duration::ZERO));
-    let report = loading_status("circuit", Some((3, 280)), Duration::from_millis(1225));
+    let report = loading_status(
+        "circuit",
+        Some(LoadCount::Road(SurfaceProgress {
+            loaded: 3,
+            total: 280,
+            triangles: 8647,
+            total_triangles: 415596,
+        })),
+        Duration::from_millis(1225),
+    );
     assert_eq!(
         report,
         json!({
             "phase":"loading-world", "stage":"circuit", "elapsedMs":1225,
-            "surfacesLoaded":3, "total":280
+            "surfacesLoaded":3, "total":280, "trianglesLoaded":8647, "trianglesTotal":415596
         })
     );
 }
@@ -470,7 +493,7 @@ fn open_world(
     profile: &Path,
     scene: &Path,
     expected: &[String; 4],
-    mut begin: impl FnMut(&str, Option<(usize, usize)>) -> io::Result<bool>,
+    mut begin: impl FnMut(&str, Option<LoadCount>) -> io::Result<bool>,
     stopped: fn() -> bool,
 ) -> io::Result<Option<Box<Simulator>>> {
     if !begin("grid", None)? {
@@ -488,11 +511,11 @@ fn open_world(
     let mut last = Instant::now();
     let mut report_error = Ok(());
     let loaded = world
-        .scene_for_profile(scene, Some(expected), stopped, |done, total| {
-            if !report_surface(done, total, last.elapsed()) {
+        .scene_for_profile(scene, Some(expected), stopped, |p| {
+            if !report_surface(p.loaded, p.total, last.elapsed()) {
                 return true;
             }
-            match begin("circuit", Some((done, total))) {
+            match begin("circuit", Some(LoadCount::Road(p))) {
                 Ok(keep_loading) => {
                     last = Instant::now();
                     keep_loading
@@ -696,7 +719,7 @@ fn run(c: Config, data: &Path) -> io::Result<()> {
         .into_iter()
         .enumerate()
     {
-        if !begin("cars", Some((index + 1, ids.len())))? {
+        if !begin("cars", Some(LoadCount::Car(index + 1, ids.len())))? {
             return finish(c.track);
         }
         w.build_driver(id, Some(&mut preflight))

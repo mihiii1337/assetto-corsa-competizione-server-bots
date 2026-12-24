@@ -181,16 +181,40 @@ pub(crate) fn create_manager(builder: &mut WorldBuilder, engine: u64, track: u64
     Ok(manager)
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct SurfaceProgress {
+    pub loaded: usize,
+    pub total: usize,
+    pub triangles: usize,
+    pub total_triangles: usize,
+}
+
 // Check between parts. A large part can also stop during construction.
 // Discard the complete scene after either stop.
 fn load_parts<T>(
-    parts: impl IntoIterator<Item = T>,
+    parts: Vec<T>,
+    triangles: impl Fn(&T) -> usize,
     stop: impl Fn() -> bool,
     mut load: impl FnMut(T) -> Result<bool>,
-    mut completed: impl FnMut(usize) -> bool,
+    mut completed: impl FnMut(SurfaceProgress) -> bool,
 ) -> Result<bool> {
-    for (index, part) in parts.into_iter().enumerate() {
-        if stop() || !load(part)? || !completed(index + 1) {
+    let mut counts = SurfaceProgress {
+        loaded: 0,
+        total: parts.len(),
+        triangles: 0,
+        total_triangles: parts.iter().map(&triangles).sum(),
+    };
+    for part in parts {
+        if stop() {
+            return Ok(false);
+        }
+        let size = triangles(&part);
+        if !load(part)? {
+            return Ok(false);
+        }
+        counts.loaded += 1;
+        counts.triangles += size;
+        if !completed(counts) {
             return Ok(false);
         }
     }
@@ -204,7 +228,7 @@ pub(crate) fn restore(
     engine: u64,
     track: u64,
     stop: fn() -> bool,
-    mut progress: impl FnMut(usize, usize) -> bool,
+    progress: impl FnMut(SurfaceProgress) -> bool,
 ) -> Result<Option<BTreeMap<i32, Json>>> {
     let Cache {
         identity,
@@ -247,16 +271,16 @@ pub(crate) fn restore(
         },
     )?;
     let core = builder.g.read::<u64>(engine + 0x228)?;
-    let total = scene.surfaces.len();
     if !load_parts(
         scene.surfaces,
+        surface::Surface::triangles,
         stop,
         |s| {
             builder
                 .surface(core, track, s, Some(stop))
                 .map(|p| p.is_some())
         },
-        |done| progress(done, total),
+        progress,
     )? {
         return Ok(None);
     }
@@ -272,7 +296,8 @@ fn stop_before_the_first_surface_between_surfaces_and_after_the_last_surface() {
         let loaded = Cell::new(0);
         let mut counts = Vec::new();
         let done = load_parts(
-            0..3,
+            vec![0, 1, 2],
+            |i| [90, 9, 1][*i],
             || loaded.get() == limit,
             |i| {
                 assert_eq!(loaded.get(), i);
@@ -280,7 +305,10 @@ fn stop_before_the_first_surface_between_surfaces_and_after_the_last_surface() {
                 Ok(true)
             },
             |done| {
-                counts.push(done);
+                assert_eq!(done.total, 3);
+                assert_eq!(done.total_triangles, 100);
+                assert_eq!(done.triangles, [90, 99, 100][done.loaded - 1]);
+                counts.push(done.loaded);
                 true
             },
         )
@@ -289,9 +317,17 @@ fn stop_before_the_first_surface_between_surfaces_and_after_the_last_surface() {
         assert_eq!(counts, (1..=loaded.get()).collect::<Vec<_>>());
         assert_eq!(done, limit > 3);
     }
-    assert!(load_parts([1], || false, |_| Err(INVALID), |_| unreachable!()).is_err());
+    assert!(load_parts(
+        vec![1],
+        |_| 1,
+        || false,
+        |_| Err(INVALID),
+        |_| unreachable!()
+    )
+    .is_err());
     let completed = load_parts(
-        [1, 2],
+        vec![1, 2],
+        |_| 1,
         || false,
         |index| {
             assert_eq!(index, 1);
@@ -302,7 +338,8 @@ fn stop_before_the_first_surface_between_surfaces_and_after_the_last_surface() {
     .unwrap();
     assert!(!completed);
     assert!(!load_parts(
-        [1, 2],
+        vec![1, 2],
+        |_| 1,
         || false,
         |i| {
             assert_eq!(i, 1);
