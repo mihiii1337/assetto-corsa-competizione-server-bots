@@ -41,7 +41,11 @@ The first input after the output path is the check drive. The other inputs suppl
 cargo run --locked --release --manifest-path .\rust-bridge\Cargo.toml --example measure_surface -- road D:\Local\road.private.json.gz D:\Local\check.csv.gz D:\Local\race.csv.gz D:\Local\practice.csv.gz
 ```
 
-The tool fits a plane at each metre. It uses points within 1.5 to 4 m. The nearest point must be within 1.5 m. It omits areas with too few points, excessive slope or large differences in height. Each complete square has two triangles. The check uses the same diagonal as the output.
+The tool fits a plane at each metre. It first uses a radius of 1.5 to 4 m. The nearest point must be within 1.5 m. The tool rejects a plane if the slope or the differences in height are too large.
+
+For a missing road height, the tool can try a radius of 1 m. All four adjacent heights must be available from the first calculation. Each quadrant must contain at least eight points in the circle. At least one point must be within 0.25 m of the centre. The same plane limits apply. The tool does not use this procedure for the pit lane or for areas outside the road.
+
+Each complete square has two triangles. The check uses the same diagonal as the output.
 
 The tool writes a new gzip file with a JSON report and a list of tiles. Each tile has vertices and zero-based indices. `checked` and `missing` count contacts on the check drive. The height errors in millimetres apply only to the checked contacts. The report cannot establish coverage at unmeasured locations. Inspect gaps and large errors before you use the measurements. The output has no surface properties, walls or vehicle records. Do not use it as a scene cache.
 
