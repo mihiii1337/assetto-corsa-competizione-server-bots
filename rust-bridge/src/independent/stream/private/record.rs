@@ -1,6 +1,31 @@
 //! Keep scalar data only. Do not serialize server messages or driver data.
-use super::{Closing, Value};
+use super::{Closing, Peer, Value};
 use serde::Serialize;
+use std::time::Instant;
+
+#[derive(Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct StartOrder {
+    first_table_ms: Option<u64>,
+    first_one_lap_gap_ms: Option<u64>,
+    green_ms: Option<f64>,
+}
+
+impl StartOrder {
+    fn earliest(
+        value: &mut Option<u64>,
+        sample: Option<&(u8, Instant)>,
+        index: u8,
+        origin: Instant,
+    ) {
+        if let Some(&(race, time)) = sample {
+            if race == index && time >= origin {
+                let ms = time.duration_since(origin).as_millis() as u64;
+                *value = Some(value.map_or(ms, |previous| previous.min(ms)));
+            }
+        }
+    }
+}
 
 #[derive(Default, Serialize, PartialEq)]
 #[serde(rename_all = "kebab-case")]
@@ -25,6 +50,8 @@ pub struct SessionRecord {
     pub(super) active: usize,
     pub(super) heartbeat_timeouts: u32,
     pub(super) initial_formation_type: Option<u8>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    start_order: Option<StartOrder>,
     tick: Option<u64>,
     first_deadline_ms: Option<u64>,
     extended_deadline_ms: Option<u64>,
@@ -39,6 +66,7 @@ impl Default for SessionRecord {
             active: 0,
             heartbeat_timeouts: 0,
             initial_formation_type: None,
+            start_order: None,
             tick: None,
             first_deadline_ms: None,
             extended_deadline_ms: None,
@@ -83,6 +111,39 @@ fn keep_free_text_and_car_details_out_of_the_stop_record() {
 }
 
 impl SessionRecord {
+    // Use the same origin as the Native Engine group clock. A table can
+    // arrive before the time for green. Keep the observations separate.
+    pub(super) fn start_order(&mut self, peers: &[Peer], index: u8, origin: Instant) {
+        let order = self.start_order.get_or_insert_with(StartOrder::default);
+        for p in peers {
+            StartOrder::earliest(
+                &mut order.first_table_ms,
+                p.start_tables.first.get(),
+                index,
+                origin,
+            );
+            StartOrder::earliest(
+                &mut order.first_one_lap_gap_ms,
+                p.start_tables.gap.get(),
+                index,
+                origin,
+            );
+        }
+    }
+
+    // The worker keeps the original release when a new projection moves
+    // the clock. Use its accepted time, not the raw time from a connection.
+    pub(super) fn accepted_green(&mut self, clock: crate::schedule::Schedule, origin: Instant) {
+        if clock.present & 8 != 0 {
+            let now = origin.elapsed().as_millis() as u64;
+            let green =
+                now as f64 + crate::schedule::relative(clock.bounds[3], f64::from(now as u32));
+            self.start_order
+                .get_or_insert_with(StartOrder::default)
+                .green_ms = Some(green);
+        }
+    }
+
     pub(super) fn sample(&mut self, row: &Value, active: usize) {
         self.active = active;
         self.tick = row["tick"].as_u64();

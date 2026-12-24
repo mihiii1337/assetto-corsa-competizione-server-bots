@@ -20,7 +20,6 @@ pub(crate) struct RaceRow {
 }
 
 /// Read a live race table. Keep only the local car and the lap count in row one.
-#[cfg(feature = "game")]
 pub(crate) fn race_standing(frame: &[u8], car: u16) -> Option<(RaceRow, u16)> {
     let mut r = Reader(frame.strip_prefix(&[0x36])?);
     let mut own = None;

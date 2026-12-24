@@ -224,6 +224,9 @@ impl PrivateSession {
                     lost,
                     order,
                 } = peer::poll_group(&mut peers, heartbeat, origin, &mut outside)?;
+                if state.kind == 10 {
+                    record.start_order(&peers, state.index, origin);
+                }
                 ready = connected;
                 if !lost.is_empty() {
                     for (_, error) in &lost {
@@ -327,6 +330,7 @@ impl PrivateSession {
             let mut row = reply.fields;
             if !advancing {
                 if let Some(Active::Race(worker)) = field.as_ref() {
+                    record.accepted_green(worker.schedule, origin);
                     record.deadline(worker.session.closing.as_ref());
                 }
             }

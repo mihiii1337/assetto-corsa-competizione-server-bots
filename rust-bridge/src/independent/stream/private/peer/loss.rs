@@ -24,6 +24,7 @@ fn car(slot: u8, kind: u8) -> (Peer, Server) {
     socket.set_nonblocking(true).unwrap();
     let number = 70 + u16::from(slot);
     let frame = clock_frame(kind);
+    let start_tables = Arc::new(StartTables::default());
     let peer = Peer {
         requested: 100 + u16::from(slot),
         car: Assignment {
@@ -47,7 +48,8 @@ fn car(slot: u8, kind: u8) -> (Peer, Server) {
         pit_ended: false,
         sequence: 0,
         results: None,
-        incoming: read_frames(&tcp, number).unwrap(),
+        incoming: read_frames(&tcp, number, number + 100, start_tables.clone()).unwrap(),
+        start_tables,
         tcp,
         udp,
         reads: diagnostics::Reads::default(),
@@ -578,6 +580,128 @@ fn race_results(numbers: &[u8]) -> Vec<u8> {
     }
     table.extend([1, 0]);
     table
+}
+
+fn live_table(leader: u16, local: u16) -> Vec<u8> {
+    let mut table = vec![0x36, 0, 0, 0, 0, 0, 1, 2, 0];
+    for (id, laps) in [(171u16, leader), (172, local)] {
+        table.extend(id.to_le_bytes());
+        table.extend([0; 20]);
+        table.extend(laps.to_le_bytes());
+        table.extend([0; 10]);
+    }
+    table.extend([1, 0]);
+    table
+}
+
+#[test]
+fn keep_receipt_times_when_a_later_table_clears_the_gap() {
+    let mut stage = 0;
+    let mut record = crate::independent::SessionRecord::default();
+    recorded(4, 2, &mut record, |servers, row, _| {
+        match stage {
+            0 if row["phase"] == "open" => {
+                send_frame(&mut servers[1], &live_table(1, 0));
+                start_race(servers);
+                send_frame(&mut servers[1], &live_table(0, 0));
+            }
+            1 if row["session"] == "race" => {
+                for server in servers {
+                    send_frame(server, &live_table(1, 0));
+                    send_frame(server, &live_table(0, 0));
+                    send_race_clock(server, 6, 60000., 70000.);
+                }
+            }
+            2 if row["phase"] == "green" => return true,
+            _ => return false,
+        }
+        stage += 1;
+        false
+    })
+    .unwrap();
+    assert_eq!(stage, 2);
+    let value = serde_json::to_value(record).unwrap();
+    let order = &value["startOrder"];
+    let first = order["firstTableMs"].as_u64().unwrap();
+    let gap = order["firstOneLapGapMs"].as_u64().unwrap();
+    assert!(first <= gap && (gap as f64) < order["greenMs"].as_f64().unwrap());
+    assert_eq!(order.as_object().unwrap().len(), 3);
+}
+
+#[test]
+fn do_not_assign_receipts_to_a_different_race() {
+    let mut record = crate::independent::SessionRecord::default();
+    let (peer, _server) = car(2, 4);
+    let now = Instant::now();
+    let origin = now - Duration::from_millis(4000);
+    peer.start_tables.observe(8, &live_table(1, 0), 172, now);
+    let snapshot = |r: &crate::independent::SessionRecord| {
+        serde_json::to_value(r).unwrap()["startOrder"].clone()
+    };
+    record.start_order(std::slice::from_ref(&peer), 7, origin);
+    let other = snapshot(&record);
+    assert!(other["firstTableMs"].is_null() && other["firstOneLapGapMs"].is_null());
+    record.start_order(&[peer], 8, origin);
+    let early = snapshot(&record);
+    assert!(early["greenMs"].is_null());
+    assert_eq!(early["firstTableMs"], 4000);
+    assert_eq!(early["firstOneLapGapMs"], 4000);
+}
+
+#[test]
+fn use_the_accepted_green_time_when_the_server_clock_moves() {
+    let mut record = crate::independent::SessionRecord::default();
+    let mut stage = 0;
+    let mut start = 0.;
+    recorded(4, 2, &mut record, |servers, row, _| {
+        match stage {
+            0 if row["phase"] == "open" => {
+                start = servers[0].race_start_ms.unwrap();
+                start_race(servers);
+            }
+            1 if row["session"] == "race" => {
+                // The projection moves by 1 s. The interval from release
+                // to green is still 2 s. Keep the original release.
+                for s in servers {
+                    send_frame(s, &race_frame(start + 1000., 6, 60000., 70000.));
+                }
+            }
+            2 if row["phase"] == "green" => {
+                for s in servers {
+                    send_frame(s, &live_table(1, 0));
+                    send_frame(s, &race_frame(start + 2000., 6, 60000., 70000.));
+                }
+            }
+            3 if row["phase"] == "green" => return true,
+            _ => return false,
+        }
+        stage += 1;
+        false
+    })
+    .unwrap();
+    assert_eq!(stage, 3);
+    let value = serde_json::to_value(record).unwrap();
+    let order = &value["startOrder"];
+    assert_eq!(order["greenMs"], f64::from(start) + 3200.);
+    assert!(order["firstOneLapGapMs"].as_u64().unwrap() >= start as u64 + 3200);
+}
+
+#[test]
+fn ignore_invalid_tables_and_keep_the_first_exact_gap() {
+    let t = Instant::now();
+    let tables = StartTables::default();
+    tables.observe(8, &live_table(1, 0)[..40], 172, t);
+    tables.observe(8, &live_table(1, 0), 100, t);
+    assert!(tables.first.get().is_none());
+    tables.observe(8, &live_table(1, 0), 171, t);
+    tables.observe(8, &live_table(2, 0), 172, t);
+    tables.observe(8, &live_table(0, 1), 172, t);
+    assert!(tables.gap.get().is_none());
+    let second = t + Duration::from_millis(1);
+    tables.observe(8, &live_table(1, 0), 172, second);
+    tables.observe(8, &live_table(3, 2), 172, second + Duration::from_secs(2));
+    assert_eq!(tables.first.get(), Some(&(8, t)));
+    assert_eq!(tables.gap.get(), Some(&(8, second)));
 }
 
 #[test]
