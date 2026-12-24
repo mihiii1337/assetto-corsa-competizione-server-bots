@@ -21,6 +21,33 @@ impl RaceMode {
     }
 }
 
+// A schedule correction can return the field to formation after green.
+// Only the first transition in this race can enable the start section.
+fn first_green(seen: &mut bool, phase: u32, previous_mode: u8) -> bool {
+    if *seen || phase < 4 {
+        return false;
+    }
+    *seen = true;
+    phase == 4 && matches!(previous_mode, 5 | 6)
+}
+
+#[test]
+fn enable_the_start_section_only_once_per_grid() {
+    for mode in [5, 6] {
+        let mut seen = false;
+        assert!(!first_green(&mut seen, 3, mode));
+        assert!(first_green(&mut seen, 4, mode));
+        assert!(!first_green(&mut seen, 4, 1));
+        assert!(!first_green(&mut seen, 3, 1));
+        assert!(!first_green(&mut seen, 4, mode));
+    }
+    for (phase, previous) in [(4, 0), (4, 1), (4, 2), (5, 6)] {
+        let mut seen = false;
+        assert!(!first_green(&mut seen, phase, previous));
+        assert!(!first_green(&mut seen, 4, 6));
+    }
+}
+
 fn first_local_slot(slots: &std::collections::BTreeMap<i32, usize>) -> Option<(i32, usize)> {
     slots
         .iter()
@@ -95,9 +122,10 @@ impl Simulator {
             self.g.write(self.engine + 0xa8, mode.steering)?;
         }
         if let Some(adapter) = &self.adapters {
-            adapter.spacing_phase(&self.g, false)?;
+            adapter.spacing_phase(&self.g, false, [0; 25])?;
         }
         self.pre_race = None;
+        self.green_seen = false;
         self.grid_slots.clear();
         self.formation = None;
         Ok(())
@@ -233,12 +261,29 @@ impl Simulator {
                 ))?;
             }
         }
+        let start = first_green(&mut self.green_seen, phase, previous.mode);
         // Mode 1 also applies on the stationary grid. Require the start command.
         if self.formation.is_none()
             || (previous.mode, previous.command) != (next.mode, next.command)
         {
             if let Some(adapter) = &self.adapters {
-                adapter.spacing_phase(&self.g, (next.mode, next.command) == (1, 2))?;
+                let green = (next.mode, next.command) == (1, 2);
+                let mut starters = [0u8; 25];
+                if start
+                    && self
+                        .spacing
+                        .as_ref()
+                        .is_some_and(|(_, table)| table[0][2] == crate::spacing::START)
+                {
+                    for &id in self.grid_slots.keys() {
+                        if (1..=24).contains(&id)
+                            && self.members.as_ref().is_some_and(|m| m.active(id))
+                        {
+                            starters[id as usize] = 1;
+                        }
+                    }
+                }
+                adapter.spacing_phase(&self.g, green, starters)?;
             }
         }
         self.formation = Some(next);
