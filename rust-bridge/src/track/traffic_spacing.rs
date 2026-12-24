@@ -1,13 +1,13 @@
 //! Optional controls for short sections of a measured race line.
 use crate::{
     spacing::{Windows, CLOSING, COUNT, PAIRED, START},
-    Result, INVALID,
+    INVALID,
 };
 use serde::Deserialize;
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub(crate) struct Plan {
+pub struct Plan {
     version: u8,
     length_m: f64,
     windows: Vec<Section>,
@@ -33,7 +33,8 @@ enum Mode {
 }
 
 impl Plan {
-    pub(crate) fn validate(self) -> Result<(f64, Windows)> {
+    /// Check the circuit length and each control section. Return the driver table.
+    pub fn validate(self) -> Result<(f64, Windows), i32> {
         if self.version != 1
             || !(500.0..=50000.0).contains(&self.length_m)
             || !(1..=COUNT).contains(&self.windows.len())

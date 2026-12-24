@@ -27,7 +27,7 @@ pub(crate) struct Cache {
     #[serde(default)]
     pub(crate) approaches: BTreeMap<u8, super::approach::Approaches>,
     #[serde(rename = "trafficSpacing")]
-    pub(crate) traffic_spacing: Option<super::traffic_spacing::Plan>,
+    pub(crate) traffic_spacing: Option<crate::TrafficPlan>,
     #[serde(default, rename = "alignGridControlTime")]
     pub(crate) align_grid_control_time: bool,
     #[serde(rename = "timingSamples")]

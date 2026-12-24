@@ -356,6 +356,8 @@ Check pit exit, traffic, a second timed lap and a full race with the same profil
 
 A local Game Engine scene can contain a top-level object named `trafficSpacing`. Omit the object to keep the distance control off. The control uses the other active cars in the same simulation. The game driver continues to respond to other network cars.
 
+The profile compiler checks `trafficSpacing` with the same rules as the driver. If a section is invalid, the compiler identifies the circuit and stops before it writes the bundle.
+
 | Field | Value |
 | --- | --- |
 | `version` | 1 |
