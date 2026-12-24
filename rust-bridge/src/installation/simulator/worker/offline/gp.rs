@@ -245,6 +245,12 @@ fn contact_free_formation() {
     check_race::<0, true>();
 }
 
+#[test]
+#[ignore = "Requires ACC_BOT_TEST_GAME, a local profile or pack and Windows Hypervisor Platform"]
+fn contact_free_race() {
+    check_race::<3, true>();
+}
+
 fn check_race<const LAPS: u32, const CONTACTS: bool>() {
     let order = race_order(env::var_os("ACC_BOT_TEST_RACE_GRID").as_deref())
         .expect("Check ACC_BOT_TEST_RACE_GRID");
@@ -618,9 +624,12 @@ fn measured_start<const LAPS: u32, const CONTACTS: bool>(
             before = ids.iter().map(|&id| world.position(id).unwrap()).collect();
         }
         world.step().expect("Advance the start");
-        if let Some(check) = contacts.as_mut().filter(|_| tick < green) {
+        if let Some(check) = contacts.as_mut().filter(|_| race || tick < green) {
+            if tick == green {
+                check.start_race(green);
+            }
             check.observe(world, tick);
-            if tick + 1 == green {
+            if !race && tick + 1 == green {
                 check.stop(world);
             }
         }
@@ -632,7 +641,13 @@ fn measured_start<const LAPS: u32, const CONTACTS: bool>(
         }
         if race && lap_sample_due(world.tick) {
             for ((&id, lap), clock) in ids.iter().zip(&mut laps).zip(&mut times) {
+                let finished = lap.finish.is_some();
                 lap.measure(world, id, &timing, clock, LAPS, tick + 1 >= green);
+                if !finished && lap.finish.is_some() {
+                    if let Some(check) = &mut contacts {
+                        check.finish(id);
+                    }
+                }
             }
             if tick + 1 >= green + 3200 && laps.iter().all(|lap| lap.finish.is_some()) {
                 break;
@@ -655,6 +670,9 @@ fn measured_start<const LAPS: u32, const CONTACTS: bool>(
                 );
             }
         }
+    }
+    if let Some(check) = contacts.as_ref().filter(|_| race) {
+        check.stop(world);
     }
     assert_eq!(
         approach.len(),

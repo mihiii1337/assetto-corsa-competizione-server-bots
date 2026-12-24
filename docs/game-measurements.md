@@ -200,9 +200,21 @@ The test checks three timed laps for each of the 24 cars. It checks the sector o
 
 At the last required finish for each car, the race tests report the longest continuous interval outside the measured track width. The log gives the race number, driver ID, duration in milliseconds and the first and last physics steps. The duration is the time between the first and last samples. The tests sample every 10 ms. If two intervals have the same duration, the log gives the first one. If no two consecutive samples are outside the track, there is no interval to report.
 
+### Check car contacts during a race
+
+Run this optional test separately. Use the same profile and grid as for the three-lap test.
+
+```powershell
+cargo test --locked --manifest-path .\rust-bridge\Cargo.toml --lib --profile release-test contact_free_race -- --ignored --nocapture --test-threads 1
+```
+
+The test adds a contact check to the three-lap test. It fails if two local car bodies touch during formation or during the race. It excludes the road and barriers. Each pair stays under observation through the step when the lap monitor first records the required finish of either car. The monitor reads the lap clock every 10 ms. Other pairs stay under observation until their respective finishes.
+
+Read the two summaries separately. Formation step 0 starts on the grid. Race step 1 is the first physics step after green. Each step takes 2.5 ms. A contact across green contributes to both summaries. Each pair contributes at most one count per step. The first and last steps can include gaps. The count gives the number of steps with contact. It does not give the number of collisions.
+
 ### Compare two race grids
 
-The `contact_free_formation`, `measured_race_lap` and `three_race_laps` tests use slots 1 through 23 and slot 25 by default. To repeat the test with different traffic, set `ACC_BOT_TEST_RACE_GRID`. Supply 24 different slot numbers from 1 to 25 in ascending order of local driver ID. Slot 1 can be empty.
+The `contact_free_formation`, `contact_free_race`, `measured_race_lap` and `three_race_laps` tests use slots 1 through 23 and slot 25 by default. To repeat the test with different traffic, set `ACC_BOT_TEST_RACE_GRID`. Supply 24 different slot numbers from 1 to 25 in ascending order of local driver ID. Slot 1 can be empty.
 
 The Game Engine uses the local car with the lowest assigned slot number to start close order. If a local car has slot 1, the driver uses its position directly. Otherwise, the driver adds the initial distance from that slot to slot 1. This gives the same approach distance from each slot, even if the grid crosses the timing line. This calculation does not measure the position of a remote car. It does not change the grid, the timing lines or the green signal.
 
