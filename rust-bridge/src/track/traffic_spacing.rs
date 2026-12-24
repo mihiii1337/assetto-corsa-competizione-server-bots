@@ -112,7 +112,7 @@ mod tests {
         assert_eq!(select(&table, 0.7).unwrap().mode, Behavior::SlowCorner);
         assert!(select(&table, 0.76).is_none());
         let mut unknown = table;
-        unknown[1][2] = 4.;
+        unknown[1][2] = 99.;
         assert!(select(&unknown, 0.75).is_none());
     }
 

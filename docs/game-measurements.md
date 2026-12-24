@@ -308,7 +308,9 @@ For an optional section at the race start, put `raceStart` first in `windows`. S
 {"mode": "raceStart", "start": 0.94, "end": 0.055}
 ```
 
-Only active grid cars that go from formation to green can use this section. The control can decrease throttle above 72 km/h. The target gap is 0.34 seconds. The distance range is 1 m to less than 34 m. The control releases the throttle limit as the car leaves the section. The car cannot use the section again in the same race. A car that joins later cannot use it.
+Only active grid cars that go from formation to green can use this section. The car must be in the section at the first control update after green. If the car is outside the section, it cannot use it later in the race.
+
+The control can decrease throttle above 72 km/h. The target gap is 0.34 seconds. The distance range is 1 m to less than 34 m. The control releases the throttle limit as the car leaves the section. The car cannot use the section again in the same race. A car that joins later cannot use it.
 
 Check both the grid order and other start positions before you use a new section. Compare contacts, valid laps and finish times. Earlier versions of the program reject a profile with an unknown mode.
 
