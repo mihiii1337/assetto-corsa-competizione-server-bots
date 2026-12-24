@@ -4,6 +4,7 @@ use crate::track::Circuit;
 // At step 6964 the car is at 69.63% of the lap.
 const START: u64 = 6964;
 const LEFT: u64 = 3394;
+const FIRST_RIGHT: u64 = 6950;
 
 fn left_pair(road: &mut Course) {
     road.wheels.swap(0, 1);
@@ -85,6 +86,53 @@ fn only_accept_the_measured_right_front_interval_at_paul_ricard() {
             lap(Circuit::PaulRicard, start, steps, length, |_, _, _| {}),
             (4, Some((start + 1) * 4))
         );
+    }
+}
+
+#[test]
+fn keep_the_two_right_intervals_separate() {
+    let first_issue = (4, Some((FIRST_RIGHT + 1) * 4));
+    for circuit in Circuit::ALL {
+        let result = lap(circuit, FIRST_RIGHT, 5, 6900., |_, road, _| {
+            road.left = 3.5;
+        });
+        if circuit == Circuit::PaulRicard {
+            assert_eq!(result, (1, None));
+        } else {
+            assert_eq!(result, first_issue, "{circuit:?}");
+        }
+    }
+    for (start, steps, length) in [
+        (FIRST_RIGHT, 6, 5000.), // The second section permits both of these intervals.
+        (FIRST_RIGHT, 5, 7200.),
+        (6942, 5, 5900.), // Start before the section.
+        (6956, 5, 5900.), // End after the section.
+        (6943, 3, 5900.), // No loss of load in the measured part.
+        (6957, 2, 5900.),
+    ] {
+        assert_eq!(
+            lap(Circuit::PaulRicard, start, steps, length, |_, _, _| {}),
+            (4, Some((start + 1) * 4))
+        );
+    }
+    for case in 0..7 {
+        let result = lap(
+            Circuit::PaulRicard,
+            FIRST_RIGHT,
+            5,
+            5900.,
+            |step, road, s| match (case, step) {
+                (0, 0) => road.left = 3.49,
+                (1, 5) => road.right = 3.49,
+                (2, 2) => road.wheels[1].material.address = 0,
+                (3, 2) => road.wheels[3].load = 0.,
+                (4, 3) => road.wheels[2].material.pit = 1,
+                (5, 2) => s.serial += 1,
+                (6, _) => left_pair(road),
+                _ => {}
+            },
+        );
+        assert_eq!(result, first_issue, "case {case}");
     }
 }
 
