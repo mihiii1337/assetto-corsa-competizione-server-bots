@@ -139,6 +139,8 @@ The Game Engine uses a separate check for one missing tyre surface. It keeps the
 * The samples 10 ms before and 10 ms after show the same road material for each tyre. A failed read or an unknown material cannot pass this check.
 * The car centre stays at least 2 m inside both track limits. The car moves forward by a maximum of 1 m per sample. The interval does not cross a timing line or a position reset.
 
+At Paul Ricard, a separate check applies from 70.0% of the lap to less than 70.2%. Both right tyres must have load on the road at all three samples. Both left tyres must be off the road at the first and last samples. At the middle sample, only one left tyre can have no surface data. The other left tyre must stay off the road. All four tyres must carry load. The car centre must stay at least 3 m inside both limits. The same time, distance and timing line checks apply. All known materials must stay the same. The missing tyre does not count as a tyre on the road.
+
 The worker writes the reason, physics tick and track fraction to `lastMeasuredLap.issue` in the car's `status.json` entry. For a track limit, `reason` stays `Track limits`. The optional `limitCheck` field identifies the first failed check at that tick. A timing gap also has a duration in milliseconds. Check the entry during the session. A new completed lap replaces it. A new session clears it.
 
 If a Game Engine session fails, select **Open session folder**. Check `worker.log`. To report a problem, give the app version, engine, circuit, session type and steps to reproduce it. Remove identifying information from log extracts.

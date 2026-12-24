@@ -6,6 +6,8 @@ const START: u64 = 6964;
 const LEFT: u64 = 3394;
 const FIRST_RIGHT: u64 = 6950;
 
+mod surface;
+
 fn left_pair(road: &mut Course) {
     road.wheels.swap(0, 1);
     road.wheels.swap(2, 3);

@@ -117,6 +117,32 @@ impl Course {
         self.valid_width() && self.left + self.offset >= 3. && self.right - self.offset >= 3.
     }
 
+    // Both right tyres must still have load on the road. Never use the
+    // missing surface to establish contact with the road.
+    pub(crate) fn one_absent_left(&self, before: [u64; 4]) -> bool {
+        if self.has_evidence == 0 || self.location != 0 || !self.three_metre_clearance() {
+            return false;
+        }
+        let mut absent = 0;
+        for (i, wheel) in self.wheels.iter().enumerate() {
+            if !wheel.load.is_finite() || wheel.load <= 0. {
+                return false;
+            }
+            let m = wheel.material;
+            if i % 2 == 0 && m.address == 0 && m.category == 0 && m.course == 0 && m.pit == 0 {
+                absent += 1;
+            } else if m.address == 0
+                || m.address != before[i]
+                || m.category != 1
+                || m.course != (i % 2) as u8
+                || m.pit != 0
+            {
+                return false;
+            }
+        }
+        absent == 1
+    }
+
     // Both tyres on the selected side must report road. Only the front tyre can lose load.
     pub(crate) fn pair_on_road(&self, side: RoadSide, margin: f32) -> bool {
         let front = match side {

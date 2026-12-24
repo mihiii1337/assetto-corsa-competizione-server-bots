@@ -1,5 +1,5 @@
-//! Check a short loss of front tyre load in three sections at Paul Ricard.
-use super::super::OUTSIDE;
+//! Check tyre load and surface reports at Paul Ricard.
+use super::super::{MISSING, OUTSIDE};
 use super::{adjacent, Clock, Course, Sample, ELIGIBLE};
 use crate::course::RoadSide;
 
@@ -52,11 +52,17 @@ impl Section {
     }
 }
 
+enum Pair {
+    Loaded([u64; 4]),
+    Confirm([u64; 4]),
+}
+
 #[derive(Default)]
 pub(super) struct Kerb {
     start: Option<Sample>,
     first_outside: Option<Sample>,
     in_section: bool,
+    right_pair: Option<Pair>,
 }
 
 impl Kerb {
@@ -88,6 +94,39 @@ impl Kerb {
         }
         self.start = loaded.then_some(s);
         self.in_section = false;
+        self.check_surface(clock, s, course)
+    }
+
+    // This section is separate from all three sections for front tyre load.
+    // Wait for one sample. Keep the original issue if any material changes.
+    fn check_surface(&mut self, clock: &mut Clock, s: Sample, course: &Course) -> bool {
+        let in_section = (0.700..0.702).contains(&s.position) && s.reason == course.reason;
+        let current = if in_section
+            && s.reason == ELIGIBLE
+            && course.location == 1
+            && course.pair_on_road(RoadSide::Right, 3.)
+        {
+            course.loaded_materials()
+        } else {
+            None
+        };
+        match self.right_pair.take() {
+            Some(Pair::Confirm(ids)) if current != Some(ids) || !adjacent(clock, s) => {
+                clock.include(clock.previous);
+            }
+            Some(Pair::Loaded(ids))
+                if in_section
+                    && s.reason == MISSING
+                    && clock.previous.reason == ELIGIBLE
+                    && adjacent(clock, s)
+                    && course.one_absent_left(ids) =>
+            {
+                self.right_pair = Some(Pair::Confirm(ids));
+                return true;
+            }
+            _ => {}
+        }
+        self.right_pair = current.map(Pair::Loaded);
         false
     }
 }
