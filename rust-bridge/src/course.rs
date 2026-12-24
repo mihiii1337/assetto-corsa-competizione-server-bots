@@ -118,12 +118,14 @@ impl Course {
     }
 
     // Both tyres on the selected side must report road. Only the front tyre can lose load.
-    pub(crate) fn pair_on_road(&self, side: RoadSide) -> bool {
-        let (front, clear) = match side {
-            RoadSide::Left => (0, self.valid_width() && self.clear_of_edges()),
-            RoadSide::Right => (1, self.three_metre_clearance()),
+    pub(crate) fn pair_on_road(&self, side: RoadSide, margin: f32) -> bool {
+        let front = match side {
+            RoadSide::Left => 0,
+            RoadSide::Right => 1,
         };
-        clear
+        self.valid_width()
+            && self.left + self.offset >= margin
+            && self.right - self.offset >= margin
             && self.wheels.iter().enumerate().all(|(i, wheel)| {
                 let m = wheel.material;
                 m.address != 0

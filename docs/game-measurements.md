@@ -298,14 +298,16 @@ For the longer interval, check all these conditions.
 
 The check affects only the lap decision. The driver still gets the original tyre data. A later track limit violation can still invalidate the lap.
 
-At Paul Ricard, the Game Engine checks for a short loss of load on one front tyre in two sections. The limits include the two samples with full load.
+At Paul Ricard, the Game Engine checks for a short loss of load on one front tyre in three sections. The limits include the two samples with full load. All samples must be in the same section.
 
 | Section of the lap | Front tyre | Minimum distance from each edge | Maximum time | Maximum distance along the circuit |
 | --- | --- | --- | --- | --- |
 | From 33.9% to less than 34.1% | Left | 2 m | 50 ms | 3 m |
+| From 69.42% to 69.59% | Right | 3.5 m | 50 ms | 3.5 m |
 | From 69.62% to 69.72% | Right | 3 m | 80 ms | 5 m |
 
-- All four tyres must have load before and after the interval. Only the specified front tyre can lose load. For the right tyre, at least one sample with no load must occur from 69.64% to less than 69.70% of the lap.
+- All four tyres must have load before and after the interval. Only the specified front tyre can lose load.
+- In the first section for the right tyre, at least one sample with no load must occur from 69.45% to less than 69.57% of the lap. In the second section for this tyre, the range is from 69.64% to less than 69.70%.
 - At each sample, both tyres on the specified side must show road. Both tyres on the other side must show a surface outside the road. All four surface records must be available. A pit surface is not permitted. Measure the distance to each edge from the centre of the car.
 - The car must move forward by a maximum of 1 m per 10 ms sample. No sample can be missing. The car must not cross a timing line.
 
