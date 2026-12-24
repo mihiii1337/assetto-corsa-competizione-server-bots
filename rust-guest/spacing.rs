@@ -4,6 +4,7 @@
 pub enum Mode {
     Braking,
     SlowCorner,
+    Closing,
     ReturnToLine,
     RaceStart,
 }
@@ -43,6 +44,7 @@ impl Window {
 pub const COUNT: usize = 8;
 pub type Windows = [[f32; 3]; COUNT];
 pub const START: f32 = 4.;
+pub const CLOSING: f32 = 5.;
 
 // The first row can straddle the line. Consume the permission on the first
 // exit. Reverse travel and the next lap must not enable it again.
@@ -77,6 +79,8 @@ pub fn select(windows: &Windows, position: f32) -> Option<Window> {
                 Mode::ReturnToLine
             } else if kind == 3. {
                 Mode::SlowCorner
+            } else if kind == CLOSING {
+                Mode::Closing
             } else {
                 return None;
             };
@@ -139,7 +143,7 @@ impl Lift {
         let (threshold, horizon, seconds) = match zone.mode {
             Mode::RaceStart => (20., 34., 0.34),
             Mode::SlowCorner => (45., 34., 0.46),
-            Mode::Braking | Mode::ReturnToLine => (45., 22., 0.23),
+            Mode::Braking | Mode::Closing | Mode::ReturnToLine => (45., 22., 0.23),
         };
         if car.speed > threshold && (!merge || car.offset.abs() <= 1.5) {
             for other in others {
@@ -164,6 +168,15 @@ impl Lift {
                     continue;
                 }
                 let closing = car.speed - other.speed;
+                // Only consider a car on a similar path. Use the current
+                // speeds to estimate the gap after five seconds.
+                if zone.mode == Mode::Closing
+                    && (closing <= 0.
+                        || (car.offset - other.offset).abs() >= 1.9
+                        || gap - 5. * closing >= 5.)
+                {
+                    continue;
+                }
                 let desired = seconds * car.speed;
                 if merge && (other.offset.abs() < 2.5 || closing >= 0. || gap > desired) {
                     continue;
@@ -211,6 +224,58 @@ mod tests {
             1.,
         )
     }
+    #[test]
+    fn closing_section_checks_the_path_and_the_speed_of_the_other_car() {
+        let mut windows = [[0.; 3]; COUNT];
+        windows[0] = [0.30, 0.32, CLOSING];
+        assert_eq!(select(&windows, 0.30).unwrap().mode, Mode::Closing);
+        assert!(select(&windows, 0.32).is_none());
+        for (gap, speed, offset, reduce) in [
+            (13., 50., 0., true),
+            (13., 50., 1.9, false),
+            (13., 50., -1.9, false),
+            (13., 51., 0., false),
+            (4., 52., 0., false),
+            (5., 53., 0., false),
+            (-5., 40., 0., false),
+        ] {
+            let peer = car(gap, speed, offset);
+            assert_eq!(once(Mode::Closing, &[peer]) < 1., reduce);
+        }
+        let ahead = car(13., 50., 0.);
+        let beside = car(8., 49., 3.);
+        for peers in [[ahead, beside], [beside, ahead]] {
+            assert_eq!(once(Mode::Closing, &peers), 0.995);
+        }
+        assert_eq!(once(Mode::Braking, &[beside]), 0.995);
+    }
+
+    #[test]
+    fn closing_releases_the_limit_when_the_other_car_moves_away() {
+        // A fraction of 1/128 on this circuit gives an exact 10 m gap.
+        let mut lift = Lift::NEW;
+        let mut apply = |speed, offset, request| {
+            let other = Car {
+                position: 0.5 + 1. / 128.,
+                speed,
+                offset,
+            };
+            lift.limit(
+                window(Mode::Closing),
+                1280.,
+                car(0., 52., 0.),
+                [other].into_iter(),
+                request,
+            )
+        };
+        assert_eq!(apply(51., 0., 1.), 1.); // Exactly 5 m after 5 s.
+        assert_eq!(apply(50., 0., 1.), 0.995);
+        assert_eq!(apply(50., 0., 1.), 0.99);
+        assert_eq!(apply(50., 2., 1.), 0.995);
+        assert_eq!(apply(52., 0., 1.), 1.);
+        assert_eq!(apply(50., 0., 0.2), 0.2);
+    }
+
     #[test]
     fn use_the_start_section_once_and_keep_later_sections() {
         let mut table = [[0.; 3]; COUNT];
