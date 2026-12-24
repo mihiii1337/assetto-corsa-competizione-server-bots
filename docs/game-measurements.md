@@ -433,6 +433,7 @@ Find the local race number in `raceFormation.cars`. Use `displayNumberByRaceNumb
 | `firstRaceLap` | Local crossing times for the first race lap in the send queue. See the procedure below. |
 | `serverOrder.latest` | Last complete race table that included this car. The report keeps only the values below. |
 | `serverOrder.beforeGreen` | Last available observation with a poll time before the scheduled start. |
+| `serverOrder.firstOneLapGapBeforeGreen` | First observation before green in which this car had exactly one lap less than the leader. The report omits this field if no such observation is available. |
 
 A null value means that the field is unavailable. The two slots can differ during a grid change. Compare successive reports. Use `raceFormation.clockMs` for the simulation time in milliseconds. The local lap start can occur before the start signal. The server supplies the official lap count.
 
@@ -442,9 +443,10 @@ A null value means that the field is unavailable. The two slots can differ durin
 2. Read `serverOrder.latest`. The application uses the server car ID to find the row. `position` is the row number, starting at 1. Compare `laps` for this car with `leaderLaps` for the first row in the same table.
 3. Check `pollMs`. This is the local network clock in milliseconds at the start of the poll that read the last byte of the table. It is a 32-bit clock. It does not give the time when the server sent the table. The server can omit a table if the order and the other values did not change.
 4. After green, check `serverOrder.beforeGreen`. The application compares the poll time with `greenMs` when the race schedule is valid. A change to the schedule can remove an observation. The application does not keep a full history.
-5. If both lap counts are zero, this table does not show a difference of one lap. Check the time of the picture and the server log before you draw a conclusion.
+5. Check `serverOrder.firstOneLapGapBeforeGreen`. A later table can show equal lap counts. Compare the poll times and the time of the picture. Two tables can have the same poll time. The first observation does not tell you how long the difference lasted.
+6. If the field is absent, check the schedule and the server log. The application can only check tables that it received.
 
-The application starts to read tables after it receives a race schedule. It ignores incomplete tables, tables with duplicate car IDs and tables without this car. A null observation means that no sample is available. A session reset clears both observations. These values have no effect on the grid, the controls or the timing reports.
+The application starts to read tables after it receives a race schedule. It ignores incomplete tables, tables with duplicate car IDs and tables without this car. A null observation means that no sample is available. A session reset clears all observations. These values have no effect on the grid, the controls or the timing reports.
 
 ### Check the first race lap
 
