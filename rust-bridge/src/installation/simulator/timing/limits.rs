@@ -182,6 +182,50 @@ fn keep_only_the_missing_surface_that_determined_the_lap_result() {
 }
 
 #[test]
+fn match_deferred_contacts_across_a_reset_and_two_finishes() {
+    use crate::clock::{support::Support, Sample};
+    let mut clock = Clock::new([0.25, 0.5, 0.75], 80.).unwrap();
+    let mut support = Support::default();
+    let mut log = History::default();
+    let mut finishes = Vec::new();
+    for i in 0..=600 {
+        // Reset the clock during the first delay. Restore contact after
+        // the second delay. Keep the last interruption for two samples.
+        let road = Course::test_surface(matches!(i, 170 | 330 | 490 | 491));
+        let sample = Sample {
+            serial: i * 4,
+            time: i as f64 * 10. + if i > 170 { 700. } else { 0. },
+            position: (i % 160) as f64 / 160.,
+            reason: road.reason,
+            ..Sample::default()
+        };
+        let mut out = [Crossing::default(); 3];
+        let n = support.observe(&mut clock, sample, &road, || None, &mut out);
+        log.record(&clock, sample.serial, Detail::read(&road), &out[..n]);
+        if matches!(i, 170 | 171 | 330 | 331 | 490) {
+            assert!(log.active.is_none());
+        }
+        if i == 171 {
+            assert!(support.first_reset.is_some() && clock.lap_start().is_none());
+        }
+        if i == 491 {
+            assert_eq!(log.active.unwrap().0, 490 * 4);
+        }
+        for &event in out[..n].iter().filter(|event| event.sector == 2) {
+            let tick = clock.lap_issue(event).map(|issue| {
+                assert_eq!(
+                    log.describe(issue).missing_surface.unwrap().missing_tyres,
+                    1
+                );
+                issue.tick
+            });
+            finishes.push((i, event.reason, tick));
+        }
+    }
+    assert_eq!(finishes, [(440, 1, None), (600, 2, Some(490 * 4))]);
+}
+
+#[test]
 fn omit_the_detail_when_the_step_or_reason_does_not_match() {
     let log = History {
         finished: Some((

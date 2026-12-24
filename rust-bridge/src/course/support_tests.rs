@@ -1,6 +1,33 @@
 use super::*;
 use crate::clock::{support::Support, Clock, Crossing, Sample};
 
+impl Course {
+    fn test_road() -> Self {
+        let mut road = Course {
+            left: 4.,
+            right: 4.,
+            ..Course::default()
+        };
+        for wheel in &mut road.wheels {
+            wheel.load = 100.;
+            wheel.material.address = 1;
+            wheel.material.category = 1;
+            wheel.material.course = 1;
+        }
+        road
+    }
+
+    pub(crate) fn test_surface(missing: bool) -> Self {
+        let mut road = Self::test_road();
+        if missing {
+            road.wheels[0].material = Material::default();
+        }
+        road.reason = verdict(&road);
+        road.has_evidence = u32::from(road.reason != 1);
+        road
+    }
+}
+
 // Drive at 50 m/s. The gates are at ticks 40, 80 and 120.
 // A tick in this fixture is one observation (four physics steps).
 fn lap(change: impl FnMut(u64, &mut Course, &mut Sample)) -> (u32, Option<u64>) {
@@ -16,17 +43,7 @@ fn laps(
     let mut support = Support::default();
     let mut out = [Crossing::default(); 3];
     for i in 0..=120 + count * 160 {
-        let mut road = Course {
-            left: 4.,
-            right: 4.,
-            ..Course::default()
-        };
-        for wheel in &mut road.wheels {
-            wheel.load = 100.;
-            wheel.material.address = 1;
-            wheel.material.category = 1;
-            wheel.material.course = 1;
-        }
+        let mut road = Course::test_road();
         let mut s = Sample {
             time: i as f64 * 10.,
             position: (i % 160) as f64 / 160.,
