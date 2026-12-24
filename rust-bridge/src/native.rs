@@ -3,10 +3,13 @@
 #[allow(dead_code)]
 #[path = "../../rust-guest/approach.rs"]
 mod approach;
-#[cfg(feature = "game")]
 #[allow(dead_code)]
 #[path = "../../rust-guest/spacing.rs"]
 mod spacing;
+// The profile compiler must apply the same rules without loading the game.
+#[path = "track/traffic_spacing.rs"]
+mod spacing_plan;
+pub use spacing_plan::Plan as TrafficPlan;
 #[cfg(any(feature = "game", test))]
 mod clock;
 mod grid;

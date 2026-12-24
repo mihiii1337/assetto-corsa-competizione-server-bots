@@ -23,6 +23,32 @@ fn inventory(root: &Path) -> io::Result<Vec<String>> {
     shared::inventory(root, None)
 }
 
+#[derive(serde::Deserialize)]
+struct Recorded {
+    track: Circuit,
+    packages: Vec<(String, u64, i64)>,
+}
+
+fn check_scene(track: &str, scene: &[u8]) -> io::Result<Recorded> {
+    #[derive(serde::Deserialize)]
+    struct Metadata {
+        identity: Recorded,
+        #[serde(rename = "trafficSpacing")]
+        spacing: Option<misano_bridge::TrafficPlan>,
+    }
+    let reader = flate2::read::MultiGzDecoder::new(scene).take(512 * 1024 * 1024);
+    let metadata: Metadata = serde_json::from_reader(io::BufReader::new(reader))
+        .map_err(|e| invalid(format!("Cannot read the {track} scene. {e}")))?;
+    if let Some(plan) = metadata.spacing {
+        plan.validate().map_err(|_| {
+            invalid(format!(
+                "Invalid trafficSpacing for {track}. Check the version, lengthM and section limits."
+            ))
+        })?;
+    }
+    Ok(metadata.identity)
+}
+
 fn main() -> io::Result<()> {
     let args: Vec<PathBuf> = env::args_os().skip(1).map(PathBuf::from).collect();
     let [input, output, game] = args.as_slice() else {
@@ -54,15 +80,6 @@ fn main() -> io::Result<()> {
     check_directory(&packages)?;
     let hashes = reference_files::package_hashes(&packages)?;
     // Bind the new fingerprints only to the package set used for each capture.
-    #[derive(serde::Deserialize)]
-    struct Metadata {
-        identity: Recorded,
-    }
-    #[derive(serde::Deserialize)]
-    struct Recorded {
-        track: Circuit,
-        packages: Vec<(String, u64, i64)>,
-    }
     let mut current = Vec::new();
     for entry in fs::read_dir(&packages)? {
         let path = entry?.path();
@@ -91,12 +108,11 @@ fn main() -> io::Result<()> {
         let mut files = shared::read_files(&input, keys)?;
         qualifying_pair::check(&files, &format!("{track}/"))?;
         let scene = &files[&format!("{track}/{track}.private.json.gz")];
-        let reader = flate2::read::MultiGzDecoder::new(&scene[..]).take(512 * 1024 * 1024);
-        let metadata: Metadata = serde_json::from_reader(io::BufReader::new(reader))?;
-        if metadata.identity.track != circuit {
+        let identity = check_scene(track, scene)?;
+        if identity.track != circuit {
             return Err(invalid(format!("Wrong circuit in the {track} scene.")));
         }
-        if metadata.identity.packages != current {
+        if identity.packages != current {
             return Err(invalid(
                 "The game packages do not match the source recordings.",
             ));
@@ -114,6 +130,33 @@ fn main() -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn use_the_driver_checks_before_the_compiler_writes_the_bundle() -> io::Result<()> {
+        use serde_json::json;
+        let mut scene = json!({"identity":{"track":"mount_panorama","packages":[]}});
+        let check = |value: &serde_json::Value| {
+            let mut encoder =
+                flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+            encoder.write_all(value.to_string().as_bytes())?;
+            check_scene("mount_panorama", &encoder.finish()?)
+        };
+        check(&scene)?;
+        scene["trafficSpacing"] = json!({"version":1,"lengthM":6164,
+            "windows":[{"start":0.589,"end":0.598,"mode":"closing"}]});
+        let error = check(&scene)
+            .err()
+            .expect("Reject a section shorter than 1%.");
+        assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+        assert!(error
+            .to_string()
+            .contains("trafficSpacing for mount_panorama"));
+        scene["trafficSpacing"]["windows"][0]["start"] = json!(0.588);
+        check(&scene)?;
+        scene["trafficSpacing"]["windows"][0]["mode"] = json!("invalid");
+        assert!(check(&scene).is_err());
+        Ok(())
+    }
 
     fn fixture(root: &Path, tracks: &[&str]) -> io::Result<()> {
         let put = |key: &str| -> io::Result<()> {
