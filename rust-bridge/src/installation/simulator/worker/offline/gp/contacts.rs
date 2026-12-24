@@ -1,4 +1,4 @@
-//! Monitor the fixed local field from grid placement to green.
+//! Monitor pairs in the fixed local field during formation and optional race laps.
 use super::{Simulator, FIELD};
 use std::collections::BTreeMap;
 
@@ -35,6 +35,9 @@ pub(super) struct Check {
     counters: [u64; 2],
     previous: [[u32; FIELD]; FIELD],
     pairs: BTreeMap<(usize, usize), Contact>,
+    green: Option<u32>,
+    finished: [bool; FIELD],
+    race_pairs: BTreeMap<(usize, usize), Contact>,
 }
 
 impl Check {
@@ -74,6 +77,16 @@ impl Check {
         }
     }
 
+    pub(super) fn start_race(&mut self, green: u32) {
+        assert!(self.green.replace(green).is_none());
+    }
+
+    pub(super) fn finish(&mut self, id: i32) {
+        let index = self.ids.iter().position(|&driver| driver == id).unwrap();
+        assert!(self.green.is_some() && !self.finished[index]);
+        self.finished[index] = true;
+    }
+
     pub(super) fn observe(&mut self, world: &Simulator, tick: u32) {
         let g = &world.g;
         let [changes, scans] = g.read::<[u64; 2]>(self.base).unwrap();
@@ -98,10 +111,18 @@ impl Check {
                 if value != row[j] {
                     assert_ne!(i, j);
                     delta += u64::from(value.checked_sub(row[j]).unwrap());
-                    self.pairs
-                        .entry((i.min(j), i.max(j)))
-                        .or_default()
-                        .step(tick);
+                    // Keep all counter changes in the audit, including those after the finish.
+                    let pair = (i.min(j), i.max(j));
+                    if let Some(green) = self.green {
+                        if !self.finished[i] && !self.finished[j] {
+                            self.race_pairs
+                                .entry(pair)
+                                .or_default()
+                                .step(tick - green + 1);
+                        }
+                    } else {
+                        self.pairs.entry(pair).or_default().step(tick);
+                    }
                 }
             }
             *row = next;
@@ -143,10 +164,27 @@ impl Check {
             );
         }
         eprintln!("Before green: {} pairs with contact", self.pairs.len());
+        if self.green.is_some() {
+            for (&(i, j), c) in &self.race_pairs {
+                eprintln!(
+                    "Race contact: {} and {}, steps {} to {} after green, {} steps with contact",
+                    describe(i),
+                    describe(j),
+                    c.first,
+                    c.last,
+                    c.steps
+                );
+            }
+            eprintln!("After green: {} pairs with contact", self.race_pairs.len());
+        }
     }
 
     pub(super) fn check(&self) {
         assert!(self.pairs.is_empty(), "Check the contacts before green");
+        if self.green.is_some() {
+            assert!(self.finished.iter().all(|&done| done));
+            assert!(self.race_pairs.is_empty(), "Check the contacts after green");
+        }
     }
 }
 
@@ -178,6 +216,73 @@ fn count_one_step_per_pair_even_with_multiple_joints() {
             steps: 1
         }
     );
+}
+
+#[test]
+fn split_contact_at_green_and_ignore_only_finished_pairs() {
+    let mut c = Check {
+        ids: std::array::from_fn(|i| (FIELD - i) as i32),
+        ..Check::default()
+    };
+    let mut counts = [[0; FIELD]; FIELD];
+    counts[2][6] = 1;
+    c.update(9, 1, |i| counts[i]);
+    c.start_race(10);
+    counts[2][6] += 1;
+    counts[6][2] = 1;
+    c.update(10, 2, |i| counts[i]);
+    counts[6][2] += 2;
+    c.update(12, 2, |i| counts[i]);
+    c.finish(c.ids[6]);
+    counts[6][2] += 1;
+    counts[2][6] += 1;
+    counts[3][2] = 1;
+    c.update(13, 3, |i| counts[i]);
+    counts[6][2] += 1;
+    c.update(14, 1, |i| counts[i]);
+    assert_eq!(c.pairs.len(), 1);
+    assert_eq!(c.pairs[&(2, 6)].last, 9);
+    assert_eq!(c.race_pairs.len(), 2);
+    assert_eq!(
+        c.race_pairs[&(2, 6)],
+        Contact {
+            first: 1,
+            last: 3,
+            steps: 2
+        }
+    );
+    assert_eq!(
+        c.race_pairs[&(2, 3)],
+        Contact {
+            first: 4,
+            last: 4,
+            steps: 1
+        }
+    );
+}
+
+#[test]
+#[should_panic(expected = "Check the contacts after green")]
+fn reject_a_contact_on_the_first_race_step() {
+    let mut c = Check::default();
+    c.start_race(30);
+    let mut counts = [[0; FIELD]; FIELD];
+    counts[0][1] = 1;
+    c.update(30, 1, |i| counts[i]);
+    c.finished.fill(true);
+    c.check();
+}
+
+#[test]
+#[should_panic(expected = "Check the contacts before green")]
+fn keep_a_formation_contact_when_the_race_starts() {
+    let mut c = Check::default();
+    let mut counts = [[0; FIELD]; FIELD];
+    counts[0][1] = 1;
+    c.update(29, 1, |i| counts[i]);
+    c.start_race(30);
+    c.finished.fill(true);
+    c.check();
 }
 
 #[test]
