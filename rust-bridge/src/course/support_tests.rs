@@ -2,6 +2,7 @@ use super::*;
 use crate::clock::{support::Support, Clock, Crossing, Sample};
 
 mod crest;
+mod ricard;
 
 impl Course {
     fn test_road() -> Self {

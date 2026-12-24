@@ -6,6 +6,7 @@ use crate::track::Circuit;
 
 mod crest;
 mod reverse;
+mod ricard;
 
 const LOW_LOAD: u32 = 3;
 
@@ -14,6 +15,7 @@ pub(crate) struct Support {
     pub(crate) first_reset: Option<Reset>,
     on_road: bool,
     check_crest: bool,
+    kerb: Option<ricard::Kerb>,
     rear: Option<crest::Descent>,
     reverse: Option<reverse::Motion>,
     pending: Option<Interval>,
@@ -45,12 +47,16 @@ impl Support {
     pub(crate) fn for_circuit(circuit: Circuit) -> Self {
         Self {
             check_crest: circuit == Circuit::MountPanorama,
+            kerb: (circuit == Circuit::PaulRicard).then(ricard::Kerb::default),
             ..Self::default()
         }
     }
 
     pub(crate) fn pending_load_tick(&self) -> Option<u64> {
-        self.pending.as_ref().map(|span| span.first_low.serial)
+        self.pending
+            .as_ref()
+            .map(|span| span.first_low.serial)
+            .or_else(|| self.kerb.as_ref()?.pending_tick())
     }
 
     pub(crate) fn observe(
@@ -92,6 +98,14 @@ impl Support {
             last_road.is_some() && self.last_road.is_some(),
             &mut body,
         );
+
+        // The kerb requires two tyres off the road. It cannot overlap the
+        // intervals below, which require four road surfaces at the start.
+        if let Some(kerb) = &mut self.kerb {
+            if kerb.defer(clock, s, course) {
+                return clock.observe_inner(s, out, true, false, report);
+            }
+        }
 
         // Delay only the lap decision. The controls see the original sample.
         // The next observation must confirm all four original materials.

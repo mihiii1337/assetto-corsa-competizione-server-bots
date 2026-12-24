@@ -9,7 +9,7 @@ pub(super) struct Descent {
 }
 
 fn in_section(course: &Course) -> bool {
-    (0.526..0.528).contains(&course.position) && course.crest_clearance()
+    (0.526..0.528).contains(&course.position) && course.three_metre_clearance()
 }
 
 impl Descent {
