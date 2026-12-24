@@ -318,6 +318,7 @@ impl Control {
                 {
                     w.park(p.id, p.pit).at("assigned pit")?;
                     w.set_member(p.id, true).at("activate driver")?;
+                    p.placed(w.position(p.id).at("assigned pit position")?);
                     self.next_release = (w.tick + 140).max(self.next_release);
                     p.release = Some(self.next_release);
                     self.next_release += 1200;
@@ -852,6 +853,28 @@ fn run(c: Config, data: &Path) -> io::Result<()> {
             err(format!("Physics step failed ({code})"))
         })?;
         report.measure("physics", step);
+        // Read contacts before a removal changes the indices in the contact table.
+        let contacts = if traffic.active() {
+            traffic.contacts(&w).at("collision reports")?
+        } else {
+            Vec::new()
+        };
+        let removed = check_positions(&mut peers, |id| w.position(id).at("body"))?;
+        if !removed.is_empty() {
+            for (n, id) in removed {
+                w.set_member(id, false).at("position disconnect")?;
+                w.grid_slots.remove(&id);
+                control.last_message = format!(
+                    "#{n}: disconnected after an invalid position at step {}",
+                    w.tick
+                );
+                eprintln!("{}", control.last_message);
+            }
+            control.state(&peers)?;
+            if peers.is_empty() {
+                continue;
+            }
+        }
         if report.recovery.due(w.tick, debt) {
             report.recovery.observe(&w, &peers, stamp + 2.5, now);
         }
@@ -864,11 +887,9 @@ fn run(c: Config, data: &Path) -> io::Result<()> {
                 .slow
                 .push_back(json!({"tick":w.tick,"stepMs":step.elapsed().as_secs_f64()*1000.}));
         }
-        if traffic.active() {
-            for (id, other) in traffic.contacts(&w).at("collision reports")? {
-                if let Some(p) = peers.values_mut().find(|p| p.id == id) {
-                    p.contact(other, (stamp + 2.5).round_ties_even() as i64 as u32);
-                }
+        for (id, other) in contacts {
+            if let Some(p) = peers.values_mut().find(|p| p.id == id) {
+                p.contact(other, (stamp + 2.5).round_ties_even() as i64 as u32);
             }
         }
         let publish = send_due
@@ -913,7 +934,7 @@ fn run(c: Config, data: &Path) -> io::Result<()> {
                     lost.push(n);
                     continue;
                 }
-                let xyz = w.position(p.id).at("body")?;
+                let xyz = p.step_position.ok_or_else(|| err("Missing position"))?;
                 if p.last_pos.is_none_or(|q| dist(xyz, q) > 0.5) {
                     p.last_pos = Some(xyz);
                     p.stopped_since = Some(now);
@@ -932,6 +953,30 @@ fn run(c: Config, data: &Path) -> io::Result<()> {
         report.measure("timingAndSend", send);
     }
 }
+// Apply the offline departure test's 12 m limit between consecutive physics
+// steps. This catches a reset even on a step with no timing or network output.
+fn check_positions(
+    peers: &mut Peers,
+    mut position: impl FnMut(i32) -> io::Result<[f64; 3]>,
+) -> io::Result<Vec<(u16, i32)>> {
+    let mut removed = Vec::new();
+    for (&number, p) in peers.iter_mut() {
+        let current = position(p.id)?;
+        // A non-finite coordinate also fails the distance check.
+        if p.step_position
+            .is_some_and(|previous| dist(previous, current) < 12.)
+        {
+            p.step_position = Some(current);
+        } else {
+            removed.push((number, p.id));
+        }
+    }
+    for &(number, _) in &removed {
+        peers.remove(&number);
+    }
+    Ok(removed)
+}
+
 fn dist(a: [f64; 3], b: [f64; 3]) -> f64 {
     (0..3).map(|i| (a[i] - b[i]).powi(2)).sum::<f64>().sqrt()
 }
@@ -955,6 +1000,7 @@ fn transition(w: &mut Simulator, peers: &mut Peers, stamp: f64, race: &mut bool)
             w.end_grid().at("end grid")?;
             for (i, p) in peers.values_mut().enumerate() {
                 w.park(p.id, p.pit).at("return to pit")?;
+                p.placed(w.position(p.id).at("return position")?);
                 p.grid = None;
                 p.release = Some(w.tick + 140 + 1200 * i as u64);
                 p.location(2);
@@ -982,6 +1028,7 @@ fn transition(w: &mut Simulator, peers: &mut Peers, stamp: f64, race: &mut bool)
             if let Some(slot) = p.grid {
                 if w.grid_slots.get(&p.id) != Some(&slot) {
                     w.place_on_grid(p.id, slot).at("server starting slot")?;
+                    p.placed(w.position(p.id).at("starting position")?);
                     p.release = None;
                     p.location(1);
                     eprintln!("Grid {} assigned to car {}", slot, p.car);

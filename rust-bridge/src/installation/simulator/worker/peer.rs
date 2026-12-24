@@ -54,6 +54,7 @@ pub(super) struct Peer {
     ready: bool,
     pub stopped_since: Option<Instant>,
     pub last_pos: Option<[f64; 3]>,
+    pub step_position: Option<[f64; 3]>,
 }
 fn matches_server(circuit: Circuit, track: &str, welcome_port: u16, selected_port: u16) -> bool {
     track == circuit.name() && welcome_port == selected_port
@@ -124,12 +125,20 @@ impl Peer {
             ready: false,
             stopped_since: None,
             last_pos: None,
+            step_position: None,
         };
         p.location(0);
         p.flush()?;
         p.register()?;
         Ok(p)
     }
+    // Only an explicit garage or grid placement starts a new movement check.
+    pub fn placed(&mut self, position: [f64; 3]) {
+        self.step_position = Some(position);
+        self.last_pos = None;
+        self.stopped_since = None;
+    }
+
     /// The server can change the assignment before the simulator places the car.
     /// Keep both values. Do not copy a qualifying lap start to the race report.
     pub(super) fn formation_report(&self, placed: Option<usize>, lap_start: Option<i64>) -> Value {
@@ -420,6 +429,7 @@ fn local_pair() -> io::Result<(Peer, UdpSocket, TcpStream)> {
         ready: false,
         stopped_since: None,
         last_pos: None,
+        step_position: None,
     };
     Ok((peer, server, control))
 }
@@ -561,6 +571,81 @@ fn replace_incomplete_first_lap_without_a_guessed_start() -> io::Result<()> {
         peer.formation_report(Some(1), None)["firstRaceLap"],
         json!({"startMs":null,"sectorOneMs":800,"sectorTwoMs":null,"finishMs":null})
     );
+    Ok(())
+}
+
+#[test]
+fn remove_only_the_car_that_jumps_before_the_next_send() -> io::Result<()> {
+    let (mut a, stopped, _first) = local_pair()?;
+    let (mut b, moving, _second) = local_pair()?;
+    a.ready = true;
+    b.ready = true;
+    b.id = 2;
+    let mut peers = Peers::from([(11, a), (12, b)]);
+    for p in peers.values_mut() {
+        p.placed([2500., 480., -1200.]);
+    }
+    for step in 1..=100 {
+        assert!(check_positions(&mut peers, |_| Ok([
+            2500. + step as f64 * 0.2,
+            480.,
+            -1200.
+        ]))?
+        .is_empty());
+    }
+    let removed = check_positions(&mut peers, |id| {
+        Ok(if id == 1 {
+            [0., 0.5, 0.]
+        } else {
+            [2520.2, 480., -1200.]
+        })
+    })?;
+    assert_eq!(removed, [(11, 1)]);
+    assert_eq!(peers.keys().copied().collect::<Vec<_>>(), [12]);
+    for p in peers.values_mut() {
+        p.send(&[0x1e, 2, 0])?;
+    }
+    let mut buf = [0; 16];
+    assert_eq!(moving.recv(&mut buf)?, 3);
+    stopped.set_nonblocking(true)?;
+    assert_eq!(
+        stopped.recv(&mut buf).unwrap_err().kind(),
+        ErrorKind::WouldBlock
+    );
+    Ok(())
+}
+
+#[test]
+fn allow_grid_and_pit_placement_but_check_the_first_step() -> io::Result<()> {
+    let (p, _udp, _tcp) = local_pair()?;
+    let mut peers = Peers::from([(1, p)]);
+    for x in [900., -10., 5., 900.] {
+        let p = peers.get_mut(&1).unwrap();
+        p.last_pos = Some([0.; 3]);
+        p.stopped_since = Some(Instant::now());
+        p.placed([x, 0., 0.]);
+        assert!(p.last_pos.is_none() && p.stopped_since.is_none());
+        assert!(check_positions(&mut peers, |_| Ok([x + 0.1, 0., 0.]))?.is_empty());
+    }
+    peers.get_mut(&1).unwrap().placed([12., 0., 0.]);
+    assert_eq!(check_positions(&mut peers, |_| Ok([0.; 3]))?, [(1, 1)]);
+    Ok(())
+}
+
+#[test]
+fn reject_non_finite_movement_and_missing_placement() -> io::Result<()> {
+    for value in [None, Some(f64::NAN), Some(f64::INFINITY)] {
+        let (mut p, _udp, _tcp) = local_pair()?;
+        if value.is_some() {
+            p.placed([0.; 3]);
+        }
+        let mut peers = Peers::from([(1, p)]);
+        assert_eq!(
+            check_positions(&mut peers, |_| Ok([0., value.unwrap_or(0.), 0.]))?,
+            [(1, 1)]
+        );
+        assert!(peers.is_empty());
+    }
     Ok(())
 }
 
