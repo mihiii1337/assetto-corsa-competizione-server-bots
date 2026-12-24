@@ -2,9 +2,9 @@
 use super::INVALID;
 
 #[cfg(feature = "game")]
-pub(crate) mod support;
-#[cfg(feature = "game")]
 pub(crate) mod opening;
+#[cfg(feature = "game")]
+pub(crate) mod support;
 
 const ELIGIBLE: u32 = 1;
 const MISSING: u32 = 2;
@@ -16,6 +16,16 @@ fn invalid(reason: u32) -> bool {
     matches!(reason, OUTSIDE | PIT)
 }
 
+#[cfg(feature = "game")]
+#[derive(Clone, Copy, Debug, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) enum TyreState {
+    NoLoad,
+    Road,
+    OffRoad,
+    MissingSurface,
+}
+
 /// Distances from the car centre to the two measured limits at one tick.
 /// A negative distance indicates an excess. Only loaded tyres count.
 #[derive(Clone, Copy, Debug, serde::Serialize)]
@@ -25,6 +35,9 @@ pub(crate) struct LimitSample {
     pub(crate) right_margin_m: f64,
     pub(crate) loaded_tyres: u8,
     pub(crate) road_tyres: u8,
+    /// Front left, front right, rear left, rear right.
+    #[cfg(feature = "game")]
+    pub(crate) tyre_states: [TyreState; 4],
 }
 
 /// The read was complete, but at least one loaded tyre had no surface.
@@ -47,6 +60,8 @@ pub(crate) struct LapIssue {
     pub(crate) limit_sample: Option<LimitSample>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) missing_surface: Option<MissingSurface>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) low_load: Option<LimitSample>,
     pub(crate) tick: u64,
     pub(crate) track_fraction: f64,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -98,7 +113,7 @@ impl Clock {
         }
         match self.first_invalid.reason {
             OUTSIDE => Some(self.first_invalid.serial),
-            0 if self.first_issue.reason == MISSING => Some(self.first_issue.serial),
+            0 if matches!(self.first_issue.reason, MISSING | 3) => Some(self.first_issue.serial),
             _ => None,
         }
     }
@@ -144,6 +159,7 @@ impl Clock {
             limit_check: None,
             limit_sample: None,
             missing_surface: None,
+            low_load: None,
             tick: first.serial,
             track_fraction: first.position,
             gap_ms: (first.reason == GAP).then_some(first.gap_ms),

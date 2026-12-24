@@ -26,6 +26,14 @@ impl Course {
         road.has_evidence = u32::from(road.reason != 1);
         road
     }
+
+    pub(crate) fn test_loads(loaded: usize) -> Self {
+        let mut road = Self::test_road();
+        unload(&mut road, loaded);
+        road.reason = verdict(&road);
+        road.has_evidence = u32::from(road.reason != 1);
+        road
+    }
 }
 
 // Drive at 50 m/s. The gates are at ticks 40, 80 and 120.
