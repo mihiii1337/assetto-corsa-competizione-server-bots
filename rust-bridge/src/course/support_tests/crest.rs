@@ -70,12 +70,7 @@ fn limit_the_longer_interval_to_the_measured_crest() {
             assert_eq!(result, (3, Some((CREST + 1) * 4)), "{circuit:?}");
         }
     }
-    for (start, duration, length) in [
-        (5259, 10, 6000.),
-        (5272, 10, 6000.),
-        (CREST, 12, 5700.),
-        (CREST, 10, 7100.),
-    ] {
+    for (start, duration, length) in [(5259, 10, 6000.), (5272, 10, 6000.), (CREST, 10, 7100.)] {
         assert_eq!(
             lap_at(
                 Circuit::MountPanorama,
@@ -91,7 +86,7 @@ fn limit_the_longer_interval_to_the_measured_crest() {
 
 #[test]
 fn reject_an_incomplete_descent_and_keep_the_first_low_sample() {
-    for case in 0..15 {
+    for case in 0..14 {
         let result = lap_at(
             Circuit::MountPanorama,
             CREST,
@@ -111,11 +106,40 @@ fn reject_an_incomplete_descent_and_keep_the_first_low_sample() {
                 // Only two consecutive samples have no load.
                 (10, 4..=8) => road.wheels[0].load = 100.,
                 (11, 0) | (12, 10) => *pos = None,
-                (13, 1..=9) => unload(road, 0),
-                (14, 6) => road.wheels[2].material.address = 0,
+                (13, 6) => road.wheels[2].material.address = 0,
                 _ => (),
             },
         );
         assert_eq!(result, (3, Some((CREST + 1) * 4)), "Case {case}");
     }
+}
+
+#[test]
+fn check_time_and_load_limits_separately() {
+    // Each rejection has one cause. All three intervals are shorter than 7 m.
+    let reject = (3, Some((CREST + 1) * 4));
+    let check = |ticks, first, last| {
+        lap_at(
+            Circuit::MountPanorama,
+            CREST,
+            ticks,
+            5700.,
+            |i, road, _, _| {
+                if (1..ticks).contains(&i) {
+                    unload(road, 0);
+                    if !(first..=last).contains(&i) {
+                        road.wheels[2].load = 100.;
+                    }
+                }
+            },
+        )
+    };
+    assert_eq!(check(12, 3, 10), reject, "120 ms");
+    assert_eq!(check(9, 1, 8), reject, "No sample with one loaded tyre");
+    assert_eq!(check(11, 1, 9), reject, "Nine samples without load");
+    assert_eq!(
+        check(11, 2, 9),
+        (1, None),
+        "110 ms with eight samples without load"
+    );
 }
