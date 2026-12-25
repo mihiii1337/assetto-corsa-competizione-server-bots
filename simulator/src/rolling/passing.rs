@@ -28,8 +28,39 @@ pub struct PassingField<'a> {
 
 impl<'a> PassingField<'a> {
     pub(crate) fn follow_grid_car(&mut self, front: usize, id: Option<u16>) {
+        self.field.groups.clear();
         if matches!(self.field.layout, super::GridLayout::Staggered) {
             self.field.lead = id.map(|id| super::lead::Lead::new(id, front));
+        }
+    }
+
+    pub(crate) fn follow_grid_order(&mut self, front: usize, order: &[Option<u16>]) {
+        if !matches!(self.field.layout, super::GridLayout::Staggered) {
+            return;
+        }
+        let predecessor = |slot: u8| {
+            slot.checked_sub(2)
+                .and_then(|i| order.get(usize::from(i)))
+                .copied()
+                .flatten()
+        };
+        self.follow_grid_car(front, predecessor(self.samples()[front].slot));
+        // The local list can contain several groups in any order. Only
+        // consecutive slots must follow the same external car.
+        let slots = self.field.motion.current();
+        let mut indices: Vec<_> = (0..slots.len()).collect();
+        indices.sort_unstable_by_key(|&i| slots[i].slot);
+        for group in indices
+            .chunk_by(|&a, &b| slots[a].slot + 1 == slots[b].slot)
+            .skip(1)
+        {
+            let i = group[0];
+            if let Some(id) = predecessor(slots[i].slot) {
+                self.field.groups.push(super::lead::Group {
+                    lead: super::lead::Lead::new(id, i),
+                    members: group.to_vec(),
+                });
+            }
         }
     }
 

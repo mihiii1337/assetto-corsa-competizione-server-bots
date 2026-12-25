@@ -1,4 +1,4 @@
-//! Keep the first local car behind its assigned predecessor when two
+//! Keep each local group behind its assigned predecessor when two
 //! controllers use different lines for the same staggered grid.
 use super::{Body, Lane, TrafficStep, STOP_GAP_M};
 use crate::{
@@ -9,6 +9,11 @@ use crate::{
 const HOLD_STEPS: u32 = 3 * HZ;
 const STALL_STEPS: u32 = 15 * HZ;
 const RESPONSE_S: f64 = 1.2;
+
+pub(super) struct Group {
+    pub(super) lead: Lead,
+    pub(super) members: Vec<usize>,
+}
 
 pub(super) struct Lead {
     id: u16,

@@ -297,6 +297,7 @@ pub struct RollingField {
     // Optional timing for controllers that share a one-lap formation.
     schedule: Option<schedule::Schedule>,
     lead: Option<lead::Lead>,
+    groups: Vec<lead::Group>,
     lanes: [Lane; 2],
     drivers: Vec<Driver>,
     commands: Vec<Controls>,
@@ -407,6 +408,7 @@ impl RollingField {
             circuit: None,
             schedule: None,
             lead: None,
+            groups: Vec::new(),
             lanes,
             drivers: Vec::with_capacity(slots.len()),
             commands: vec![Controls::default(); slots.len()],
@@ -635,9 +637,16 @@ impl RollingField {
         // advanced car sets the reference. A car that gets ahead slows
         // down. No car has to exceed the speed cap to recover its place.
         let mut pace = TARGET_KMH / 3.6;
+        // A later group can wait for another controller. Do not use
+        // its delay to pull the first group back into that traffic.
+        let next_group = self
+            .groups
+            .first()
+            .map(|g| self.positions[g.lead.front].row_m);
         let mut reference = self
             .positions
             .iter()
+            .filter(|pos| next_group.is_none_or(|row| pos.row_m < row))
             .map(|pos| self.station(pos) + pos.row_m)
             .fold(f64::INFINITY, f64::min);
         // The least advanced row sets the pace reference. Check the
@@ -734,6 +743,21 @@ impl RollingField {
             pos.bend_pass = crossing.bend_pass.filter(|_| crossing.brake);
         }
         let mut approach = pace;
+        // Keep each consecutive group together when its first car slows.
+        let mut references = [reference; crate::field::MAX_CARS];
+        for group in &self.groups {
+            let at = group
+                .members
+                .iter()
+                .map(|&i| {
+                    let pos = &self.positions[i];
+                    self.station(pos) + pos.row_m
+                })
+                .fold(reference, f64::min);
+            for &i in &group.members {
+                references[i] = at;
+            }
+        }
         let row = |i: usize| usize::from((self.motion.current()[i].slot - 1) / 2);
         let mut row_limits = [f64::INFINITY; crate::field::MAX_CARS.div_ceil(2)];
         for (i, (pos, car)) in self.positions.iter().zip(self.field.cars()).enumerate() {
@@ -751,7 +775,7 @@ impl RollingField {
                 row_limits[row(i)] = row_limits[row(i)].min(limit);
             }
             let lane = &self.lanes[pos.lane];
-            let ahead = (self.station(pos) + pos.row_m - reference - allowance).max(0.);
+            let ahead = (self.station(pos) + pos.row_m - references[i] - allowance).max(0.);
             reductions[i] = 3.0 * ahead;
             let progress = lane.distance(pos.s);
             let lane_speed = lane.formation_speed(progress);
@@ -813,6 +837,15 @@ impl RollingField {
             let cap = lead.limit(&self.lanes[pos.lane], pos.s, traffic, step);
             approach = approach.min(cap);
             pace = pace.min(cap);
+        }
+        for group in &mut self.groups {
+            let pos = &self.positions[group.lead.front];
+            let cap = group
+                .lead
+                .limit(&self.lanes[pos.lane], pos.s, traffic, step);
+            for &i in &group.members {
+                limits[i] = limits[i].min(cap);
+            }
         }
         // Keep the brake on at rest, including on a slope.
         if pace < 0.01 {

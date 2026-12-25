@@ -136,6 +136,13 @@ impl<'a> AssignedField<'a> {
         Ok(assigned)
     }
 
+    /// Set the server car IDs in order from the first slot to the last slot.
+    pub fn follow_grid_order(&mut self, order: &[Option<u16>]) {
+        if self.short_m.is_some() && !self.green {
+            self.field.follow_grid_order(self.front, order);
+        }
+    }
+
     /// Supply the server ID immediately before the first local slot.
     /// Only a short formation with a staggered grid uses this ID.
     pub fn follow_grid_car(&mut self, id: Option<u16>) {
@@ -665,6 +672,51 @@ mod tests {
             assert!((1.0..5.0).contains(&gap), "Step {tick}, gap {gap}");
         }
         assert!(local.cars()[0].station_m > start + 2.);
+    }
+
+    #[test]
+    fn follow_the_car_before_a_second_group_on_the_short_grid() {
+        let course = oval()
+            .with_short_green(0.)
+            .unwrap()
+            .with_staggered_short_grid();
+        let mut field = AssignedField::short_at(&course, &[5, 1, 4], 0, 150.).unwrap();
+        let pole = field.cars()[1].station_m;
+        // Replace the car before the second group. The temporary
+        // number in the motion report differs from the server ID.
+        field.follow_grid_order(&[101, 103, 102, 104, 105].map(Some));
+        field.follow_grid_order(&[101, 102, 103, 104, 105].map(Some));
+        field.await_green();
+        let mut other = crate::dynamics::Vehicle::default().body();
+        let [x, y] = field.cars()[2].motion.center;
+        other.center = [x - 1., y + 9.];
+        other.yaw = field.cars()[2].motion.yaw_rad;
+        let report = crate::rolling::EntryTurn {
+            server_id: 103,
+            ..Default::default()
+        };
+        for tick in 0..2 * HZ {
+            if tick % 12 == 0 {
+                field
+                    .step_with_relay_turns(Phase::Formation, &[other], &[901], &[], &[report])
+                    .unwrap();
+            } else {
+                field
+                    .step_with_projected_traffic(Phase::Formation, &[other], &[901])
+                    .unwrap();
+            }
+            for i in [0, 2] {
+                assert!(
+                    field.cars()[i].motion.speed_mps < 0.1,
+                    "tick {tick}, index {i}"
+                );
+            }
+        }
+        assert!(field.cars()[1].station_m > pole + 4.);
+        field.step(Phase::Green).unwrap();
+        for i in [0, 2] {
+            assert!(field.cars()[i].controls.throttle > 0.);
+        }
     }
 
     #[test]
