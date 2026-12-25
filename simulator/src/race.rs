@@ -40,6 +40,12 @@ pub const LIMIT: u64 = 240 * HZ as u64;
 pub const FRAME_TICKS: u64 = 16;
 const LINE_M: f64 = 100.;
 
+fn road_speed_mps([vx, vz]: [f64; 2], yaw: f64, grade: f64) -> f64 {
+    let (sin, cos) = yaw.sin_cos();
+    let vy = (vx * cos + vz * sin) * grade;
+    vx.hypot(vz).hypot(vy)
+}
+
 fn time_ms(tick: u64) -> u64 {
     // Each 2.5 ms tick is exact in f64 for the supported race lengths.
     // Use the same rule as the lap clock at a half millisecond.
@@ -191,10 +197,7 @@ impl<'a> Race<'a> {
                         Layout::Closed(course) => {
                             let station = self.field.station(i) - course.pole_m;
                             let (_, grade) = course.profile_at(station);
-                            let [vx, vz] = self.field.velocity_mps(i);
-                            let (sin, cos) = s.yaw_rad.sin_cos();
-                            let vy = (vx * cos + vz * sin) * grade;
-                            vx.hypot(vz).hypot(vy)
+                            road_speed_mps(self.field.velocity_mps(i), s.yaw_rad, grade)
                         }
                     } * 3.6;
                     self.approach_kmh[0] = self.approach_kmh[0].min(speed);

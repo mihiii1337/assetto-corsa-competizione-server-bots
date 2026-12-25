@@ -37,6 +37,7 @@ fn keep_the_speed_along_the_road_below_the_limit_on_a_rise_and_a_descent() {
                 let (sin, cos) = car.motion.yaw_rad.sin_cos();
                 let vy = (vx * cos + vz * sin) * car.grade;
                 let speed = 3.6 * vx.hypot(vz).hypot(vy);
+                assert_eq!(speed, car.road_speed_mps() * 3.6);
                 assert!(
                     speed <= 70.,
                     "{speed} km/h at {} m, grade {}",

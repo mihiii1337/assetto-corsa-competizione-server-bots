@@ -325,20 +325,13 @@ fn a_tall_first_gear_keeps_the_speed_limit_on_a_grade() {
         for _ in 0..8 * 400 {
             for car in field.step(Phase::Formation).unwrap() {
                 assert!(car.grade.abs() > 0.18);
-                assert!(road_kmh(car) <= 70.);
+                assert!(car.road_speed_mps() * 3.6 <= 70.);
             }
         }
         for car in field.cars() {
-            assert!(road_kmh(car) > 69.5);
+            assert!(car.road_speed_mps() * 3.6 > 69.5);
         }
     }
-}
-
-fn road_kmh(car: &AssignedCar) -> f64 {
-    let [vx, vz] = car.velocity_mps;
-    let (sin, cos) = car.motion.yaw_rad.sin_cos();
-    let vy = (vx * cos + vz * sin) * car.grade;
-    vx.hypot(vz).hypot(vy) * 3.6
 }
 
 #[test]
@@ -351,7 +344,8 @@ fn keep_the_speed_limit_during_an_upshift_on_a_descent() {
         let car = &field.step(Phase::Formation).unwrap()[0];
         assert!(car.grade < -0.19);
         shifted |= car.state.gear > 1;
-        assert!(road_kmh(car) <= 70., "{} km/h", road_kmh(car));
+        let kmh = car.road_speed_mps() * 3.6;
+        assert!(kmh <= 70., "{kmh} km/h");
     }
     assert!(shifted);
 }
