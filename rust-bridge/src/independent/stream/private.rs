@@ -160,14 +160,18 @@ impl PrivateSession {
             };
             if peers.iter().any(|p| p.plan != peer.plan) {
                 return Err(io::Error::other(
-                    "The server gave inconsistent start zones.",
+                    "The server gave inconsistent formation settings.",
                 ));
             }
             peers.push(peer);
             record.active = peers.len();
         }
         let plan = peers[0].plan;
-        let course = plan.apply(road).map_err(io::Error::other)?;
+        let course = if plan.short {
+            plan.apply(road).map_err(io::Error::other)?
+        } else {
+            road
+        };
         let origin = Instant::now();
         thread::scope(|scope| {
             let mut roster = Roster::new(scope, self, stop, changes, group, origin);
@@ -593,9 +597,13 @@ impl Run {
                     .iter()
                     .map(|p| json!({"number":p.car.number,"carId":p.car.car_id}))
                     .collect();
-                return Ok(Some(
-                    json!({"op":"race","epoch":epoch,"startMs":start,"grid":grid,"local":local,"schedule":frame,"formationM":peers[0].plan.formation_m}),
-                ));
+                let mut race = json!({"op":"race","epoch":epoch,"startMs":start,
+                    "grid":grid,"local":local,"schedule":frame});
+                // For a full lap, omit the distance. A null value is invalid.
+                if let Some(distance) = peers[0].plan.session_distance() {
+                    race["formationM"] = json!(distance);
+                }
+                return Ok(Some(race));
             }
             let cars: Vec<_> = peers
                 .iter()

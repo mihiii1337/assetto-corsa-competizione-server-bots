@@ -91,9 +91,16 @@ pub struct StartPlan {
     pub(super) staggered: bool,
     #[serde(skip)]
     pub(super) extra_lap_ms: f64,
+    #[serde(skip)]
+    pub(super) short: bool,
 }
 
 impl StartPlan {
+    /// The private session uses the full grid when the distance is absent.
+    pub(super) fn session_distance(self) -> Option<f64> {
+        self.short.then_some(self.formation_m)
+    }
+
     /// Apply the short grid and its signal together. Keep the full grid.
     pub fn apply(self, road: super::ClosedCourse) -> Result<super::ClosedCourse, String> {
         let course = road.with_short_green(self.short_green)?;
@@ -108,6 +115,11 @@ impl StartPlan {
     /// packets and the formation distance must use the same lap length.
     pub fn read(message: &[u8], expected_track: &str, lap_m: f64) -> Result<Self, String> {
         let (_, welcome) = Assignment::parse(message, expected_track)?;
+        let short = match welcome.fast_rolling_start {
+            0 => false,
+            1 => true,
+            _ => return Err("Check the formation length in the server settings.".into()),
+        };
         let [start, green, end] = welcome
             .zones
             .ok_or("Supply one event for the selected circuit.")?
@@ -164,12 +176,12 @@ impl StartPlan {
         }
         Ok(Self {
             short_green: green.rem_euclid(1.),
+            short,
             formation_m: distance,
             staggered,
-            // Procedure 0 can require passage through the middle of the
-            // circuit before the leader can trigger green. Extend only
-            // the wait for the message. Keep the same grid and pace.
-            extra_lap_ms: if welcome.formation_type == 0 {
+            // Allow time for a full lap. Keep the existing allowance for
+            // procedure 0 if the server sets the short formation flag.
+            extra_lap_ms: if !short || welcome.formation_type == 0 {
                 lap_m * 3600. / super::TARGET_KMH
             } else {
                 0.

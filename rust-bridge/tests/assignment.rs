@@ -144,6 +144,10 @@ fn reject_missing_ambiguous_or_unsupported_assignments() {
 }
 
 fn event(name: &str, zones: [f32; 3]) -> Vec<u8> {
+    formation_event(name, zones, 1)
+}
+
+fn formation_event(name: &str, zones: [f32; 3], short: u8) -> Vec<u8> {
     let mut bytes = welcome(&[spawn(1001, 3, 720, 35)]);
     let offset =
         bytes.len() - (2 + 1 + 7 + 23 + 10 + 48 + 4 + 68 + 1 + 2 + 6 + 6 + 1 + 6 + 4 + 4 + 3);
@@ -152,6 +156,7 @@ fn event(name: &str, zones: [f32; 3]) -> Vec<u8> {
         data.extend(u32::from(c).to_le_bytes());
     }
     let mut info = [0; 136];
+    bytes[offset - 102 + 51] = short;
     info[..3].copy_from_slice(&[1, 32, 3]);
     for (i, v) in zones.iter().enumerate() {
         info[3 + 4 * i..7 + 4 * i].copy_from_slice(&v.to_le_bytes());
@@ -159,6 +164,23 @@ fn event(name: &str, zones: [f32; 3]) -> Vec<u8> {
     data.extend(info);
     bytes.splice(offset..offset + 2, data);
     bytes
+}
+
+#[test]
+fn distinguish_formation_lengths_with_the_same_procedure_and_zones() {
+    use misano_bridge::independent::StartPlan;
+    let read = |flag, mode| {
+        let mut bytes = formation_event("indianapolis", [0.80, 0.91, 0.95], flag);
+        let procedure = bytes.len() - 3;
+        bytes[procedure] = mode;
+        StartPlan::read(&bytes, "indianapolis", 5400.)
+    };
+    for mode in [0, 3] {
+        assert_ne!(read(0, mode).unwrap(), read(1, mode).unwrap());
+        assert!(read(2, mode).is_err());
+    }
+    // Both procedures must allow time for one full lap.
+    assert_eq!(read(0, 0).unwrap(), read(0, 3).unwrap());
 }
 
 #[test]
