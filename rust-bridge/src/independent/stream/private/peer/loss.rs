@@ -212,6 +212,27 @@ fn keep_qualifying_with_one_heartbeat_and_two_timeouts() {
 }
 
 #[test]
+fn keep_the_report_interval_when_a_late_batch_stops_the_group() {
+    let mut delayed = false;
+    let mut record = Default::default();
+    let error = recorded(4, 1, &mut record, |_, row, _| {
+        if !delayed && row["phase"] == "open" {
+            delayed = true;
+            thread::sleep(Duration::from_millis(2150));
+        }
+        false
+    })
+    .unwrap_err();
+    assert!(delayed && error.to_string().contains("two seconds behind"));
+    let saved = serde_json::to_value(record).unwrap();
+    assert_eq!(saved["reason"], "simulation-delay");
+    assert_eq!(saved["heartbeatTimeouts"], 0);
+    let interval = &saved["lateBatch"];
+    assert!(interval["delayMs"].as_u64().unwrap() >= 2000);
+    assert!(interval["reportMs"].as_u64().unwrap() >= 2100);
+}
+
+#[test]
 fn stop_on_an_invalid_clock_or_an_empty_message() {
     for frame in [&[1, 0, 40][..], &[0, 0]] {
         let mut sent = false;
@@ -227,6 +248,7 @@ fn stop_on_an_invalid_clock_or_an_empty_message() {
         assert!(sent && !connection_lost(&err), "{err}");
         let end = serde_json::to_value(record).unwrap();
         assert_eq!(end["reason"], "worker-failure");
+        assert!(end.get("lateBatch").is_none());
         assert_eq!(end["phase"], "open");
         assert_eq!(end["session"], "practice");
     }
