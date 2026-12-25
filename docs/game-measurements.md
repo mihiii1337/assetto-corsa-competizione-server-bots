@@ -22,6 +22,19 @@ During a session, use the last 12 samples in `recentPhysicsClock`. Each sample c
 - `workerCpuMs` is the CPU time that Windows reports for the worker thread in this interval. A missing measurement gives `null`. This value does not include the CPU time of other threads.
 - `stageElapsedMs` gives elapsed times for control, network and grid updates, release and view updates, the simulation step, vehicle checks, timing and transmission. The `idle` time includes the wait for the next step. A stage can be absent. The totals exclude time between measurements.
 - `stagePeaksMs.physics` includes release and view updates. Use `stageElapsedMs.simulationStep` for the simulation step alone.
+- `stageWorkerCpuMs` gives the CPU time of the worker thread for each stage. If a counter is missing or decreases, the total for that stage is `null`. Windows can report zero CPU time for a short call. Use the totals for several intervals before you compare short calls.
+
+If `networkAndGrid` takes a long time, check `networkParts` in the same interval. Each entry gives the number of calls, the total elapsed time and the total worker CPU time. The `longest` entry gives the tick, elapsed time and worker CPU time for the same call. The two times are in milliseconds. A tick identifies the simulation step. The times for these parts are already in `networkAndGrid`. Do not add them to the stage totals.
+
+| Part | Operation |
+| --- | --- |
+| `sendLoss` | Prepare the update and remove connections after a transmission error. |
+| `peerPoll` | Get the local car list and check the connections for incoming data. |
+| `receiveLoss` | Remove connections after a reception error. |
+| `sessionTransition` | Check the session and apply the grid if necessary. |
+| `externalCars` | Get the current car list and update the cars from other controllers. |
+
+The worker checks these parts only when a network update is due. If all connections close, the last two parts can be absent. The counters do not give a count of lost connections.
 
 Check several intervals. The difference between elapsed time and worker CPU time alone does not identify the cause of a delay.
 
