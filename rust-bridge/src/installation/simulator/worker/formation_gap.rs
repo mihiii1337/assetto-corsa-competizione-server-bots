@@ -54,6 +54,12 @@ impl Motion {
     }
 }
 
+// A correction to the schedule can restore a formation mode after green.
+// Only a new grid can clear the record of the first green signal.
+fn before_green(mode: Option<u8>, green_seen: bool) -> bool {
+    !green_seen && matches!(mode, Some(5 | 6))
+}
+
 pub(super) fn update(
     w: &Simulator,
     peers: &Peers,
@@ -62,7 +68,7 @@ pub(super) fn update(
     was_active: bool,
 ) -> Result<bool> {
     let mut limits = [0f32; 25];
-    if w.formation.is_some_and(|f| matches!(f.mode, 5 | 6)) && traffic.active() {
+    if before_green(w.formation.map(|f| f.mode), w.green_seen) && traffic.active() {
         for p in peers.values() {
             if !(1..=24).contains(&p.id)
                 || p.grid.is_none()
@@ -97,6 +103,17 @@ pub(super) fn update(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn keep_the_limit_off_after_a_schedule_correction() {
+        for mode in [5, 6] {
+            assert!(before_green(Some(mode), false));
+            assert!(!before_green(Some(1), true));
+            assert!(!before_green(Some(mode), true));
+        }
+        assert!(!before_green(None, false));
+        assert!(!before_green(Some(1), false));
+    }
 
     fn car(x: f64, z: f64, vx: f64, vz: f64) -> Motion {
         Motion {
