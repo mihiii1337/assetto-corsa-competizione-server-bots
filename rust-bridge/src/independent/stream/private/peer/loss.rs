@@ -987,6 +987,7 @@ fn keep_fifteen_cars_until_the_result_in_extended_overtime() {
     let end = serde_json::to_value(record).unwrap();
     assert_eq!(end["reason"], "confirmed-finish");
     assert_eq!(end["initialFormationType"], 3);
+    assert_eq!(end["initialShortFormation"], true);
     assert_eq!(end["active"], 15);
     assert_eq!(end["phase"], "ended");
     assert_eq!(end["session"], "race");

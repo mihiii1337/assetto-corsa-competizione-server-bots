@@ -434,6 +434,7 @@ Find the local race number in `raceFormation.cars`. Use `displayNumberByRaceNumb
 | Field | Meaning |
 | --- | --- |
 | `welcomeType` | Start procedure in the server welcome for this connection. Zero is a procedure code. Check the formation length separately. |
+| `welcomeShortFormation` | Formation length in the same welcome. The value is `true` for a short formation, `false` for a full formation and `null` for an unknown flag. Check the actual positions separately. |
 | `assignedSlot` | Grid slot from the server that the driver holds in memory. |
 | `placedSlot` | Slot that the simulator used to place the car. The first slot is 1. This value does not track the position of a moving car. |
 | `greenMs` | Start signal time from a valid race schedule for this car. |

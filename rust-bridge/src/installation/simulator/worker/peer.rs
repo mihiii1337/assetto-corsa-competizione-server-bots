@@ -32,6 +32,7 @@ pub(super) struct Peer {
     pub pit: usize,
     pub grid: Option<usize>,
     welcome_type: u8,
+    welcome_length_flag: u8,
     pub models: BTreeMap<u16, u8>,
     pub incoming: BTreeMap<u16, [u8; 63]>,
     requested: BTreeMap<u16, Instant>,
@@ -105,6 +106,7 @@ impl Peer {
             display: own.number,
             grid: None,
             welcome_type: w.formation_type,
+            welcome_length_flag: w.fast_rolling_start,
             models: w.spawns.iter().map(|(&k, m)| (k, m.model)).collect(),
             incoming: BTreeMap::new(),
             requested: BTreeMap::new(),
@@ -147,8 +149,14 @@ impl Peer {
     pub(super) fn formation_report(&self, placed: Option<usize>, lap_start: Option<i64>) -> Value {
         let schedule = &self.session.schedule;
         let green = (self.session.valid != 0 && schedule.kind == 10).then_some(schedule.bounds[3]);
+        let short = match self.welcome_length_flag {
+            0 => Some(false),
+            1 => Some(true),
+            _ => None,
+        };
         json!({
             "welcomeType": self.welcome_type,
+            "welcomeShortFormation": short,
             "assignedSlot": self.grid,
             "placedSlot": placed,
             "greenMs": green,
@@ -414,6 +422,7 @@ fn local_pair() -> io::Result<(Peer, UdpSocket, TcpStream)> {
         pit: 1,
         grid: None,
         welcome_type: 0,
+        welcome_length_flag: 0,
         models: BTreeMap::new(),
         incoming: BTreeMap::new(),
         requested: BTreeMap::new(),
@@ -462,10 +471,12 @@ fn report_the_received_grid_separately_from_local_placement() -> io::Result<()> 
     peer.session.update(schedule);
     assert_eq!(
         peer.formation_report(None, Some(900)),
-        json!({"welcomeType":0,"assignedSlot":null,"placedSlot":null,
+        json!({"welcomeType":0,"welcomeShortFormation":false,"assignedSlot":null,"placedSlot":null,
                "greenMs":null,"lapStartMs":null,"firstRaceLap":null,
                "serverOrder":{"latest":null,"beforeGreen":null}})
     );
+    peer.welcome_length_flag = 1;
+    assert_eq!(peer.formation_report(None, None)["welcomeShortFormation"], true);
     peer.welcome_type = 3;
     // The local car is second on the server grid and first in the pit lane.
     let [a, b] = peer.car.to_le_bytes();
@@ -478,7 +489,7 @@ fn report_the_received_grid_separately_from_local_placement() -> io::Result<()> 
     peer.session.update(schedule);
     assert_eq!(
         peer.formation_report(Some(4), None),
-        json!({"welcomeType":3,"assignedSlot":2,"placedSlot":4,
+        json!({"welcomeType":3,"welcomeShortFormation":true,"assignedSlot":2,"placedSlot":4,
                "greenMs":null,"lapStartMs":null,"firstRaceLap":null,
                "serverOrder":{"latest":null,"beforeGreen":null}})
     );
@@ -486,7 +497,7 @@ fn report_the_received_grid_separately_from_local_placement() -> io::Result<()> 
     peer.session.update(schedule);
     assert_eq!(
         peer.formation_report(Some(2), Some(950)),
-        json!({"welcomeType":3,"assignedSlot":2,"placedSlot":2,
+        json!({"welcomeType":3,"welcomeShortFormation":true,"assignedSlot":2,"placedSlot":2,
                "greenMs":1000.0,"lapStartMs":950,"firstRaceLap":null,
                "serverOrder":{"latest":null,"beforeGreen":null}})
     );
@@ -496,6 +507,12 @@ fn report_the_received_grid_separately_from_local_placement() -> io::Result<()> 
     let report = peer.formation_report(None, None);
     assert_eq!(report["assignedSlot"], Value::Null);
     assert_eq!(report["greenMs"], Value::Null);
+    assert_eq!(report["welcomeShortFormation"], true);
+    peer.welcome_length_flag = 2;
+    assert_eq!(
+        peer.formation_report(None, None).get("welcomeShortFormation"),
+        Some(&Value::Null)
+    );
     Ok(())
 }
 
