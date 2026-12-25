@@ -1,6 +1,7 @@
 //! Two-column formation on a flat reference line. Only the caller can
 //! give the green signal. The field keeps the same vehicles throughout.
 mod crossing;
+mod lead;
 mod passing;
 mod schedule;
 mod side;
@@ -260,6 +261,7 @@ pub struct RollingField {
     circuit: Option<Circuit>,
     // Optional timing for controllers that share a one-lap formation.
     schedule: Option<schedule::Schedule>,
+    lead: Option<lead::Lead>,
     lanes: [Lane; 2],
     drivers: Vec<Driver>,
     commands: Vec<Controls>,
@@ -353,6 +355,7 @@ impl RollingField {
             relay_sources: Vec::new(),
             circuit: None,
             schedule: None,
+            lead: None,
             lanes,
             drivers: Vec::with_capacity(slots.len()),
             commands: vec![Controls::default(); slots.len()],
@@ -717,6 +720,12 @@ impl RollingField {
         if let Some(plan) = &self.schedule {
             approach = approach.min(plan.approach(reference, self.samples()[0].tick));
             pace = pace.min(approach);
+        }
+        if let Some(lead) = &mut self.lead {
+            let pos = &self.positions[lead.front];
+            let cap = lead.limit(&self.lanes[pos.lane], pos.s, traffic, step);
+            approach = approach.min(cap);
+            pace = pace.min(cap);
         }
         // Keep the brake on at rest, including on a slope.
         if pace < 0.01 {

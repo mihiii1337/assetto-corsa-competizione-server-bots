@@ -16,6 +16,10 @@ The server controls the start. The app waits up to five minutes for the green si
 
 The server sends the formation length separately from the start procedure. A short formation uses the approach to the green zone. A full formation uses the circuit grid. The server assigns the slots in both cases. The calculated positions can differ from the painted grid boxes.
 
+On the short staggered grid at Austin, the Native Engine uses the server ID of the car immediately ahead of the first local car. It uses the position and speed of that car to limit the speed of the local group before green.
+
+If reports stop, the simulator keeps the limit for up to 3 seconds after its last sample of that car. After 100 ms, it also limits the group to the last speed of that car. If the car ahead stays at rest for 15 seconds, the group can proceed when the lane is clear. The green signal removes this limit.
+
 For both lengths, the server must supply the formation marker and the two green zone limits in the correct order. Only a short formation requires space for the front row in the approach zone. The `--start-plan` command always checks the short approach, even if the server selects a full formation.
 
 For a full formation or start type 0, the app adds the time for one lap at 70 km/h to the limit. It adds this time only once. The total limit is one hour from grid entry. This allowance does not change the speed or the start positions.

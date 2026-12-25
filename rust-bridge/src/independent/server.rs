@@ -14,11 +14,14 @@ pub(super) struct ServerRace {
     extended: bool,
 }
 
-fn entries(frame: &[u8], local: &[LocalCar]) -> Result<Vec<Entry>, String> {
+fn entries(frame: &[u8], local: &[LocalCar]) -> Result<(Vec<Entry>, Option<u16>), String> {
     let bytes = frame.strip_prefix(&[0x3f]).ok_or("Expected a race grid.")?;
     let rows = grid(bytes).map_err(|_| "Invalid race grid.")?;
     let order: Vec<_> = rows.iter().map(|row| Some(row.car_id)).collect();
-    assigned_entries(&order, local)
+    let cars = assigned_entries(&order, local)?;
+    let front = cars.iter().map(|car| car.slot).min().unwrap();
+    let preceding = front.checked_sub(2).and_then(|i| order[usize::from(i)]);
+    Ok((cars, preceding))
 }
 
 const GREEN: u8 = 1 << 3;
@@ -238,11 +241,12 @@ impl<'a> Worker<'a> {
         if epoch == 0 {
             return Err("Use a positive epoch.".into());
         }
-        let cars = entries(grid, &local)?;
+        let (cars, preceding) = entries(grid, &local)?;
         let (clock, intervals) = read_clock(schedule, start_ms, formation_m, None)?;
         let closing = limits(clock, start_ms)?;
         let mut worker = Self::build(course, cars, epoch, start_ms, phases(clock), formation_m)?;
         worker.field.enable_formation_timing()?;
+        worker.field.follow_grid_car(preceding);
         worker.session.confirm_timing(clock, closing);
         worker.server = Some(ServerRace {
             local,
@@ -327,7 +331,10 @@ impl<'a> Worker<'a> {
     /// Keep the same local cars in the new order. Only valid before release.
     pub fn regrid(&mut self, epoch: u64, grid: &[u8]) -> Result<(), String> {
         let race = self.server.as_ref().ok_or("Start a server race first.")?;
-        self.replace_grid(epoch, entries(grid, &race.local)?)
+        let (cars, preceding) = entries(grid, &race.local)?;
+        self.replace_grid(epoch, cars)?;
+        self.field.follow_grid_car(preceding);
+        Ok(())
     }
 
     /// Add a formation marker or green. Never rewind or reset a moving car.
@@ -365,6 +372,37 @@ impl<'a> Worker<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn select_the_car_before_the_first_local_slot_in_each_grid() {
+        let grid = |order: [u16; 4]| {
+            let mut data = vec![63, 4];
+            for id in order {
+                data.extend(id.to_le_bytes());
+                data.extend([0; 6]);
+            }
+            data
+        };
+        let local = [
+            LocalCar {
+                car_id: 901,
+                number: 4,
+            },
+            LocalCar {
+                car_id: 75,
+                number: 1,
+            },
+        ];
+        let (cars, first) = entries(&grid([101, 75, 201, 901]), &local).unwrap();
+        assert_eq!([cars[0].slot, cars[1].slot], [4, 2]);
+        assert_eq!(first, Some(101));
+        assert_eq!(
+            entries(&grid([101, 201, 901, 75]), &local).unwrap().1,
+            Some(201)
+        );
+        assert_eq!(entries(&grid([75, 201, 101, 901]), &local).unwrap().1, None);
+        assert!(entries(&grid([101, 201, 101, 901]), &local).is_err());
+    }
 
     #[test]
     fn a_server_race_can_end_at_the_flag() {
