@@ -1,5 +1,5 @@
 //! Keep the first observation for the final lap verdict.
-use crate::clock::{Clock, Crossing, LapIssue, LimitSample, MissingSurface};
+use crate::clock::{Clock, Crossing, LapIssue, LimitInterval, LimitSample, MissingSurface};
 use crate::course::Course;
 
 #[derive(Clone, Copy)]
@@ -21,7 +21,53 @@ impl Detail {
     }
 }
 
-type Reading = (u64, Detail);
+#[derive(Clone, Copy)]
+struct Reading {
+    tick: u64,
+    detail: Detail,
+    interval: Option<LimitInterval>,
+}
+
+impl Reading {
+    fn new(tick: u64, detail: Detail) -> Self {
+        let interval = match detail {
+            Detail::Limit(_, Some(s)) | Detail::LowLoad(s) => Some(LimitInterval {
+                samples: 1,
+                min_margin_m: s.left_margin_m.min(s.right_margin_m),
+                min_loaded_tyres: s.loaded_tyres,
+                min_road_tyres: s.road_tyres,
+                all_off_road_samples: u32::from(s.loaded_tyres == 4 && s.road_tyres == 0),
+            }),
+            _ => None,
+        };
+        Self {
+            tick,
+            detail,
+            interval,
+        }
+    }
+
+    fn extend(&mut self, next: &Self) {
+        let (Some(span), Some(sample)) = (&mut self.interval, next.interval) else {
+            return;
+        };
+        // The race clock samples every fourth physics step. A gap, another
+        // check or an incomplete reading ends the interval permanently.
+        if next.tick.checked_sub(self.tick) != Some(u64::from(span.samples) * 4) {
+            return;
+        }
+        match (self.detail, next.detail) {
+            (Detail::Limit(a, _), Detail::Limit(b, _)) if a == b => {}
+            (Detail::LowLoad(_), Detail::LowLoad(_)) => {}
+            _ => return,
+        }
+        span.samples += 1;
+        span.min_margin_m = span.min_margin_m.min(sample.min_margin_m);
+        span.min_loaded_tyres = span.min_loaded_tyres.min(sample.min_loaded_tyres);
+        span.min_road_tyres = span.min_road_tyres.min(sample.min_road_tyres);
+        span.all_off_road_samples += sample.all_off_road_samples;
+    }
+}
 
 #[derive(Default)]
 pub(super) struct History {
@@ -40,11 +86,19 @@ impl History {
         pending_load_tick: Option<u64>,
         events: &[Crossing],
     ) {
-        let current = detail.map(|d| (tick, d));
+        let current = detail.map(|d| Reading::new(tick, d));
+        if let Some(next) = &current {
+            for reading in [&mut self.active, &mut self.deferred, &mut self.previous]
+                .into_iter()
+                .flatten()
+            {
+                reading.extend(next);
+            }
+        }
         // A crossing can use the same sample for both laps. Match the clock's
         // exact tick before we replace either of the old readings.
         let readings = [self.active, self.deferred, self.previous, current];
-        let find = |tick| readings.into_iter().flatten().find(|r| r.0 == tick);
+        let find = |tick| readings.into_iter().flatten().find(|r| r.tick == tick);
         for &event in events.iter().filter(|event| event.sector == 2) {
             self.finished = clock.lap_issue(event).and_then(|issue| find(issue.tick));
         }
@@ -55,17 +109,19 @@ impl History {
     }
 
     pub(super) fn describe(&self, mut issue: LapIssue) -> LapIssue {
-        if let Some((_, detail)) = self.finished.filter(|(tick, _)| *tick == issue.tick) {
-            match (issue.reason, detail) {
+        if let Some(record) = self.finished.filter(|r| r.tick == issue.tick) {
+            match (issue.reason, record.detail) {
                 ("Track limits", Detail::Limit(reason, sample)) => {
                     issue.limit_check = Some(reason);
                     issue.limit_sample = sample;
+                    issue.limit_interval = record.interval;
                 }
                 ("Missing evidence", Detail::Missing(surface)) => {
                     issue.missing_surface = Some(surface)
                 }
                 ("Fewer than two loaded tyres", Detail::LowLoad(sample)) => {
-                    issue.low_load = Some(sample)
+                    issue.low_load = Some(sample);
+                    issue.limit_interval = record.interval;
                 }
                 _ => {}
             }
@@ -239,7 +295,7 @@ fn match_deferred_contacts_across_a_reset_and_two_finishes() {
             assert!(support.first_reset.is_some() && clock.lap_start().is_none());
         }
         if i == 491 {
-            assert_eq!(log.active.unwrap().0, 490 * 4);
+            assert_eq!(log.active.unwrap().tick, 490 * 4);
         }
         for &event in out[..n].iter().filter(|event| event.sector == 2) {
             let tick = clock.lap_issue(event).map(|issue| {
@@ -290,6 +346,10 @@ fn keep_the_first_low_load_only_if_it_determines_the_result() {
             let result = clock.lap_issue(event).map(|issue| {
                 let record = serde_json::to_value(log.describe(issue)).unwrap();
                 assert_eq!(record["reason"], "Fewer than two loaded tyres");
+                let span = &record["limitInterval"];
+                assert_eq!(span["samples"], if issue.tick == 330 * 4 { 7 } else { 2 });
+                assert_eq!(span["minLoadedTyres"], 0);
+                assert_eq!(span["allOffRoadSamples"], 0);
                 assert!(record.get("limitSample").is_none());
                 assert!(record.get("missingSurface").is_none());
                 (issue.tick, record["lowLoad"]["tyreStates"].clone())
@@ -314,9 +374,85 @@ fn keep_the_first_low_load_only_if_it_determines_the_result() {
 }
 
 #[test]
+fn end_the_interval_at_a_change_of_check_or_a_gap() {
+    use crate::clock::TyreState::{OffRoad, Road};
+    let sample = LimitSample {
+        left_margin_m: -0.05,
+        right_margin_m: 6.,
+        loaded_tyres: 4,
+        road_tyres: 4,
+        tyre_states: [Road; 4],
+    };
+    let width = Detail::Limit("width", Some(sample));
+    let mut log = Reading::new(100, width);
+    let next = LimitSample {
+        left_margin_m: -0.25,
+        road_tyres: 0,
+        tyre_states: [OffRoad; 4],
+        ..sample
+    };
+    log.extend(&Reading::new(104, Detail::Limit("width", Some(next))));
+    let span = log.interval.unwrap();
+    assert_eq!(span.samples, 2);
+    assert_eq!(span.min_margin_m, -0.25);
+    assert_eq!(span.min_road_tyres, 0);
+    assert_eq!(span.all_off_road_samples, 1);
+    for end in [
+        Reading::new(108, Detail::Limit("width", None)),
+        Reading::new(108, Detail::Limit("road", Some(next))),
+        Reading::new(112, width),
+    ] {
+        let mut copy = log;
+        copy.extend(&end);
+        copy.extend(&Reading::new(116, width));
+        assert_eq!(copy.interval.unwrap().samples, 2);
+    }
+}
+
+#[test]
+fn keep_the_first_interval_when_the_car_goes_wide_again() {
+    use crate::clock::{bridge_clock_observe, Sample, TyreState::Road};
+    let mut clock = Clock::new([0.25, 0.5, 0.75], 80.).unwrap();
+    let mut log = History::default();
+    let mut reports = Vec::new();
+    for i in 0..=440 {
+        let outside = matches!(i, 178..=193 | 201..=230 | 280..=282);
+        let sample = Sample {
+            serial: i * 4,
+            time: i as f64 * 10.,
+            position: (i % 160) as f64 / 160.,
+            reason: if outside { 4 } else { 1 },
+            ..Sample::default()
+        };
+        let detail = outside.then_some(Detail::Limit(
+            "width",
+            Some(LimitSample {
+                left_margin_m: -0.01,
+                right_margin_m: 6.,
+                loaded_tyres: 4,
+                road_tyres: 4,
+                tyre_states: [Road; 4],
+            }),
+        ));
+        let mut out = [Crossing::default(); 3];
+        let n = unsafe { bridge_clock_observe(&mut clock, &sample, &mut out) };
+        log.record(&clock, sample.serial, detail, None, &out[..n as usize]);
+        for &event in &out[..n as usize] {
+            if let Some(issue) = clock.lap_issue(event) {
+                reports.push((
+                    issue.tick,
+                    log.describe(issue).limit_interval.unwrap().samples,
+                ));
+            }
+        }
+    }
+    assert_eq!(reports, [(178 * 4, 16), (280 * 4, 3)]);
+}
+
+#[test]
 fn omit_the_detail_when_the_step_or_reason_does_not_match() {
     let log = History {
-        finished: Some((
+        finished: Some(Reading::new(
             400,
             Detail::Limit(
                 "width",
@@ -339,6 +475,7 @@ fn omit_the_detail_when_the_step_or_reason_does_not_match() {
             limit_sample: None,
             missing_surface: None,
             low_load: None,
+            limit_interval: None,
             track_fraction: 0.25,
             gap_ms: None,
         };
@@ -346,5 +483,6 @@ fn omit_the_detail_when_the_step_or_reason_does_not_match() {
         assert_eq!(record["reason"], reason);
         assert!(record.get("limitCheck").is_none());
         assert!(record.get("limitSample").is_none());
+        assert!(record.get("limitInterval").is_none());
     }
 }

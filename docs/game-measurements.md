@@ -333,6 +333,21 @@ For example, a report can show four loaded tyres, three tyres on the road and on
 
 For a lap with the reason `Fewer than two loaded tyres`, check `lastMeasuredLap.issue.lowLoad`. This optional record gives the distances and the tyre counts at the first sample that determined the result. If the timing system accepts a short loss of load, that loss does not give a lap issue.
 
+### Check how long the condition continued
+
+In the driver list, put the pointer on the lap reason. **First failed check** shows one sample. **First interval** shows consecutive samples with the same failure, starting at that sample. A different failure, a good sample, a gap or missing contact data ends the interval. The report stops at the finish. A later failure on the same lap does not extend the interval.
+
+Use `lastMeasuredLap.issue.limitInterval` in the status file or `First failed interval` in the offline race and qualifying logs.
+
+- `samples` is the number of observations at 10 ms intervals. For 16 samples, the time between the first and last samples is 150 ms. One sample gives no duration.
+- `minLoadedTyres` and `minRoadTyres` are the lowest counts of loaded tyres and loaded tyres on the road. These counts can occur at different times.
+- `minMarginM` is the smallest distance to either side limit in metres. A negative value gives the maximum distance beyond a limit.
+- `allOffRoadSamples` counts only observations with all four tyres loaded and all four off the road.
+
+The report gives no information about movement between samples. It does not change the lap result.
+
+### Check a short loss of load
+
 The usual limits for a short loss of load are 60 ms and 4 m. At the Mount Panorama crest only, the Game Engine can accept an interval of up to 110 ms and 7 m. Both limits include the samples at the start and the end. These limits come from local measurements. They do not specify the rules of a race server.
 
 For the longer interval, check all these conditions.

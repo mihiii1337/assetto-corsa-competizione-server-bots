@@ -24,6 +24,34 @@ use super::super::lap_sample_due;
 const FIELD: usize = 24;
 type Position = [f64; 3];
 
+fn report_contact(car: impl std::fmt::Display, issue: &crate::clock::LapIssue) {
+    let step = issue.tick;
+    if let Some(sample) = issue.limit_sample {
+        eprintln!(
+            "First limit sample for car {car} at step {step}: {}",
+            serde_json::to_string(&sample).unwrap()
+        );
+    }
+    if let Some(sample) = issue.missing_surface {
+        eprintln!(
+            "Missing surface for car {car} at step {step}: {}",
+            serde_json::to_string(&sample).unwrap()
+        );
+    }
+    if let Some(sample) = issue.low_load {
+        eprintln!(
+            "Low load for car {car} at step {step}: {}",
+            serde_json::to_string(&sample).unwrap()
+        );
+    }
+    if let Some(span) = issue.limit_interval {
+        eprintln!(
+            "First failed interval for car {car} at step {step}: {}",
+            serde_json::to_string(&span).unwrap()
+        );
+    }
+}
+
 // Allow for an out lap and a timed lap.
 // The grid can be beyond the timing line when the cars get the green signal.
 #[derive(Debug, PartialEq, Eq)]
