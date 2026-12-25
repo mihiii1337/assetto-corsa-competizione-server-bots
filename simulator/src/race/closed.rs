@@ -298,7 +298,7 @@ impl ClosedCourse {
         Ok(self)
     }
 
-    /// Use 14 m between rows. Place each even slot 3 m behind its partner.
+    /// Use 14 m between rows. Place each even slot 4.5 m behind its partner.
     /// This setting applies only to a short formation.
     pub fn with_staggered_short_grid(mut self) -> Self {
         self.short_grid = GridLayout::Staggered;
