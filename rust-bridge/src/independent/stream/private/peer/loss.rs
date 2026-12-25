@@ -597,19 +597,23 @@ fn live_table(leader: u16, local: u16) -> Vec<u8> {
 #[test]
 fn keep_tables_between_grid_and_race_clock() {
     let grid = [63, 1, 172, 0, 1, 0, 0, 0, 0, 2];
-    for reset in [
-        None,
-        Some(vec![0x40]),
-        Some(vec![0x3e, 0]),
-        Some(vec![63, 0]),
-        Some(clock_frame(4)),
+    let mut other = race_clock(0);
+    other[1] = 9;
+    for (intermediate, keep) in [
+        (None, true),
+        (Some(race_clock(0)), true),
+        (Some(other), false),
+        (Some(vec![0x40]), false),
+        (Some(vec![0x3e, 0]), false),
+        (Some(vec![63, 0]), false),
+        (Some(clock_frame(4)), false),
     ] {
         let (peer, mut server) = car(2, 4);
         send_frame(&mut server, &live_table(1, 0));
         send_frame(&mut server, &grid);
         send_frame(&mut server, &live_table(1, 0));
         send_frame(&mut server, &live_table(0, 0));
-        if let Some(frame) = &reset {
+        if let Some(frame) = &intermediate {
             send_frame(&mut server, frame);
         }
         let clock = race_clock(2);
@@ -621,7 +625,7 @@ fn keep_tables_between_grid_and_race_clock() {
             }
         }
         let tables = &peer.start_tables;
-        if reset.is_some() {
+        if !keep {
             assert!(tables.first.get().is_none() && tables.gap.get().is_none());
         } else {
             let first = tables.first.get().unwrap();

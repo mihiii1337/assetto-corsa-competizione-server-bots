@@ -16,6 +16,7 @@ struct Standing {
 
 #[derive(Default)]
 struct GridSamples {
+    index: Option<u8>,
     latest: Option<Standing>,
     first_deficit: Option<Standing>,
 }
@@ -68,15 +69,23 @@ impl History {
     // The first table can arrive before the server supplies a green time.
     // Drop an old sample if a revised schedule puts it at or after green.
     pub(super) fn schedule(&mut self, session: &Session, new_epoch: bool) {
-        let pending = self.pending.take();
+        let clock = session.schedule;
+        let pending = self.pending.take().filter(|early| {
+            clock.kind == 10 && early.index.is_none_or(|index| index == clock.index)
+        });
         if new_epoch {
             *self = Self::default();
         }
         self.active =
             session.finished == 0 && session.schedule.kind == 10 && session.schedule.present != 0;
-        if let Some(early) = pending.filter(|_| self.active) {
-            self.latest = early.latest;
-            self.first_deficit = early.first_deficit;
+        if let Some(mut early) = pending {
+            if self.active {
+                self.latest = early.latest;
+                self.first_deficit = early.first_deficit;
+            } else if clock.present == 0 {
+                early.index = Some(clock.index);
+                self.pending = Some(early);
+            }
         }
         self.update_green(session);
     }

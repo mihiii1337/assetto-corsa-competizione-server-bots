@@ -234,6 +234,8 @@ The worker keeps the earliest receipt across the group. The two tables can come 
 
 The server can send the grid and the first race table before the race clock. If the grid includes the local car, the worker keeps the receipt times until the clock confirms the race. A replacement grid, a result message, a reset or a clock for another session cancels these pending times.
 
+A race clock without times identifies the session. The worker waits for a clock with times and the same session index before it uses the observations.
+
 Compare `firstOneLapGapMs` with `greenMs` only if both values are available. A lower value indicates receipt before green. Receipt times have a resolution of 1 ms. Treat a difference of less than 1 ms as uncertain. The record does not show the time of transmission or the game display. It does not change the grid or add a lap.
 
 `heartbeatTimeouts` counts timeouts after a car receives its first UDP heartbeat. If a car receives no initial heartbeat, the worker reports a startup error. This error does not increase the count. A timeout cannot identify where the signal was lost.

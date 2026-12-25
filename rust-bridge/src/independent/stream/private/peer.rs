@@ -173,6 +173,7 @@ impl StartTables {
 // Hold only the two receipt times until the clock supplies the race index.
 #[derive(Default)]
 struct GridReceipts {
+    index: Option<u8>,
     first: Option<Instant>,
     gap: Option<Instant>,
 }
@@ -223,11 +224,18 @@ fn read_frames(
                 }
                 match packet[0] {
                     0x28 => {
-                        race = Schedule::decode(&packet)
-                            .filter(|s| s.kind == 10 && s.present != 0)
-                            .map(|s| s.index);
-                        if let (Some(index), Some(early)) = (race, pending.take()) {
-                            early.confirm(index, &tables);
+                        let clock = Schedule::decode(&packet).filter(|s| s.kind == 10);
+                        race = clock.filter(|s| s.present != 0).map(|s| s.index);
+                        if let (Some(s), Some(mut early)) = (clock, pending.take()) {
+                            // A clock with no times announces the next session index.
+                            if early.index.is_none_or(|index| index == s.index) {
+                                if s.present == 0 {
+                                    early.index = Some(s.index);
+                                    pending = Some(early);
+                                } else {
+                                    early.confirm(s.index, &tables);
+                                }
+                            }
                         }
                     }
                     0x36 => {
