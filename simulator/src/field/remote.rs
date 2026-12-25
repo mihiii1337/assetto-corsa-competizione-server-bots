@@ -1,7 +1,10 @@
 //! An observed car has its own controller. Resolve the local share of the
 //! impact against a copy. Do not change the report or send a force to the peer.
-use super::{overlap_possible, Body, RoadSamples};
-use crate::{contact::Constraint, dynamics::HZ};
+use super::{overlap_possible, Body, RoadSamples, MAX_CARS};
+use crate::{
+    contact::Constraint,
+    dynamics::{Vehicle, HZ},
+};
 
 #[cfg(test)]
 mod tests;
@@ -73,7 +76,25 @@ impl Contacts {
         self.tracks
             .retain(|t| reports.iter().any(|r| r.id == t.report.id));
         let mut changed = 0;
-        for (&pose, &report) in traffic.iter().zip(reports) {
+        if reports.is_empty() {
+            return Ok(0);
+        }
+        // Fix the order before the first impulse changes a local velocity.
+        let mut indices: [usize; MAX_CARS] = std::array::from_fn(|i| i);
+        let order = &mut indices[..reports.len()];
+        order.sort_unstable_by(|&i, &j| {
+            let (a, b) = (&traffic[i], &traffic[j]);
+            a.center[0]
+                .total_cmp(&b.center[0])
+                .then_with(|| a.center[1].total_cmp(&b.center[1]))
+                .then_with(|| a.yaw.total_cmp(&b.yaw))
+                .then_with(|| a.velocity[0].total_cmp(&b.velocity[0]))
+                .then_with(|| a.velocity[1].total_cmp(&b.velocity[1]))
+                .then_with(|| a.yaw_rate.total_cmp(&b.yaw_rate))
+                .then_with(|| reports[i].id.cmp(&reports[j].id))
+        });
+        for &j in order.iter() {
+            let (pose, report) = (traffic[j], reports[j]);
             if !(0.0..=0.1).contains(&report.age_s) || !report.height_m.is_finite() {
                 self.tracks.retain(|t| t.report.id != report.id);
                 continue;
@@ -126,5 +147,25 @@ impl Contacts {
             }
         }
         Ok(changed)
+    }
+}
+
+// The clock accepts at most 120 m/s. Leave a margin for the next free
+// step. Limit the total correction from the last published centre, including
+// normal travel and all contacts. The next step can remove residual overlap.
+pub(super) fn limit_motion(previous: &Vehicle, body: &mut Body) {
+    const SPEED: f64 = 119.9;
+    let origin = previous.body().center;
+    let dx = body.center[0] - origin[0];
+    let dy = body.center[1] - origin[1];
+    let distance = dx.hypot(dy);
+    let step = SPEED / f64::from(HZ);
+    if distance > step {
+        let k = step / distance;
+        body.center = [origin[0] + k * dx, origin[1] + k * dy];
+    }
+    let speed = body.velocity[0].hypot(body.velocity[1]);
+    if speed > SPEED {
+        body.velocity = body.velocity.map(|v| v * (SPEED / speed));
     }
 }

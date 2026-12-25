@@ -1260,9 +1260,17 @@ impl Driver {
         })
     }
 
-    fn measure(&mut self, car: &Vehicle) -> Result<(), String> {
+    // A contact can interrupt a lane change. Resume the original lane at
+    // the current station without moving the vehicle or changing its lap.
+    pub(crate) fn resume_lane(&mut self, line: &CircuitLine, station: f64) {
+        self.route = Arc::clone(&line.0);
+        self.progress = station;
+        self.source = TrafficSource::ObservedDrive;
+    }
+
+    fn measure(&mut self, car: &Vehicle, recovering: bool) -> Result<(), String> {
         let (progress, error) = project(&self.route.path, car.state(), self.progress);
-        if !error.is_finite() || error > 2. {
+        if !error.is_finite() || (!recovering && error > 2.) {
             return Err("car is more than 2 m from the route".into());
         }
         self.progress = progress;
@@ -1393,6 +1401,18 @@ impl Driver {
         pace_mps: f64,
         observed: &[Body],
     ) -> Result<Controls, String> {
+        self.drive(cars, index, release, pace_mps, observed, false)
+    }
+
+    pub(crate) fn drive(
+        &mut self,
+        cars: &[Vehicle],
+        index: usize,
+        release: bool,
+        pace_mps: f64,
+        observed: &[Body],
+        recovering: bool,
+    ) -> Result<Controls, String> {
         let car = cars.get(index).ok_or("invalid driver index")?;
         let state = car.state();
         let traffic = || {
@@ -1419,7 +1439,12 @@ impl Driver {
                 return Ok(HOLD);
             }
         }
-        self.measure(car)?;
+        self.measure(car, recovering)?;
+        let pace_mps = if recovering && self.error > 1. {
+            pace_mps.min(12.)
+        } else {
+            pace_mps
+        };
         let path = &self.route.path;
         if self.progress >= self.route.length_m() {
             return Ok(HOLD);

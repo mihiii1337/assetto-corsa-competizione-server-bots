@@ -523,9 +523,14 @@ impl RollingField {
                 for (i, driver) in self.drivers.iter_mut().enumerate() {
                     let cars = self.field.cars();
                     self.commands[i] = match &passing {
-                        Some(plan) => {
-                            driver.controls_with_traffic(cars, i, false, plan.speed(i), traffic)?
-                        }
+                        Some(plan) => driver.drive(
+                            cars,
+                            i,
+                            false,
+                            plan.speed(i),
+                            traffic,
+                            self.field.recovering & (1 << i) != 0,
+                        )?,
                         None => driver.controls(cars, i, false)?,
                     };
                     if driver.remaining_m() < 0.5 {
@@ -539,11 +544,9 @@ impl RollingField {
             TrafficStep::Racing(reports) if elevation.is_some() => (traffic, reports),
             _ => (&[][..], &[][..]),
         };
-        if !self
-            .field
-            .step_with_launch(&self.commands, &road, timed, remote)?
-            .is_empty()
-        {
+        self.field
+            .step_with_launch(&self.commands, &road, timed, remote)?;
+        if self.field.unexpected_contact() {
             return Err("contact during the rolling start".into());
         }
         if phase == Phase::Formation {
@@ -571,7 +574,7 @@ impl RollingField {
             .ok_or("tick overflow")?;
         self.motion.record(tick, self.field.cars())?;
         if let Some(plan) = passing {
-            plan.check_road(self.samples())?;
+            plan.check_road(self)?;
         }
         self.phase = phase;
         Ok(())

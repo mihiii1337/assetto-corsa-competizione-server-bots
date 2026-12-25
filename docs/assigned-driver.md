@@ -609,7 +609,11 @@ After green in a race, the Native Engine also uses the Y position and vertical s
 - The driver compares the projected positions at the end of each physics step. It ignores a height difference of more than 3 m and an overlap of more than 0.75 m. These limits reject separate road levels and large position changes. They can also exclude an impact after a late report.
 - The calculation uses a copy of the other car with the mass and rotational inertia of the local car. Only the local car gets a correction. A repeated report can correct the separation. It cannot apply a second impulse to the same pair.
 
-The two controllers do not share one physics calculation. A contact can still move a car outside the road or into a local car. The field stops if a local contact or a road check fails.
+- The driver uses the same contact order if the order of the reports changes. The maximum change in position includes the movement in the step and all corrections. The limit is 119.9 m/s for this step. It keeps the result below the 120 m/s limit of the clock. Some overlap can remain until the next step.
+
+The two controllers do not share one physics calculation. An impact can move the car off the road or into a local car. The affected cars continue to drive. They stop a lane change and use the assigned lane again. If the car is more than 1 m from its route, the speed target is at most 12 m/s during recovery. The clock uses the position of all four wheels. A cut or contact with the pit lane makes the lap invalid.
+
+Recovery ends after one second without contact on the road within 0.5 m of the lane and within about 8 degrees of its direction. The usual stop conditions still apply to cars outside the contact group. An impact during the formation does not start recovery.
 
 During formation, the driver can open a gap to the car behind before a close outside pass. The private session and the relay input use the same check.
 

@@ -24,6 +24,49 @@ fn observed(x: f64, z: f64, speed: f64) -> Body {
 }
 
 #[test]
+fn simultaneous_impacts_use_the_same_order_when_the_roster_changes() {
+    let run = |reverse: bool| {
+        let mut contacts = Contacts::default();
+        let mut cars = [Vehicle::default().body()];
+        let mut peers = [observed(-4.75, 0., 20.), observed(4.75, 0., -20.)];
+        if reverse {
+            peers.reverse();
+        }
+        for stamp in [100, 130] {
+            let mut reports = [
+                report(stamp),
+                RemoteReport {
+                    id: 2,
+                    ..report(stamp)
+                },
+            ];
+            if reverse {
+                reports.reverse();
+            }
+            contacts
+                .apply(&mut cars, &RoadSamples::default(), &peers, &reports)
+                .unwrap();
+        }
+        cars[0]
+    };
+    let response = run(false);
+    assert!(response.velocity[0] < -6.);
+    assert_eq!(response, run(true));
+}
+
+#[test]
+fn bound_the_result_of_all_corrections_from_the_previous_step() {
+    let car = Vehicle::default();
+    let mut body = car.body();
+    body.center = [0.25, 0.25];
+    body.velocity = [100., 100.];
+    limit_motion(&car, &mut body);
+    assert!(body.center[0].hypot(body.center[1]) <= 120. / f64::from(HZ));
+    assert!(body.velocity[0].hypot(body.velocity[1]) < 120.);
+    assert_eq!(body.velocity[0], body.velocity[1]);
+}
+
+#[test]
 fn rear_impact_moves_the_braked_car_only_once_per_report() {
     let mut field = Field::new(vec![Vehicle::default()], vec![]).unwrap();
     let brake = [Controls {
