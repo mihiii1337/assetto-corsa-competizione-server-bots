@@ -24,6 +24,7 @@ mod atomic_file;
 mod catch_up;
 mod clock;
 mod disk;
+mod formation_gap;
 mod group;
 mod peer;
 mod recovery;
@@ -897,6 +898,7 @@ fn run(c: Config, data: &Path) -> io::Result<()> {
     let mut race = false;
     let mut departures = release::Queue::default();
     let mut traffic = super::traffic::Traffic::new(data);
+    let mut gap_active = false;
     let mut first = w.tick;
     let mut t0 = Instant::now();
     let mut last_poll = t0 - Duration::from_secs(1);
@@ -1029,6 +1031,10 @@ fn run(c: Config, data: &Path) -> io::Result<()> {
         report.holds = departures.holds;
         if w.tick.is_multiple_of(4) {
             traffic.refresh(&w).at("opponent view")?;
+        }
+        if (w.tick.is_multiple_of(4) || send_due) && c.track == Circuit::Cota {
+            gap_active = formation_gap::update(&w, &peers, &traffic, stamp, gap_active)
+                .at("formation gap")?;
         }
         report.measure("releaseAndView", step);
         let physics = Instant::now();
@@ -1193,6 +1199,7 @@ fn transition(w: &mut Simulator, peers: &mut Peers, stamp: f64, race: &mut bool)
                 w.park(p.id, p.pit).at("return to pit")?;
                 p.placed(w.position(p.id).at("return position")?);
                 p.grid = None;
+                p.preceding = None;
                 p.release = Some(w.tick + 140 + 1200 * i as u64);
                 p.location(2);
             }

@@ -191,6 +191,9 @@ impl Adapters {
     pub(super) fn limit(&self, g: &Guest, kmh: f64) -> Result<()> {
         g.write(self.race.at("race_limit_kmh")?, kmh)
     }
+    pub(super) fn formation_gap(&self, g: &Guest, demand: [f32; 25]) -> Result<()> {
+        g.write(self.race.at("formation_gap")?, demand)
+    }
     pub(super) fn approach(&self, g: &Guest, id: i32, active: bool) -> Result<()> {
         if !(1..=24).contains(&id) {
             return Err(INVALID);

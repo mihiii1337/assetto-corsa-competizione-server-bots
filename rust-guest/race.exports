@@ -1,5 +1,6 @@
 race_random race_random_state race_random_calls race_original_controls race_group_rule
 race_external_rule_calls race_field_controls race_limited_controls race_limit_kmh race_close_speeds
 pit_launch_limits pit_lane_limited
+formation_gap
 approach_curves approach_enabled
 spacing_windows spacing_length spacing_field spacing_lift spacing_start
