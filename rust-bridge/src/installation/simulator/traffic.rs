@@ -3,6 +3,12 @@ use super::*;
 use crate::{world::WorldBuilder, Opponent};
 use serde_json::Value;
 use std::io::Read;
+
+// The provider converts this setting to a time offset. It is not a delay in ms.
+// At 40 m/s with reports every 30 ms, 100 put the body over 5 m behind.
+// Zero put it ahead. Keep a small margin for variations in the report clock.
+const REMOTE_MOTION_SETTING: f64 = 45.;
+
 struct Shape {
     params: u64,
     mesh: [u64; 3],
@@ -126,7 +132,7 @@ fn create(
         g.write(args + 0xd0 + 0x868, [e, e + 0x6e0, e + 0x6e0])?;
     }
     g.write(args + 0xf58, slot)?;
-    g.write(args + 0xf60, 100f64)?;
+    g.write(args + 0xf60, REMOTE_MOTION_SETTING)?;
     let provider = b.allocate(0x28a0)?;
     g.call(0x34a29c0, &[provider, args], &[], &[])?;
     if g.reg_bits(35)? != provider || g.read::<u64>(provider)? != GAME + 0x45c91f0 {
@@ -391,15 +397,14 @@ mod integration {
         check_opponent(Some(super::super::preflight::Preflight::default()));
     }
 
-    fn check_opponent(mut preflight: Option<super::super::preflight::Preflight>) {
-        let _world = super::super::OFFLINE_WORLD
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
+    fn moving_field(
+        mut preflight: Option<&mut super::super::preflight::Preflight>,
+    ) -> Box<Simulator> {
         let get = |key| PathBuf::from(std::env::var_os(key).unwrap());
         let mut w = Simulator::open(&get("ACC_BOT_TEST_GAME")).unwrap();
         w.scene(&get("ACC_BOT_TEST_SCENE")).unwrap();
         for id in [1, 2, 8] {
-            w.build_driver(id, preflight.as_mut()).unwrap();
+            w.build_driver(id, preflight.as_deref_mut()).unwrap();
         }
         w.restore_field(&get("ACC_BOT_TEST_CHECKPOINT")).unwrap();
         if preflight.is_some() {
@@ -411,6 +416,69 @@ mod integration {
         for _ in 0..ticks {
             w.step().unwrap();
         }
+        w
+    }
+
+    #[test]
+    #[ignore = "Requires the local game installation and the Misano scene and rolling checkpoint"]
+    fn external_motion_follows_the_car_without_a_large_lead_or_delay() {
+        let _world = super::super::OFFLINE_WORLD
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let mut w = moving_field(None);
+        w.set_member(2, false).unwrap();
+        w.set_member(8, false).unwrap();
+        let model = w.models[&2]["carModel"].as_u64().unwrap() as u8;
+        let models = BTreeMap::from([(23, model)]);
+        let mut traffic = Traffic::default();
+        // Use an isolated straight path. Each report gives the current position.
+        // Vary the timestamp separately to simulate the server clock adjustment.
+        let mut raw = [0u8; 63];
+        raw[..2].copy_from_slice(&23u16.to_le_bytes());
+        raw[13..17].copy_from_slice(&160f32.to_le_bytes());
+        raw[17..21].copy_from_slice(&3000f32.to_le_bytes());
+        raw[21..25].copy_from_slice(&(-std::f32::consts::FRAC_PI_2).to_le_bytes());
+        raw[33..37].copy_from_slice(&40f32.to_le_bytes());
+        for step in 0..3600 {
+            let x = 2400. + 0.1 * step as f64;
+            if step % 12 == 0 {
+                let now = w.epoch.unwrap() + w.tick as f64 * 2.5;
+                let age = match step / 1200 {
+                    0 => 0.,
+                    1 => [5., 15., 25., 35., 20.][step / 12 % 5],
+                    _ => 30.,
+                };
+                raw[2] = (step / 12) as u8;
+                raw[3..7].copy_from_slice(&((now - age).round() as u32).to_le_bytes());
+                raw[9..13].copy_from_slice(&(x as f32).to_le_bytes());
+                let mut records = BTreeMap::from([(23, raw)]);
+                traffic
+                    .poll(&mut w, &[1], &models, &mut records, now)
+                    .unwrap();
+            }
+            if step % 4 == 0 {
+                traffic.refresh(&w).unwrap();
+            }
+            // Let the provider settle for one second after each clock change.
+            if step % 1200 >= 400 {
+                let body = traffic.live[&23].view.body;
+                let behind = x - w.g.read::<f64>(body + 0x138).unwrap();
+                assert!(
+                    (-0.4..=1.6).contains(&behind),
+                    "step {step}, gap {behind} m"
+                );
+            }
+            w.step().unwrap();
+        }
+        assert_eq!(traffic.received, 300);
+    }
+
+    fn check_opponent(mut preflight: Option<super::super::preflight::Preflight>) {
+        let _world = super::super::OFFLINE_WORLD
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let get = |key| PathBuf::from(std::env::var_os(key).unwrap());
+        let mut w = moving_field(preflight.as_mut());
         let stamp = w.epoch.unwrap() + w.tick as f64 * 2.5;
         let record = w.motion(2, 1, 23, 0, stamp.round() as u32).unwrap();
         let mut traffic = Traffic::new(&get("ACC_BOT_TEST_DATA"));
