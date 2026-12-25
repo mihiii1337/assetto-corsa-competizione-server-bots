@@ -26,6 +26,12 @@ pub struct PassingField<'a> {
 }
 
 impl<'a> PassingField<'a> {
+    pub(crate) fn follow_grid_car(&mut self, front: usize, id: Option<u16>) {
+        if matches!(self.field.layout, super::GridLayout::Staggered) {
+            self.field.lead = id.map(|id| super::lead::Lead::new(id, front));
+        }
+    }
+
     /// Set optional maximum speed targets in m/s by grid slot. Each
     /// specified slot must occur once. All other targets are 80 m/s.
     pub fn new(

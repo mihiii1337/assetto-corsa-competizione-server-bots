@@ -129,6 +129,14 @@ impl<'a> AssignedField<'a> {
         Ok(assigned)
     }
 
+    /// Supply the server ID immediately before the first local slot.
+    /// Only a short formation with a staggered grid uses this ID.
+    pub fn follow_grid_car(&mut self, id: Option<u16>) {
+        if self.short_m.is_some() && !self.green {
+            self.field.follow_grid_car(self.front, id);
+        }
+    }
+
     /// Enable the server start rule on a fresh grid. Keep a start line
     /// crossing before green only if the first sector ends at or after green.
     pub fn enable_formation_timing(&mut self) -> Result<(), String> {
@@ -627,6 +635,150 @@ mod tests {
             assert!((1.0..5.0).contains(&gap), "Step {tick}, gap {gap}");
         }
         assert!(local.cars()[0].station_m > start + 2.);
+    }
+
+    #[test]
+    fn use_the_server_id_when_the_adjacent_grid_box_is_behind() {
+        let course = oval()
+            .with_short_green(0.)
+            .unwrap()
+            .with_staggered_short_grid();
+        let mut field = AssignedField::short_at(&course, &[4], 0, 150.).unwrap();
+        field.follow_grid_car(Some(1023));
+        field.await_green();
+        let mut other = crate::dynamics::Vehicle::default().body();
+        let [x, y] = field.cars()[0].motion.center;
+        other.center = [x - 1., y + 5.];
+        other.yaw = field.cars()[0].motion.yaw_rad;
+        let report = crate::rolling::EntryTurn {
+            server_id: 1023,
+            ..Default::default()
+        };
+        // Change the temporary number. Drop reports for 250 ms. The
+        // front car is still at rest beside the first local car.
+        for tick in 0..2 * HZ {
+            let number = if tick < HZ { 901 } else { 902 };
+            if (HZ..HZ + HZ / 4).contains(&tick) {
+                field.step(Phase::Formation).unwrap();
+            } else if tick % 12 == 0 {
+                field
+                    .step_with_relay_turns(Phase::Formation, &[other], &[number], &[], &[report])
+                    .unwrap();
+            } else {
+                field
+                    .step_with_projected_traffic(Phase::Formation, &[other], &[number])
+                    .unwrap();
+            }
+            assert!(field.cars()[0].motion.speed_mps < 0.1);
+        }
+        // The green signal releases the limit immediately.
+        field.step(Phase::Green).unwrap();
+        assert!(field.cars()[0].controls.throttle > 0.);
+    }
+
+    #[test]
+    fn release_a_clear_lane_after_a_lost_report_or_a_stall() {
+        let course = oval()
+            .with_short_green(0.)
+            .unwrap()
+            .with_staggered_short_grid();
+        for lost in [true, false] {
+            let mut field = AssignedField::short_at(&course, &[4], 0, 150.).unwrap();
+            field.follow_grid_car(Some(1023));
+            field.await_green();
+            let mut other = crate::dynamics::Vehicle::default().body();
+            let [x, y] = field.cars()[0].motion.center;
+            other.center = [x - 1., y + 5.];
+            other.yaw = field.cars()[0].motion.yaw_rad;
+            let report = crate::rolling::EntryTurn {
+                server_id: 1023,
+                ..Default::default()
+            };
+            let wait = if lost { HZ / 2 } else { 15 * HZ };
+            for tick in 0..wait + HZ {
+                if lost && tick > 0 {
+                    field.step(Phase::Formation).unwrap();
+                } else {
+                    field
+                        .step_with_relay_turns(Phase::Formation, &[other], &[901], &[], &[report])
+                        .unwrap();
+                }
+                if tick + 1 < wait {
+                    assert!(field.cars()[0].motion.speed_mps < 0.1);
+                }
+            }
+            assert!(field.cars()[0].motion.speed_mps > 1.);
+        }
+    }
+
+    #[test]
+    fn keep_the_original_control_for_full_and_paired_starts() {
+        let paired = oval().with_short_green(0.).unwrap();
+        let staggered = oval()
+            .with_short_green(0.)
+            .unwrap()
+            .with_staggered_short_grid();
+        for (course, distance) in [(&paired, Some(150.)), (&staggered, None)] {
+            let mut field = AssignedField::place(course, &[4], 0, distance).unwrap();
+            let mut reference = AssignedField::place(course, &[4], 0, distance).unwrap();
+            field.follow_grid_car(Some(1023));
+            field.await_green();
+            reference.await_green();
+            let mut other = crate::dynamics::Vehicle::default().body();
+            let [x, y] = field.cars()[0].motion.center;
+            other.center = [x - 1., y + 5.];
+            other.yaw = field.cars()[0].motion.yaw_rad;
+            let report = crate::rolling::EntryTurn {
+                server_id: 1023,
+                ..Default::default()
+            };
+            for _ in 0..HZ {
+                for f in [&mut field, &mut reference] {
+                    f.step_with_relay_turns(Phase::Formation, &[other], &[901], &[], &[report])
+                        .unwrap();
+                }
+                assert_eq!(field.cars(), reference.cars());
+            }
+            assert!(field.cars()[0].motion.speed_mps > 1.);
+        }
+    }
+
+    #[test]
+    fn follow_a_moving_grid_car_across_different_formation_lines() {
+        let course = oval()
+            .with_short_green(0.)
+            .unwrap()
+            .with_staggered_short_grid();
+        let mut field = AssignedField::short_at(&course, &[4], 0, 150.).unwrap();
+        field.follow_grid_car(Some(1023));
+        field.await_green();
+        let mut other = crate::dynamics::Vehicle::default().body();
+        let [x, y] = field.cars()[0].motion.center;
+        other.center = [x - 1., y + 5.];
+        other.yaw = field.cars()[0].motion.yaw_rad;
+        let mut report = crate::rolling::EntryTurn {
+            server_id: 1023,
+            ..Default::default()
+        };
+        for tick in 0..10 * HZ {
+            other.velocity = [8., 0.];
+            other.center[0] += 8. / f64::from(HZ);
+            if tick == 7 * HZ {
+                // A new server ID uses the same temporary number.
+                report.server_id = 1022;
+            }
+            field
+                .step_with_relay_turns(Phase::Formation, &[other], &[901], &[], &[report])
+                .unwrap();
+            let car = field.cars()[0];
+            if (3 * HZ..7 * HZ).contains(&tick) {
+                assert!(other.center[0] - car.motion.center[0] > 4.);
+            }
+            if tick == 7 * HZ {
+                assert!((7.0..9.0).contains(&car.motion.speed_mps));
+            }
+        }
+        assert!(field.cars()[0].motion.speed_mps > 12.);
     }
 
     #[test]
