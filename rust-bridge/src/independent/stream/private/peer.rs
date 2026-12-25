@@ -503,6 +503,51 @@ pub(super) struct Poll {
     pub order: Option<(u8, Vec<crate::roster::RaceRow>)>,
 }
 
+impl super::Run {
+    // Some servers stop all heartbeats while they save the session. Allow
+    // one bounded wait after the last local result. A new session resets it.
+    pub(super) fn wait_for_server(
+        &mut self,
+        peers: &[Peer],
+        lost: &[(usize, io::Error)],
+        now: Instant,
+    ) -> bool {
+        if !self.finished
+            || !matches!(self.kind, 0 | 4)
+            || lost.is_empty()
+            || lost
+                .iter()
+                .any(|(_, error)| timeout_report(error).is_none())
+        {
+            return false;
+        }
+        if let Some(limit) = self.resume_by {
+            return now < limit;
+        }
+        // Heartbeats normally arrive once per second. Allow two intervals
+        // of skew. Keep the original deadline if any car still has service.
+        let mut oldest = now;
+        for peer in peers {
+            let Some(last) = peer.heartbeat.last else {
+                return false;
+            };
+            if now.saturating_duration_since(last) < Duration::from_secs(8)
+                || peer.grid.is_some()
+                || !peer
+                    .schedule
+                    .as_ref()
+                    .is_some_and(|(clock, _)| clock.kind == self.kind && clock.index == self.index)
+            {
+                return false;
+            }
+            oldest = oldest.min(last);
+        }
+        // Keep this deadline when the server resumes one car at a time.
+        self.resume_by = oldest.checked_add(Duration::from_secs(15));
+        self.resume_by.is_some_and(|limit| now < limit)
+    }
+}
+
 pub(super) fn poll_group(
     peers: &mut [Peer],
     heartbeat: bool,

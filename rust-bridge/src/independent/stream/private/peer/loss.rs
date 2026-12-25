@@ -1089,6 +1089,78 @@ fn stop_all_eight_drivers_if_only_motion_packets_arrive() {
 }
 
 #[test]
+fn wait_once_for_a_silent_server_after_all_local_results() {
+    let (a, _first) = car(1, 4);
+    let (b, _second) = car(2, 4);
+    let mut peers = [a, b];
+    let now = Instant::now();
+    let oldest = now - Duration::from_secs(10);
+    peers[0].heartbeat.last = Some(oldest);
+    peers[1].heartbeat.last = Some(oldest + Duration::from_secs(1));
+    let lost = [(0, peers[0].reads.timeout(71, now, oldest))];
+    let mut state = super::super::Run {
+        kind: 4,
+        index: 7,
+        finished: true,
+        ..Default::default()
+    };
+    assert!(state.wait_for_server(&peers, &lost, now));
+    let limit = oldest + Duration::from_secs(15);
+    assert_eq!(state.resume_by, Some(limit));
+    // The first car recovers. The second car cannot extend the wait.
+    peers[0].heartbeat.last = Some(now + Duration::from_secs(2));
+    let second = [(
+        1,
+        peers[1]
+            .reads
+            .timeout(72, limit, oldest + Duration::from_secs(1)),
+    )];
+    assert!(state.wait_for_server(&peers, &second, limit - Duration::from_millis(1)));
+    let closed = [(0, io::Error::from(io::ErrorKind::ConnectionAborted))];
+    assert!(!state.wait_for_server(&peers, &closed, now + Duration::from_secs(3)));
+    assert!(!state.wait_for_server(&peers, &second, limit));
+    let next = Schedule::decode(&clock_frame(10)).unwrap();
+    state.begin(&next, None, now, limit);
+    assert_eq!(state.resume_by, None);
+}
+
+#[test]
+fn require_a_finished_pit_session_and_group_silence_before_waiting() {
+    let (a, _first) = car(1, 0);
+    let (b, _second) = car(2, 0);
+    let mut peers = [a, b];
+    let now = Instant::now();
+    let last = now - Duration::from_secs(11);
+    peers[0].heartbeat.last = Some(last);
+    let lost = [(0, peers[0].reads.timeout(71, now, last))];
+    let mut state = super::super::Run {
+        index: 7,
+        finished: true,
+        ..Default::default()
+    };
+    assert!(!state.wait_for_server(&peers, &lost, now));
+    peers[1].heartbeat.last = None;
+    assert!(!state.wait_for_server(&peers, &lost, now));
+    peers[1].heartbeat.last = Some(last);
+    state.finished = false;
+    assert!(!state.wait_for_server(&peers, &lost, now));
+    state.finished = true;
+    state.kind = 10;
+    assert!(!state.wait_for_server(&peers, &lost, now));
+    state.kind = 0;
+    state.index = 6;
+    assert!(!state.wait_for_server(&peers, &lost, now));
+    state.index = 7;
+    peers[1].grid = Some(vec![1]);
+    assert!(!state.wait_for_server(&peers, &lost, now));
+    peers[1].grid = None;
+    let other = [(0, io::Error::from(io::ErrorKind::TimedOut))];
+    assert!(!state.wait_for_server(&peers, &other, now));
+    assert_eq!(state.resume_by, None);
+    assert!(state.wait_for_server(&peers, &lost, now));
+}
+
+#[test]
 fn report_a_simultaneous_heartbeat_timeout_after_a_tcp_failure() {
     let (mut first, _a) = car(1, 4);
     let (mut second, _b) = car(2, 4);
