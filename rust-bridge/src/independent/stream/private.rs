@@ -167,8 +167,8 @@ impl PrivateSession {
             record.active = peers.len();
         }
         let plan = peers[0].plan;
-        let course = if plan.short {
-            plan.apply(road).map_err(io::Error::other)?
+        let course = if let Some(approach) = plan.approach {
+            approach.apply(road).map_err(io::Error::other)?
         } else {
             road
         };
@@ -204,7 +204,7 @@ impl PrivateSession {
         let mut waiting = None;
         record.phase = "waiting";
         record.active = peers.len();
-        record.initial_formation_type = peers.first().map(|p| p.formation_type);
+        record.initial_formation_type = peers.first().map(|p| p.plan.procedure);
         report(json!({"phase":"Waiting for the server clock","connected":peers.len()}));
         while !stop.load(Ordering::Relaxed) {
             // For the last batch, wait before reading the sockets. Otherwise
@@ -526,11 +526,15 @@ impl Run {
         start
     }
 
-    fn green_timeout(&self, elapsed: Duration, plan: super::super::StartPlan) -> bool {
+    fn green_timeout(
+        &self,
+        elapsed: Duration,
+        plan: super::super::assignment::SessionPlan,
+    ) -> bool {
         // Start the five-minute allowance at release. A late grid uses
         // only the remaining hold. Keep the race clock's one-hour limit.
         let limit_ms =
-            (self.release_ms + 300_000. + plan.extra_lap_ms).min(super::super::server::HOUR);
+            (self.release_ms + 300_000. + plan.rules.extra_lap_ms).min(super::super::server::HOUR);
         self.seen & 8 == 0 && elapsed.as_secs_f64() * 1000. > limit_ms
     }
 
@@ -600,8 +604,8 @@ impl Run {
                 let mut race = json!({"op":"race","epoch":epoch,"startMs":start,
                     "grid":grid,"local":local,"schedule":frame});
                 // For a full lap, omit the distance. A null value is invalid.
-                if let Some(distance) = peers[0].plan.session_distance() {
-                    race["formationM"] = json!(distance);
+                if let Some(approach) = peers[0].plan.approach {
+                    race["formationM"] = json!(approach.formation_m);
                 }
                 return Ok(Some(race));
             }

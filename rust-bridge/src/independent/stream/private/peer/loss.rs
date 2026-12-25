@@ -35,14 +35,13 @@ fn car(slot: u8, kind: u8) -> (Peer, Server) {
             udp_port: socket.local_addr().unwrap().port(),
             model: 35,
         },
-        formation_type: 3,
-        plan: StartPlan {
+        plan: crate::independent::assignment::Formation {
+            zones: [0.75, 0.95, 0.98],
             short: true,
-            short_green: 100.,
-            formation_m: 20.,
-            staggered: false,
             extra_lap_ms: 0.,
-        },
+        }
+        .session("misano", 250., 3)
+        .unwrap(),
         grid: None,
         schedule: Some((Schedule::decode(&frame).unwrap(), frame)),
         received_clock: false,
@@ -534,7 +533,8 @@ fn the_grid_countdown_does_not_use_the_formation_timeout() {
 fn only_a_short_formation_sets_the_approach_distance() {
     for short in [false, true] {
         let (mut peer, _server) = car(1, 10);
-        peer.plan.short = short;
+        peer.plan.rules.short = short;
+        peer.plan = peer.plan.rules.session("misano", 250., 3).unwrap();
         let frame = race_clock(2);
         peer.schedule = Some((Schedule::decode(&frame).unwrap(), frame));
         peer.grid = Some(vec![63, 1, 171, 0, 1, 0, 0, 0, 0, 2]);
@@ -574,7 +574,7 @@ fn allow_an_extra_lap_but_keep_the_server_deadline() {
     };
     let gate = Duration::from_millis(367_890);
     assert!(run.green_timeout(gate, plan));
-    plan.extra_lap_ms = 5400. * 3600. / 70.;
+    plan.rules.extra_lap_ms = 5400. * 3600. / 70.;
     assert!(!run.green_timeout(gate, plan));
     assert!(!run.green_timeout(Duration::from_secs(607), plan));
     assert!(run.green_timeout(Duration::from_secs(608), plan));

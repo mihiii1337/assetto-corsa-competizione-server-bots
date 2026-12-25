@@ -2,8 +2,9 @@
 use super::{relay, PrivateSession};
 use crate::{
     independent::{
+        assignment::SessionPlan,
         traffic::{RelaySample, MAX_OBSERVED},
-        Assignment, LocalCar, Observation, StartPlan,
+        Assignment, LocalCar, Observation,
     },
     join::Join,
     schedule::Schedule,
@@ -73,8 +74,7 @@ pub(super) struct Peer {
     send_error: Option<io::Error>,
     pub requested: u16,
     pub car: Assignment,
-    pub formation_type: u8,
-    pub plan: StartPlan,
+    pub plan: SessionPlan,
     pub grid: Option<Vec<u8>>,
     pub schedule: Option<(Schedule, Vec<u8>)>,
     pub received_clock: bool,
@@ -289,10 +289,9 @@ impl Peer {
             model: 35,
         };
         let (tcp, udp, welcome) = join.connect_until_stopped(stop)?;
-        let (car, formation_type) =
-            Assignment::read_with_procedure(&welcome, &s.track).map_err(io::Error::other)?;
+        let (car, plan) =
+            Assignment::read_session(&welcome, &s.track, lap_m).map_err(io::Error::other)?;
         check_assignment(&join, car, previous)?;
-        let plan = StartPlan::read(&welcome, &s.track, lap_m).map_err(io::Error::other)?;
         tcp.set_nodelay(true)?;
         tcp.set_write_timeout(Some(Duration::from_secs(1)))?;
         udp.set_nonblocking(true)?;
@@ -308,7 +307,6 @@ impl Peer {
             send_error: None,
             requested: number,
             car,
-            formation_type,
             plan,
             grid: None,
             schedule: None,

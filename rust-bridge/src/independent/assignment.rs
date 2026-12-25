@@ -21,12 +21,17 @@ impl Assignment {
         Self::parse(message, expected_track).map(|(assignment, _)| assignment)
     }
 
-    pub(super) fn read_with_procedure(
+    pub(super) fn read_session(
         message: &[u8],
         expected_track: &str,
-    ) -> Result<(Self, u8), String> {
-        Self::parse(message, expected_track)
-            .map(|(assignment, welcome)| (assignment, welcome.formation_type))
+        lap_m: f64,
+    ) -> Result<(Self, SessionPlan), String> {
+        let (car, welcome) = Self::parse(message, expected_track)?;
+        let rules = Formation::read(&welcome, lap_m)?;
+        Ok((
+            car,
+            rules.session(expected_track, lap_m, welcome.formation_type)?,
+        ))
     }
 
     fn parse(message: &[u8], expected_track: &str) -> Result<(Self, Welcome), String> {
@@ -90,17 +95,25 @@ pub struct StartPlan {
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub(super) staggered: bool,
     #[serde(skip)]
-    pub(super) extra_lap_ms: f64,
-    #[serde(skip)]
+    rules: Formation,
+}
+
+/// Compare the server settings even when no short approach is necessary.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct SessionPlan {
+    pub(super) rules: Formation,
+    pub(super) procedure: u8,
+    pub(super) approach: Option<StartPlan>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct Formation {
+    pub(super) zones: [f64; 3],
     pub(super) short: bool,
+    pub(super) extra_lap_ms: f64,
 }
 
 impl StartPlan {
-    /// The private session uses the full grid when the distance is absent.
-    pub(super) fn session_distance(self) -> Option<f64> {
-        self.short.then_some(self.formation_m)
-    }
-
     /// Apply the short grid and its signal together. Keep the full grid.
     pub fn apply(self, road: super::ClosedCourse) -> Result<super::ClosedCourse, String> {
         let course = road.with_short_green(self.short_green)?;
@@ -111,10 +124,33 @@ impl StartPlan {
         })
     }
 
-    /// Use the local centre line length. The car positions in motion
-    /// packets and the formation distance must use the same lap length.
+    /// Calculate a short approach for the standalone start plan command.
     pub fn read(message: &[u8], expected_track: &str, lap_m: f64) -> Result<Self, String> {
         let (_, welcome) = Assignment::parse(message, expected_track)?;
+        Formation::read(&welcome, lap_m)?.approach(expected_track, lap_m)
+    }
+}
+
+impl Formation {
+    pub(super) fn session(
+        self,
+        track: &str,
+        lap_m: f64,
+        procedure: u8,
+    ) -> Result<SessionPlan, String> {
+        let approach = if self.short {
+            Some(self.approach(track, lap_m)?)
+        } else {
+            None
+        };
+        Ok(SessionPlan {
+            rules: self,
+            procedure,
+            approach,
+        })
+    }
+
+    fn read(welcome: &Welcome, lap_m: f64) -> Result<Self, String> {
         let short = match welcome.fast_rolling_start {
             0 => false,
             1 => true,
@@ -126,7 +162,7 @@ impl StartPlan {
             .map(f64::from);
         if ![start, green, end].iter().all(|v| (0.0..=1.).contains(v))
             || !lap_m.is_finite()
-            || lap_m <= 0.
+            || lap_m < 1.
         {
             return Err("Check the start zones and the lap length.".into());
         }
@@ -135,6 +171,24 @@ impl StartPlan {
         if approach == 0. || width == 0. || approach + width >= 1. {
             return Err("Check the order of the formation and green zones.".into());
         }
+        let extra_lap_ms = if !short || welcome.formation_type == 0 {
+            lap_m * 3600. / super::TARGET_KMH
+        } else {
+            0.
+        };
+        if !extra_lap_ms.is_finite() {
+            return Err("Check the lap length.".into());
+        }
+        Ok(Self {
+            zones: [start, green, end],
+            short,
+            extra_lap_ms,
+        })
+    }
+
+    fn approach(self, expected_track: &str, lap_m: f64) -> Result<StartPlan, String> {
+        let [start, green, end] = self.zones;
+        let approach = (green - start).rem_euclid(1.);
         // The server checks for formation up to 5% of a lap before
         // green. Keep the leader inside that interval. For a wrapped
         // gate on a long course, start just after the formation marker.
@@ -174,18 +228,72 @@ impl StartPlan {
         if !inside {
             return Err("The front row is outside the server formation zone.".into());
         }
-        Ok(Self {
+        Ok(StartPlan {
             short_green: green.rem_euclid(1.),
-            short,
+            rules: self,
             formation_m: distance,
             staggered,
-            // Allow time for a full lap. Keep the existing allowance for
-            // procedure 0 if the server sets the short formation flag.
-            extra_lap_ms: if !short || welcome.formation_type == 0 {
-                lap_m * 3600. / super::TARGET_KMH
-            } else {
-                0.
-            },
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn plan(
+        zones: Option<[f32; 3]>,
+        flag: u8,
+        procedure: u8,
+        length: f64,
+    ) -> Result<SessionPlan, String> {
+        let welcome = Welcome {
+            udp_port: 9231,
+            conn_id: 1,
+            car_index: 1,
+            server_name: String::new(),
+            track: "cota".into(),
+            spawns: Default::default(),
+            zones,
+            formation_type: procedure,
+            fast_rolling_start: flag,
+            consumed: 0,
+        };
+        Formation::read(&welcome, length)?.session(&welcome.track, length, procedure)
+    }
+
+    #[test]
+    fn only_the_short_formation_needs_a_front_row_in_the_approach_zone() {
+        let zones = Some([0.40, 0.43, 0.46]);
+        let full = plan(zones, 0, 0, 5400.).unwrap();
+        assert!(full.approach.is_none());
+        assert!(full.rules.extra_lap_ms > 0.);
+        assert!(plan(zones, 1, 0, 5400.).is_err());
+        assert!(full.rules.approach("cota", 5400.).is_err());
+        assert_ne!(full, plan(Some([0.40, 0.43, 0.47]), 0, 0, 5400.).unwrap());
+        assert_ne!(full, plan(zones, 0, 3, 5400.).unwrap());
+    }
+
+    #[test]
+    fn require_valid_settings_for_both_formation_lengths() {
+        let zones = Some([0.8815, 0.0454, 0.0606]);
+        for flag in [0, 1] {
+            for mode in [0, 3] {
+                let p = plan(zones, flag, mode, 5400.).unwrap();
+                assert_eq!(p.approach.is_some(), flag == 1);
+                assert_eq!(p.rules.extra_lap_ms > 0., flag == 0 || mode == 0);
+            }
+            for bad in [
+                None,
+                Some([0.4, 0.4, 0.5]),
+                Some([0.4, 0.5, 0.45]),
+                Some([f32::NAN, 0.5, 0.6]),
+            ] {
+                assert!(plan(bad, flag, 0, 5400.).is_err());
+            }
+            for bad in [0., -1., f64::NAN, f64::INFINITY, f64::MAX] {
+                assert!(plan(zones, flag, 0, bad).is_err());
+            }
+        }
     }
 }
