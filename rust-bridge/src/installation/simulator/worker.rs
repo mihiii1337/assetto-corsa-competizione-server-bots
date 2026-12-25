@@ -22,6 +22,7 @@ use std::{
 #[path = "../../../../atomic_file.rs"]
 mod atomic_file;
 mod disk;
+mod group;
 mod peer;
 mod recovery;
 mod release;
@@ -1148,11 +1149,7 @@ fn dist(a: [f64; 3], b: [f64; 3]) -> f64 {
 }
 
 fn transition(w: &mut Simulator, peers: &mut Peers, stamp: f64, race: &mut bool) -> io::Result<()> {
-    let current = peers
-        .values()
-        .filter(|p| p.session.initialized != 0 && p.session.schedule.present != 0)
-        .max_by_key(|p| (p.session.epoch, p.session.schedule.kind == 10))
-        .map(|p| p.session.schedule);
+    let current = group::control_schedule(peers.values().map(|p| &p.session), stamp, w.green_seen);
     let Some(schedule) = current else {
         return Ok(());
     };
