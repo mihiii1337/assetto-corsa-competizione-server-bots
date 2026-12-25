@@ -908,12 +908,14 @@ fn run(c: Config, data: &Path) -> io::Result<()> {
     let mut since = t0;
     let mut window = first;
     loop {
-        let now = Instant::now();
+        let control_start = clock::Stamp::now();
+        let now = control_start.wall;
         let debt = (now - t0).as_secs_f64() * 400. - (w.tick - first) as f64;
         if debt > 800. {
-            let last = report
-                .interval
-                .finish(now - since, w.tick - window, debt * 2.5);
+            let last =
+                report
+                    .interval
+                    .finish(now - since, w.tick - window, debt * 2.5, control_start.cpu);
             control.disk.close()?;
             return status(
                 Some(c.track),
@@ -928,10 +930,13 @@ fn run(c: Config, data: &Path) -> io::Result<()> {
             // no driver joins. Check the previous interval for a stop first.
             since = now;
             window = w.tick;
-            report.interval.reset();
+            report.interval.reset(control_start.cpu);
         } else if show && now - since >= Duration::from_secs(2) {
             let steps = w.tick - window;
-            let mut sample = report.interval.finish(now - since, steps, debt * 2.5);
+            let mut sample =
+                report
+                    .interval
+                    .finish(now - since, steps, debt * 2.5, control_start.cpu);
             sample["elapsedS"] = json!((now - report.start).as_secs_f64());
             sample["hz"] = json!(steps as f64 / (now - since).as_secs_f64());
             report.windows.push_back(sample);
@@ -966,22 +971,22 @@ fn run(c: Config, data: &Path) -> io::Result<()> {
             last_info = now;
             report.show(&w, &peers, &control, &traffic)?;
         }
-        report.measure("control", now);
+        report.measure("control", control_start);
         if peers.is_empty() {
             first = w.tick;
             t0 = now;
-            let idle = Instant::now();
+            let idle = clock::Stamp::now();
             thread::sleep(Duration::from_millis(5));
             report.measure("idle", idle);
             continue;
         }
         if debt < 1. {
-            let idle = Instant::now();
+            let idle = clock::Stamp::now();
             thread::sleep(Duration::from_micros(400));
             report.measure("idle", idle);
             continue;
         }
-        let network = Instant::now();
+        let network = clock::Stamp::now();
         let stamp = w.epoch.unwrap() + w.tick as f64 * 2.5;
         let send_due = now - last_send_check >= Duration::from_millis(30);
         if w.tick.is_multiple_of(4) || send_due {
@@ -992,6 +997,7 @@ fn run(c: Config, data: &Path) -> io::Result<()> {
                     control.state(&peers)?;
                 }
             }
+            let receive = clock::Stamp::now();
             let owned: Vec<_> = peers.values().map(|p| p.car).collect();
             let primary = peers.keys().next().copied();
             for (&n, p) in peers.iter_mut() {
@@ -1006,17 +1012,24 @@ fn run(c: Config, data: &Path) -> io::Result<()> {
                     eprintln!("{}", control.last_message);
                 }
             }
+            let remove = clock::Stamp::now();
             for n in lost.drain(..) {
                 let p = peers.remove(&n).unwrap();
                 w.set_member(p.id, false).at("disconnect")?;
                 w.grid_slots.remove(&p.id);
                 control.state(&peers)?;
             }
+            let grid = clock::Stamp::now();
+            report.interval.part("sendLoss", w.tick, network, receive);
+            report.interval.part("peerPoll", w.tick, receive, remove);
+            report.interval.part("receiveLoss", w.tick, remove, grid);
             if peers.is_empty() {
                 report.measure("networkAndGrid", network);
                 continue;
             }
+            let session_start = clock::Stamp::now();
             transition(&mut w, &mut peers, stamp, &mut race)?;
+            let other = clock::Stamp::now();
             {
                 let current: Vec<_> = peers.values().map(|p| p.car).collect();
                 let p = peers.values_mut().next().unwrap();
@@ -1024,9 +1037,14 @@ fn run(c: Config, data: &Path) -> io::Result<()> {
                     .poll(&mut w, &current, &p.models, &mut p.incoming, stamp)
                     .at("external participant")?;
             }
+            let end = clock::Stamp::now();
+            report
+                .interval
+                .part("sessionTransition", w.tick, session_start, other);
+            report.interval.part("externalCars", w.tick, other, end);
         }
         report.measure("networkAndGrid", network);
-        let step = Instant::now();
+        let step = clock::Stamp::now();
         departures.update(&mut w, &mut peers, &traffic)?;
         report.holds = departures.holds;
         if w.tick.is_multiple_of(4) {
@@ -1037,7 +1055,7 @@ fn run(c: Config, data: &Path) -> io::Result<()> {
                 .at("formation gap")?;
         }
         report.measure("releaseAndView", step);
-        let physics = Instant::now();
+        let physics = clock::Stamp::now();
         w.step().map_err(|code| {
             eprintln!(
                 "Failed physics tick {} with {} local and {} remote cars",
@@ -1049,8 +1067,8 @@ fn run(c: Config, data: &Path) -> io::Result<()> {
         })?;
         report.measure("simulationStep", physics);
         // Keep the original peak, which includes the release and the view.
-        report.record_peak("physics", step.elapsed().as_secs_f64() * 1000.);
-        let checks = Instant::now();
+        report.record_peak("physics", step.wall.elapsed().as_secs_f64() * 1000.);
+        let checks = clock::Stamp::now();
         // Read contacts before a removal changes the indices in the contact table.
         let contacts = if traffic.active() {
             traffic.contacts(&w).at("collision reports")?
@@ -1078,14 +1096,14 @@ fn run(c: Config, data: &Path) -> io::Result<()> {
             report.recovery.observe(&w, &peers, stamp + 2.5, now);
         }
         report.measure("vehicleChecks", checks);
-        let send = Instant::now();
-        if step.elapsed() > Duration::from_millis(20) {
+        let send = clock::Stamp::now();
+        if step.wall.elapsed() > Duration::from_millis(20) {
             if report.slow.len() >= 20 {
                 report.slow.pop_front();
             }
             report
                 .slow
-                .push_back(json!({"tick":w.tick,"stepMs":step.elapsed().as_secs_f64()*1000.}));
+                .push_back(json!({"tick":w.tick,"stepMs":step.wall.elapsed().as_secs_f64()*1000.}));
         }
         for (id, other) in contacts {
             if let Some(p) = peers.values_mut().find(|p| p.id == id) {
@@ -1274,9 +1292,11 @@ impl Report {
             records: Vec::new(),
         }
     }
-    fn measure(&mut self, stage: &'static str, start: Instant) {
-        let ms = start.elapsed().as_secs_f64() * 1000.;
-        self.interval.add(stage, ms);
+    fn measure(&mut self, stage: &'static str, start: clock::Stamp) {
+        let end = clock::Stamp::now();
+        let ms = (end.wall - start.wall).as_secs_f64() * 1000.;
+        self.interval
+            .add(stage, ms, clock::cpu_ms(start.cpu, end.cpu));
         self.record_peak(stage, ms);
     }
     fn record_peak(&mut self, stage: &'static str, ms: f64) {
