@@ -96,6 +96,7 @@ pub(super) fn observe(
     // from +X towards +Z. Keep the direction of a stopped car.
     Ok(RelaySample {
         id: u16::from_le_bytes([row[0], row[1]]),
+        sequence: row[2],
         stamp_ms: stamp,
         y_m: value(13),
         vy_mps: value(37),
@@ -185,6 +186,19 @@ mod tests {
             row[offset..offset + 4].copy_from_slice(&(value as f32).to_le_bytes());
         }
         observe(&row, id + 1, f64::from(stamp), 12).unwrap()
+    }
+
+    #[test]
+    fn use_the_newer_position_as_the_next_turn_reference_without_a_second_turn() {
+        let mut history = EntryHistory::default();
+        let mut first = turn(11, 100, 0., 0.06);
+        first.sequence = 255;
+        let tied = turn(11, 100, 0.03, 0.06);
+        let later = turn(11, 130, 0.06, 0.06);
+        assert_eq!(history.update(&[first])[0].rate_rps, 0.);
+        assert_eq!(history.update(&[tied])[0].rate_rps, 0.);
+        assert_eq!(history.update(&[first])[0].rate_rps, 0.);
+        assert!((history.update(&[later])[0].rate_rps - 0.06).abs() < 1e-5);
     }
 
     #[test]
