@@ -904,7 +904,6 @@ fn run(c: Config, data: &Path) -> io::Result<()> {
     let mut last_info = last_poll;
     let mut since = t0;
     let mut window = first;
-    report.interval.reset();
     loop {
         let now = Instant::now();
         let debt = (now - t0).as_secs_f64() * 400. - (w.tick - first) as f64;
@@ -920,7 +919,13 @@ fn run(c: Config, data: &Path) -> io::Result<()> {
         }
         report.peak = report.peak.max(debt * 2.5);
         let show = now - last_info >= Duration::from_millis(350);
-        if show && now - since >= Duration::from_secs(2) {
+        if peers.is_empty() {
+            // Start before the next poll. It can take time even when
+            // no driver joins. Check the previous interval for a stop first.
+            since = now;
+            window = w.tick;
+            report.interval.reset();
+        } else if show && now - since >= Duration::from_secs(2) {
             let steps = w.tick - window;
             let mut sample = report.interval.finish(now - since, steps, debt * 2.5);
             sample["elapsedS"] = json!((now - report.start).as_secs_f64());
@@ -961,10 +966,9 @@ fn run(c: Config, data: &Path) -> io::Result<()> {
         if peers.is_empty() {
             first = w.tick;
             t0 = now;
-            since = now;
-            window = w.tick;
-            report.interval.reset();
+            let idle = Instant::now();
             thread::sleep(Duration::from_millis(5));
+            report.measure("idle", idle);
             continue;
         }
         if debt < 1. {
@@ -1005,6 +1009,7 @@ fn run(c: Config, data: &Path) -> io::Result<()> {
                 control.state(&peers)?;
             }
             if peers.is_empty() {
+                report.measure("networkAndGrid", network);
                 continue;
             }
             transition(&mut w, &mut peers, stamp, &mut race)?;
