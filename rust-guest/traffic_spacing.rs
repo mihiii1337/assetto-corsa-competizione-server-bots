@@ -11,6 +11,8 @@ pub static mut spacing_field: [[u64; 2]; 25] = [[0; 2]; 25];
 pub static mut spacing_lift: [Lift; 25] = [Lift::NEW; 25];
 #[no_mangle]
 pub static mut spacing_start: [u8; 25] = [0; 25];
+#[no_mangle]
+pub static mut spacing_follow: [spacing::Follow; 25] = [spacing::Follow::NEW; 25];
 
 pub(super) unsafe fn enabled() -> bool {
     spacing_length > 0.
@@ -37,39 +39,66 @@ unsafe fn sample(car: *mut u8, body: *mut u8) -> Car {
 pub(super) unsafe fn update(id: usize, car: *mut u8, inputs: *mut u8, active: bool) {
     let lift = &mut spacing_lift[id];
     let start = &mut spacing_start[id];
+    let follow = &mut spacing_follow[id];
     if !active {
         *start = 0;
+        *follow = spacing::Follow::NEW;
         lift.reset();
         return;
     }
     let windows = &*core::ptr::addr_of!(spacing_windows);
     let u = car.add(0x5ff8).cast::<f32>().read_unaligned();
     let zone = spacing::select_after_green(windows, u, start);
+    if !zone.is_some_and(|w| w.mode == spacing::Mode::Follow) {
+        *follow = spacing::Follow::NEW;
+    }
     if zone.is_none() && !lift.reducing() {
         return;
     }
     if !(0.0..=1.0).contains(&u) {
+        *follow = spacing::Follow::NEW;
         lift.reset();
         return;
     }
     let field = &*core::ptr::addr_of!(spacing_field);
     let Some(&[_, body]) = field.iter().find(|&&[c, b]| c == car as u64 && b != 0) else {
         *start = 0;
+        *follow = spacing::Follow::NEW;
         lift.reset();
         return;
     };
     let others = field
         .iter()
         .filter(|&&[c, b]| c != 0 && c != car as u64 && b != 0)
-        .map(|&[c, b]| sample(c as *mut u8, b as *mut u8));
+        .map(|&[c, b]| (c, sample(c as *mut u8, b as *mut u8)));
     let throttle = inputs.add(0x14).cast::<f32>();
     let input = throttle.read_unaligned();
     let limit = match zone {
+        Some(mut section) if section.mode == spacing::Mode::Follow => {
+            let own = sample(car, body as *mut u8);
+            if !(0.0..=1.0).contains(&input) {
+                *follow = spacing::Follow::NEW;
+                lift.reset();
+                return;
+            }
+            if let Some(lead) = follow.observe(section, spacing_length, own, others) {
+                section.mode = spacing::Mode::SlowCorner;
+                lift.limit(
+                    Some(section),
+                    spacing_length,
+                    own,
+                    core::iter::once(lead),
+                    input,
+                )
+            } else {
+                lift.release(input)
+            }
+        }
         Some(section) => lift.limit(
             Some(section),
             spacing_length,
             sample(car, body as *mut u8),
-            others,
+            others.map(|(_, car)| car),
             input,
         ),
         None => lift.release(input),
@@ -163,6 +192,39 @@ mod tests {
         assert!(apply(16000, 1., true) < 1.);
         assert_eq!(apply(16000, 1., false), 1.);
         assert_eq!(apply(16000, 1., true), 1.);
+        // The third driver follows the first driver for 199 steps.
+        // Its exit must not interrupt the count for the first driver.
+        let mut third = [0u8; 0x6010];
+        third[0x5ff8..0x5ffc].copy_from_slice(&0.49f32.to_ne_bytes());
+        let third_car = third.as_mut_ptr();
+        let mut body = bodies[0];
+        let mut other_inputs = [0u8; 0x40];
+        unsafe {
+            spacing_windows[0] = [0.45, 0.50, spacing::FOLLOW];
+            spacing_field[2] = [third_car as u64, body.as_mut_ptr() as u64];
+        }
+        let mut other = |active| {
+            other_inputs[0x14..0x18].copy_from_slice(&1f32.to_ne_bytes());
+            unsafe {
+                update(3, third_car, other_inputs.as_mut_ptr(), active);
+            }
+            f32::from_ne_bytes(other_inputs[0x14..0x18].try_into().unwrap())
+        };
+        for _ in 0..199 {
+            assert_eq!(apply(-300, 1., true), 1.);
+            assert_eq!(other(true), 1.);
+        }
+        assert_eq!(other(false), 1.);
+        assert_eq!(apply(-300, 1., true), 0.995);
+        assert_eq!(other(true), 1.);
+        assert_eq!(other(false), 1.);
+        assert_eq!(apply(-300, 1., false), 1.);
+        for _ in 0..199 {
+            assert_eq!(apply(-300, 1., true), 1.);
+        }
+        assert_eq!(apply(1, 1., true), 1.);
+        assert_eq!(apply(-300, 1., true), 1.);
+        assert_eq!(apply(-300, 1., false), 1.);
         unsafe {
             spacing_field = [[0; 2]; 25];
             spacing_windows = [[0.; 3]; spacing::COUNT];
