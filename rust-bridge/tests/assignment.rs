@@ -227,7 +227,8 @@ fn the_short_cota_grid_uses_the_marker_across_the_line() {
     let course = p.apply(course).unwrap();
     let slots = [24, 2, 1, 5, 18];
     let field = AssignedField::short_at(&course, &slots, 0, p.formation_m).unwrap();
-    for (car, behind) in field.cars().iter().zip([157., 3., 0., 28., 115.]) {
+    // Rows are 14 m apart. Even slots are 4.5 m behind their row partner.
+    for (car, behind) in field.cars().iter().zip([158.5, 4.5, 0., 28., 116.5]) {
         let u = ((car.station_m - course.finish_m()) / length).rem_euclid(1.);
         assert!((0.88..0.95).contains(&u));
         assert!(((u - f64::from(zones[0])) * length - (168.5 - behind)).abs() < 0.01);

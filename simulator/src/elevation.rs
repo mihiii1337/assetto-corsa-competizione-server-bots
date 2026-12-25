@@ -199,6 +199,26 @@ impl Elevation {
         })
     }
 
+    /// The grade is linear between stations. Check both ends of the
+    /// interval and all stations in it, including the lap boundary.
+    pub(crate) fn max_abs_grade(&self, start: f64, ahead: f64, current: f64) -> f64 {
+        let path = &self.stations;
+        let lap = path.last().unwrap().distance_m;
+        let from = start.rem_euclid(lap);
+        let end = from + ahead;
+        let mut peak = current.abs().max(self.sample(start + ahead).1.abs());
+        let first = path.partition_point(|p| p.distance_m <= from);
+        for p in path[first..].iter().take_while(|p| p.distance_m < end) {
+            peak = peak.max(p.grade.abs());
+        }
+        if end > lap {
+            for p in path.iter().take_while(|p| p.distance_m < end - lap) {
+                peak = peak.max(p.grade.abs());
+            }
+        }
+        peak
+    }
+
     /// Return height relative to green in metres and rise per horizontal
     /// metre. Negative distances follow the grid approach on the same lap.
     pub(crate) fn sample(&self, distance_m: f64) -> (f64, f64) {
@@ -217,6 +237,28 @@ impl Elevation {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_grade_preview_includes_the_next_lap_but_excludes_passed_peaks() {
+        let profile = Elevation {
+            green_y_m: 0.,
+            stations: [0., -0.18, 0., 0., 0., 0., 0., 0., 0.]
+                .into_iter()
+                .enumerate()
+                .map(|(i, grade)| Station {
+                    distance_m: i as f64,
+                    height_m: 0.,
+                    grade,
+                })
+                .collect(),
+        };
+        for start in [-2., 6., 14.] {
+            assert_eq!(profile.max_abs_grade(start, 2.5, 0.), 0.09);
+            assert_eq!(profile.max_abs_grade(start, 6., 0.), 0.18);
+        }
+        assert_eq!(profile.max_abs_grade(1.5, 6., -0.09), 0.09);
+        assert_eq!(profile.max_abs_grade(2., 6., 0.), 0.);
+    }
 
     // Four 150 m sides. The test line is 25 m into the first side.
     fn square(s: f64) -> [f64; 2] {

@@ -46,8 +46,9 @@ fn compare(course: &ClosedCourse) {
             assert_eq!(car.motion.tick, tick);
             assert_eq!(number, 700 + u16::from(car.motion.slot));
             if approach {
-                speeds[0] = speeds[0].min(car.motion.speed_mps * 3.6);
-                speeds[1] = speeds[1].max(car.motion.speed_mps * 3.6);
+                let kmh = car.road_speed_mps() * 3.6;
+                speeds[0] = speeds[0].min(kmh);
+                speeds[1] = speeds[1].max(kmh);
             }
             if phase != Phase::Green {
                 assert_eq!((car.completed, car.best, car.lap), (0, None, None));
@@ -356,7 +357,7 @@ mod continuous {
             approach_ticks += u64::from(approach);
             for (_, car) in worker.cars() {
                 assert_eq!((car.completed, car.best, car.lap), (0, None, None));
-                let kmh = car.motion.speed_mps * 3.6;
+                let kmh = car.road_speed_mps() * 3.6;
                 assert!((0.0..=70.).contains(&kmh));
                 if approach {
                     assert!(

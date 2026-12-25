@@ -211,7 +211,8 @@ fn steep_descent_needs_braking_before_the_formation_limit() {
                     return false;
                 }
                 for car in frame.cars {
-                    if car.grade < -0.195 && car.speed_mps * 3.6 > 69.8 && car.brake > 0. {
+                    let road_kmh = car.speed_mps * car.grade.hypot(1.) * 3.6;
+                    if car.grade < -0.195 && road_kmh > 69.8 && car.brake > 0. {
                         used_brake = true;
                     }
                 }

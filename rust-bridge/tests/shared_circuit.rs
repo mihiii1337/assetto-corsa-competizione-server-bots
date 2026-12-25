@@ -298,35 +298,56 @@ fn full_grid_with_calibrated_first_gears() {
     }
 }
 
+fn graded_course(slope: f64, first: f64) -> ClosedCourse {
+    use server_bots_sim::test_course::course_with_laps;
+    let points: Vec<_> = course_with_laps(1., 1)
+        .windows(2)
+        .flat_map(|pair| {
+            let [x, z] = pair[0];
+            (0..5).map(move |i| {
+                let t = f64::from(i) / 5.;
+                let x = x + (pair[1][0] - x) * t;
+                [x, 100. + slope * x, z + (pair[1][1] - z) * t]
+            })
+        })
+        .collect();
+    with_first_gear(ClosedCourse::from_recording(&points, 140.).unwrap(), first)
+}
+
 #[test]
 fn a_tall_first_gear_keeps_the_speed_limit_on_a_grade() {
-    use server_bots_sim::{race::AssignedField, test_course::course_with_laps};
+    use server_bots_sim::race::AssignedField;
 
     for slope in [-0.19, 0.19] {
-        let points: Vec<_> = course_with_laps(1., 1)
-            .windows(2)
-            .flat_map(|pair| {
-                let [x, z] = pair[0];
-                (0..5).map(move |i| {
-                    let t = f64::from(i) / 5.;
-                    let x = x + (pair[1][0] - x) * t;
-                    [x, 100. + slope * x, z + (pair[1][1] - z) * t]
-                })
-            })
-            .collect();
-        let course = with_first_gear(ClosedCourse::from_recording(&points, 140.).unwrap(), 8.5);
+        let course = graded_course(slope, 8.5);
         let mut field = AssignedField::new(&course, &[1, 3]).unwrap();
         field.schedule_formation(0, 90 * 400);
         for _ in 0..8 * 400 {
             for car in field.step(Phase::Formation).unwrap() {
                 assert!(car.grade.abs() > 0.18);
-                assert!(car.motion.speed_mps * 3.6 <= 70.);
+                assert!(car.road_speed_mps() * 3.6 <= 70.);
             }
         }
         for car in field.cars() {
-            assert!(car.motion.speed_mps * 3.6 > 69.5);
+            assert!(car.road_speed_mps() * 3.6 > 69.5);
         }
     }
+}
+
+#[test]
+fn keep_the_speed_limit_during_an_upshift_on_a_descent() {
+    use server_bots_sim::race::AssignedField;
+    let course = graded_course(-0.20, 14.34838);
+    let mut field = AssignedField::new(&course, &[1]).unwrap();
+    let mut shifted = false;
+    for _ in 0..8 * 400 {
+        let car = &field.step(Phase::Formation).unwrap()[0];
+        assert!(car.grade < -0.19);
+        shifted |= car.state.gear > 1;
+        let kmh = car.road_speed_mps() * 3.6;
+        assert!(kmh <= 70., "{kmh} km/h");
+    }
+    assert!(shifted);
 }
 
 #[test]

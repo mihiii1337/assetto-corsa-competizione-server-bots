@@ -37,6 +37,13 @@ pub struct AssignedCar {
     pub completed: u64,
 }
 
+impl AssignedCar {
+    /// Include the vertical velocity from forward motion on the road grade.
+    pub fn road_speed_mps(&self) -> f64 {
+        super::road_speed_mps(self.velocity_mps, self.motion.yaw_rad, self.grade)
+    }
+}
+
 /// A set of drivers on a repeating circuit. Formation and racing
 /// use the same vehicles and routes. Only sectors after green can count.
 pub struct AssignedField<'a> {
