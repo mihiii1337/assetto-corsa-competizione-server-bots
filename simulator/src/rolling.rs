@@ -821,12 +821,9 @@ impl RollingField {
             }
             // The vehicle integrates horizontal velocity. Allow for vertical
             // velocity before the car reaches a change of grade.
-            let mut slope = grade.abs();
-            if let Some((profile, pole)) = elevation {
-                for ahead in [2., 4., 6.] {
-                    slope = slope.max(profile.sample(pos.s - pole + ahead).1.abs());
-                }
-            }
+            let slope = elevation.map_or(grade.abs(), |(profile, pole)| {
+                profile.max_abs_grade(pos.s - pole, 6., grade)
+            });
             let cap = TARGET_KMH / 3.6 / (1. + slope * slope).sqrt();
             let error = target
                 .min(row_limits[row(i)])

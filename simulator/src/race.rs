@@ -185,14 +185,24 @@ impl<'a> Race<'a> {
             };
             let approach = self.distance >= lap_m - 100.;
             if approach {
-                for s in cars {
-                    let speed = s.speed_mps * 3.6;
+                for (i, s) in cars.iter().enumerate() {
+                    let speed = match self.layout {
+                        Layout::Oval => s.speed_mps,
+                        Layout::Closed(course) => {
+                            let station = self.field.station(i) - course.pole_m;
+                            let (_, grade) = course.profile_at(station);
+                            let [vx, vz] = self.field.velocity_mps(i);
+                            let (sin, cos) = s.yaw_rad.sin_cos();
+                            let vy = (vx * cos + vz * sin) * grade;
+                            vx.hypot(vz).hypot(vy)
+                        }
+                    } * 3.6;
                     self.approach_kmh[0] = self.approach_kmh[0].min(speed);
                     self.approach_kmh[1] = self.approach_kmh[1].max(speed);
                     if !(69.8..=70.).contains(&speed) {
                         return Err(format!(
                         "slot {} outside formation speed range at tick {tick}: {:.4} km/h, {:.2} m to green",
-                        s.slot, 3.6*s.speed_mps, lap_m-self.distance,
+                        s.slot, speed, lap_m-self.distance,
                     ));
                     }
                 }
