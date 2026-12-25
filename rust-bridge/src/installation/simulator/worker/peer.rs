@@ -15,6 +15,9 @@ const UDP_BATCH: u16 = 96;
 
 mod standings;
 
+#[cfg(test)]
+mod qualifying;
+
 // Keep the crossing times after the local clock moves on to the next lap.
 // Only the local send queue is observable here.
 #[derive(Default, serde::Serialize)]
@@ -39,6 +42,7 @@ pub(super) struct Peer {
     requested: BTreeMap<u16, Instant>,
     pub conn: u16,
     pub session: Session,
+    closed_qualifying: Option<u8>,
     pub times: Times,
     first_race_lap: Option<FirstRaceLap>,
     standings: standings::History,
@@ -114,6 +118,7 @@ impl Peer {
             requested: BTreeMap::new(),
             conn: w.conn_id,
             session: Session::default(),
+            closed_qualifying: None,
             times: Times::default(),
             first_race_lap: None,
             standings: Default::default(),
@@ -140,6 +145,7 @@ impl Peer {
     }
     // Only an explicit garage or grid placement starts a new movement check.
     pub fn placed(&mut self, position: [f64; 3]) {
+        self.closed_qualifying = None;
         self.step_position = Some(position);
         self.last_pos = None;
         self.stopped_since = None;
@@ -233,7 +239,10 @@ impl Peer {
     pub fn send(&mut self, bytes: &[u8]) -> io::Result<()> {
         // Each car has its own clock offset. The server needs the first
         // heartbeat reply to relate the restored simulation time to its clock.
-        if !self.ready {
+        // The server can accept a late qualifying position as the first
+        // race position. Wait for placement, not just the race clock.
+        // The poll loop still sends heartbeat replies.
+        if !self.ready || self.closed_qualifying.is_some() {
             return self.flush();
         }
         match self.udp.send(bytes) {
@@ -261,6 +270,18 @@ impl Peer {
             match data[0] {
                 0x28 if self.ready => {
                     if let Some(s) = Schedule::decode(data) {
+                        if let Some(index) = self.closed_qualifying {
+                            // A practice session or a second qualifying session
+                            // does not require a starting grid.
+                            if s.present != 0
+                                && (s.kind == 0
+                                    || (s.kind == 4
+                                        && (s.index != index
+                                            || self.session.schedule.present == 0)))
+                            {
+                                self.closed_qualifying = None;
+                            }
+                        }
                         self.session.update(s);
                         schedule_changed = true;
                     } else {
@@ -300,8 +321,22 @@ impl Peer {
                         .map(|i| rows[i].car_id);
                     self.standings.grid(self.grid.is_some());
                 }
-                0x3e => self.session.reset(data != [0x3e, 0]),
-                0x40 => self.session.reset(false),
+                0x3e => {
+                    let schedule = self.session.schedule;
+                    // A results table includes all sessions through its last index.
+                    if data == [0x3e, 0] {
+                        self.closed_qualifying = None;
+                    } else if schedule.kind == 4
+                        && data.get(1).and_then(|n| n.checked_sub(1)) == Some(schedule.index)
+                    {
+                        self.closed_qualifying = Some(schedule.index);
+                    }
+                    self.session.reset(data != [0x3e, 0]);
+                }
+                0x40 => {
+                    self.closed_qualifying = None;
+                    self.session.reset(false);
+                }
                 _ => (),
             }
             if self.session.epoch != old {
@@ -442,6 +477,7 @@ fn local_pair() -> io::Result<(Peer, UdpSocket, TcpStream)> {
         requested: BTreeMap::new(),
         conn: 2,
         session: Session::default(),
+        closed_qualifying: None,
         times: Times::default(),
         first_race_lap: None,
         standings: Default::default(),
