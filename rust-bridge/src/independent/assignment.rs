@@ -205,7 +205,7 @@ impl Formation {
             && [start, green, end].map(|v| (v * 10_000.).round() as u32) == [8815, 454, 606]
             && (5300.0..5500.0).contains(&lap_m);
         let distance = if staggered {
-            approach * lap_m - 169.5
+            approach * lap_m - 168.5
         } else {
             (approach - margin).min(0.08) * lap_m
         };

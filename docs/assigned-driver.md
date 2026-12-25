@@ -54,7 +54,9 @@ Build the current driver. Use a private test server with a short formation. The 
 
 For example, a test circuit has a length of 4,000 m. The formation zone starts at 0.75 of a lap. The green zone starts at 0.9375 and ends at 0.98. The reply is `{"shortGreen":0.9375,"formationM":320.0}`.
 
-On the standard short grid at Circuit of the Americas, the signal is after the timing line. Place the first slot 169.5 m after the formation marker. Keep 14 m between rows. Each even slot is 3 m behind the odd slot in its row. Keep vacant slots in the grid.
+On the standard short grid at Circuit of the Americas, the signal is after the timing line. The Native Engine puts the first slot 168.5 m after the formation marker. The distance between rows is 14 m. Each even slot is 3 m behind the odd slot in its row. Vacant slots stay in the grid.
+
+The two columns are 5 m apart across the grid. In a bend, the Native Engine moves both columns up to 0.85 m towards the straight line between the ends of the grid. The columns return to the usual lanes within 40 m after the first slot. The full formation uses the original grid.
 
 For other start plans the front row starts up to 8% of a lap before the green zone. The calculation uses the 5% margin in the ACCD formation check. The command rejects a front row outside the formation zone. The two lanes follow the local circuit line. The calculated positions can differ from the painted grid boxes. Do not use a short start plan for a full formation lap.
 
