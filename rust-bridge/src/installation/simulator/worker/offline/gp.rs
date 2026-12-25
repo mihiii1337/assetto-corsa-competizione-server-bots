@@ -17,6 +17,7 @@ mod departures;
 mod packed;
 mod race_lap;
 mod race_recovery;
+mod signals;
 
 use super::super::lap_sample_due;
 
@@ -225,6 +226,22 @@ fn measured_circuit_start() {
     let _guard = OFFLINE_WORLD.lock().unwrap_or_else(|e| e.into_inner());
     let (root, track) = measured_profile();
     check_start(&root, track, Order::Assigned, measured_start::<0, false>);
+}
+
+#[test]
+#[ignore = "Requires ACC_BOT_TEST_GAME, a local Austin profile or pack and Windows Hypervisor Platform"]
+fn different_green_times_at_austin() {
+    let _guard = OFFLINE_WORLD.lock().unwrap_or_else(|e| e.into_inner());
+    let (root, track) = measured_profile();
+    assert_eq!(track, Circuit::Cota);
+    check_start(
+        &root,
+        track,
+        Order::Assigned,
+        |world, session, ids, grid| {
+            run_start::<1, false>(world, session, ids, grid, Some(signals::Field::new))
+        },
+    );
 }
 
 #[test]
@@ -517,9 +534,19 @@ fn check_speed_and_movement_before_green() {
 
 fn measured_start<const LAPS: u32, const CONTACTS: bool>(
     world: &mut Simulator,
+    session: Session,
+    ids: &[i32],
+    grid: &[Position],
+) {
+    run_start::<LAPS, CONTACTS>(world, session, ids, grid, None);
+}
+
+fn run_start<const LAPS: u32, const CONTACTS: bool>(
+    world: &mut Simulator,
     mut session: Session,
     ids: &[i32],
     grid: &[Position],
+    make_field: Option<fn(Schedule) -> signals::Field>,
 ) {
     let race = LAPS != 0;
     let bounds = world
@@ -576,12 +603,17 @@ fn measured_start<const LAPS: u32, const CONTACTS: bool>(
     schedule.bounds[5] = schedule.bounds[4];
     schedule.present = 63;
     timing.update(schedule);
+    let mut signals = make_field.map(|new| new(session.schedule));
     let mut contacts = CONTACTS.then(|| contacts::Check::start(world));
     for tick in 0..green + duration {
         let stamp = f64::from(tick) * 2.5;
         let phase = session.schedule.phase(stamp);
+        let control = match signals.as_mut() {
+            Some(field) => field.control(stamp, world.green_seen),
+            None => session.schedule,
+        };
         let pole = world
-            .scheduled_phase(&session.schedule, stamp)
+            .scheduled_phase(&control, stamp)
             .expect("Update formation");
         let cmd = world.formation.unwrap();
         if let Some((metres, (length, lift))) = spacing {
@@ -632,6 +664,9 @@ fn measured_start<const LAPS: u32, const CONTACTS: bool>(
             before = ids.iter().map(|&id| world.position(id).unwrap()).collect();
         }
         world.step().expect("Advance the start");
+        if let Some(field) = signals.as_mut() {
+            field.check(world, limit_data, tick, green);
+        }
         if let Some(check) = contacts.as_mut().filter(|_| race || tick < green) {
             if tick == green {
                 check.start_race(green);
