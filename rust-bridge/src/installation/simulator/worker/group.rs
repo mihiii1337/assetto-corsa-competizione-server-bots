@@ -2,6 +2,33 @@
 //! and the schedule on each connection unchanged.
 use crate::schedule::{relative, Schedule, Session};
 
+// Record the schedule at the last control update. The clock can pass a
+// boundary while the worker is busy. Do not infer a new phase at the stop.
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct ControlSample {
+    tick: u64,
+    clock_ms: f64,
+    session_index: u8,
+    session_kind: u8,
+    phase: Option<u32>,
+    green_ms: Option<f64>,
+}
+
+impl ControlSample {
+    pub(super) fn new(schedule: &Schedule, tick: u64, clock_ms: f64) -> Self {
+        let race = schedule.kind == 10;
+        Self {
+            tick,
+            clock_ms,
+            session_index: schedule.index,
+            session_kind: schedule.kind,
+            phase: race.then(|| schedule.phase(clock_ms)),
+            green_ms: (race && schedule.present & 8 != 0).then_some(schedule.bounds[3]),
+        }
+    }
+}
+
 pub(super) fn control_schedule<'a>(
     sessions: impl Iterator<Item = &'a Session> + Clone,
     now: f64,
@@ -66,6 +93,32 @@ mod tests {
             ],
         });
         s
+    }
+
+    #[test]
+    fn record_the_control_decision_before_the_signal_changes() {
+        let field = [race(994119.), race(995069.)];
+        let selected = control_schedule(field.iter(), 994500., false).unwrap();
+        let sample = ControlSample::new(&selected, 120, 994500.);
+        assert_eq!(
+            serde_json::to_value(sample).unwrap(),
+            serde_json::json!({
+                "tick":120, "clockMs":994500., "sessionIndex":2, "sessionKind":10,
+                "phase":3, "greenMs":995069.
+            })
+        );
+        assert_eq!(ControlSample::new(&selected, 121, 995069.).phase, Some(4));
+        let mut a = race(994119.);
+        a.schedule.present = 7;
+        assert!(ControlSample::new(&a.schedule, 120, 994500.)
+            .green_ms
+            .is_none());
+        for kind in [0, 4, 255] {
+            a.schedule.kind = kind;
+            a.schedule.present = 63;
+            let sample = ControlSample::new(&a.schedule, 120, 994500.);
+            assert!(sample.phase.is_none() && sample.green_ms.is_none());
+        }
     }
 
     #[test]

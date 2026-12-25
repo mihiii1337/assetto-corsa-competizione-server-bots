@@ -315,16 +315,35 @@ fn worker_main(mut s: Settings, folder: &Path) -> io::Result<i32> {
     )
 }
 
+fn clock_failure(state: &Value) -> String {
+    let mut message = match state["lagMs"].as_f64() {
+        Some(lag) => format!("The physics clock fell {lag:.0} ms behind real time."),
+        None => "The physics clock fell behind real time.".into(),
+    };
+    if let Some(seconds) = state["elapsedS"].as_f64().filter(|t| *t >= 0.) {
+        message.push_str(&format!(" The worker stopped after {seconds:.1} s."));
+    }
+    let sample = &state["lastControl"];
+    let phase = match (sample["sessionKind"].as_u64(), sample["phase"].as_u64()) {
+        (Some(0), _) => "practice",
+        (Some(4), _) => "qualifying",
+        (Some(10), Some(0 | 1)) => "grid",
+        (Some(10), Some(2 | 3)) => "formation",
+        (Some(10), Some(4)) => "race",
+        (Some(10), Some(5..=7)) => "end of race",
+        _ => return message,
+    };
+    message.push_str(&format!(" The last phase was {phase}."));
+    message
+}
+
 pub fn worker_failure(state: &Value) -> Option<String> {
     match state["phase"].as_str()? {
         "insufficient-physics-rate" => Some(match (state["measuredHz"].as_f64(),state["requiredHz"].as_f64()){
             (Some(actual),Some(required))=>format!("Physics preflight reached {actual:.1} Hz. The session requires {required:.0} Hz."),
             _=>"The physics preflight fell below the required rate.".into()
         }),
-        "fell-behind-real-time" => Some(match state["lagMs"].as_f64(){
-            Some(lag)=>format!("The physics clock fell {lag:.0} ms behind real time."),
-            None=>"The physics clock fell behind real time.".into(),
-        }),
+        "fell-behind-real-time" => Some(clock_failure(state)),
         "failed"=>Some(state["error"].as_str().unwrap_or("The driving worker failed.").into()),
         _=>None
     }
@@ -392,6 +411,41 @@ mod tests {
         for invalid in ["", "nurburgring24h", "../misano", "unknown"] {
             settings["track"] = json!(invalid);
             assert!(serde_json::from_value::<Settings>(settings.clone()).is_err());
+        }
+    }
+
+    #[test]
+    fn show_the_last_control_phase_and_elapsed_time_only_when_available() {
+        let mut state = json!({"phase":"fell-behind-real-time","lagMs":2040.1});
+        let cause = "The physics clock fell 2040 ms behind real time.";
+        assert_eq!(worker_failure(&state).unwrap(), cause);
+        state["elapsedS"] = json!(65.34);
+        let stop = format!("{cause} The worker stopped after 65.3 s.");
+        for (kind, code, label) in [
+            (0, None, "practice"),
+            (4, None, "qualifying"),
+            (10, Some(0), "grid"),
+            (10, Some(1), "grid"),
+            (10, Some(2), "formation"),
+            (10, Some(3), "formation"),
+            (10, Some(4), "race"),
+            (10, Some(5), "end of race"),
+            (10, Some(7), "end of race"),
+        ] {
+            state["lastControl"] = json!({"sessionKind":kind,"phase":code});
+            assert_eq!(
+                worker_failure(&state).unwrap(),
+                format!("{stop} The last phase was {label}.")
+            );
+        }
+        for sample in [
+            Value::Null,
+            json!({"sessionKind":10}),
+            json!({"sessionKind":10,"phase":8}),
+            json!({"sessionKind":255,"phase":4}),
+        ] {
+            state["lastControl"] = sample;
+            assert_eq!(worker_failure(&state).unwrap(), stop);
         }
     }
 
