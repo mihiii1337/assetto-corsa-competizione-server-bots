@@ -21,6 +21,7 @@ use std::{
 };
 #[path = "../../../../atomic_file.rs"]
 mod atomic_file;
+mod clock;
 mod disk;
 mod group;
 mod peer;
@@ -848,19 +849,21 @@ fn run(c: Config, data: &Path) -> io::Result<()> {
     for _ in 0..160 {
         w.step().at("warmup")?
     }
+    let first_cpu = clock::cpu();
     let start = Instant::now();
     for _ in 0..800 {
         w.step().at("preflight")?
     }
     let hz = 800. / start.elapsed().as_secs_f64();
-    eprintln!("24-car preflight {hz:.1} Hz");
+    let preflight_cpu = clock::cpu_ms(first_cpu, clock::cpu());
+    eprintln!("24-car preflight {hz:.1} Hz, worker CPU ms {preflight_cpu:?}");
     match check_start(hz, stop, || {
         preflight.finish(&mut w).at("prepare session drivers")
     })? {
         StartDecision::Stop => return finish(c.track),
         StartDecision::TooSlow => {
             return complete_setup(
-                json!({"phase":"insufficient-physics-rate","measuredHz":hz,"requiredHz":400}),
+                json!({"phase":"insufficient-physics-rate","measuredHz":hz,"requiredHz":400,"preflightWorkerCpuMs":preflight_cpu}),
             )
         }
         StartDecision::Ready => (),
@@ -870,7 +873,7 @@ fn run(c: Config, data: &Path) -> io::Result<()> {
     let Some(session) = session else {
         return complete_setup(json!({
             "phase":"profile-ready", "profileBackend":"rust", "sceneSource":if reference_files::embedded(&c.scene) {"embedded"} else {"cache"},
-            "drivers":ids.len(), "measuredHz":hz, "requiredHz":400
+            "drivers":ids.len(), "measuredHz":hz, "requiredHz":400,"preflightWorkerCpuMs":preflight_cpu
         }));
     };
     let mut order = c.profile.departures.clone();
@@ -888,7 +891,7 @@ fn run(c: Config, data: &Path) -> io::Result<()> {
     let mut peers = Peers::new();
     let mut lost = Vec::new();
     control.state(&peers)?;
-    let mut report = Report::new(hz, c.trace);
+    let mut report = Report::new(hz, c.trace, preflight_cpu);
     let mut buf = vec![0; 65536];
     let mut race = false;
     let mut departures = release::Queue::default();
@@ -901,17 +904,34 @@ fn run(c: Config, data: &Path) -> io::Result<()> {
     let mut last_info = last_poll;
     let mut since = t0;
     let mut window = first;
+    report.interval.reset();
     loop {
         let now = Instant::now();
         let debt = (now - t0).as_secs_f64() * 400. - (w.tick - first) as f64;
         if debt > 800. {
+            let last = report
+                .interval
+                .finish(now - since, w.tick - window, debt * 2.5);
             control.disk.close()?;
             return status(
                 Some(c.track),
-                json!({"phase":"fell-behind-real-time","lagMs":debt*2.5,"tick":w.tick,"slowWorkerCalls":report.slow,"recentPhysicsClock":report.windows,"stagePeaksMs":report.maxima}),
+                json!({"phase":"fell-behind-real-time","lagMs":debt*2.5,"tick":w.tick,"slowWorkerCalls":report.slow,"recentPhysicsClock":report.windows,"stagePeaksMs":report.maxima,"finalInterval":last,"preflightWorkerCpuMs":preflight_cpu,"measuredHz":hz}),
             );
         }
         report.peak = report.peak.max(debt * 2.5);
+        let show = now - last_info >= Duration::from_millis(350);
+        if show && now - since >= Duration::from_secs(2) {
+            let steps = w.tick - window;
+            let mut sample = report.interval.finish(now - since, steps, debt * 2.5);
+            sample["elapsedS"] = json!((now - report.start).as_secs_f64());
+            sample["hz"] = json!(steps as f64 / (now - since).as_secs_f64());
+            report.windows.push_back(sample);
+            if report.windows.len() > 12 {
+                report.windows.pop_front();
+            }
+            since = now;
+            window = w.tick;
+        }
         if now - last_poll >= Duration::from_millis(40) {
             last_poll = now;
             if control.disk.stopping()? {
@@ -933,17 +953,8 @@ fn run(c: Config, data: &Path) -> io::Result<()> {
                 )));
             }
         }
-        if now - last_info >= Duration::from_millis(350) {
+        if show {
             last_info = now;
-            if now - since >= Duration::from_secs(2) {
-                let elapsed = (now - since).as_secs_f64();
-                report.windows.push_back(json!({"elapsedS":(now-report.start).as_secs_f64(),"hz":(w.tick-window) as f64/elapsed}));
-                if report.windows.len() > 12 {
-                    report.windows.pop_front();
-                }
-                since = now;
-                window = w.tick;
-            }
             report.show(&w, &peers, &control, &traffic)?;
         }
         report.measure("control", now);
@@ -952,11 +963,14 @@ fn run(c: Config, data: &Path) -> io::Result<()> {
             t0 = now;
             since = now;
             window = w.tick;
+            report.interval.reset();
             thread::sleep(Duration::from_millis(5));
             continue;
         }
         if debt < 1. {
+            let idle = Instant::now();
             thread::sleep(Duration::from_micros(400));
+            report.measure("idle", idle);
             continue;
         }
         let network = Instant::now();
@@ -1009,6 +1023,8 @@ fn run(c: Config, data: &Path) -> io::Result<()> {
         if w.tick.is_multiple_of(4) {
             traffic.refresh(&w).at("opponent view")?;
         }
+        report.measure("releaseAndView", step);
+        let physics = Instant::now();
         w.step().map_err(|code| {
             eprintln!(
                 "Failed physics tick {} with {} local and {} remote cars",
@@ -1018,7 +1034,10 @@ fn run(c: Config, data: &Path) -> io::Result<()> {
             );
             err(format!("Physics step failed ({code})"))
         })?;
-        report.measure("physics", step);
+        report.measure("simulationStep", physics);
+        // Keep the original peak, which includes the release and the view.
+        report.record_peak("physics", step.elapsed().as_secs_f64() * 1000.);
+        let checks = Instant::now();
         // Read contacts before a removal changes the indices in the contact table.
         let contacts = if traffic.active() {
             traffic.contacts(&w).at("collision reports")?
@@ -1038,12 +1057,14 @@ fn run(c: Config, data: &Path) -> io::Result<()> {
             }
             control.state(&peers)?;
             if peers.is_empty() {
+                report.measure("vehicleChecks", checks);
                 continue;
             }
         }
         if report.recovery.due(w.tick, debt) {
             report.recovery.observe(&w, &peers, stamp + 2.5, now);
         }
+        report.measure("vehicleChecks", checks);
         let send = Instant::now();
         if step.elapsed() > Duration::from_millis(20) {
             if report.slow.len() >= 20 {
@@ -1205,6 +1226,8 @@ fn transition(w: &mut Simulator, peers: &mut Peers, stamp: f64, race: &mut bool)
     Ok(())
 }
 struct Report {
+    interval: clock::Interval,
+    preflight_cpu: Option<f64>,
     recovery: recovery::Monitor,
     holds: u64,
     maxima: BTreeMap<&'static str, f64>,
@@ -1218,8 +1241,10 @@ struct Report {
     records: Vec<Value>,
 }
 impl Report {
-    fn new(hz: f64, trace: bool) -> Self {
+    fn new(hz: f64, trace: bool, preflight_cpu: Option<f64>) -> Self {
         Self {
+            interval: clock::Interval::default(),
+            preflight_cpu,
             recovery: recovery::Monitor::default(),
             holds: 0,
             maxima: BTreeMap::new(),
@@ -1235,6 +1260,10 @@ impl Report {
     }
     fn measure(&mut self, stage: &'static str, start: Instant) {
         let ms = start.elapsed().as_secs_f64() * 1000.;
+        self.interval.add(stage, ms);
+        self.record_peak(stage, ms);
+    }
+    fn record_peak(&mut self, stage: &'static str, ms: f64) {
         let peak = self.maxima.entry(stage).or_default();
         *peak = peak.max(ms);
     }
@@ -1305,6 +1334,7 @@ impl Report {
                 "pitReleaseHolds": self.holds,
                 "waitingForRelease": peers.iter().filter(|(_,p)|p.release.is_some()).map(|(&n,_)|n).collect::<Vec<_>>(),
                 "stagePeaksMs": self.maxima,
+                "preflightWorkerCpuMs": self.preflight_cpu,
                 "externalContacts": traffic.reported,
                 "wireSlotByRaceNumber": assigned,
                 "displayNumberByRaceNumber": visible,

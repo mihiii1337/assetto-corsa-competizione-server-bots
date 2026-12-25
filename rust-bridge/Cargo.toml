@@ -28,7 +28,7 @@ serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["float_roundtrip"] }
 server-bots-sim = { path = "../simulator" }
 sha2 = { version = "0.10", optional = true }
-windows-sys = { version = "0.59", optional = true, features = ["Win32_Foundation", "Win32_System_Hypervisor", "Win32_System_Memory", "Win32_System_Performance"] }
+windows-sys = { version = "0.59", optional = true, features = ["Win32_Foundation", "Win32_System_Hypervisor", "Win32_System_Memory", "Win32_System_Performance", "Win32_System_Threading"] }
 
 [profile.release]
 panic = "abort"

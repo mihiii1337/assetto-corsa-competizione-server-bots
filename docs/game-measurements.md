@@ -12,6 +12,19 @@ Close programs that lock `status.json`. During setup, the driver can repeat a pr
 
 The bar does not give the remaining time. After the last surface, the driver must still prepare the cars and check the physics rate.
 
+### Check a delay in the Game Engine
+
+Use the local `status.json` file. The initial rate check uses all 24 cars, including when you request fewer cars. The check measures 800 steps after warmup. Divide 800000 by `measuredHz` to get the elapsed time in milliseconds. Compare this time with `preflightWorkerCpuMs`.
+
+During a session, use the last 12 samples in `recentPhysicsClock`. Each sample covers approximately two seconds. If the worker stops with `fell-behind-real-time`, also check `finalInterval`. This partial interval can contain a delay without a completed step.
+
+- Compare `steps`, `intervalMs` and `lagMs`. Each completed step advances the simulation by 2.5 ms.
+- `workerCpuMs` is the CPU time that Windows reports for the worker thread in this interval. A missing measurement gives `null`. This value does not include the CPU time of other threads.
+- `stageElapsedMs` gives elapsed times for control, network and grid updates, release and view updates, the simulation step, vehicle checks, timing and transmission. The `idle` time includes the wait for the next step. A stage can be absent. The totals exclude time between measurements.
+- `stagePeaksMs.physics` includes release and view updates. Use `stageElapsedMs.simulationStep` for the simulation step alone.
+
+Check several intervals. The difference between elapsed time and worker CPU time alone does not identify the cause of a delay.
+
 - [ ] Record the layout ID, game version, car models, weather and track conditions. Keep all recordings, saves and profiles outside Git.
 - [ ] Use a licensed installation. Let the loader read the installed racing line in place. Do not copy game files, meshes or material data into the survey.
 - [ ] Start an offline weekend with one player and 24 AI drivers. Keep the same field for qualifying and the race.
