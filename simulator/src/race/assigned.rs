@@ -694,7 +694,7 @@ mod tests {
                 server_id: 1023,
                 ..Default::default()
             };
-            let wait = if lost { HZ / 2 } else { 15 * HZ };
+            let wait = if lost { 3 * HZ } else { 15 * HZ };
             for tick in 0..wait + HZ {
                 if lost && tick > 0 {
                     field.step(Phase::Formation).unwrap();
@@ -760,21 +760,26 @@ mod tests {
             server_id: 1023,
             ..Default::default()
         };
-        for tick in 0..10 * HZ {
+        for tick in 0..13 * HZ {
             other.velocity = [8., 0.];
             other.center[0] += 8. / f64::from(HZ);
-            if tick == 7 * HZ {
+            if tick == 8 * HZ {
                 // A new server ID uses the same temporary number.
                 report.server_id = 1022;
             }
-            field
-                .step_with_relay_turns(Phase::Formation, &[other], &[901], &[], &[report])
-                .unwrap();
+            // Reproduce a 2.49 s interval between two reports.
+            if (4 * HZ + 1..4 * HZ + 249 * HZ / 100).contains(&tick) {
+                field.step(Phase::Formation).unwrap();
+            } else {
+                field
+                    .step_with_relay_turns(Phase::Formation, &[other], &[901], &[], &[report])
+                    .unwrap();
+            }
             let car = field.cars()[0];
-            if (3 * HZ..7 * HZ).contains(&tick) {
+            if (3 * HZ..8 * HZ).contains(&tick) {
                 assert!(other.center[0] - car.motion.center[0] > 4.);
             }
-            if tick == 7 * HZ {
+            if tick == 8 * HZ {
                 assert!((7.0..9.0).contains(&car.motion.speed_mps));
             }
         }

@@ -6,7 +6,7 @@ use crate::{
     guidance::project_near,
 };
 
-const HOLD_STEPS: u32 = HZ / 2;
+const HOLD_STEPS: u32 = 3 * HZ;
 const STALL_STEPS: u32 = 15 * HZ;
 const RESPONSE_S: f64 = 1.2;
 
@@ -15,6 +15,7 @@ pub(super) struct Lead {
     pub(super) front: usize,
     remaining: u32,
     cap: f64,
+    speed: f64,
     stopped: u32,
 }
 
@@ -25,6 +26,7 @@ impl Lead {
             front,
             remaining: 0,
             cap: f64::INFINITY,
+            speed: f64::INFINITY,
             stopped: 0,
         }
     }
@@ -40,6 +42,11 @@ impl Lead {
         // a new observation. Never extend the timer on a missing report.
         if self.remaining > 0 {
             self.remaining -= 1;
+            // Do not continue to close a gap on an old position.
+            // After 100 ms, also limit the pace to the observed speed.
+            if self.remaining <= HOLD_STEPS - HZ / 10 {
+                self.cap = self.cap.min(self.speed);
+            }
         } else {
             self.cap = f64::INFINITY;
             self.stopped = 0;
@@ -82,9 +89,11 @@ impl Lead {
             self.stopped = self.stopped.max(1);
         }
         self.remaining = HOLD_STEPS;
+        self.speed = speed.max(0.);
         // Allow the column to move past a stalled car. The normal
         // collision checks still apply to all cars on every step.
         self.cap = if self.stopped >= STALL_STEPS {
+            self.speed = f64::INFINITY;
             f64::INFINITY
         } else {
             (speed + (gap - STOP_GAP_M) / RESPONSE_S).max(0.)
