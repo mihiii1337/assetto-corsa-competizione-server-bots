@@ -138,6 +138,44 @@ fn keep_the_two_second_limit_and_measure_only_the_last_interval() {
 }
 
 #[test]
+fn keep_start_and_delay_data_in_the_app_stop_file() {
+    // Use the envelope and the byte limit from rust-client/src/circuits/stops.rs.
+    let record = SessionRecord {
+        reason: Reason::SimulationDelay,
+        session: Some("qualifying"),
+        phase: "formation",
+        active: 24,
+        heartbeat_timeouts: u32::MAX,
+        initial_formation_type: Some(u8::MAX),
+        tick: Some(u64::MAX),
+        first_deadline_ms: Some(u64::MAX),
+        extended_deadline_ms: Some(u64::MAX),
+        start_order: Some(StartOrder {
+            first_table_ms: Some(u64::MAX),
+            first_one_lap_gap_ms: Some(u64::MAX),
+            green_ms: Some(f64::MAX),
+        }),
+        late_batch: Some(LateBatch {
+            delay_ms: u64::MAX,
+            interval_ms: u64::MAX,
+            process_ms: u64::MAX,
+            send_ms: u64::MAX,
+            report_ms: u64::MAX,
+            poll_ms: u64::MAX,
+        }),
+        ..Default::default()
+    };
+    let snapshot = serde_json::json!({
+        "startedUnixMs": u64::MAX,
+        "elapsedMs": u64::MAX,
+        "serverResults": record.confirmed(),
+        "last": record,
+    });
+    let bytes = serde_json::to_vec_pretty(&snapshot).unwrap();
+    assert!(bytes.len() <= 1024, "{} bytes", bytes.len());
+}
+
+#[test]
 fn keep_procedure_zero_when_the_session_changes() {
     let mut record = SessionRecord {
         initial_formation_type: Some(0),
