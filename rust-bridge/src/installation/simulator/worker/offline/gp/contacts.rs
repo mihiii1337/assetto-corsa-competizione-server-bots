@@ -13,17 +13,38 @@ struct Contact {
     first: u32,
     last: u32,
     steps: u32,
+    intervals: u32,
+    current: u32,
+    longest: u32,
+    longest_start: u32,
 }
 
 impl Contact {
     fn step(&mut self, tick: u32) {
         if self.steps == 0 {
             self.first = tick;
+        } else if self.last == tick {
+            // The contact matrix can report the pair in both directions.
+            return;
         }
-        if self.steps == 0 || self.last != tick {
-            self.steps += 1;
-            self.last = tick;
+        if self.steps == 0 || self.last.checked_add(1) != Some(tick) {
+            self.intervals += 1;
+            self.current = 0;
         }
+        self.steps += 1;
+        self.last = tick;
+        self.current += 1;
+        if self.current > self.longest {
+            self.longest = self.current;
+            self.longest_start = tick - (self.current - 1);
+        }
+    }
+
+    fn report_intervals(&self) {
+        eprintln!(
+            "  Contact intervals: {}. Longest interval: {} steps from step {}.",
+            self.intervals, self.longest, self.longest_start
+        );
     }
 }
 
@@ -186,6 +207,7 @@ impl Check {
                 c.last,
                 c.steps
             );
+            c.report_intervals();
         }
         eprintln!("Before green: {} pairs with contact", self.pairs.len());
         if self.green.is_some() {
@@ -198,6 +220,7 @@ impl Check {
                     c.last,
                     c.steps
                 );
+                c.report_intervals();
             }
             eprintln!("After green: {} pairs with contact", self.race_pairs.len());
         }
@@ -252,7 +275,11 @@ fn count_one_step_per_pair_even_with_multiple_joints() {
         Contact {
             first: 0,
             last: 8,
-            steps: 3
+            steps: 3,
+            intervals: 2,
+            current: 1,
+            longest: 2,
+            longest_start: 0,
         }
     );
     assert_eq!(
@@ -260,7 +287,11 @@ fn count_one_step_per_pair_even_with_multiple_joints() {
         Contact {
             first: 10,
             last: 10,
-            steps: 1
+            steps: 1,
+            intervals: 1,
+            current: 1,
+            longest: 1,
+            longest_start: 10,
         }
     );
 }
@@ -295,7 +326,11 @@ fn split_contact_at_green_and_ignore_only_finished_pairs() {
         Contact {
             first: 1,
             last: 3,
-            steps: 2
+            steps: 2,
+            intervals: 2,
+            current: 1,
+            longest: 1,
+            longest_start: 1,
         }
     );
     assert_eq!(
@@ -303,9 +338,24 @@ fn split_contact_at_green_and_ignore_only_finished_pairs() {
         Contact {
             first: 4,
             last: 4,
-            steps: 1
+            steps: 1,
+            intervals: 1,
+            current: 1,
+            longest: 1,
+            longest_start: 4,
         }
     );
+}
+
+#[test]
+fn keep_the_first_longest_interval_when_contact_resumes() {
+    let mut c = Contact::default();
+    for tick in [0, 0, 3, 4, 4, 5, 8, 9, 10, 12] {
+        c.step(tick);
+    }
+    assert_eq!((c.first, c.last, c.steps), (0, 12, 8));
+    assert_eq!((c.intervals, c.current), (4, 1));
+    assert_eq!((c.longest_start, c.longest), (3, 3));
 }
 
 #[test]

@@ -308,6 +308,8 @@ The test prints the first contact for each pair during formation and again durin
 
 Read the two summaries separately. Formation step 0 starts on the grid. Race step 1 is the first physics step after green. Each step takes 2.5 ms. A contact across green contributes to both summaries. Each pair contributes at most one count per step. The first and last steps can include gaps. The count gives the number of steps with contact. It does not give the number of collisions.
 
+For each pair, the next line gives the number of contact intervals. Each interval contains consecutive steps with contact. A step without contact ends the interval. The line also gives the length and the start step of the longest interval. If two intervals have the same maximum length, the test shows the first one. For example, contact at steps 3, 4 and 8 gives two intervals. The longest interval starts at step 3 and lasts 2 steps (5 ms).
+
 ### Compare two race grids
 
 The `contact_free_formation`, `contact_free_race`, `measured_race_lap` and `three_race_laps` tests use slots 1 through 23 and slot 25 by default. To repeat the test with different traffic, set `ACC_BOT_TEST_RACE_GRID`. Supply 24 different slot numbers from 1 to 25 in ascending order of local driver ID. Slot 1 can be empty.
