@@ -37,6 +37,7 @@ fn car(slot: u8, kind: u8) -> (Peer, Server) {
         },
         formation_type: 3,
         plan: StartPlan {
+            short: true,
             short_green: 100.,
             formation_m: 20.,
             staggered: false,
@@ -527,6 +528,39 @@ fn the_grid_countdown_does_not_use_the_formation_timeout() {
     assert!(!run.green_timeout(Duration::from_secs(340), peer.plan));
     assert!(!run.green_timeout(Duration::from_secs(600), peer.plan));
     assert!(run.green_timeout(Duration::from_millis(600_001), peer.plan));
+}
+
+#[test]
+fn only_a_short_formation_sets_the_approach_distance() {
+    for short in [false, true] {
+        let (mut peer, _server) = car(1, 10);
+        peer.plan.short = short;
+        let frame = race_clock(2);
+        peer.schedule = Some((Schedule::decode(&frame).unwrap(), frame));
+        peer.grid = Some(vec![63, 1, 171, 0, 1, 0, 0, 0, 0, 2]);
+        let mut run = super::super::Run {
+            epoch: 1,
+            kind: 4,
+            ..Default::default()
+        };
+        let cmd = run
+            .command(
+                &[peer],
+                &mut Outside::default(),
+                Instant::now(),
+                &mut crate::independent::SessionRecord::default(),
+            )
+            .unwrap()
+            .unwrap();
+        assert_eq!(cmd["op"], "race");
+        assert_eq!(cmd.get("formationM").is_some(), short);
+        let crate::independent::stream::Command::Race { formation_m, .. } =
+            serde_json::from_slice(&serde_json::to_vec(&cmd).unwrap()).unwrap()
+        else {
+            panic!("Expected a race command.");
+        };
+        assert_eq!(formation_m, short.then_some(20.));
+    }
 }
 
 #[test]

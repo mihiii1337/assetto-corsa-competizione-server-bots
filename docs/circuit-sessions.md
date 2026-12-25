@@ -14,7 +14,9 @@ The Rust driver runs without the installed game. A human driver needs a game cli
 
 The server controls the start. The app waits up to five minutes for the green signal after the server releases the grid. The wait on the grid does not use this time.
 
-For start type 0, the server can require the lead car to pass the middle of the circuit first. The app adds the time for one lap at 70 km/h to the limit. The total limit is one hour from grid entry. This allowance does not change the speed or the start positions.
+The server sends the formation length separately from the start procedure. A short formation uses the approach to the green zone. A full formation uses the circuit grid. The server assigns the slots in both cases. The calculated positions can differ from the painted grid boxes.
+
+For a full formation or start type 0, the app adds the time for one lap at 70 km/h to the limit. It adds this time only once. The total limit is one hour from grid entry. This allowance does not change the speed or the start positions.
 
 If the app reports no green signal, check the start settings and the position of the lead car. Use type 3 for the short start test.
 

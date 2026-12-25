@@ -185,7 +185,6 @@ impl<'a> Reader<'a> {
         Ok(formation)
     }
     fn welcome_tail(&mut self, track: &str) -> Result<Option<[f32; 3]>> {
-        self.bytes(102)?;
         let count = self.u16()?;
         let mut zones = None;
         for _ in 0..count {
@@ -268,6 +267,8 @@ pub(crate) struct Welcome {
     pub(crate) zones: Option<[f32; 3]>,
     #[serde(skip)]
     pub(crate) formation_type: u8,
+    #[serde(skip)]
+    pub(crate) fast_rolling_start: u8,
     pub(crate) consumed: usize,
 }
 impl Welcome {
@@ -294,6 +295,10 @@ impl Welcome {
                 return Err(INVALID);
             }
         }
+        // The last two realism settings are fastRollingStart and a spare
+        // byte. The procedure at the end of the welcome is independent.
+        let rules = r.bytes(102)?;
+        let fast_rolling_start = rules[7 + 16 + 6 + 22];
         let zones = r.welcome_tail(&track)?;
         // The last three bytes contain the active procedure and two
         // reserved bytes. The earlier rules can contain a default value.
@@ -308,6 +313,7 @@ impl Welcome {
             spawns,
             zones,
             formation_type,
+            fast_rolling_start,
             consumed: packet.len() - r.0.len(),
         })
     }
