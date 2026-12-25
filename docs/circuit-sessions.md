@@ -189,7 +189,9 @@ If a UDP heartbeat timeout occurs, check the car number in the error message. If
 
 These values apply to one connection. They cannot tell you if the server sent the missing heartbeat.
 
-The group stops if all connections fail. It also stops if an active driver loses the connection before the pit lane opens, at a session change, on the grid, during formation or from the flag. The app waits for the next session clock after it receives the results for practice or qualifying. An invalid session clock still stops the group.
+The group stops if all connections fail. It also stops if an active driver loses the connection before the pit lane opens, at a session change, on the grid, during formation or from the flag. An invalid session clock stops the group.
+
+The server can pause while it saves results. After all local drivers finish practice or qualifying, the app waits for the next session clock. If a heartbeat times out and all drivers have received no heartbeat for at least 8 seconds, the app can wait up to 15 seconds from the oldest last heartbeat. This wait can start only before the next grid or clock arrives. The app continues to check the connections. It does not move the cars or change the group during this wait. A closed TCP connection still stops the group.
 
 If the server restarts the same session or resets the weekend, check the circuit and start a new group. The app stops the previous group even if the session index stays the same.
 

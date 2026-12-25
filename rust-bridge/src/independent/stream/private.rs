@@ -231,6 +231,15 @@ impl PrivateSession {
                 }
                 ready = connected;
                 if !lost.is_empty() {
+                    if ready
+                        && order.is_none()
+                        && state.wait_for_server(&peers, &lost, Instant::now())
+                    {
+                        // Poll the sockets again. Do not advance the field or
+                        // process roster changes while the server is silent.
+                        thread::sleep(Duration::from_millis(10));
+                        continue;
+                    }
                     for (_, error) in &lost {
                         if peer::timeout_report(error).is_some() {
                             record.heartbeat_timeouts = record.heartbeat_timeouts.saturating_add(1);
@@ -421,6 +430,7 @@ struct Run {
     origin: Option<Instant>,
     release_ms: f64,
     finished: bool,
+    resume_by: Option<Instant>,
     grid: Option<Vec<u8>>,
 }
 impl Run {
