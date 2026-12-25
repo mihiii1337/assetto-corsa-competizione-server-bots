@@ -59,8 +59,15 @@ impl Closing {
         Ok(Self::at(flag, end, race))
     }
 
-    // A server can specify zero overtime. Keep the stricter requirement
-    // for the two manual commands and the race schedule.
+    // Server schedules can specify zero overtime. The two manual
+    // commands still require a positive interval after the flag.
+    pub(super) fn race_deadlines(green: f64, flag: f64, end: f64) -> Result<Self, String> {
+        if !(green < flag && flag <= end) {
+            return Err("Check the flag time and the end of the race.".into());
+        }
+        Ok(Self::at(flag, end, true))
+    }
+
     pub(super) fn pit_deadlines(flag: f64, end: f64) -> Result<Self, String> {
         if !(0. < flag && flag <= end) {
             return Err("Enter before the flag. Check the end of the pit session.".into());
