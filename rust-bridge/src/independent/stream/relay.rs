@@ -97,6 +97,8 @@ pub(super) fn observe(
     Ok(RelaySample {
         id: u16::from_le_bytes([row[0], row[1]]),
         stamp_ms: stamp,
+        y_m: value(13),
+        vy_mps: value(37),
         age_s: dt,
         pose: Observation {
             number,
@@ -115,6 +117,57 @@ mod tests {
     use super::*;
 
     use crate::independent::traffic::EntryHistory;
+
+    #[test]
+    fn only_recent_reports_at_road_height_can_push_the_driver_after_green() {
+        use crate::independent::{Entry, Worker};
+        use server_bots_sim::race::ClosedCourse;
+
+        let course = ClosedCourse::mixed().unwrap();
+        let heights = vec![0.; course.outline().len()];
+        let level = ClosedCourse::mixed()
+            .unwrap()
+            .with_height_profile(100., &heights)
+            .unwrap();
+        let drive = |road: &ClosedCourse, height: f64| {
+            let mut w =
+                Worker::new(road, vec![Entry { number: 1, slot: 1 }], 1, 0, 0, 1000).unwrap();
+            w.advance(1, HZ).unwrap();
+            let front = *w.cars().next().unwrap().1;
+            let yaw = front.motion.yaw_rad;
+            let (sin, cos) = yaw.sin_cos();
+            let speed = front.motion.speed_mps + 10.;
+            for tick in [0, 12] {
+                let stamp = 1000u32 + tick * 1000 / HZ;
+                let s = -5.2 + speed * f64::from(tick) / f64::from(HZ);
+                let mut row = [0; SIZE];
+                row[..2].copy_from_slice(&1002u16.to_le_bytes());
+                row[3..7].copy_from_slice(&stamp.to_le_bytes());
+                for (off, value) in [
+                    (9, front.motion.center[0] + cos * s),
+                    (13, height),
+                    (17, front.motion.center[1] + sin * s),
+                    (21, yaw - FRAC_PI_2),
+                    (33, cos * speed),
+                    (41, sin * speed),
+                ] {
+                    row[off..off + 4].copy_from_slice(&(value as f32).to_le_bytes());
+                }
+                let sample = observe(&row, 901, f64::from(stamp), 12).unwrap();
+                let traffic = Traffic {
+                    tick: w.tick(),
+                    cars: vec![sample.projected()],
+                };
+                w.advance_reports(1, 12, Some(&traffic), &[sample]).unwrap();
+            }
+            let car = *w.cars().next().unwrap().1;
+            assert_eq!(car.completed, 0);
+            car.motion.speed_mps
+        };
+        let clear = drive(&level, 105.);
+        assert!(drive(&level, 100.) > clear + 3.);
+        assert_eq!(drive(&course, 0.), clear);
+    }
 
     fn turn(id: u16, stamp: u32, time: f64, rate: f64) -> RelaySample {
         let mut row = [0; SIZE];

@@ -2,6 +2,8 @@
 //! Each step has a fixed limit on overlap and velocity corrections.
 
 mod impact;
+mod remote;
+pub use remote::RemoteReport;
 
 use crate::contact::{resolve, Body, Contact};
 use crate::dynamics::{Controls, Vehicle};
@@ -27,6 +29,8 @@ pub struct FieldContact {
 #[derive(Default)]
 pub(crate) struct RoadSamples {
     pub heights_m: [f64; MAX_CARS],
+    // Height change to the end of the step for a comparison with a report.
+    pub rise_m: [f64; MAX_CARS],
     pub grades: [f64; MAX_CARS],
 }
 
@@ -38,6 +42,9 @@ pub struct Field {
     bodies: Vec<Body>,
     events: Vec<FieldContact>,
     contacts: impact::Solver,
+    remote: remote::Contacts,
+    pub(crate) recovering: u32,
+    pub(crate) impact_now: u32,
 }
 
 // The sum of the half extents bounds either projected radius at any yaw.
@@ -82,6 +89,9 @@ impl Field {
             bodies,
             events: Vec::new(),
             contacts: impact::Solver::default(),
+            remote: remote::Contacts::default(),
+            recovering: 0,
+            impact_now: 0,
         })
     }
 
@@ -117,6 +127,10 @@ impl Field {
 
     pub(crate) fn remove(&mut self, index: usize) {
         self.events.clear();
+        self.remote.remove(index);
+        self.impact_now = 0;
+        let low = (1 << index) - 1;
+        self.recovering = (self.recovering & low) | ((self.recovering >> 1) & !low);
         self.restarts.copy_within(index + 1..self.cars.len(), index);
         self.bodies.remove(index);
         self.next.remove(index);
@@ -141,7 +155,7 @@ impl Field {
         controls: &[Controls],
         road: &RoadSamples,
     ) -> Result<&[FieldContact], String> {
-        self.step_with_launch(controls, road, false)
+        self.step_with_launch(controls, road, false, (&[], &[], &[]))
     }
 
     pub(crate) fn step_with_launch(
@@ -149,6 +163,7 @@ impl Field {
         controls: &[Controls],
         road: &RoadSamples,
         timed_formation: bool,
+        remote: (&[Body], &[RemoteReport], &[u16]),
     ) -> Result<&[FieldContact], String> {
         if controls.len() != self.cars.len() {
             return Err("expected one set of controls per car".into());
@@ -171,20 +186,54 @@ impl Field {
             }
         }
 
+        let (traffic, reports, numbers) = remote;
+        let affected = self
+            .remote
+            .apply(&mut self.bodies, road, traffic, reports, numbers)?;
         let changed = self.contacts.solve(
             &mut self.bodies,
             &self.walls,
             &mut self.events,
             &road.heights_m,
         )?;
-        for (i, body) in self.bodies.iter().enumerate() {
-            if changed[i] {
+        self.recovering |= affected;
+        // A car can transmit an external impact to a local neighbour.
+        // Include the whole contact group, independent of the pair order.
+        if self.recovering != 0 && !self.events.is_empty() {
+            loop {
+                let before = self.recovering;
+                for event in &self.events {
+                    if let Target::Car(j) = event.other {
+                        let pair = (1 << event.car) | (1 << j);
+                        if self.recovering & pair != 0 {
+                            self.recovering |= pair;
+                        }
+                    }
+                }
+                if self.recovering == before {
+                    break;
+                }
+            }
+        }
+        self.impact_now = 0;
+        for (i, body) in self.bodies.iter_mut().enumerate() {
+            if changed[i] || affected & (1 << i) != 0 {
+                if self.recovering & (1 << i) != 0 {
+                    self.impact_now |= 1 << i;
+                    remote::limit_motion(&self.cars[i], body);
+                }
                 self.next[i].apply_body(*body);
             }
         }
         std::mem::swap(&mut self.cars, &mut self.next);
         self.restarts = restarts;
         Ok(&self.events)
+    }
+
+    pub(crate) fn unexpected_contact(&self) -> bool {
+        self.events.iter().any(|event| {
+            self.recovering & (1 << event.car) == 0 || matches!(event.other, Target::Wall(_))
+        })
     }
 }
 

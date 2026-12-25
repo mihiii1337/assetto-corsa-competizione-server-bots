@@ -45,6 +45,7 @@ pub struct EntryTurn {
 pub(crate) enum TrafficStep<'a> {
     Measured(&'a [f64]),
     Relay(&'a [f64], &'a [EntryTurn]),
+    Racing(&'a [crate::field::RemoteReport]),
     Projected,
 }
 
@@ -522,9 +523,14 @@ impl RollingField {
                 for (i, driver) in self.drivers.iter_mut().enumerate() {
                     let cars = self.field.cars();
                     self.commands[i] = match &passing {
-                        Some(plan) => {
-                            driver.controls_with_traffic(cars, i, false, plan.speed(i), traffic)?
-                        }
+                        Some(plan) => driver.drive(
+                            cars,
+                            i,
+                            false,
+                            plan.speed(i),
+                            traffic,
+                            self.field.recovering & (1 << i) != 0,
+                        )?,
                         None => driver.controls(cars, i, false)?,
                     };
                     if driver.remaining_m() < 0.5 {
@@ -534,11 +540,27 @@ impl RollingField {
             }
         }
         let timed = phase == Phase::Formation && self.timed_formation();
-        if !self
-            .field
-            .step_with_launch(&self.commands, &road, timed)?
-            .is_empty()
-        {
+        let remote = match (step, elevation) {
+            (TrafficStep::Racing(reports), Some((profile, pole_m))) if !reports.is_empty() => {
+                // Project both cars to the same instant. Use the local lane
+                // station, so a lateral slide does not count as a climb.
+                let hz = f64::from(crate::dynamics::HZ);
+                for (i, pos) in self.positions.iter().enumerate() {
+                    let car = &self.field.cars()[i];
+                    let mut state = car.state();
+                    let [vx, vy] = car.body().velocity;
+                    state.x_m += vx / hz;
+                    state.y_m += vy / hz;
+                    let (s, _) = project(&self.lanes[pos.lane].path, state, pos.s);
+                    road.rise_m[i] = profile.sample(s - pole_m).0 - road.heights_m[i];
+                }
+                (traffic, reports, numbers)
+            }
+            _ => (&[][..], &[][..], &[][..]),
+        };
+        self.field
+            .step_with_launch(&self.commands, &road, timed, remote)?;
+        if self.field.unexpected_contact() {
             return Err("contact during the rolling start".into());
         }
         if phase == Phase::Formation {
@@ -566,7 +588,7 @@ impl RollingField {
             .ok_or("tick overflow")?;
         self.motion.record(tick, self.field.cars())?;
         if let Some(plan) = passing {
-            plan.check_road(self.samples())?;
+            plan.check_road(self)?;
         }
         self.phase = phase;
         Ok(())
@@ -633,7 +655,7 @@ impl RollingField {
         }
         let rates: &[f64] = match step {
             TrafficStep::Measured(rates) | TrafficStep::Relay(rates, _) => rates,
-            TrafficStep::Projected => &[],
+            TrafficStep::Projected | TrafficStep::Racing(_) => &[],
         };
         let allowance = self.row_allowance_m;
         let mut reductions = [0.; crate::field::MAX_CARS];

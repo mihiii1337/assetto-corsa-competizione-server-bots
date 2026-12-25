@@ -19,7 +19,8 @@ use crate::{
 const MIN_PASS_SPEED_MPS: f64 = 10.;
 
 /// A rolling start with individual speed targets and two available lanes.
-/// Keep the same road for every step. A contact or a cut ends the run.
+/// Keep the same road for every step. A local contact or a cut ends the run
+/// unless the car is in recovery after an external impact.
 pub struct PassingField<'a> {
     field: RollingField,
     plan: Plan<'a>,
@@ -77,6 +78,8 @@ impl<'a> PassingField<'a> {
             elevation: None,
             pace: pace.into_iter().map(|v| v.unwrap_or(CRUISE)).collect(),
             observations: vec![Pace::default(); slots.len()],
+            surfaces: vec![Surface::Road; slots.len()],
+            stable: vec![0; slots.len()],
             external: Vec::new(),
             active: None,
         };
@@ -119,6 +122,8 @@ impl<'a> PassingField<'a> {
         f.commands.remove(i);
         self.plan.pace.remove(i);
         self.plan.observations.remove(i);
+        self.plan.surfaces.remove(i);
+        self.plan.stable.remove(i);
 
         // A pass stores indices in the local field. A car that moves
         // into an empty index must not inherit either role.
@@ -228,6 +233,15 @@ impl<'a> PassingField<'a> {
         self.field.field.cars()[index].body().velocity
     }
 
+    pub(crate) fn surface(&self, index: usize) -> Surface {
+        self.plan.surfaces[index]
+    }
+
+    #[cfg(test)]
+    pub(crate) fn recovering(&self, index: usize) -> bool {
+        self.field.field.recovering & (1 << index) != 0
+    }
+
     // The planner uses the position before a physics step. Use the new
     // pose for classification. Keep the station on the same lap.
     pub(crate) fn station(&self, index: usize) -> f64 {
@@ -245,6 +259,8 @@ pub(super) struct Plan<'a> {
     pub(super) elevation: Option<(&'a Elevation, f64)>,
     pace: Vec<f64>,
     observations: Vec<Pace>,
+    surfaces: Vec<Surface>,
+    stable: Vec<u32>,
     external: Vec<(u16, Pace)>,
     active: Option<Pass>,
 }
@@ -303,9 +319,32 @@ struct Change {
 }
 
 impl Plan<'_> {
-    pub(super) fn check_road(&self, samples: &[Sample]) -> Result<(), String> {
-        for car in samples {
-            if self.road.grid_surface(car)? != Surface::Road {
+    pub(super) fn check_road(&mut self, f: &mut RollingField) -> Result<(), String> {
+        for i in 0..self.surfaces.len() {
+            let car = &f.samples()[i];
+            let surface = self.road.grid_surface(car)?;
+            self.surfaces[i] = surface;
+            if f.field.recovering & (1 << i) != 0 {
+                let pos = &f.positions[i];
+                let lane = &f.lanes[pos.lane];
+                let state = f.field.cars()[i].state();
+                let (s, error) = project(&lane.path, state, pos.s);
+                let angle = state.yaw_rad - lane.line.heading(lane.distance(s));
+                // Resume strict checks after one second on the assigned lane.
+                if f.field.impact_now & (1 << i) == 0
+                    && surface == Surface::Road
+                    && error <= 0.5
+                    && angle.cos() >= 0.99
+                {
+                    self.stable[i] += 1;
+                    if self.stable[i] >= HZ {
+                        self.stable[i] = 0;
+                        f.field.recovering &= !(1 << i);
+                    }
+                } else {
+                    self.stable[i] = 0;
+                }
+            } else if surface != Surface::Road {
                 return Err(format!(
                     "wheel outside the circuit in slot {} at tick {}",
                     car.slot, car.tick
@@ -356,6 +395,16 @@ impl Plan<'_> {
                     ));
                 }
             }
+        }
+        if self
+            .active
+            .as_ref()
+            .is_some_and(|pass| f.field.recovering & (1 << pass.car) != 0)
+        {
+            let i = self.active.take().unwrap().car;
+            let pos = &f.positions[i];
+            let lane = &f.lanes[pos.lane];
+            f.drivers[i].resume_lane(&lane.line, lane.distance(pos.s));
         }
         let Some(pass) = self.active.as_mut() else {
             if decide {
@@ -454,7 +503,7 @@ impl Plan<'_> {
     ) -> Option<(usize, Rival)> {
         let mut best = None;
         for (i, car) in f.samples().iter().enumerate() {
-            if car.speed_mps < MIN_PASS_SPEED_MPS {
+            if car.speed_mps < MIN_PASS_SPEED_MPS || f.field.recovering & (1 << i) != 0 {
                 continue;
             }
             let frame = Frame::at(f, i);

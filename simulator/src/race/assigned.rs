@@ -342,6 +342,26 @@ impl<'a> AssignedField<'a> {
         self.step_numbered(phase, traffic, numbers, TrafficStep::Projected)
     }
 
+    /// Step after green with a height and a source clock for each other car.
+    /// Positions refer to the start of the step. Heights and ages refer to the end.
+    pub fn step_with_race_reports(
+        &mut self,
+        traffic: &[Body],
+        numbers: &[u16],
+        reports: &[crate::field::RemoteReport],
+    ) -> Result<&[AssignedCar], String> {
+        if reports.len() != traffic.len()
+            || reports.len() > crate::field::MAX_CARS
+            || reports
+                .iter()
+                .enumerate()
+                .any(|(i, r)| reports[..i].iter().any(|p| p.id == r.id))
+        {
+            return Err("Supply one different source ID for each observed car.".into());
+        }
+        self.step_numbered(Phase::Green, traffic, numbers, TrafficStep::Racing(reports))
+    }
+
     fn step_numbered(
         &mut self,
         phase: Phase,
@@ -409,7 +429,7 @@ impl<'a> AssignedField<'a> {
         for (i, clock) in self.clocks.iter_mut().enumerate() {
             let motion = self.field.samples()[i];
             let lap = if phase == Phase::Green {
-                // PassingField checks all four wheels on every step.
+                // Preserve the four-wheel surface check during recovery.
                 // A local preview needs a baseline for the first step.
                 // A server grid already has the preceding sample.
                 if !self.green && !self.formation_timing {
@@ -418,7 +438,7 @@ impl<'a> AssignedField<'a> {
                     // Discard a sector if the caller did not confirm green.
                     clock.take_formation_sector(None);
                 }
-                clock.observe(&motion, Surface::Road)?
+                clock.observe(&motion, self.field.surface(i))?
             } else {
                 if self.formation_timing {
                     clock.observe_formation(&motion)?;
@@ -452,6 +472,9 @@ impl<'a> AssignedField<'a> {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod impact;
 
 #[cfg(test)]
 mod tests {

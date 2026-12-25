@@ -62,7 +62,7 @@ impl Partner {
                 // strong deceleration justifies it on projected steps.
                 drop > SPEED_NOISE_MPS
             }
-            TrafficStep::Projected => {
+            TrafficStep::Projected | TrafficStep::Racing(_) => {
                 if let Some(last) = &mut self.last_speed {
                     last.age += 1;
                     if last.age >= HZ / 10 {
