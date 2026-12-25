@@ -230,7 +230,7 @@ fn the_short_cota_grid_uses_the_marker_across_the_line() {
     for (car, behind) in field.cars().iter().zip([157., 3., 0., 28., 115.]) {
         let u = ((car.station_m - course.finish_m()) / length).rem_euclid(1.);
         assert!((0.88..0.95).contains(&u));
-        assert!(((u - f64::from(zones[0])) * length - (169.5 - behind)).abs() < 0.01);
+        assert!(((u - f64::from(zones[0])) * length - (168.5 - behind)).abs() < 0.01);
     }
     let full = AssignedField::new(&course, &slots).unwrap();
     assert!((full.cars()[0].station_m + 99.).abs() < 0.01);

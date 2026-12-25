@@ -20,6 +20,7 @@ use crossing::{Clearance, Crossing, OutsidePass};
 pub use passing::PassingField;
 
 const COAST_MARGIN_MPS: f64 = 0.30;
+const GRID_BLEND_M: f64 = 40.;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Phase {
@@ -56,11 +57,41 @@ struct Lane {
 
 impl Lane {
     fn new(centre: &CircuitLine, offset: f64) -> Result<Self, String> {
+        Self::from_offsets(centre, |_, _, _| offset)
+    }
+
+    // Fit the grid to the bend, independently of which slots are occupied.
+    // Move a fraction of the distance towards the chord of the complete
+    // grid. Limit the correction so both columns stay on the road.
+    fn grid(centre: &CircuitLine, offset: f64, pole: f64) -> Result<Self, String> {
+        let span = GridLayout::Staggered.offset(crate::field::MAX_CARS - 1);
+        let rear = pole - span;
+        let a = centre.point(rear);
+        let b = centre.point(pole);
+        Self::from_offsets(centre, |p, sin, cos| {
+            let t = ((p.s - rear) / span).clamp(0., 1.);
+            let x = a[0] + (b[0] - a[0]) * t - p.x;
+            let y = a[1] + (b[1] - a[1]) * t - p.y;
+            let shift = ((y * cos - x * sin) / 8.).clamp(-0.85, 0.85);
+            // Blend the two columns back to the regular lanes outside
+            // the grid. Leave the race path and the timing gates intact.
+            let outside = (rear - p.s).max(p.s - pole).max(0.);
+            let u = (1. - outside / GRID_BLEND_M).max(0.);
+            let width = offset.signum() * (2.5 - OFFSET_M);
+            offset + (width + shift) * u * u * (3. - 2. * u)
+        })
+    }
+
+    fn from_offsets(
+        centre: &CircuitLine,
+        lateral: impl Fn(&Point, f64, f64) -> f64,
+    ) -> Result<Self, String> {
         let source = centre.path();
         let path: Vec<_> = source
             .iter()
             .map(|p| {
                 let (sin, cos) = centre.heading(p.s).sin_cos();
+                let offset = lateral(p, sin, cos);
                 Point {
                     x: p.x - offset * sin,
                     y: p.y + offset * cos,
@@ -252,6 +283,7 @@ impl GridLayout {
 
 pub struct RollingField {
     layout: GridLayout,
+    repeat_from_m: f64,
     field: Field,
     motion: MotionSink,
     positions: Vec<Position>,
@@ -299,10 +331,25 @@ impl RollingField {
         if !(0.0..centre.length_m()).contains(&pole_m) {
             return Err("pole is outside the line".into());
         }
-        let lanes = [
-            Lane::new(&centre, OFFSET_M)?,
-            Lane::new(&centre, -OFFSET_M)?,
-        ];
+        // Leave the launch path in place at green. A delayed driver can
+        // still be on the grid. Reuse only the regular lanes on later laps.
+        let (lanes, repeat_from_m) = match layout {
+            GridLayout::Paired => (
+                [
+                    Lane::new(&centre, OFFSET_M)?,
+                    Lane::new(&centre, -OFFSET_M)?,
+                ],
+                0.,
+            ),
+            GridLayout::Staggered => (
+                [
+                    Lane::grid(&centre, OFFSET_M, pole_m)?,
+                    Lane::grid(&centre, -OFFSET_M, pole_m)?,
+                ],
+                // Keep another blend length behind the projection point.
+                pole_m + 2. * GRID_BLEND_M,
+            ),
+        };
         let mut positions = Vec::with_capacity(slots.len());
         for (&slot, car) in slots.iter().zip(&mut cars) {
             if let Some(calibration) = gearing {
@@ -349,6 +396,7 @@ impl RollingField {
         let (field, motion) = start_grid(road, slots, cars)?;
         Ok(Self {
             layout,
+            repeat_from_m,
             field,
             motion,
             positions,
@@ -381,12 +429,13 @@ impl RollingField {
         pos.s + self.offset(pos)
     }
 
-    // Keep an entire lap behind the car and two ahead of it for
-    // projection, braking and passing. Only the route cursors move.
+    // Keep the repeated section clear of the grid and its transition.
+    // Only the route cursors move. Keep the schedule origin unchanged.
     fn repeat_circuit(&mut self) {
         let Some(circuit) = self.circuit else { return };
+        let shift_at = circuit.shift_at_m.max(self.repeat_from_m + circuit.lap_m);
         for (i, pos) in self.positions.iter_mut().enumerate() {
-            if pos.s >= circuit.shift_at_m {
+            if pos.s >= shift_at {
                 pos.s -= circuit.lap_m;
                 pos.shifts += 1;
                 if let Some(driver) = self.drivers.get_mut(i) {
@@ -827,6 +876,113 @@ impl RollingField {
 mod tests {
     use super::*;
     use crate::dynamics::Vehicle;
+
+    #[test]
+    fn use_the_full_staggered_grid_width_for_a_partial_field() {
+        let points: Vec<_> = (0..=600).map(|x| [f64::from(x), 0.]).collect();
+        let road = Road::new(&points, 5.).unwrap();
+        let slots = [24, 1, 2, 3];
+        let make = |layout| {
+            RollingField::with_gearing(&slots, &points, 250., &road, None, layout).unwrap()
+        };
+        let mut field = make(GridLayout::Staggered);
+        for (car, [x, y]) in
+            field
+                .samples()
+                .iter()
+                .zip([[93., 2.5], [250., -2.5], [247., 2.5], [236., -2.5]])
+        {
+            // The line interpolates between samples at the ends of the blend.
+            assert!((car.center[0] - x).hypot(car.center[1] - y) < 0.0001);
+        }
+        let normal = make(GridLayout::Paired);
+        assert_eq!(normal.samples()[1].center, [250., OFFSET_M]);
+        for _ in 0..12 * crate::dynamics::HZ {
+            field.step(Phase::Formation).unwrap();
+        }
+        field.step(Phase::Green).unwrap();
+        for (lane, original) in field.lanes.iter().zip(&normal.lanes) {
+            let regular = 310.;
+            let p = lane.line.point(lane.distance(regular));
+            let q = original.line.point(original.distance(regular));
+            assert!((p[0] - q[0]).hypot(p[1] - q[1]) < 0.001);
+        }
+    }
+
+    #[test]
+    fn keep_the_repeat_point_after_the_launch_path() {
+        let points: Vec<_> = (0..=2100).map(|x| [f64::from(x), 0.]).collect();
+        let road = Road::new(&points, 5.).unwrap();
+        let mut field =
+            RollingField::with_gearing(&[1], &points, 850., &road, None, GridLayout::Staggered)
+                .unwrap();
+        field.circuit = Some(Circuit {
+            shift_at_m: 1000.,
+            lap_m: 500.,
+        });
+        field.positions[0].s = 1350.;
+        field.repeat_circuit();
+        assert_eq!(field.positions[0].s, 1350.);
+        field.positions[0].s = 1440.;
+        field.repeat_circuit();
+        let pos = &field.positions[0];
+        assert_eq!(pos.s, 940.);
+        assert_eq!(field.station(pos), 1440.);
+        let lane = &field.lanes[pos.lane];
+        assert_eq!(lane.line.point(lane.distance(pos.s))[1], -OFFSET_M);
+    }
+
+    #[test]
+    fn give_green_to_a_car_that_is_still_in_the_bend_on_the_grid() {
+        let points: Vec<_> = (0..=600)
+            .map(|x| {
+                let (sin, cos) = (f64::from(x) / 400.).sin_cos();
+                [400. * sin, 400. * (1. - cos)]
+            })
+            .collect();
+        let road = Road::new(&points, 5.).unwrap();
+        let mut field =
+            RollingField::with_gearing(&[12], &points, 250., &road, None, GridLayout::Staggered)
+                .unwrap();
+        field.step(Phase::Formation).unwrap();
+        let start = field.samples()[0].center;
+        field.step(Phase::Green).unwrap();
+        let [x, y] = field.samples()[0].center;
+        assert!((start[0] - x).hypot(start[1] - y) < 0.01);
+        for _ in 0..10 * crate::dynamics::HZ {
+            field.step(Phase::Green).unwrap();
+            assert_eq!(
+                road.surface(&field.samples()[0]).unwrap(),
+                crate::road::Surface::Road
+            );
+        }
+        // This field has no passing planner. Measure the driven arc
+        // from the actual position, independently of the route cursor.
+        let [x, y] = field.samples()[0].center;
+        let distance = 400. * x.atan2(400. - y);
+        assert!(distance > 300., "{distance}");
+    }
+
+    #[test]
+    fn keep_the_grid_columns_on_the_road_in_a_bend() {
+        let points: Vec<_> = (0..=600)
+            .map(|x| {
+                let (sin, cos) = (f64::from(x) / 400.).sin_cos();
+                [400. * sin, 400. * (1. - cos)]
+            })
+            .collect();
+        let line = CircuitLine::new(&points).unwrap();
+        let midpoint = 250. - GridLayout::Staggered.offset(23) / 2.;
+        let centre = line.point(midpoint);
+        let (sin, cos) = line.heading(midpoint).sin_cos();
+        for side in [-1., 1.] {
+            let lane = Lane::grid(&line, side * OFFSET_M, 250.).unwrap();
+            let [x, y] = lane.line.point(lane.distance(midpoint));
+            let lateral = (y - centre[1]) * cos - (x - centre[0]) * sin;
+            let shift = lateral - side * 2.5;
+            assert!((0.8..0.86).contains(&shift), "{shift}");
+        }
+    }
 
     #[test]
     fn only_steer_outwards_if_there_is_room() {
