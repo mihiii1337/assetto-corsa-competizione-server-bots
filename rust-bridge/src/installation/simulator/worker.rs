@@ -758,13 +758,21 @@ fn run(c: Config, data: &Path) -> io::Result<()> {
     let session = c.live_session()?;
     let started = Instant::now();
     let expected = c.profile.verify(c.track, &c.scene)?;
+    let progress = |report: Value| publish_loading(|| status(Some(c.track), report.clone()), stop);
+    let complete_setup = |report| {
+        if progress(report)? {
+            Ok(())
+        } else {
+            finish(c.track)
+        }
+    };
     let begin = |stage: &str, counts| -> io::Result<bool> {
         if stop() {
             return Ok(false);
         }
         let report = loading_status(stage, counts, started.elapsed());
         eprintln!("Startup {report}");
-        publish_loading(|| status(Some(c.track), report.clone()), stop)
+        progress(report)
     };
     let Some(mut w) = open_world(
         &c.game,
@@ -833,7 +841,9 @@ fn run(c: Config, data: &Path) -> io::Result<()> {
         "Startup physics-preflight at {} ms",
         started.elapsed().as_millis()
     );
-    status(Some(c.track), json!({"phase":"physics-preflight"}))?;
+    if !progress(json!({"phase":"physics-preflight"}))? {
+        return finish(c.track);
+    }
     for _ in 0..160 {
         w.step().at("warmup")?
     }
@@ -848,8 +858,7 @@ fn run(c: Config, data: &Path) -> io::Result<()> {
     })? {
         StartDecision::Stop => return finish(c.track),
         StartDecision::TooSlow => {
-            return status(
-                Some(c.track),
+            return complete_setup(
                 json!({"phase":"insufficient-physics-rate","measuredHz":hz,"requiredHz":400}),
             )
         }
@@ -858,13 +867,10 @@ fn run(c: Config, data: &Path) -> io::Result<()> {
     eprintln!("Startup complete at {} ms", started.elapsed().as_millis());
     // Finish before creating the session command queue or opening a socket.
     let Some(session) = session else {
-        return status(
-            Some(c.track),
-            json!({
-                "phase":"profile-ready", "profileBackend":"rust", "sceneSource":if reference_files::embedded(&c.scene) {"embedded"} else {"cache"},
-                "drivers":ids.len(), "measuredHz":hz, "requiredHz":400
-            }),
-        );
+        return complete_setup(json!({
+            "phase":"profile-ready", "profileBackend":"rust", "sceneSource":if reference_files::embedded(&c.scene) {"embedded"} else {"cache"},
+            "drivers":ids.len(), "measuredHz":hz, "requiredHz":400
+        }));
     };
     let mut order = c.profile.departures.clone();
     order.sort_by(|a, b| a.2.total_cmp(&b.2));
