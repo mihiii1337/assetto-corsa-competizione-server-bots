@@ -25,6 +25,7 @@ pub(super) struct Contacts {
 }
 
 struct Track {
+    number: u16,
     report: RemoteReport,
     center: [f64; 2],
     confirmed: bool,
@@ -72,9 +73,15 @@ impl Contacts {
         road: &RoadSamples,
         traffic: &[Body],
         reports: &[RemoteReport],
+        numbers: &[u16],
     ) -> Result<u32, String> {
-        self.tracks
-            .retain(|t| reports.iter().any(|r| r.id == t.report.id));
+        // A replacement can use the same server slot on the next report.
+        self.tracks.retain(|t| {
+            reports
+                .iter()
+                .zip(numbers)
+                .any(|(r, &number)| r.id == t.report.id && number == t.number)
+        });
         let mut changed = 0;
         if reports.is_empty() {
             return Ok(0);
@@ -106,6 +113,7 @@ impl Contacts {
             peer.yaw += peer.yaw_rate / f64::from(HZ);
             let Some(track) = self.tracks.iter_mut().find(|t| t.report.id == report.id) else {
                 self.tracks.push(Track {
+                    number: numbers[j],
                     report,
                     center: peer.center,
                     steps: 0,
@@ -118,7 +126,8 @@ impl Contacts {
                 continue;
             }
             for (i, car) in cars.iter_mut().enumerate() {
-                if (road.heights_m[i] - report.height_m).abs() > 3. || !overlap_possible(car, &peer)
+                if (road.heights_m[i] + road.rise_m[i] - report.height_m).abs() > 3.
+                    || !overlap_possible(car, &peer)
                 {
                     continue;
                 }

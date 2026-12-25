@@ -21,6 +21,64 @@ fn report(stamp_ms: u32) -> RemoteReport {
 }
 
 #[test]
+fn a_replacement_in_the_same_server_slot_needs_two_reports() {
+    let course = circuit();
+    let mut field = AssignedField::new(&course, &[1]).unwrap();
+    field.step(Phase::Formation).unwrap();
+    let before = field.cars()[0].motion;
+    let (s, c) = before.yaw_rad.sin_cos();
+    let mut peer = Vehicle::default().body();
+    peer.yaw = before.yaw_rad;
+    peer.velocity = [20. * c, 20. * s];
+    for (stamp, number, distance, hit) in [
+        (100, 901, 4.90, false),
+        (130, 902, 4.20, false),
+        (160, 902, 4.15, true),
+    ] {
+        peer.center = [
+            before.center[0] - distance * c,
+            before.center[1] - distance * s,
+        ];
+        field
+            .step_with_race_reports(&[peer], &[number], &[report(stamp)])
+            .unwrap();
+        assert_eq!(field.field.recovering(0), hit);
+    }
+}
+
+#[test]
+fn compare_both_heights_at_the_end_of_a_downhill_step() {
+    use crate::test_course::{point, LAP_M};
+    let recording: Vec<_> = (-100..=(LAP_M * 5.).ceil() as i32 + 100)
+        .map(|n| {
+            let [x, z] = point((f64::from(n) / 5.).rem_euclid(LAP_M), 1.);
+            [x, 100. - 0.1 * x, z]
+        })
+        .collect();
+    let course = ClosedCourse::from_recording(&recording, 20.).unwrap();
+    let mut field = AssignedField::new(&course, &[1]).unwrap();
+    for _ in 0..HZ {
+        field.step(Phase::Formation).unwrap();
+    }
+    for (stamp, gap, hit) in [(100, 3., false), (130, 3., false), (160, 2.99, true)] {
+        let host = field.cars()[0];
+        assert!(host.grade < -0.09);
+        let (s, c) = host.motion.yaw_rad.sin_cos();
+        let mut peer = Vehicle::default().body();
+        peer.yaw = host.motion.yaw_rad;
+        peer.center = [
+            host.motion.center[0] - 4.7 * c,
+            host.motion.center[1] - 4.7 * s,
+        ];
+        peer.velocity = [20. * c, 20. * s];
+        let mut r = report(stamp);
+        r.height_m = host.elevation_m + gap;
+        field.step_with_race_reports(&[peer], &[901], &[r]).unwrap();
+        assert_eq!(field.field.recovering(0), hit);
+    }
+}
+
+#[test]
 fn a_large_contact_correction_keeps_the_clock_running() {
     let course = circuit();
     let mut field = AssignedField::new(&course, &[1]).unwrap();

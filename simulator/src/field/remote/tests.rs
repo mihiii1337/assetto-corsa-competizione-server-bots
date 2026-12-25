@@ -44,7 +44,13 @@ fn simultaneous_impacts_use_the_same_order_when_the_roster_changes() {
                 reports.reverse();
             }
             contacts
-                .apply(&mut cars, &RoadSamples::default(), &peers, &reports)
+                .apply(
+                    &mut cars,
+                    &RoadSamples::default(),
+                    &peers,
+                    &reports,
+                    &reports.map(|r| r.id),
+                )
                 .unwrap();
         }
         cars[0]
@@ -77,7 +83,7 @@ fn rear_impact_moves_the_braked_car_only_once_per_report() {
     let rear = observed(-4.85, 0., 20.);
     let step = |field: &mut Field, other: Body, stamp| {
         assert!(field
-            .step_with_launch(&brake, &road, false, (&[other], &[report(stamp)]))
+            .step_with_launch(&brake, &road, false, (&[other], &[report(stamp)], &[901]))
             .unwrap()
             .is_empty());
         field.cars()[0].body()
@@ -107,12 +113,24 @@ fn side_impact_follows_the_source_id_when_the_order_changes() {
         ..report(100)
     };
     contacts
-        .apply(&mut cars, &road, &[other, side], &[spare, report(100)])
+        .apply(
+            &mut cars,
+            &road,
+            &[other, side],
+            &[spare, report(100)],
+            &[902, 901],
+        )
         .unwrap();
     side.center[1] = -2.;
     assert_eq!(
         contacts
-            .apply(&mut cars, &road, &[side, other], &[report(130), spare])
+            .apply(
+                &mut cars,
+                &road,
+                &[side, other],
+                &[report(130), spare],
+                &[901, 902]
+            )
             .unwrap(),
         1
     );
@@ -169,10 +187,12 @@ fn no_impact_from_a_gap_a_different_level_or_an_old_source() {
             ..r
         };
         contacts
-            .apply(&mut cars, &road, &[other], &[previous])
+            .apply(&mut cars, &road, &[other], &[previous], &[901])
             .unwrap();
         assert_eq!(
-            contacts.apply(&mut cars, &road, &[other], &[r]).unwrap(),
+            contacts
+                .apply(&mut cars, &road, &[other], &[r], &[901])
+                .unwrap(),
             0,
             "{r:?} {other:?}"
         );
@@ -188,16 +208,16 @@ fn a_missing_car_must_have_two_new_reports_before_contact() {
     let other = observed(-4.8, 0., 10.);
     let before = cars;
     contacts
-        .apply(&mut cars, &road, &[other], &[report(100)])
+        .apply(&mut cars, &road, &[other], &[report(100)], &[901])
         .unwrap();
-    contacts.apply(&mut cars, &road, &[], &[]).unwrap();
+    contacts.apply(&mut cars, &road, &[], &[], &[]).unwrap();
     contacts
-        .apply(&mut cars, &road, &[other], &[report(130)])
+        .apply(&mut cars, &road, &[other], &[report(130)], &[901])
         .unwrap();
     assert_eq!(before, cars);
     assert_eq!(
         contacts
-            .apply(&mut cars, &road, &[other], &[report(160)])
+            .apply(&mut cars, &road, &[other], &[report(160)], &[901])
             .unwrap(),
         1
     );

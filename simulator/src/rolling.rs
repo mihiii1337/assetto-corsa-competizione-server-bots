@@ -540,9 +540,23 @@ impl RollingField {
             }
         }
         let timed = phase == Phase::Formation && self.timed_formation();
-        let remote = match step {
-            TrafficStep::Racing(reports) if elevation.is_some() => (traffic, reports),
-            _ => (&[][..], &[][..]),
+        let remote = match (step, elevation) {
+            (TrafficStep::Racing(reports), Some((profile, pole_m))) if !reports.is_empty() => {
+                // Project both cars to the same instant. Use the local lane
+                // station, so a lateral slide does not count as a climb.
+                let hz = f64::from(crate::dynamics::HZ);
+                for (i, pos) in self.positions.iter().enumerate() {
+                    let car = &self.field.cars()[i];
+                    let mut state = car.state();
+                    let [vx, vy] = car.body().velocity;
+                    state.x_m += vx / hz;
+                    state.y_m += vy / hz;
+                    let (s, _) = project(&self.lanes[pos.lane].path, state, pos.s);
+                    road.rise_m[i] = profile.sample(s - pole_m).0 - road.heights_m[i];
+                }
+                (traffic, reports, numbers)
+            }
+            _ => (&[][..], &[][..], &[][..]),
         };
         self.field
             .step_with_launch(&self.commands, &road, timed, remote)?;

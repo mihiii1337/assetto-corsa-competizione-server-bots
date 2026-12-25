@@ -605,7 +605,7 @@ The driver uses the X and Z positions and velocities. It projects each position 
 
 After green in a race, the Native Engine also uses the Y position and vertical speed for contact. This check requires a circuit height profile and server motion reports. It applies to the relay input and private sessions. The direct `traffic` input has no height or source clock. It continues to supply observations for driving decisions only.
 
-- The driver must receive two reports with different times for the same car. The interval must not exceed 100 ms. A missing car loses its contact history.
+- The driver must receive two reports with different times for the same server ID and race number. The interval must not exceed 100 ms. A missing car loses its contact history.
 - The driver compares the projected positions at the end of each physics step. It ignores a height difference of more than 3 m and an overlap of more than 0.75 m. These limits reject separate road levels and large position changes. They can also exclude an impact after a late report.
 - The calculation uses a copy of the other car with the mass and rotational inertia of the local car. Only the local car gets a correction. A repeated report can correct the separation. It cannot apply a second impulse to the same pair.
 

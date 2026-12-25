@@ -29,6 +29,8 @@ pub struct FieldContact {
 #[derive(Default)]
 pub(crate) struct RoadSamples {
     pub heights_m: [f64; MAX_CARS],
+    // Height change to the end of the step for a comparison with a report.
+    pub rise_m: [f64; MAX_CARS],
     pub grades: [f64; MAX_CARS],
 }
 
@@ -153,7 +155,7 @@ impl Field {
         controls: &[Controls],
         road: &RoadSamples,
     ) -> Result<&[FieldContact], String> {
-        self.step_with_launch(controls, road, false, (&[], &[]))
+        self.step_with_launch(controls, road, false, (&[], &[], &[]))
     }
 
     pub(crate) fn step_with_launch(
@@ -161,7 +163,7 @@ impl Field {
         controls: &[Controls],
         road: &RoadSamples,
         timed_formation: bool,
-        remote: (&[Body], &[RemoteReport]),
+        remote: (&[Body], &[RemoteReport], &[u16]),
     ) -> Result<&[FieldContact], String> {
         if controls.len() != self.cars.len() {
             return Err("expected one set of controls per car".into());
@@ -184,9 +186,10 @@ impl Field {
             }
         }
 
+        let (traffic, reports, numbers) = remote;
         let affected = self
             .remote
-            .apply(&mut self.bodies, road, remote.0, remote.1)?;
+            .apply(&mut self.bodies, road, traffic, reports, numbers)?;
         let changed = self.contacts.solve(
             &mut self.bodies,
             &self.walls,
