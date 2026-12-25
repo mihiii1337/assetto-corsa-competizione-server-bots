@@ -166,6 +166,58 @@ fn tyre_detail(sample: &serde_json::Value, loaded: u64, road: u64, missing: u64)
     (counts == [4 - loaded, road, missing]).then_some(text)
 }
 
+fn limit_interval(issue: &serde_json::Value, first: &serde_json::Value) -> Option<String> {
+    let span = &issue["limitInterval"];
+    let samples = span["samples"].as_u64()?;
+    let loaded = span["minLoadedTyres"].as_u64()?;
+    let road = span["minRoadTyres"].as_u64()?;
+    let off = span["allOffRoadSamples"].as_u64()?;
+    let margin = span["minMarginM"].as_f64()?;
+    let first_margin = first["leftMarginM"]
+        .as_f64()?
+        .min(first["rightMarginM"].as_f64()?);
+    let first_loaded = first["loadedTyres"].as_u64()?;
+    let first_road = first["roadTyres"].as_u64()?;
+    let all_off_at_start = first_loaded == 4 && first_road == 0;
+    if !(1..=u32::MAX as u64).contains(&samples)
+        || loaded > first_loaded
+        || road > first_road
+        || road > loaded
+        || off > samples
+        || (off > 0 && road != 0)
+        || (all_off_at_start && off == 0)
+        || (off == samples && (loaded < 4 || !all_off_at_start))
+        || margin > first_margin
+        || (margin <= 0.) != (first_margin <= 0.)
+        || (samples == 1
+            && (loaded != first_loaded || road != first_road || margin != first_margin))
+    {
+        return None;
+    }
+    if samples == 1 {
+        return Some("One sample. Duration unknown.".into());
+    }
+    let ms = (samples - 1) * 10;
+    let mut text =
+        format!("{samples} samples over {ms} ms\nMinimum loaded tyres on the road: {road}");
+    if margin < 0. {
+        let excess = if margin > -0.001 {
+            "less than 1 mm".to_string()
+        } else if margin <= -1. {
+            format!("{:.2} m", -margin)
+        } else {
+            format!("{:.0} mm", -margin * 1000.)
+        };
+        text.push_str(&format!("\nMaximum distance beyond the limit: {excess}"));
+    }
+    if off != 0 {
+        text.push_str(&format!(
+            "\nSamples with all four tyres off the road: {off}"
+        ));
+    }
+    Some(text)
+}
+
 fn limit_detail(car: &serde_json::Value) -> Option<String> {
     let issue = &car["lastMeasuredLap"]["issue"];
     let (sample, missing) = match issue["reason"].as_str()? {
@@ -213,10 +265,17 @@ fn limit_detail(car: &serde_json::Value) -> Option<String> {
             format!("{distance} inside the limit")
         })
     };
-    Some(format!(
+    let mut text = format!(
         "First failed check\nLoaded tyres: {loaded} of 4\nLoaded tyres on the road: {road}{surface}{tyres}\n\nCar centre\nLeft: {}\nRight: {}",
         margin("leftMarginM")?, margin("rightMarginM")?
-    ))
+    );
+    if !missing {
+        if let Some(interval) = limit_interval(issue, sample) {
+            text.push_str("\n\nFirst interval\n");
+            text.push_str(&interval);
+        }
+    }
+    Some(text)
 }
 
 fn roster(ui: &mut egui::Ui, state: &serde_json::Value, nums: &[serde_json::Value]) {
@@ -1161,6 +1220,42 @@ mod tests {
         assert!(limit_detail(&car).is_none());
         car["lastMeasuredLap"]["issue"]["limitSample"] = json!(null);
         assert!(limit_detail(&car).is_none());
+    }
+
+    #[test]
+    fn show_only_consistent_intervals_and_keep_the_first_sample() {
+        use serde_json::json;
+        let mut car = json!({"lastMeasuredLap":{"issue":{
+            "reason":"Track limits","limitSample":{
+                "leftMarginM":-0.02,"rightMarginM":12.,"loadedTyres":4,"roadTyres":4
+            },
+            "limitInterval":{"samples":16,"minLoadedTyres":4,"minRoadTyres":3,
+                "minMarginM":-0.094,"allOffRoadSamples":0}
+        }}});
+        let text = limit_detail(&car).unwrap();
+        assert!(text.contains("16 samples over 150 ms"));
+        assert!(text.contains("Minimum loaded tyres on the road: 3"));
+        assert!(text.contains("94 mm"));
+        assert!(text.contains("20 mm beyond the limit"));
+        for (key, value) in [
+            ("samples", json!(0)),
+            ("samples", json!(u64::MAX)),
+            ("minLoadedTyres", json!(1)),
+            ("minMarginM", json!(0.)),
+            ("allOffRoadSamples", json!(16)),
+        ] {
+            let mut invalid = car.clone();
+            invalid["lastMeasuredLap"]["issue"]["limitInterval"][key] = value;
+            let text = limit_detail(&invalid).unwrap();
+            assert!(!text.contains("First interval"));
+            assert!(text.contains("20 mm beyond the limit"));
+        }
+        car["lastMeasuredLap"]["issue"]["limitInterval"] = json!({
+            "samples":1,"minLoadedTyres":4,"minRoadTyres":4,"minMarginM":-0.02,"allOffRoadSamples":0
+        });
+        assert!(limit_detail(&car)
+            .unwrap()
+            .contains("One sample. Duration unknown."));
     }
 
     #[test]

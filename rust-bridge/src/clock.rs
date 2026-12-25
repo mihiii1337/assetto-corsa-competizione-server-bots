@@ -49,6 +49,17 @@ pub(crate) struct MissingSurface {
     pub(crate) missing_tyres: u8,
 }
 
+/// Consecutive timing samples with the same failed check, from the first issue.
+#[derive(Clone, Copy, Debug, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct LimitInterval {
+    pub(crate) samples: u32,
+    pub(crate) min_margin_m: f64,
+    pub(crate) min_loaded_tyres: u8,
+    pub(crate) min_road_tyres: u8,
+    pub(crate) all_off_road_samples: u32,
+}
+
 /// First observation that determined the final lap result. No game identifiers.
 #[derive(Clone, Copy, Debug, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -62,6 +73,8 @@ pub(crate) struct LapIssue {
     pub(crate) missing_surface: Option<MissingSurface>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) low_load: Option<LimitSample>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) limit_interval: Option<LimitInterval>,
     pub(crate) tick: u64,
     pub(crate) track_fraction: f64,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -160,6 +173,7 @@ impl Clock {
             limit_sample: None,
             missing_surface: None,
             low_load: None,
+            limit_interval: None,
             tick: first.serial,
             track_fraction: first.position,
             gap_ms: (first.reason == GAP).then_some(first.gap_ms),
