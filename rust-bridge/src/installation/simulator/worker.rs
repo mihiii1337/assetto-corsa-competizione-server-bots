@@ -896,6 +896,7 @@ fn run(c: Config, data: &Path) -> io::Result<()> {
     let mut report = Report::new(hz, c.trace, preflight_cpu);
     let mut buf = vec![0; 65536];
     let mut race = false;
+    let mut last_control = None;
     let mut departures = release::Queue::default();
     let mut traffic = super::traffic::Traffic::new(data);
     let mut gap_active = false;
@@ -919,7 +920,15 @@ fn run(c: Config, data: &Path) -> io::Result<()> {
             control.disk.close()?;
             return status(
                 Some(c.track),
-                json!({"phase":"fell-behind-real-time","lagMs":debt*2.5,"tick":w.tick,"slowWorkerCalls":report.slow,"recentPhysicsClock":report.windows,"stagePeaksMs":report.maxima,"finalInterval":last,"preflightWorkerCpuMs":preflight_cpu,"measuredHz":hz,"workerPriority":report.catch_up.status()}),
+                json!({
+                    "phase":"fell-behind-real-time", "lagMs":debt*2.5, "tick":w.tick,
+                    "elapsedS":(now - report.start).as_secs_f64(),
+                    "lastControl":last_control.filter(|_| !peers.is_empty()),
+                    "slowWorkerCalls":report.slow, "recentPhysicsClock":report.windows,
+                    "stagePeaksMs":report.maxima, "finalInterval":last,
+                    "preflightWorkerCpuMs":preflight_cpu, "measuredHz":hz,
+                    "workerPriority":report.catch_up.status()
+                }),
             );
         }
         report.peak = report.peak.max(debt * 2.5);
@@ -928,6 +937,7 @@ fn run(c: Config, data: &Path) -> io::Result<()> {
         if peers.is_empty() {
             // Start before the next poll. It can take time even when
             // no driver joins. Check the previous interval for a stop first.
+            last_control = None;
             since = now;
             window = w.tick;
             report.interval.reset(control_start.cpu);
@@ -1028,7 +1038,7 @@ fn run(c: Config, data: &Path) -> io::Result<()> {
                 continue;
             }
             let session_start = clock::Stamp::now();
-            transition(&mut w, &mut peers, stamp, &mut race)?;
+            last_control = transition(&mut w, &mut peers, stamp, &mut race)?;
             let other = clock::Stamp::now();
             {
                 let current: Vec<_> = peers.values().map(|p| p.car).collect();
@@ -1200,11 +1210,17 @@ fn dist(a: [f64; 3], b: [f64; 3]) -> f64 {
     (0..3).map(|i| (a[i] - b[i]).powi(2)).sum::<f64>().sqrt()
 }
 
-fn transition(w: &mut Simulator, peers: &mut Peers, stamp: f64, race: &mut bool) -> io::Result<()> {
+fn transition(
+    w: &mut Simulator,
+    peers: &mut Peers,
+    stamp: f64,
+    race: &mut bool,
+) -> io::Result<Option<group::ControlSample>> {
     let current = group::control_schedule(peers.values().map(|p| &p.session), stamp, w.green_seen);
     let Some(schedule) = current else {
-        return Ok(());
+        return Ok(None);
     };
+    let sample = group::ControlSample::new(&schedule, w.tick, stamp);
     let adapter = w
         .adapters
         .as_ref()
@@ -1223,7 +1239,7 @@ fn transition(w: &mut Simulator, peers: &mut Peers, stamp: f64, race: &mut bool)
             }
             *race = false;
         }
-        return Ok(());
+        return Ok(Some(sample));
     }
     let phase = schedule.phase(stamp);
     if !*race {
@@ -1255,7 +1271,7 @@ fn transition(w: &mut Simulator, peers: &mut Peers, stamp: f64, race: &mut bool)
     if !w.grid_slots.is_empty() {
         w.scheduled_phase(&schedule, stamp).at("formation phase")?;
     }
-    Ok(())
+    Ok(Some(sample))
 }
 struct Report {
     catch_up: catch_up::Worker,

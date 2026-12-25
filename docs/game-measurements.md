@@ -18,6 +18,15 @@ Use the local `status.json` file. The initial rate check uses all 24 cars, inclu
 
 During a session, use the last 12 samples in `recentPhysicsClock`. Each sample covers approximately two seconds. If the worker stops with `fell-behind-real-time`, also check `finalInterval`. This partial interval can contain a delay without a completed step.
 
+The worker stops if the delay exceeds two seconds. The application shows the delay, the elapsed time and the last known phase. The phase identifies the last control update. It does not identify the cause of the delay.
+
+- Read `elapsedS` for the time from the start of the driving loop to the check that stopped it. This time includes the wait for connections. It excludes the initial rate check and file closure.
+- Compare `tick` at the stop with `lastControl.tick` at the control update. Use `lastControl.clockMs` for the simulation time at that update. The update can precede the stop.
+- Check `lastControl.sessionIndex` and `sessionKind`. The known types are practice (0), qualifying (4) and race (10). Only a race has a numeric `phase`. Values 0 and 1 indicate the grid. Values 2 and 3 indicate formation. Value 4 indicates racing. Values 5 to 7 indicate the end of the race.
+- Use `lastControl.greenMs` for the scheduled signal if available. The control schedule can use the later signal from another connection. If no schedule is available at the last check or no cars remain, `lastControl` is null.
+
+Use these values in each interval.
+
 - Compare `steps`, `intervalMs` and `lagMs`. Each completed step advances the simulation by 2.5 ms.
 - `workerCpuMs` is the CPU time that Windows reports for the worker thread in this interval. A missing measurement gives `null`. This value does not include the CPU time of other threads.
 - `stageElapsedMs` gives elapsed times for control, network and grid updates, release and view updates, the simulation step, vehicle checks, timing and transmission. The `idle` time includes the wait for the next step. A stage can be absent. The totals exclude time between measurements.
