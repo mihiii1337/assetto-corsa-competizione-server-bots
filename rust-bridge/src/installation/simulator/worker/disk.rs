@@ -7,6 +7,40 @@ use std::{
         Arc, Mutex,
     },
 };
+
+// A driving report is replaceable. If a reader holds the file past the
+// atomic replacement retries, use the next report. Do not delay the
+// physics loop or add a second retry loop to the command reader.
+#[derive(Default)]
+struct Snapshots {
+    missed: u8,
+}
+
+impl Snapshots {
+    const MAX_MISSED: u8 = 8;
+
+    fn publish(&mut self, result: io::Result<()>) -> io::Result<()> {
+        match result {
+            Ok(()) => self.missed = 0,
+            Err(e)
+                if cfg!(windows)
+                    && matches!(e.raw_os_error(), Some(5 | 32 | 33))
+                    && self.missed < Self::MAX_MISSED =>
+            {
+                if self.missed == 0 {
+                    eprintln!("Cannot replace status.json. Use the next driving report. {e}");
+                }
+                self.missed += 1;
+            }
+            Err(e) => {
+                eprintln!("Cannot write status.json. {e}");
+                return Err(e);
+            }
+        }
+        Ok(())
+    }
+}
+
 enum Output {
     State(Value),
     Snapshot(Value),
@@ -31,10 +65,11 @@ impl Disk {
             .name("session-files".into())
             .spawn(move || {
                 let mut last = 0;
+                let mut snapshots = Snapshots::default();
                 loop {
                     match rx.recv_timeout(Duration::from_millis(40)) {
                         Ok(Output::State(v)) => write("original-ai-state.json", v)?,
-                        Ok(Output::Snapshot(v)) => status(Some(circuit), v)?,
+                        Ok(Output::Snapshot(v)) => snapshots.publish(status(Some(circuit), v))?,
                         Ok(Output::Trace(rows)) => {
                             let mut out = io::BufWriter::new(
                                 fs::OpenOptions::new()
@@ -113,5 +148,65 @@ impl Disk {
 impl Drop for Disk {
     fn drop(&mut self) {
         let _ = self.close();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn keep_other_output_errors() {
+        let mut reports = Snapshots::default();
+        let error = reports
+            .publish(Err(io::Error::from_raw_os_error(112)))
+            .unwrap_err();
+        assert_eq!(error.raw_os_error(), Some(112));
+        assert_eq!(reports.missed, 0);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn limit_consecutive_missed_reports() -> io::Result<()> {
+        let mut reports = Snapshots::default();
+        for code in [5, 32, 33] {
+            for _ in 0..Snapshots::MAX_MISSED {
+                reports.publish(Err(io::Error::from_raw_os_error(code)))?;
+            }
+            let error = reports
+                .publish(Err(io::Error::from_raw_os_error(code)))
+                .unwrap_err();
+            assert_eq!(error.raw_os_error(), Some(code));
+            reports.publish(Ok(()))?;
+            assert_eq!(reports.missed, 0);
+        }
+        Ok(())
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn publish_the_current_report_when_a_reader_releases_the_file() -> io::Result<()> {
+        use std::os::windows::fs::OpenOptionsExt;
+        let dir = std::env::temp_dir().join(format!("driving-report-{}", std::process::id()));
+        fs::create_dir(&dir)?;
+        let path = dir.join("status.json");
+        let name = path.to_str().unwrap();
+        let mut reports = Snapshots::default();
+        let send = |sequence: u8| write(name, json!({"sequence":sequence}));
+        let read = || -> io::Result<Value> { Ok(serde_json::from_slice(&fs::read(&path)?)?) };
+        reports.publish(send(1))?;
+        let reader = fs::OpenOptions::new()
+            .read(true)
+            .share_mode(3)
+            .open(&path)?;
+        reports.publish(send(2))?;
+        assert_eq!(reports.missed, 1);
+        assert_eq!(read()?["sequence"], 1);
+        drop(reader);
+        reports.publish(send(3))?;
+        assert_eq!(read()?["sequence"], 3);
+        assert_eq!(reports.missed, 0);
+        fs::remove_file(path)?;
+        fs::remove_dir(dir)
     }
 }
