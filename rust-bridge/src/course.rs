@@ -392,6 +392,7 @@ fn count_only_loaded_tyres_with_a_missing_surface_after_a_complete_read() {
         d,
         serde_json::json!({
             "loadedTyres": 3, "roadTyres": 2, "missingTyres": 1,
+            "consecutiveSamples": 1,
             "tyreStates": ["missingSurface", "noLoad", "road", "road"],
             "leftMarginM": 6.5, "rightMarginM": 3.5
         })
