@@ -346,28 +346,28 @@ fn reverse_test(
     step: f64,
     change: impl Fn(u64, &mut Sample, &mut Course, &mut Option<[f64; 3]>),
 ) -> (Vec<Crossing>, bool) {
-    let mut clock = Clock::new([0.25, sector_two, 0.75], 100.).unwrap();
+    reverse_hold(25, [0.25, sector_two, 0.75], step, change)
+}
+
+fn reverse_hold(
+    held: u64,
+    gates: [f64; 3],
+    step: f64,
+    change: impl Fn(u64, &mut Sample, &mut Course, &mut Option<[f64; 3]>),
+) -> (Vec<Crossing>, bool) {
+    let mut clock = Clock::new(gates, 100.).unwrap();
     let mut support = Support::default();
     let mut events = Vec::new();
     // Start at 75 m. Move to 60.1 m on the next circuit. Move back to
-    // 60 m. Hold that reading for 250 ms, then report 57.4 m.
-    for i in 0..=135 {
-        let mut road = Course {
-            left: 4.,
-            right: 4.,
-            ..Course::default()
-        };
-        for wheel in &mut road.wheels {
-            wheel.load = 100.;
-            wheel.material.address = 1;
-            wheel.material.category = 1;
-            wheel.material.course = 1;
-        }
+    // 60 m. Hold that reading for the specified steps. Then report 57.4 m.
+    let release = 89 + held;
+    for i in 0..=release + 21 {
+        let mut road = Course::test_road();
         let position = match i {
             0..=86 => ((74 + i) % 100) as f64,
             87 => 60.1,
-            88..=113 => 60.,
-            _ => 57.4 + (i - 114) as f64,
+            _ if i < release => 60.,
+            _ => 57.4 + (i - release) as f64,
         };
         let mut sample = Sample {
             position: position / 100.,
@@ -383,11 +383,55 @@ fn reverse_test(
         let count = support.observe(&mut clock, sample, &road, || body, &mut out);
         events.extend_from_slice(&out[..count]);
         if support.first_reset.is_some() {
-            assert_eq!(i, 114, "The clock must stop at the changed position");
+            assert_eq!(i, release, "The clock must stop at the changed position");
             return (events, true);
         }
     }
     (events, false)
+}
+
+#[test]
+fn check_body_motion_when_the_circuit_reading_stays_constant_for_half_a_second() {
+    let gates = [0.25, 0.5, 0.75];
+    for held in [31, 42, 50] {
+        let step = 2.7 / (held + 1) as f64;
+        let (events, reset) = reverse_hold(held, gates, step, |_, _, _, _| {});
+        assert!(!reset);
+        assert_eq!(events.len(), 3);
+        assert_eq!(events[2].splits, [500, 250, 556 + (held as i64 - 25) * 10]);
+    }
+    for (held, step) in [(51, 0.052), (42, 0.04), (42, 0.12)] {
+        assert!(reverse_hold(held, gates, step, |_, _, _, _| {}).1);
+    }
+    assert!(reverse_hold(42, [0.25, 0.59, 0.75], 0.065, |_, _, _, _| {}).1);
+    for case in 0..4 {
+        assert!(reverse_hold(42, gates, 0.065, |i, sample, road, body| {
+            if i == 125 {
+                match case {
+                    0 => *body = None,
+                    1 => road.wheels[1].load = 0.,
+                    2 => sample.serial += 1,
+                    _ => sample.position += 0.01,
+                }
+            }
+        }).1);
+    }
+}
+
+#[test]
+fn keep_the_start_and_the_lap_verdict_before_sector_one() {
+    for outside in [false, true] {
+        let (events, reset) = reverse_hold(42, [0.65, 0.70, 0.75], 0.065, |i, _, road, _| {
+            if outside && i == 50 {
+                road.offset = 5.;
+            }
+        });
+        assert!(!reset);
+        assert_eq!(events.len(), 3);
+        assert_eq!(events[2].stamp, 1486);
+        assert_eq!(events[2].splits, [1376, 50, 50]);
+        assert_eq!(events[2].reason, if outside { 4 } else { 1 });
+    }
 }
 
 #[test]
