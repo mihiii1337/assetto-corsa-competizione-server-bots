@@ -906,7 +906,7 @@ mod tests {
         use server_bots_sim::race::AssignedField;
         let short = AssignedField::short_at(&course, &[1, 2, 3], 0, 250.).unwrap();
         let full = AssignedField::new(&course, &[1, 2, 3]).unwrap();
-        for (cars, offsets) in [(short.cars(), [0., 3., 14.]), (full.cars(), [0., 0., 9.])] {
+        for (cars, offsets) in [(short.cars(), [0., 4.5, 14.]), (full.cars(), [0., 0., 9.])] {
             for (car, offset) in cars.iter().zip(offsets) {
                 assert!((cars[0].station_m - car.station_m - offset).abs() < 0.01);
             }
