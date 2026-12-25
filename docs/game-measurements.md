@@ -25,6 +25,16 @@ During a session, use the last 12 samples in `recentPhysicsClock`. Each sample c
 
 Check several intervals. The difference between elapsed time and worker CPU time alone does not identify the cause of a delay.
 
+### Check the worker priority on Windows
+
+If the delay reaches 100 ms with a connected driver, the Game Engine can increase the priority of the simulation thread from Normal to Above Normal. The process and the thread must both start the change at normal priority. The application does not change the process priority or the start rate check.
+
+The worker requests normal priority again after two seconds with a delay of 25 ms or less. It also requests this change when no drivers remain or when the worker exits. The two-second stop limit stays in effect.
+
+Read `workerPriority` in the local status file. The field `raises` gives the number of successful increases. The field `restorePending` shows that the worker still has a request to restore normal priority. It does not measure the current priority. If the worker cannot make a change, it sets `disabled` and stops automatic changes. If necessary, it tries to restore normal priority once more at exit. It only requests this change if the thread still has Above Normal priority.
+
+### Prepare the local measurement
+
 - [ ] Record the layout ID, game version, car models, weather and track conditions. Keep all recordings, saves and profiles outside Git.
 - [ ] Use a licensed installation. Let the loader read the installed racing line in place. Do not copy game files, meshes or material data into the survey.
 - [ ] Start an offline weekend with one player and 24 AI drivers. Keep the same field for qualifying and the race.
