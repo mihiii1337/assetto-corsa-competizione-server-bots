@@ -219,11 +219,13 @@ impl PrivateSession {
                     .final_order(state.index, stop)
                     .map(|rows| (state.index, rows))
             } else {
+                let poll = Instant::now();
                 let peer::Poll {
                     ready: connected,
                     lost,
                     order,
                 } = peer::poll_group(&mut peers, heartbeat, origin, &mut outside)?;
+                record.interval.poll += poll.elapsed();
                 if state.kind == 10 {
                     record.start_order(&peers, state.index, origin);
                 }
@@ -282,7 +284,7 @@ impl PrivateSession {
                     publish = Instant::now();
                 }
             }
-            let Some(cmd) = state.command(&peers, &mut outside, origin)? else {
+            let Some(cmd) = state.command(&peers, &mut outside, origin, record)? else {
                 let since = waiting.get_or_insert_with(Instant::now);
                 if since.elapsed() > Duration::from_secs(90) {
                     return Err(io::Error::other(
@@ -305,6 +307,7 @@ impl PrivateSession {
                     record.deadline(worker.session.closing.as_ref());
                 }
             }
+            let start = Instant::now();
             let Response::Once(reply) = handle_input(
                 course,
                 reports,
@@ -317,15 +320,22 @@ impl PrivateSession {
             else {
                 unreachable!()
             };
+            record.interval = record::Interval {
+                start: Some(start),
+                process: start.elapsed(),
+                ..Default::default()
+            };
             record.sample(&reply.fields, peers.len());
             if advancing {
                 #[cfg(test)]
                 trials::check_motion_clock(&reply, peers.len(), &state, origin, Instant::now());
+                let send = Instant::now();
                 transmit(&mut peers, &reply).inspect_err(|e| {
                     if peer::connection_lost(e) {
                         record.lost(peers.len(), 1);
                     }
                 })?;
+                record.interval.send = send.elapsed();
             }
             let mut row = reply.fields;
             if !advancing {
@@ -352,7 +362,9 @@ impl PrivateSession {
                         obj.remove(key);
                     }
                 }
+                let publish_start = Instant::now();
                 report(row);
+                record.interval.report = publish_start.elapsed();
             }
             if cmd["op"] == "pitclock" {
                 wait_for_traffic(&mut field);
@@ -522,6 +534,7 @@ impl Run {
         peers: &[Peer],
         outside: &mut Outside,
         clock_origin: Instant,
+        record: &mut SessionRecord,
     ) -> io::Result<Option<Value>> {
         let Some((clock, frame)) = peers[0].schedule.as_ref() else {
             return Ok(None);
@@ -602,11 +615,7 @@ impl Run {
             }
         }
         let target = self.next_batch_at();
-        if target.elapsed() > Duration::from_secs(2) {
-            return Err(io::Error::other(
-                "The field is more than two seconds behind the server.",
-            ));
-        }
+        record.check_delay(target, Instant::now())?;
         // Capture the other cars before the wait. The field projects
         // these positions once during the next 12 steps.
         let observed = self.batch_traffic(outside, Instant::now());

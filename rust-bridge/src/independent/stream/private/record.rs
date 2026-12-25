@@ -1,7 +1,28 @@
 //! Keep scalar data only. Do not serialize server messages or driver data.
 use super::{Closing, Peer, Value};
 use serde::Serialize;
-use std::time::Instant;
+use std::time::{Duration, Instant};
+
+/// Keep only the last request and the polls before the next request.
+#[derive(Default)]
+pub(super) struct Interval {
+    pub start: Option<Instant>,
+    pub process: Duration,
+    pub send: Duration,
+    pub report: Duration,
+    pub poll: Duration,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct LateBatch {
+    delay_ms: u64,
+    interval_ms: u64,
+    process_ms: u64,
+    send_ms: u64,
+    report_ms: u64,
+    poll_ms: u64,
+}
 
 #[derive(Default, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -32,6 +53,7 @@ impl StartOrder {
 pub(super) enum Reason {
     #[default]
     WorkerFailure,
+    SimulationDelay,
     ManualStop,
     AllConnectionsLost,
     ConnectionLoss,
@@ -52,6 +74,10 @@ pub struct SessionRecord {
     pub(super) initial_formation_type: Option<u8>,
     #[serde(skip_serializing_if = "Option::is_none")]
     start_order: Option<StartOrder>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    late_batch: Option<LateBatch>,
+    #[serde(skip)]
+    pub(super) interval: Interval,
     tick: Option<u64>,
     first_deadline_ms: Option<u64>,
     extended_deadline_ms: Option<u64>,
@@ -67,11 +93,48 @@ impl Default for SessionRecord {
             heartbeat_timeouts: 0,
             initial_formation_type: None,
             start_order: None,
+            late_batch: None,
+            interval: Interval::default(),
             tick: None,
             first_deadline_ms: None,
             extended_deadline_ms: None,
         }
     }
+}
+
+#[test]
+fn keep_the_two_second_limit_and_measure_only_the_last_interval() {
+    let start = Instant::now();
+    let mut record = SessionRecord {
+        interval: Interval {
+            start: Some(start),
+            process: Duration::from_millis(16),
+            send: Duration::from_millis(3),
+            report: Duration::ZERO,
+            poll: Duration::from_millis(2011),
+        },
+        ..Default::default()
+    };
+    let target = start + Duration::from_millis(30);
+    let limit = target + Duration::from_secs(2);
+    record.check_delay(target, start).unwrap();
+    record.check_delay(target, limit).unwrap();
+    assert!(serde_json::to_value(&record)
+        .unwrap()
+        .get("lateBatch")
+        .is_none());
+    record
+        .check_delay(target, limit + Duration::from_millis(1))
+        .unwrap_err();
+    assert!(!record.confirmed());
+    let value = serde_json::to_value(&record).unwrap();
+    assert_eq!(
+        value["lateBatch"],
+        serde_json::json!({
+            "delayMs": 2001, "intervalMs": 2031, "processMs": 16,
+            "sendMs": 3, "reportMs": 0, "pollMs": 2011
+        })
+    );
 }
 
 #[test]
@@ -111,6 +174,28 @@ fn keep_free_text_and_car_details_out_of_the_stop_record() {
 }
 
 impl SessionRecord {
+    pub(super) fn check_delay(&mut self, target: Instant, now: Instant) -> std::io::Result<()> {
+        let delay = now.saturating_duration_since(target);
+        if delay <= Duration::from_secs(2) {
+            return Ok(());
+        }
+        let interval = &self.interval;
+        self.reason = Reason::SimulationDelay;
+        self.late_batch = Some(LateBatch {
+            delay_ms: delay.as_millis() as u64,
+            interval_ms: now
+                .saturating_duration_since(interval.start.unwrap_or(now))
+                .as_millis() as u64,
+            process_ms: interval.process.as_millis() as u64,
+            send_ms: interval.send.as_millis() as u64,
+            report_ms: interval.report.as_millis() as u64,
+            poll_ms: interval.poll.as_millis() as u64,
+        });
+        Err(std::io::Error::other(
+            "The field is more than two seconds behind the server.",
+        ))
+    }
+
     // Use the same origin as the Native Engine group clock. A table can
     // arrive before the time for green. Keep the observations separate.
     pub(super) fn start_order(&mut self, peers: &[Peer], index: u8, origin: Instant) {

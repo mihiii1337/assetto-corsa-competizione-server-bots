@@ -213,12 +213,26 @@ For **Native Engine** in **Server Bots.exe**, open `data/native-stops` next to t
 |---|---|
 | `manual-stop` | The app requested a stop. |
 | `worker-failure` | The worker could not start or continue the session. Check the message in the app. |
+| `simulation-delay` | The next simulation batch was more than two seconds late. Check `last.lateBatch`. |
 | `connection-loss` | A lost connection caused the group to stop while other connections remained. |
 | `all-connections-lost` | The worker detected the loss of all remaining connections. |
 | `confirmed-finish` | The server sent a matching result. |
 | `local-deadline` | The local race clock expired. The worker did not get a matching result. |
 
 `startedUnixMs` gives the start time in milliseconds since the Unix epoch. `elapsedMs` includes setup. The `last` object gives the session, phase, simulation tick and number of active connections before shutdown. One tick is 2.5 ms.
+
+Only a stop for a simulation delay has a `last.lateBatch` object. It gives elapsed times in whole milliseconds. The test for the two-second limit uses the full precision of the clock.
+
+| Field | Measurement |
+|---|---|
+| `delayMs` | Time past the deadline for the next batch. |
+| `intervalMs` | Time from the start of the last simulation request to the check that stopped the group. |
+| `processMs` | Time to prepare and process that request. |
+| `sendMs` | Time to send the updates for that request. |
+| `reportMs` | Time in the report function for that request. |
+| `pollMs` | Total time to check the connections after that request. |
+
+The interval also includes other work and waits. A delay can accumulate over many intervals. These measurements include time when the operating system did not run the worker. They do not identify the cause of the delay.
 
 `last.initialFormationType` gives the start procedure from the server welcome for the first car in the initial group. The value is null if the worker did not enter the clock wait. Zero is a procedure code. Keep this code and the length of the formation separate when you report a start problem.
 
