@@ -390,6 +390,8 @@ Each marker is zero for an unknown time or one followed by a 32-bit floating poi
 
 Supply the countdown start and release first. The next times are the formation marker, green, flag and end. Leave the seventh marker empty. The driver accepts two, three, four or six consecutive times. You can supply all six in the first message. If you need a finish window, send both limits with green.
 
+The flag must come after green. A server can set the end time equal to the flag time. In this case, the race ends at the flag without overtime. The manual `grid` and `pits` commands still require an end time after the flag.
+
 The first release time stays fixed. Each update must keep the same session index and previous time intervals. The driver allows for rounding and a common clock shift. Each interval must agree with all earlier readings within their precision.
 
 Allow at least one second from release to green. Give green within one hour of entry. Until then the cars stay in formation after release. If the driver knows the green time during a step, it compares the sector time with that time. A late green applies on the next step. The driver does not send a sector that ended before it received the green time. The driver rejects a new finish window if the flag time has passed.

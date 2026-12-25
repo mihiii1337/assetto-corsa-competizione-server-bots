@@ -151,9 +151,7 @@ fn read_clock(
     let offsets = raw.map(|v| difference(v, release));
     // Validate this projection before using any previously accepted
     // times. Rounding tolerance must never hide a reversed interval.
-    if offsets[..n].windows(2).any(|w| w[0] > w[1])
-        || (n == 6 && (offsets[3] >= offsets[4] || offsets[4] >= offsets[5]))
-    {
+    if offsets[..n].windows(2).any(|w| w[0] > w[1]) || (n == 6 && offsets[3] >= offsets[4]) {
         return Err("Check the order of the incoming race times.".into());
     }
     let intervals = check_intervals(&raw[..n], previous)?;
@@ -211,7 +209,7 @@ fn limits(clock: Schedule, start_ms: u32) -> Result<Option<Closing>, String> {
         return Ok(None);
     }
     let ms = |i: usize| relative(clock.bounds[i], f64::from(start_ms));
-    Closing::with_times(ms(3), ms(4), ms(5), true).map(Some)
+    Closing::race_deadlines(ms(3), ms(4), ms(5)).map(Some)
 }
 
 impl Session {
@@ -367,6 +365,57 @@ impl<'a> Worker<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_server_race_can_end_at_the_flag() {
+        let course = ClosedCourse::mixed().unwrap();
+        let grid = [63, 1, 71, 0, 1, 0, 0, 0, 0, 2];
+        let local = vec![LocalCar {
+            car_id: 71,
+            number: 22,
+        }];
+        let frame = |times: &[f32]| {
+            let mut data = vec![40, 2];
+            for time in times {
+                data.push(1);
+                data.extend(time.to_le_bytes());
+            }
+            data.resize(data.len() + 7 - times.len(), 0);
+            let mut tail = [0; 23];
+            tail[18] = 10;
+            data.extend(tail);
+            data
+        };
+        let complete = frame(&[0., 3000., 3000., 11765., 20000., 20000.]);
+        let initial = frame(&[0., 3000., 3000.]);
+        let mut race =
+            Worker::from_server(&course, local.clone(), 1, 0, &grid, &initial, Some(150.)).unwrap();
+        for _ in 0..8 {
+            race.advance(1, 400).unwrap();
+        }
+        for invalid in [
+            [0., 3000., 3000., 11765., 20000., 19999.],
+            [0., 3000., 3000., 11765., 11765., 20000.],
+        ] {
+            assert!(race.signal(1, &frame(&invalid)).is_err());
+        }
+        race.signal(1, &complete).unwrap();
+        race.signal(1, &complete).unwrap();
+        let direct =
+            Worker::from_server(&course, local, 1, 0, &grid, &complete, Some(150.)).unwrap();
+        for worker in [&race, &direct] {
+            let limits = worker.session.closing.as_ref().unwrap();
+            assert_eq!(limits.deadline_ms(), 20000);
+            assert_eq!(limits.phase(7999), None);
+            assert_eq!(limits.phase(8000), Some("ended"));
+        }
+        for _ in 0..12 {
+            race.advance(1, 400).unwrap();
+        }
+        assert_eq!(race.tick(), 8000);
+        assert!(race.advance(1, 1).is_err());
+        assert!(Closing::new(11765, Some(20000), Some(20000), true).is_err());
+    }
 
     #[test]
     fn accept_one_later_server_deadline_only_during_race_overtime() {
