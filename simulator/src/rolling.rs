@@ -869,6 +869,15 @@ impl RollingField {
             .zip(grades)
             .enumerate()
         {
+            // A later group can stop while the first group moves.
+            // Hold the brake on a slope. A zero speed target can coast.
+            if limits[i] < 0.01 {
+                self.commands[i] = Controls {
+                    brake: 1.,
+                    ..Controls::default()
+                };
+                continue;
+            }
             let state = car.state();
             let mut target = pace - reductions[i];
             if let Some(rows) = &front {

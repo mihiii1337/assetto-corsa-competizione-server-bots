@@ -676,11 +676,20 @@ mod tests {
 
     #[test]
     fn follow_the_car_before_a_second_group_on_the_short_grid() {
-        let course = oval()
-            .with_short_green(0.)
+        use crate::test_course::{point, LAP_M};
+        let recording: Vec<_> = (-100..=(LAP_M * 5.).ceil() as i32 + 100)
+            .map(|n| {
+                let [x, z] = point((f64::from(n) / 5.).rem_euclid(LAP_M), 1.);
+                [x, 100. - 0.08 * x, z]
+            })
+            .collect();
+        let course = ClosedCourse::from_recording(&recording, 20.)
+            .unwrap()
+            .with_short_green(0.05)
             .unwrap()
             .with_staggered_short_grid();
         let mut field = AssignedField::short_at(&course, &[5, 1, 4], 0, 150.).unwrap();
+        assert!(field.cars().iter().all(|car| car.grade < -0.07));
         let pole = field.cars()[1].station_m;
         // Replace the car before the second group. The temporary
         // number in the motion report differs from the server ID.
@@ -706,6 +715,8 @@ mod tests {
                     .unwrap();
             }
             for i in [0, 2] {
+                assert_eq!(field.cars()[i].controls.brake, 1.);
+                assert_eq!(field.cars()[i].controls.throttle, 0.);
                 assert!(
                     field.cars()[i].motion.speed_mps < 0.1,
                     "tick {tick}, index {i}"
