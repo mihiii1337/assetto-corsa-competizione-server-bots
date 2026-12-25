@@ -688,20 +688,22 @@ mod tests {
             .with_short_green(0.05)
             .unwrap()
             .with_staggered_short_grid();
-        let mut field = AssignedField::short_at(&course, &[5, 1, 4], 0, 150.).unwrap();
+        let mut field = AssignedField::short_at(&course, &[20, 1, 19, 2, 21, 3], 0, 150.).unwrap();
         assert!(field.cars().iter().all(|car| car.grade < -0.07));
         let pole = field.cars()[1].station_m;
         // Replace the car before the second group. The temporary
         // number in the motion report differs from the server ID.
-        field.follow_grid_order(&[101, 103, 102, 104, 105].map(Some));
-        field.follow_grid_order(&[101, 102, 103, 104, 105].map(Some));
+        let mut order: Vec<_> = (101..=121).map(Some).collect();
+        field.follow_grid_order(&order);
+        order.swap(16, 17);
+        field.follow_grid_order(&order);
         field.await_green();
         let mut other = crate::dynamics::Vehicle::default().body();
         let [x, y] = field.cars()[2].motion.center;
         other.center = [x - 1., y + 9.];
         other.yaw = field.cars()[2].motion.yaw_rad;
         let report = crate::rolling::EntryTurn {
-            server_id: 103,
+            server_id: 117,
             ..Default::default()
         };
         for tick in 0..2 * HZ {
@@ -714,7 +716,7 @@ mod tests {
                     .step_with_projected_traffic(Phase::Formation, &[other], &[901])
                     .unwrap();
             }
-            for i in [0, 2] {
+            for i in [0, 2, 4] {
                 assert_eq!(field.cars()[i].controls.brake, 1.);
                 assert_eq!(field.cars()[i].controls.throttle, 0.);
                 assert!(
@@ -725,7 +727,7 @@ mod tests {
         }
         assert!(field.cars()[1].station_m > pole + 4.);
         field.step(Phase::Green).unwrap();
-        for i in [0, 2] {
+        for i in [0, 2, 4] {
             assert!(field.cars()[i].controls.throttle > 0.);
         }
     }
