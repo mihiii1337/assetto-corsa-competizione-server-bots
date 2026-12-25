@@ -163,6 +163,16 @@ cargo test --locked --manifest-path .\rust-bridge\Cargo.toml --lib --profile rel
 
 The commands use your own files. The example path does not indicate support for that circuit.
 
+### Check two different times for the green signal at Austin
+
+Select a local `cota` profile or use the compiled circuit procedure below. Run this test with 24 cars.
+
+```powershell
+cargo test --locked --manifest-path .\rust-bridge\Cargo.toml --lib --profile release-test different_green_times_at_austin -- --ignored --nocapture --test-threads 1
+```
+
+The test gives 22 cars an early time for green. The other two cars have the recorded time. After 400 ms, 20 cars get the correction. The test checks the speed limit on each of the 380 steps between the two times. It checks the release at the recorded time and the first race lap. The test uses local schedules. It does not measure network delay.
+
 ### Test a compiled circuit
 
 Use this procedure to test the binary input to the portable build. Use one circuit per process. Keep the input folder and the binary file private. Do not use the reduced circuit folder as a full profile.
