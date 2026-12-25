@@ -10,6 +10,17 @@ fn lap(
     count: u64,
     length: f64,
     gate: f64,
+    change: impl FnMut(u64, &mut Course, &mut Sample),
+) -> (u32, Option<u64>) {
+    lap_at(START, circuit, count, length, gate, change)
+}
+
+fn lap_at(
+    start: u64,
+    circuit: Circuit,
+    count: u64,
+    length: f64,
+    gate: f64,
     mut change: impl FnMut(u64, &mut Course, &mut Sample),
 ) -> (u32, Option<u64>) {
     let mut clock = Clock::new([0.25, gate, 1.], length).unwrap();
@@ -24,15 +35,15 @@ fn lap(
         };
         let mut road = Course::test_road();
         road.location = 1;
-        if (START..=START + count + 1).contains(&i) {
+        if (start..=start + count + 1).contains(&i) {
             road.left = 1.;
             road.right = 21.;
-            road.offset = if i == START || i == START + count + 1 {
+            road.offset = if i == start || i == start + count + 1 {
                 -0.9
             } else {
                 -1.15
             };
-            change(i - START, &mut road, &mut s);
+            change(i - start, &mut road, &mut s);
         }
         road.position = s.position as f32;
         road.reason = verdict(&road);
@@ -41,7 +52,7 @@ fn lap(
         let n = support.observe(&mut clock, s, &road, || None, &mut events);
         assert_eq!(clock.eligible_at(s.serial), s.reason == 1);
         if let Some(tick) = support.pending_load_tick() {
-            assert_eq!(tick, (START + 1) * 4);
+            assert_eq!(tick, (start + 1) * 4);
         }
         for &event in &events[..n] {
             if event.sector == 2 {
@@ -54,6 +65,23 @@ fn lap(
         }
     }
     panic!("No complete lap");
+}
+
+#[test]
+fn require_the_full_interval_to_be_in_the_austin_section() {
+    // Move the same three points across each boundary in steps of 0.004%.
+    for start in [17232, 17233, 17255, 17256] {
+        assert_eq!(
+            lap_at(start, Circuit::Cota, 1, 5400., 0.65, |_, _, _| {}),
+            (4, Some((start + 1) * 4))
+        );
+    }
+    for start in [17234, 17254] {
+        assert_eq!(
+            lap_at(start, Circuit::Cota, 1, 5400., 0.65, |_, _, _| {}),
+            (1, None)
+        );
+    }
 }
 
 #[test]
