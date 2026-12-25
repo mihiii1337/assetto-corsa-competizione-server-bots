@@ -205,6 +205,7 @@ impl PrivateSession {
         record.phase = "waiting";
         record.active = peers.len();
         record.initial_formation_type = peers.first().map(|p| p.plan.procedure);
+        record.initial_short_formation = peers.first().map(|p| p.plan.rules.short);
         report(json!({"phase":"Waiting for the server clock","connected":peers.len()}));
         while !stop.load(Ordering::Relaxed) {
             // For the last batch, wait before reading the sockets. Otherwise

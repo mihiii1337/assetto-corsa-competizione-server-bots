@@ -240,7 +240,10 @@ Only a stop for a simulation delay has a `last.lateBatch` object. It gives elaps
 
 The interval also includes other work and waits. A delay can accumulate over many intervals. These measurements include time when the operating system did not run the worker. They do not identify the cause of the delay.
 
-`last.initialFormationType` gives the start procedure from the server welcome for the first car in the initial group. The value is null if the worker did not enter the clock wait. Zero is a procedure code. Keep this code and the length of the formation separate when you report a start problem.
+For a start problem, check these two values from the server welcome for the first car in the initial group. Both values are null if the worker did not enter the clock wait.
+
+- `last.initialFormationType` gives the start procedure. Zero is a procedure code.
+- `last.initialShortFormation` gives the formation length. The value is `true` for a short formation and `false` for a full formation. An older report can omit this field.
 
 For a race, check `last.startOrder`. The three times use the same local clock in milliseconds. This clock starts after the initial connections. It does not include setup time.
 

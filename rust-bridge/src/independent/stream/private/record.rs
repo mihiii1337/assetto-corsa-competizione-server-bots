@@ -72,6 +72,7 @@ pub struct SessionRecord {
     pub(super) active: usize,
     pub(super) heartbeat_timeouts: u32,
     pub(super) initial_formation_type: Option<u8>,
+    pub(super) initial_short_formation: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     start_order: Option<StartOrder>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -92,6 +93,7 @@ impl Default for SessionRecord {
             active: 0,
             heartbeat_timeouts: 0,
             initial_formation_type: None,
+            initial_short_formation: None,
             start_order: None,
             late_batch: None,
             interval: Interval::default(),
@@ -147,6 +149,7 @@ fn keep_start_and_delay_data_in_the_app_stop_file() {
         active: 24,
         heartbeat_timeouts: u32::MAX,
         initial_formation_type: Some(u8::MAX),
+        initial_short_formation: Some(false),
         tick: Some(u64::MAX),
         first_deadline_ms: Some(u64::MAX),
         extended_deadline_ms: Some(u64::MAX),
@@ -176,17 +179,19 @@ fn keep_start_and_delay_data_in_the_app_stop_file() {
 }
 
 #[test]
-fn keep_procedure_zero_when_the_session_changes() {
-    let mut record = SessionRecord {
-        initial_formation_type: Some(0),
-        ..Default::default()
-    };
-    for session in ["qualifying", "race"] {
-        record.sample(&serde_json::json!({"session":session}), 1);
-        assert_eq!(
-            serde_json::to_value(&record).unwrap()["initialFormationType"],
-            0
-        );
+fn keep_procedure_zero_and_the_length_when_the_session_changes() {
+    for short in [false, true] {
+        let mut record = SessionRecord {
+            initial_formation_type: Some(0),
+            initial_short_formation: Some(short),
+            ..Default::default()
+        };
+        for session in ["qualifying", "race"] {
+            record.sample(&serde_json::json!({"session":session}), 1);
+            let report = serde_json::to_value(&record).unwrap();
+            assert_eq!(report["initialFormationType"], 0);
+            assert_eq!(report["initialShortFormation"], short);
+        }
     }
 }
 
@@ -206,6 +211,7 @@ fn keep_free_text_and_car_details_out_of_the_stop_record() {
     let value = serde_json::to_value(record).unwrap();
     assert!(value["session"].is_null());
     assert_eq!(value.get("initialFormationType"), Some(&Value::Null));
+    assert_eq!(value.get("initialShortFormation"), Some(&Value::Null));
     assert_eq!(value["phase"], "unknown");
     assert_eq!(value["tick"], 42);
     assert!(!value.to_string().contains("private"));
