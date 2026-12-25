@@ -152,7 +152,7 @@ impl Adapters {
         if self.spacing.is_some() {
             // Publish only the active simulation cars. The game driver handles network cars.
             g.write(self.race.at("spacing_field")?, active)?;
-            g.write(self.race.at("spacing_lift")?, [0f32; 25])?;
+            self.reset_spacing(g)?;
         }
         if let Some(view) = &self.remote {
             self.write_view(g, engine, owned, view)?;
@@ -191,10 +191,17 @@ impl Adapters {
         }
         Ok(())
     }
+    fn reset_spacing(&self, g: &Guest) -> Result<()> {
+        g.write(self.race.at("spacing_lift")?, [0f32; 25])?;
+        g.write(
+            self.race.at("spacing_follow")?,
+            [0u8; std::mem::size_of::<[crate::spacing::Follow; 25]>()],
+        )
+    }
     pub(super) fn spacing_phase(&self, g: &Guest, green: bool, starters: [u8; 25]) -> Result<()> {
         if let Some(length) = self.spacing {
             g.write(self.race.at("spacing_start")?, starters)?;
-            g.write(self.race.at("spacing_lift")?, [0f32; 25])?;
+            self.reset_spacing(g)?;
             g.write(
                 self.race.at("spacing_length")?,
                 if green { length } else { 0. },

@@ -3,4 +3,4 @@ race_external_rule_calls race_field_controls race_limited_controls race_limit_km
 pit_launch_limits pit_lane_limited
 formation_gap grid_hold
 approach_curves approach_enabled
-spacing_windows spacing_length spacing_field spacing_lift spacing_start
+spacing_windows spacing_length spacing_field spacing_lift spacing_start spacing_follow

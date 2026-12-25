@@ -1,6 +1,6 @@
 //! Optional controls for short sections of a measured race line.
 use crate::{
-    spacing::{Windows, CLOSING, COUNT, PAIRED, START},
+    spacing::{Windows, CLOSING, COUNT, FOLLOW, PAIRED, START},
     INVALID,
 };
 use serde::Deserialize;
@@ -29,6 +29,7 @@ enum Mode {
     SlowCorner,
     Closing,
     Paired,
+    Follow,
     ReturnToLine,
 }
 
@@ -62,6 +63,7 @@ impl Plan {
                 Mode::Braking => 1.,
                 Mode::Closing => CLOSING,
                 Mode::Paired => PAIRED,
+                Mode::Follow => FOLLOW,
                 Mode::SlowCorner => 3.,
                 Mode::ReturnToLine => 2.,
             };
@@ -127,6 +129,16 @@ mod tests {
         assert_eq!(select(&table, 0.7).unwrap().mode, Behavior::Braking);
         p["windows"][0]["end"] = json!(0.19);
         assert!(read(p).is_none());
+    }
+
+    #[test]
+    fn select_follow_only_inside_the_configured_section() {
+        let mut p = plan();
+        p["windows"][1]["mode"] = json!("follow");
+        let table = read(p).unwrap();
+        assert_eq!(select(&table, 0.2).unwrap().mode, Behavior::ReturnToLine);
+        assert_eq!(select(&table, 0.7).unwrap().mode, Behavior::Follow);
+        assert!(select(&table, 0.76).is_none());
     }
 
     #[test]

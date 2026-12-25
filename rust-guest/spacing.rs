@@ -6,6 +6,7 @@ pub enum Mode {
     SlowCorner,
     Closing,
     Paired,
+    Follow,
     ReturnToLine,
     RaceStart,
 }
@@ -80,6 +81,7 @@ pub type Windows = [[f32; 3]; COUNT];
 pub const START: f32 = 4.;
 pub const CLOSING: f32 = 5.;
 pub const PAIRED: f32 = 6.;
+pub const FOLLOW: f32 = 7.;
 
 // The first row can straddle the line. Consume the permission on the first
 // exit. Reverse travel and the next lap must not enable it again.
@@ -118,6 +120,8 @@ pub fn select(windows: &Windows, position: f32) -> Option<Window> {
                 Mode::Closing
             } else if kind == PAIRED {
                 Mode::Paired
+            } else if kind == FOLLOW {
+                Mode::Follow
             } else {
                 return None;
             };
@@ -125,6 +129,64 @@ pub fn select(windows: &Windows, position: f32) -> Option<Window> {
         }
     }
     None
+}
+
+/// Track one car in one section. The host clears all entries when the roster
+/// or the race phase changes. The target is only a key for comparison.
+#[derive(Clone, Copy, Default)]
+#[repr(C)]
+pub struct Follow {
+    target: u64,
+    start: f32,
+    steps: u32,
+}
+
+impl Follow {
+    pub const NEW: Self = Self {
+        target: 0,
+        start: 0.,
+        steps: 0,
+    };
+
+    pub fn observe(
+        &mut self,
+        zone: Window,
+        length: f64,
+        car: Car,
+        others: impl Iterator<Item = (u64, Car)>,
+    ) -> Option<Car> {
+        let previous = core::mem::take(self);
+        if zone.mode != Mode::Follow
+            || !zone.contains(car.position)
+            || !car.valid()
+            || car.speed <= 45.
+            || !(500.0..=50000.0).contains(&length)
+        {
+            return None;
+        }
+        let mut nearest = car.speed * 0.23;
+        let mut lead = None;
+        for (key, peer) in others {
+            if key == 0 || !peer.valid() || (peer.offset - car.offset).abs() >= 1.9 {
+                continue;
+            }
+            let gap = car.gap(peer, length);
+            if (1.0..nearest).contains(&gap) {
+                nearest = gap;
+                lead = Some((key, peer));
+            }
+        }
+        let (target, peer) = lead?;
+        self.target = target;
+        self.start = zone.start;
+        self.steps = if previous.target == target && previous.start == zone.start {
+            previous.steps.saturating_add(1)
+        } else {
+            1
+        };
+        // At 400 Hz, 200 consecutive observations cover half a second.
+        (self.steps >= 200).then_some(peer)
+    }
 }
 
 #[derive(Clone, Copy, Default)]
@@ -178,6 +240,8 @@ impl Lift {
         let mut demand = 0.0_f64;
         let merge = zone.mode == Mode::ReturnToLine;
         let (threshold, horizon, seconds) = match zone.mode {
+            // Only a confirmed lead car can use the slow corner control.
+            Mode::Follow => return self.release(input),
             Mode::RaceStart => (20., 34., 0.34),
             Mode::SlowCorner => (45., 34., 0.46),
             Mode::Braking | Mode::Closing | Mode::Paired | Mode::ReturnToLine => (45., 22., 0.23),
@@ -247,6 +311,79 @@ mod tests {
             mode,
         })
     }
+    #[test]
+    fn follow_the_same_nearest_car_for_200_steps() {
+        let mut state = Follow::NEW;
+        let zone = window(Mode::Follow).unwrap();
+        let own = car(0., 50., 0.);
+        let left = (7, car(3., 48., 1.9));
+        let near = (8, car(8., 49., 0.));
+        let far = (4, car(10., 47., 0.));
+        for step in 1..=201 {
+            let others = if step % 2 == 0 {
+                [left, far, near]
+            } else {
+                [near, left, far]
+            };
+            let peer = state.observe(zone, 5000., own, others.into_iter());
+            assert_eq!(peer.map(|c| c.speed), (step >= 200).then_some(49.));
+        }
+        for other in [far, near] {
+            assert!(state
+                .observe(zone, 5000., own, [other].into_iter())
+                .is_none());
+            assert_eq!(state.steps, 1);
+        }
+    }
+
+    #[test]
+    fn interrupt_following_when_a_measurement_is_missing_or_out_of_range() {
+        let zone = window(Mode::Follow).unwrap();
+        let own = car(0., 50., 0.);
+        let lead = car(8., 50., 0.);
+        for (driver, peer) in [
+            (car(0., 45., 0.), Some(lead)),
+            (own, None),
+            (own, Some(car(0.5, 48., 0.))),
+            (own, Some(car(-4., 48., 0.))),
+            (own, Some(car(11.6, 48., 0.))),
+            (own, Some(car(8., 48., -1.9))),
+            (own, Some(car(8., 48., f32::NAN))),
+            (own, Some(car(8., f64::NAN, 0.))),
+        ] {
+            let mut state = Follow {
+                start: zone.start,
+                target: 8,
+                steps: 199,
+            };
+            assert!(state
+                .observe(zone, 5000., driver, peer.map(|p| (8, p)).into_iter())
+                .is_none());
+            assert_eq!(state.steps, 0);
+            assert!(state
+                .observe(zone, 5000., own, [(8, lead)].into_iter())
+                .is_none());
+            assert_eq!(state.steps, 1);
+        }
+    }
+
+    #[test]
+    fn do_not_carry_the_follow_count_into_the_next_section() {
+        let zone = window(Mode::Follow).unwrap();
+        let mut state = Follow {
+            start: 0.44,
+            target: 7,
+            steps: 199,
+        };
+        let own = car(0., 50., 0.);
+        let lead = car(8., 50., 0.);
+        assert!(state
+            .observe(zone, 5000., own, [(7, lead)].into_iter())
+            .is_none());
+        assert_eq!(state.steps, 1);
+        assert_eq!(once(Mode::Follow, &[lead]), 1.);
+    }
+
     fn once(mode: Mode, others: &[Car]) -> f32 {
         let mut lift = Lift::NEW;
         lift.limit(
