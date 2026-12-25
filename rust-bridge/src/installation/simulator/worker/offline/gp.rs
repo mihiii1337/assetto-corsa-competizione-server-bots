@@ -13,6 +13,7 @@ use std::{
 };
 
 mod contacts;
+type FollowBytes = [u8; std::mem::size_of::<[crate::spacing::Follow; 25]>()];
 mod departures;
 mod packed;
 mod race_lap;
@@ -638,6 +639,8 @@ fn check_start(root: &Path, track: Circuit, order: Order, test: StartTest) {
         let (length, lift) = world.adapters.as_ref().unwrap().spacing_data().unwrap();
         assert_eq!(world.g.read::<f64>(length).unwrap(), 0.);
         assert_eq!(world.g.read::<[f32; 25]>(lift).unwrap(), [0.; 25]);
+        let follow = world.adapters.as_ref().unwrap().follow_address().unwrap();
+        assert!(world.g.read::<FollowBytes>(follow).unwrap().iter().all(|v| *v == 0));
     }
     for (i, &id) in ids.iter().enumerate() {
         pit_position(&mut world, id, i + 1, &boxes);
@@ -946,6 +949,9 @@ fn run_start<const LAPS: u32, const CONTACTS: bool>(
                 [0; 25]
             );
         }
+        let follow = world.adapters.as_ref().unwrap().follow_address().unwrap();
+        let marker: FollowBytes = [1; std::mem::size_of::<FollowBytes>()];
+        world.g.write(follow, marker).unwrap();
         world.g.write(lift, [0.25f32; 25]).unwrap();
         world
             .adapters
@@ -953,8 +959,10 @@ fn run_start<const LAPS: u32, const CONTACTS: bool>(
             .unwrap()
             .sync_roster(&world.g, world.engine)
             .unwrap();
+        assert!(world.g.read::<FollowBytes>(follow).unwrap().iter().all(|v| *v == 0));
         assert_eq!(world.g.read::<[f32; 25]>(lift).unwrap(), [0.; 25]);
         assert_eq!(world.g.read::<f64>(length).unwrap(), metres);
+        world.g.write(follow, marker).unwrap();
         world.g.write(lift, [0.25f32; 25]).unwrap();
     }
 }

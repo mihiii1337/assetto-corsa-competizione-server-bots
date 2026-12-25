@@ -192,13 +192,32 @@ mod tests {
         assert!(apply(16000, 1., true) < 1.);
         assert_eq!(apply(16000, 1., false), 1.);
         assert_eq!(apply(16000, 1., true), 1.);
+        // The third driver follows the first driver for 199 steps.
+        // Its exit must not interrupt the count for the first driver.
+        let mut third = [0u8; 0x6010];
+        third[0x5ff8..0x5ffc].copy_from_slice(&0.49f32.to_ne_bytes());
+        let third_car = third.as_mut_ptr();
+        let mut body = bodies[0];
+        let mut other_inputs = [0u8; 0x40];
         unsafe {
             spacing_windows[0] = [0.45, 0.50, spacing::FOLLOW];
+            spacing_field[2] = [third_car as u64, body.as_mut_ptr() as u64];
         }
+        let mut other = |active| {
+            other_inputs[0x14..0x18].copy_from_slice(&1f32.to_ne_bytes());
+            unsafe {
+                update(3, third_car, other_inputs.as_mut_ptr(), active);
+            }
+            f32::from_ne_bytes(other_inputs[0x14..0x18].try_into().unwrap())
+        };
         for _ in 0..199 {
             assert_eq!(apply(-300, 1., true), 1.);
+            assert_eq!(other(true), 1.);
         }
+        assert_eq!(other(false), 1.);
         assert_eq!(apply(-300, 1., true), 0.995);
+        assert_eq!(other(true), 1.);
+        assert_eq!(other(false), 1.);
         assert_eq!(apply(-300, 1., false), 1.);
         for _ in 0..199 {
             assert_eq!(apply(-300, 1., true), 1.);

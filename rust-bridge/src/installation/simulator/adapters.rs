@@ -172,6 +172,10 @@ impl Adapters {
         ))
     }
     #[cfg(test)]
+    pub(super) fn follow_address(&self) -> Result<u64> {
+        self.race.at("spacing_follow")
+    }
+    #[cfg(test)]
     pub(super) fn grid_brakes(&self, g: &Guest) -> Result<[u8; 25]> {
         g.read(self.race.at("grid_hold")?)
     }
