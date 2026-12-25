@@ -447,6 +447,8 @@ A null value means that the field is unavailable. The two slots can differ durin
 
 ### Check a gap of one lap during formation
 
+The first race table can arrive after the grid but before the race clock. If the grid includes the local car, the driver keeps the latest observation and the first gap of one lap. The report shows these observations only after the clock confirms the race. A replacement grid, a result message, a reset or a clock for another session cancels the pending observations.
+
 1. Save the report and a picture of the game display at the same time. Check the race number.
 2. Read `serverOrder.latest`. The application uses the server car ID to find the row. `position` is the row number, starting at 1. Compare `laps` for this car with `leaderLaps` for the first row in the same table.
 3. Check `pollMs`. This is the local network clock in milliseconds at the start of the poll that read the last byte of the table. It is a 32-bit clock. It does not give the time when the server sent the table. The server can omit a table if the order and the other values did not change.

@@ -14,11 +14,19 @@ struct Standing {
     leader_laps: u16,
 }
 
+#[derive(Default)]
+struct GridSamples {
+    latest: Option<Standing>,
+    first_deficit: Option<Standing>,
+}
+
 #[derive(Default, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct History {
     #[serde(skip)]
     active: bool,
+    #[serde(skip)]
+    pending: Option<GridSamples>,
     latest: Option<Standing>,
     before_green: Option<Standing>,
     // The schedule can arrive after the first table or change later.
@@ -29,8 +37,12 @@ pub(super) struct History {
 }
 
 impl History {
+    pub(super) fn grid(&mut self, assigned: bool) {
+        self.pending = (assigned && !self.active).then(GridSamples::default);
+    }
+
     pub(super) fn observe(&mut self, session: &Session, data: &[u8], car: u16, poll_ms: u32) {
-        if !self.active {
+        if !self.active && self.pending.is_none() {
             return;
         }
         let Some((row, leader_laps)) = crate::roster::race_standing(data, car) else {
@@ -42,18 +54,30 @@ impl History {
             laps: row.laps,
             leader_laps,
         };
-        self.latest = Some(sample);
+        let (latest, first_deficit) = match &mut self.pending {
+            Some(early) => (&mut early.latest, &mut early.first_deficit),
+            None => (&mut self.latest, &mut self.first_deficit),
+        };
+        *latest = Some(sample);
         if leader_laps.checked_sub(row.laps) == Some(1) {
-            self.first_deficit.get_or_insert(sample);
+            first_deficit.get_or_insert(sample);
         }
         self.update_green(session);
     }
 
     // The first table can arrive before the server supplies a green time.
     // Drop an old sample if a revised schedule puts it at or after green.
-    pub(super) fn schedule(&mut self, session: &Session) {
+    pub(super) fn schedule(&mut self, session: &Session, new_epoch: bool) {
+        let pending = self.pending.take();
+        if new_epoch {
+            *self = Self::default();
+        }
         self.active =
             session.finished == 0 && session.schedule.kind == 10 && session.schedule.present != 0;
+        if let Some(early) = pending.filter(|_| self.active) {
+            self.latest = early.latest;
+            self.first_deficit = early.first_deficit;
+        }
         self.update_green(session);
     }
 
