@@ -16,7 +16,7 @@ The server controls the start. The app waits up to five minutes for the green si
 
 The server sends the formation length separately from the start procedure. A short formation uses the approach to the green zone. A full formation uses the circuit grid. The server assigns the slots in both cases. The calculated positions can differ from the painted grid boxes.
 
-On the short staggered grid at Austin, the Native Engine uses the server ID of the car immediately ahead of the first local car. It uses the position and speed of that car to limit the speed of the local group before green.
+On the short staggered grid at Austin, each set of consecutive local slots forms a group. The Native Engine uses the server ID of the car immediately ahead of each group. It uses the position and speed of that car to limit the speed of the group before green. For example, if the local slots are 1 to 3 and 19 to 21, the second group follows the car in slot 18. If a group must stop on a slope, its cars hold the brake.
 
 If reports stop, the simulator keeps the limit for up to 3 seconds after its last sample of that car. After 100 ms, it also limits the group to the last speed of that car. If the car ahead stays at rest for 15 seconds, the group can proceed when the lane is clear. The green signal removes this limit.
 

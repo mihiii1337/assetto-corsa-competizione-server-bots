@@ -14,14 +14,17 @@ pub(super) struct ServerRace {
     extended: bool,
 }
 
-fn entries(frame: &[u8], local: &[LocalCar]) -> Result<(Vec<Entry>, Option<u16>), String> {
+struct Grid {
+    cars: Vec<Entry>,
+    order: Vec<Option<u16>>,
+}
+
+fn entries(frame: &[u8], local: &[LocalCar]) -> Result<Grid, String> {
     let bytes = frame.strip_prefix(&[0x3f]).ok_or("Expected a race grid.")?;
     let rows = grid(bytes).map_err(|_| "Invalid race grid.")?;
     let order: Vec<_> = rows.iter().map(|row| Some(row.car_id)).collect();
     let cars = assigned_entries(&order, local)?;
-    let front = cars.iter().map(|car| car.slot).min().unwrap();
-    let preceding = front.checked_sub(2).and_then(|i| order[usize::from(i)]);
-    Ok((cars, preceding))
+    Ok(Grid { cars, order })
 }
 
 const GREEN: u8 = 1 << 3;
@@ -241,12 +244,12 @@ impl<'a> Worker<'a> {
         if epoch == 0 {
             return Err("Use a positive epoch.".into());
         }
-        let (cars, preceding) = entries(grid, &local)?;
+        let Grid { cars, order } = entries(grid, &local)?;
         let (clock, intervals) = read_clock(schedule, start_ms, formation_m, None)?;
         let closing = limits(clock, start_ms)?;
         let mut worker = Self::build(course, cars, epoch, start_ms, phases(clock), formation_m)?;
         worker.field.enable_formation_timing()?;
-        worker.field.follow_grid_car(preceding);
+        worker.field.follow_grid_order(&order);
         worker.session.confirm_timing(clock, closing);
         worker.server = Some(ServerRace {
             local,
@@ -331,9 +334,9 @@ impl<'a> Worker<'a> {
     /// Keep the same local cars in the new order. Only valid before release.
     pub fn regrid(&mut self, epoch: u64, grid: &[u8]) -> Result<(), String> {
         let race = self.server.as_ref().ok_or("Start a server race first.")?;
-        let (cars, preceding) = entries(grid, &race.local)?;
+        let Grid { cars, order } = entries(grid, &race.local)?;
         self.replace_grid(epoch, cars)?;
-        self.field.follow_grid_car(preceding);
+        self.field.follow_grid_order(&order);
         Ok(())
     }
 
@@ -373,16 +376,17 @@ impl<'a> Worker<'a> {
 mod tests {
     use super::*;
 
+    fn grid(order: [u16; 4]) -> Vec<u8> {
+        let mut data = vec![63, 4];
+        for id in order {
+            data.extend(id.to_le_bytes());
+            data.extend([0; 6]);
+        }
+        data
+    }
+
     #[test]
-    fn select_the_car_before_the_first_local_slot_in_each_grid() {
-        let grid = |order: [u16; 4]| {
-            let mut data = vec![63, 4];
-            for id in order {
-                data.extend(id.to_le_bytes());
-                data.extend([0; 6]);
-            }
-            data
-        };
+    fn keep_the_server_order_for_each_group_in_each_grid() {
         let local = [
             LocalCar {
                 car_id: 901,
@@ -393,15 +397,84 @@ mod tests {
                 number: 1,
             },
         ];
-        let (cars, first) = entries(&grid([101, 75, 201, 901]), &local).unwrap();
+        let Grid { cars, order } = entries(&grid([101, 75, 201, 901]), &local).unwrap();
         assert_eq!([cars[0].slot, cars[1].slot], [4, 2]);
-        assert_eq!(first, Some(101));
+        assert_eq!(order, [101, 75, 201, 901].map(Some));
         assert_eq!(
-            entries(&grid([101, 201, 901, 75]), &local).unwrap().1,
-            Some(201)
+            entries(&grid([101, 201, 901, 75]), &local).unwrap().order,
+            [101, 201, 901, 75].map(Some)
         );
-        assert_eq!(entries(&grid([75, 201, 101, 901]), &local).unwrap().1, None);
+        assert_eq!(
+            entries(&grid([75, 201, 101, 901]), &local).unwrap().order,
+            [75, 201, 101, 901].map(Some)
+        );
         assert!(entries(&grid([101, 201, 101, 901]), &local).is_err());
+    }
+
+    #[test]
+    fn use_the_new_predecessor_after_a_server_grid_change() {
+        use super::super::traffic::{Observation, RelaySample, Traffic};
+        let course = ClosedCourse::mixed()
+            .unwrap()
+            .with_short_green(0.)
+            .unwrap()
+            .with_staggered_short_grid();
+        let local = vec![
+            LocalCar {
+                car_id: 901,
+                number: 4,
+            },
+            LocalCar {
+                car_id: 75,
+                number: 1,
+            },
+        ];
+        let mut frame = vec![40, 2];
+        for time in [0_f32, 3000., 3000., 11765., 20000., 25000.] {
+            frame.push(1);
+            frame.extend(time.to_le_bytes());
+        }
+        frame.push(0);
+        let mut tail = [0; 23];
+        tail[18] = 10;
+        frame.extend(tail);
+        let mut race = Worker::from_server(
+            &course,
+            local,
+            1,
+            0,
+            &grid([75, 901, 101, 201]),
+            &frame,
+            Some(150.),
+        )
+        .unwrap();
+        race.regrid(1, &grid([75, 101, 201, 901])).unwrap();
+        let mut pose = Observation::from_car(71, &race.field.cars()[0]);
+        let (sin, cos) = pose.yaw_rad.sin_cos();
+        pose.x_m -= cos + 5. * sin;
+        pose.z_m += 5. * cos - sin;
+        for step in 0..125 {
+            let tick = race.tick();
+            let snapshot = Traffic {
+                tick,
+                cars: vec![pose],
+            };
+            let report = RelaySample {
+                id: 201,
+                sequence: step,
+                stamp_ms: step as u32 * 30,
+                y_m: 0.,
+                vy_mps: 0.,
+                pose,
+                age_s: 0.,
+            };
+            race.advance_reports(1, 12, Some(&snapshot), &[report])
+                .unwrap();
+        }
+        let cars = race.field.cars();
+        assert_eq!(cars[0].motion.slot, 4);
+        assert!(cars[0].motion.speed_mps < 0.1);
+        assert!(cars[1].motion.speed_mps > 0.1);
     }
 
     #[test]

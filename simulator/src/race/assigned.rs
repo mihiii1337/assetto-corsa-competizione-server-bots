@@ -136,6 +136,13 @@ impl<'a> AssignedField<'a> {
         Ok(assigned)
     }
 
+    /// Set the server car IDs in order from the first slot to the last slot.
+    pub fn follow_grid_order(&mut self, order: &[Option<u16>]) {
+        if self.short_m.is_some() && !self.green {
+            self.field.follow_grid_order(self.front, order);
+        }
+    }
+
     /// Supply the server ID immediately before the first local slot.
     /// Only a short formation with a staggered grid uses this ID.
     pub fn follow_grid_car(&mut self, id: Option<u16>) {
@@ -665,6 +672,64 @@ mod tests {
             assert!((1.0..5.0).contains(&gap), "Step {tick}, gap {gap}");
         }
         assert!(local.cars()[0].station_m > start + 2.);
+    }
+
+    #[test]
+    fn follow_the_car_before_a_second_group_on_the_short_grid() {
+        use crate::test_course::{point, LAP_M};
+        let recording: Vec<_> = (-100..=(LAP_M * 5.).ceil() as i32 + 100)
+            .map(|n| {
+                let [x, z] = point((f64::from(n) / 5.).rem_euclid(LAP_M), 1.);
+                [x, 100. - 0.08 * x, z]
+            })
+            .collect();
+        let course = ClosedCourse::from_recording(&recording, 20.)
+            .unwrap()
+            .with_short_green(0.05)
+            .unwrap()
+            .with_staggered_short_grid();
+        let mut field = AssignedField::short_at(&course, &[20, 1, 19, 2, 21, 3], 0, 150.).unwrap();
+        assert!(field.cars().iter().all(|car| car.grade < -0.07));
+        let pole = field.cars()[1].station_m;
+        // Replace the car before the second group. The temporary
+        // number in the motion report differs from the server ID.
+        let mut order: Vec<_> = (101..=121).map(Some).collect();
+        field.follow_grid_order(&order);
+        order.swap(16, 17);
+        field.follow_grid_order(&order);
+        field.await_green();
+        let mut other = crate::dynamics::Vehicle::default().body();
+        let [x, y] = field.cars()[2].motion.center;
+        other.center = [x - 1., y + 9.];
+        other.yaw = field.cars()[2].motion.yaw_rad;
+        let report = crate::rolling::EntryTurn {
+            server_id: 117,
+            ..Default::default()
+        };
+        for tick in 0..2 * HZ {
+            if tick % 12 == 0 {
+                field
+                    .step_with_relay_turns(Phase::Formation, &[other], &[901], &[], &[report])
+                    .unwrap();
+            } else {
+                field
+                    .step_with_projected_traffic(Phase::Formation, &[other], &[901])
+                    .unwrap();
+            }
+            for i in [0, 2, 4] {
+                assert_eq!(field.cars()[i].controls.brake, 1.);
+                assert_eq!(field.cars()[i].controls.throttle, 0.);
+                assert!(
+                    field.cars()[i].motion.speed_mps < 0.1,
+                    "tick {tick}, index {i}"
+                );
+            }
+        }
+        assert!(field.cars()[1].station_m > pole + 4.);
+        field.step(Phase::Green).unwrap();
+        for i in [0, 2, 4] {
+            assert!(field.cars()[i].controls.throttle > 0.);
+        }
     }
 
     #[test]
