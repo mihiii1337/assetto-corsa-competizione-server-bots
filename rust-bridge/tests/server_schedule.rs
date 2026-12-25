@@ -245,6 +245,26 @@ fn a_late_signal_never_rewinds_or_repeats_the_last_batch() {
 }
 
 #[test]
+fn a_server_signal_can_end_the_race_at_the_flag() {
+    let replies = run(&[
+        race(0, &[0., 1000.]).to_string(),
+        advance(400),
+        advance(1),
+        signal(&[0., 1000., 1000., 2000., 3000., 3000.]),
+        advance(400),
+        advance(398),
+        advance(1),
+        advance(1),
+    ]);
+    assert_eq!(replies[3]["ok"], true);
+    assert_eq!(replies[4]["phase"], "green");
+    assert_eq!(replies[5]["phase"], "green");
+    assert_eq!(replies[6]["phase"], "ended");
+    assert_eq!(replies[6]["stampMs"], 3000.);
+    assert_eq!(replies[7]["ok"], false);
+}
+
+#[test]
 fn invalid_signals_do_not_change_a_pending_start() {
     let good = clock(&[0., 1000., 2000., 4000., 5000., 6000.]);
     let mut commands = vec![race(0, &[0., 1000.]).to_string(), advance(400), advance(1)];
@@ -270,7 +290,7 @@ fn invalid_signals_do_not_change_a_pending_start() {
         clock(&[0., 1000., 1000., 5000000.]),
         clock(&[0., 1000., 1000., 2000., 3000.]),
         clock(&[0., 1000., 1000., 2000., 2000., 3000.]),
-        clock(&[0., 1000., 1000., 2000., 3000., 3000.]),
+        clock(&[0., 1000., 1000., 2000., 3000., 2999.]),
         wrong_kind,
         wrong_index,
         hole,
