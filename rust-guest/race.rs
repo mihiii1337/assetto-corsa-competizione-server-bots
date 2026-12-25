@@ -21,6 +21,9 @@ pub static mut race_original_controls: Option<Controls> = None;
 pub static mut race_group_rule: Option<Rules> = None;
 #[no_mangle]
 pub static mut race_limit_kmh: f64 = 0.;
+// The host sets one demand per simulation ID. Zero keeps the usual controls.
+#[no_mangle]
+pub static mut formation_gap: [f32; 25] = [0.; 25];
 #[no_mangle]
 pub static mut approach_curves: [approach::Zones; 25] = [approach::EMPTY; 25];
 #[no_mangle]
@@ -153,8 +156,15 @@ pub unsafe extern "C" fn race_limited_controls(
     let headroom = (target - kmh) as f32;
     let throttle = inputs.add(0x14).cast::<f32>();
     let brake = inputs.add(0x18).cast::<f32>();
-    let max_throttle = ((headroom - 0.6) / 1.8).clamp(0., 1.);
-    let min_brake = ((0.7 - headroom) * 0.5).clamp(0., 1.);
+    let mut max_throttle = ((headroom - 0.6) / 1.8).clamp(0., 1.);
+    let mut min_brake = ((0.7 - headroom) * 0.5).clamp(0., 1.);
+    if formation && owned {
+        // Close the throttle before we add brake pressure. Keep a stronger
+        // brake command from the driver or the speed limit.
+        let demand = formation_gap[id as usize];
+        max_throttle = max_throttle.min((1. - demand * 5.).max(0.));
+        min_brake = min_brake.max((demand - 0.2).max(0.) * 0.18);
+    }
     throttle.write_unaligned(throttle.read_unaligned().min(max_throttle));
     brake.write_unaligned(brake.read_unaligned().max(min_brake));
 }

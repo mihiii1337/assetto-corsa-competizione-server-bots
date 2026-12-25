@@ -13,6 +13,7 @@ struct Remote {
     view: Opponent,
     model: u8,
     last: u64,
+    stamp: u32,
     seq: u8,
 }
 #[derive(Default)]
@@ -177,10 +178,17 @@ fn create(
         view,
         model,
         last: w.tick,
+        stamp: u32::from_le_bytes(raw[3..7].try_into().unwrap()),
         seq: raw[2].wrapping_sub(1),
     })
 }
 pub(super) type Record = [u8; 63];
+// Check both clocks. A delayed report can arrive on the current step.
+fn recent(tick: u64, received: u64, now: f64, stamp: u32) -> bool {
+    let delta = (now.round_ties_even() as i64 as u32).wrapping_sub(stamp) as i32;
+    tick.checked_sub(received).is_some_and(|age| age <= 40) && delta.unsigned_abs() <= 100
+}
+
 fn valid(raw: &Record, now: f64) -> bool {
     let stamp = u32::from_le_bytes(raw[3..7].try_into().unwrap());
     let delta = (now.round_ties_even() as i64 as u32).wrapping_sub(stamp) as i32;
@@ -267,6 +275,7 @@ impl Traffic {
                 ))?;
             }
             p.last = w.tick;
+            p.stamp = u32::from_le_bytes(raw[3..7].try_into().unwrap());
             p.seq = raw[2];
             self.received += 1;
         }
@@ -287,6 +296,10 @@ impl Traffic {
     }
     pub fn bodies(&self) -> impl Iterator<Item = u64> + '_ {
         self.live.values().map(|p| p.view.body)
+    }
+    pub(super) fn recent_body(&self, id: u16, tick: u64, now: f64) -> Option<u64> {
+        let r = self.live.get(&id)?;
+        recent(tick, r.last, now, r.stamp).then_some(r.view.body)
     }
     pub fn active(&self) -> bool {
         !self.live.is_empty()
@@ -335,6 +348,15 @@ impl Traffic {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn reject_old_reports_and_old_bodies_during_formation() {
+        assert!(recent(90, 50, 50., u32::MAX - 49));
+        assert!(!recent(90, 90, 50., u32::MAX - 50));
+        assert!(!recent(91, 50, 50., 50));
+        assert!(!recent(90, 91, 50., 50));
+        assert!(!recent(90, 90, 50., 151));
+    }
+
     #[test]
     fn optional_models_use_the_portable_data_tree() {
         let data = Path::new("portable/data");
