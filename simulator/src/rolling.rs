@@ -500,7 +500,9 @@ impl RollingField {
                 brake: 1.,
                 ..Controls::default()
             }),
-            Phase::Formation => self.form_commands(&road.grades, traffic, numbers, step),
+            Phase::Formation => {
+                self.formation_controls(&road.grades, elevation, traffic, numbers, step)
+            }
             Phase::Green => {
                 if self.phase != Phase::Green {
                     for (car, pos) in cars.iter().zip(&self.positions) {
@@ -588,9 +590,21 @@ impl RollingField {
             .is_some_and(|plan| plan.green.is_some())
     }
 
+    #[cfg(test)]
     fn form_commands(
         &mut self,
         grades: &[f64],
+        traffic: &[Body],
+        numbers: &[u16],
+        step: TrafficStep<'_>,
+    ) {
+        self.formation_controls(grades, None, traffic, numbers, step);
+    }
+
+    fn formation_controls(
+        &mut self,
+        grades: &[f64],
+        elevation: Option<(&crate::elevation::Elevation, f64)>,
         traffic: &[Body],
         numbers: &[u16],
         step: TrafficStep<'_>,
@@ -805,12 +819,26 @@ impl RollingField {
             if let Some(rows) = &front {
                 target = target.max(rows.target(pos.row_m, reductions[i], approach));
             }
-            let error = target.min(row_limits[row(i)]).max(0.).min(limits[i]) - state.speed_mps;
+            // The vehicle integrates horizontal velocity. Allow for vertical
+            // velocity before the car reaches a change of grade.
+            let mut slope = grade.abs();
+            if let Some((profile, pole)) = elevation {
+                for ahead in [2., 4., 6.] {
+                    slope = slope.max(profile.sample(pos.s - pole + ahead).1.abs());
+                }
+            }
+            let cap = TARGET_KMH / 3.6 / (1. + slope * slope).sqrt();
+            let error = target
+                .min(row_limits[row(i)])
+                .max(0.)
+                .min(limits[i])
+                .min(cap)
+                - state.speed_mps;
             // Compensate for the grade with the pedals. On a 20% descent,
             // start to brake 0.02 m/s below the cap. Coasting alone can
             // still accelerate the car. Keep the original check at 70 km/h.
             let bias = 0.1 * grade;
-            let margin = TARGET_KMH / 3.6 - state.speed_mps + bias;
+            let margin = cap - state.speed_mps + bias;
             // Let drag remove small differences between rows.
             let brake = (-error - COAST_MARGIN_MPS).max(-2. * margin).clamp(0., 1.);
             let lane = &self.lanes[pos.lane];
