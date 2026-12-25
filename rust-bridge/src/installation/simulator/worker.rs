@@ -485,6 +485,99 @@ fn report_completed_surfaces_separately_from_cars() {
     );
 }
 
+// Windows readers can hold the previous snapshot longer than the short
+// retry period in atomic_file. Only setup can wait for another attempt.
+fn publish_loading(
+    mut publish: impl FnMut() -> io::Result<()>,
+    stopped: impl Fn() -> bool,
+) -> io::Result<bool> {
+    let mut retries = 0;
+    loop {
+        if stopped() {
+            return Ok(false);
+        }
+        match publish() {
+            Ok(()) => return Ok(true),
+            Err(e)
+                if cfg!(windows)
+                    && matches!(e.raw_os_error(), Some(5 | 32 | 33))
+                    && retries < 8 =>
+            {
+                retries += 1;
+                thread::sleep(Duration::from_millis(25));
+            }
+            Err(e) => return Err(e),
+        }
+    }
+}
+
+#[cfg(all(test, windows))]
+mod loading_tests {
+    use super::*;
+    use std::os::windows::fs::OpenOptionsExt;
+
+    #[test]
+    fn replace_the_setup_report_after_a_reader_releases_it() -> io::Result<()> {
+        let dir = std::env::temp_dir().join(format!("setup-report-{}", std::process::id()));
+        fs::create_dir(&dir)?;
+        let path = dir.join("status.json");
+        let name = path.to_str().unwrap();
+        write(name, json!({"surfacesLoaded":80}))?;
+        let mut reader = Some(
+            fs::OpenOptions::new()
+                .read(true)
+                .share_mode(3)
+                .open(&path)?,
+        );
+        let mut attempts = 0;
+        let report = json!({"surfacesLoaded":82});
+        assert!(publish_loading(
+            || {
+                attempts += 1;
+                if attempts == 2 {
+                    assert_eq!(
+                        serde_json::from_slice::<Value>(&fs::read(&path)?)?["surfacesLoaded"],
+                        80
+                    );
+                    drop(reader.take());
+                }
+                write(name, report.clone())
+            },
+            || false
+        )?);
+        assert_eq!(attempts, 2);
+        assert_eq!(serde_json::from_slice::<Value>(&fs::read(&path)?)?, report);
+        fs::remove_file(path)?;
+        fs::remove_dir(dir)
+    }
+
+    #[test]
+    fn stop_between_attempts_and_return_persistent_errors() {
+        let stopped = std::cell::Cell::new(false);
+        let result = publish_loading(
+            || {
+                assert!(!stopped.replace(true));
+                Err(io::Error::from_raw_os_error(32))
+            },
+            || stopped.get(),
+        );
+        assert!(!result.unwrap());
+        for (code, expected) in [(5, 9), (32, 9), (33, 9), (112, 1)] {
+            let mut attempts = 0;
+            let error = publish_loading(
+                || {
+                    attempts += 1;
+                    Err(io::Error::from_raw_os_error(code))
+                },
+                || false,
+            )
+            .unwrap_err();
+            assert_eq!(error.raw_os_error(), Some(code));
+            assert_eq!(attempts, expected);
+        }
+    }
+}
+
 // Read the grid before the simulator builds the surface and the drivers.
 // The scene and race records must come from the same verified profile.
 fn open_world(
@@ -671,8 +764,7 @@ fn run(c: Config, data: &Path) -> io::Result<()> {
         }
         let report = loading_status(stage, counts, started.elapsed());
         eprintln!("Startup {report}");
-        status(Some(c.track), report)?;
-        Ok(true)
+        publish_loading(|| status(Some(c.track), report.clone()), stop)
     };
     let Some(mut w) = open_world(
         &c.game,

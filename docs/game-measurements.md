@@ -8,6 +8,8 @@ During setup and at session start, the Game Engine reports the number of road su
 
 The progress bar shows the fraction of road geometry that is complete. The driver counts the triangles in complete surfaces (`trianglesLoaded`) and in all surfaces (`trianglesTotal`). One large surface can contain more triangles than many small surfaces. If an older driver gives only surface counts, the bar uses those counts.
 
+Close programs that lock `status.json`. During setup, the driver can repeat a progress update up to eight times after a Windows access or sharing error. It checks for a stop request before each attempt. If the error continues, setup stops. The driver does not add these retries during a race.
+
 The bar does not give the remaining time. After the last surface, the driver must still prepare the cars and check the physics rate.
 
 - [ ] Record the layout ID, game version, car models, weather and track conditions. Keep all recordings, saves and profiles outside Git.
