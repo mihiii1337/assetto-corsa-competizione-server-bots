@@ -113,6 +113,19 @@ impl Course {
         self.wheels.map(|wheel| wheel.load > 0.)
     }
 
+    // At the left edge in Austin the width can decrease faster than the
+    // lateral offset. Check the section geometry and each tyre separately.
+    pub(crate) fn austin_left_edge(&self) -> bool {
+        self.location == 1
+            && self.valid_width()
+            && (0.75..=1.8).contains(&self.left)
+            && (20.0..=22.0).contains(&self.right)
+            && self.offset < 0.
+            && self.left + self.offset >= -0.155
+            && self.loaded_materials().is_some()
+            && self.wheels.iter().all(|w| w.material.is_road())
+    }
+
     pub(crate) fn three_metre_clearance(&self) -> bool {
         self.valid_width() && self.left + self.offset >= 3. && self.right - self.offset >= 3.
     }

@@ -195,6 +195,20 @@ cargo test --locked --manifest-path .\rust-bridge\Cargo.toml --lib --profile rel
 
 The test gives 22 cars an early time for green. The other two cars have the recorded time. After 400 ms, 20 cars get the correction. The test checks the speed limit on each of the 380 steps between the two times. It checks the release at the recorded time and the first race lap. The test uses local schedules. It does not measure network delay.
 
+### Check the left boundary at Austin
+
+Run the clock tests without a game installation.
+
+```powershell
+cargo test --locked --manifest-path .\rust-bridge\Cargo.toml --lib --profile release-test course::support_tests::austin
+```
+
+Two reference laps at Austin had a negative left margin near 69% of the lap. The game recorded a personal best in practice and a race lap with no limit flag. The measured margins were −37 mm and −152 mm. All four tyres had load and road contact at those observations. The reference samples do not give the exact duration of the change.
+
+The Game Engine clock checks this section from 68.93% to 69.02% of the lap. It can defer a left margin error of up to 155 mm. The left width must be 0.75 to 1.8 m. The right width must be 20 to 22 m. All four tyres must have load and road contact at each step. The car must move forward. The clock must receive a sample every 10 ms. Both ends of the interval must be inside the limits. The interval including those ends cannot exceed 140 ms or 3.5 m. It cannot cross a timing line.
+
+These are local test limits. If a check fails, the clock keeps the first outside sample. The controls continue to use the original observations.
+
 ### Test a compiled circuit
 
 Use this procedure to test the binary input to the portable build. Use one circuit per process. Keep the input folder and the binary file private. Do not use the reduced circuit folder as a full profile.
