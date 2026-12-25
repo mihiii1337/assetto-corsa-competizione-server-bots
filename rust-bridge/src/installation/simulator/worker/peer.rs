@@ -16,6 +16,9 @@ const UDP_BATCH: u16 = 96;
 mod standings;
 
 #[cfg(test)]
+mod late_car;
+
+#[cfg(test)]
 mod qualifying;
 
 // Keep the crossing times after the local clock moves on to the next lap.
@@ -387,19 +390,19 @@ impl Peer {
                         [0x39, rows, body @ ..] if body.len() == *rows as usize * 63 => body,
                         _ => continue,
                     };
-                    // Count valid motion on each socket. Only the primary car
-                    // must update the shared view of the other cars.
+                    // Each connection needs the model for a contact report
+                    // if another car joins later. Only the primary connection
+                    // supplies positions to the shared simulation.
                     motion |= !slice.is_empty();
-                    if !observe {
-                        continue;
-                    }
                     for row in slice.as_chunks::<63>().0 {
                         let car = u16::from_le_bytes([row[0], row[1]]);
                         if owned.contains(&car) {
                             continue;
                         }
                         if self.models.contains_key(&car) {
-                            self.incoming.insert(car, *row);
+                            if observe {
+                                self.incoming.insert(car, *row);
+                            }
                         } else if self.requested.len() < 64
                             && self
                                 .requested
