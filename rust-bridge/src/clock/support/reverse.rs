@@ -2,10 +2,14 @@
 //! Only the simulator can supply an independent body position for each sample.
 use super::{Clock, Sample};
 
+const MAX_HOLD: u8 = 50;
+const MAX_REVERSE_M: f64 = 3.1;
+
 pub(super) struct Motion {
     start: [f64; 3],
     last: [f64; 3],
     held: u8,
+    travel_m: f64,
 }
 
 fn distance(a: [f64; 3], b: [f64; 3]) -> f64 {
@@ -51,23 +55,28 @@ pub(super) fn check(
             start: now,
             last: now,
             held: 0,
+            travel_m: 0.,
         });
         return false;
     }
     let Some(mut m) = prior else { return false };
-    // Require continuous slow motion for 100 to 300 ms. Use displacement,
-    // not the sum of the steps, to exclude oscillation at the same point.
-    if !(0.01..=0.25).contains(&distance(m.last, now)) {
+    // Each observation covers 10 ms. For a hold longer than 300 ms,
+    // also limit the total distance that the body can travel.
+    let step = distance(m.last, now);
+    if !(0.01..=0.25).contains(&step) {
         return false;
     }
-    if s.position == p.position && m.held < 30 {
+    m.travel_m += step;
+    if s.position == p.position && m.held < MAX_HOLD {
         m.held += 1;
         m.last = now;
         *motion = Some(m);
         return false;
     }
-    (10..=30).contains(&m.held)
+    // Only the horizontal displacement can explain the reverse change.
+    (10..=MAX_HOLD).contains(&m.held)
+        && (m.held <= 30 || m.travel_m <= MAX_REVERSE_M)
         && back > 0.
-        && back <= 3.1
+        && back <= MAX_REVERSE_M
         && (now[0] - m.start[0]).hypot(now[2] - m.start[2]) >= back
 }
