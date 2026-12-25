@@ -15,10 +15,29 @@ struct Standing {
 }
 
 #[derive(Default)]
+struct Observations {
+    // Keep one row per poll time, newest first. The green time can arrive
+    // after the first post-start table. Do not retain complete tables.
+    recent: [Option<Standing>; 8],
+    first_deficit: Option<Standing>,
+}
+
+impl Observations {
+    fn record(&mut self, sample: Standing) {
+        if self.recent[0].is_none_or(|last| last.poll_ms != sample.poll_ms) {
+            self.recent.rotate_right(1);
+        }
+        self.recent[0] = Some(sample);
+        if sample.leader_laps.checked_sub(sample.laps) == Some(1) {
+            self.first_deficit.get_or_insert(sample);
+        }
+    }
+}
+
+#[derive(Default)]
 struct GridSamples {
     index: Option<u8>,
-    latest: Option<Standing>,
-    first_deficit: Option<Standing>,
+    observations: Observations,
 }
 
 #[derive(Default, Serialize)]
@@ -30,9 +49,8 @@ pub(super) struct History {
     pending: Option<GridSamples>,
     latest: Option<Standing>,
     before_green: Option<Standing>,
-    // The schedule can arrive after the first table or change later.
     #[serde(skip)]
-    first_deficit: Option<Standing>,
+    observations: Observations,
     #[serde(skip_serializing_if = "Option::is_none")]
     first_one_lap_gap_before_green: Option<Standing>,
 }
@@ -55,13 +73,10 @@ impl History {
             laps: row.laps,
             leader_laps,
         };
-        let (latest, first_deficit) = match &mut self.pending {
-            Some(early) => (&mut early.latest, &mut early.first_deficit),
-            None => (&mut self.latest, &mut self.first_deficit),
-        };
-        *latest = Some(sample);
-        if leader_laps.checked_sub(row.laps) == Some(1) {
-            first_deficit.get_or_insert(sample);
+        if let Some(early) = &mut self.pending {
+            early.observations.record(sample);
+        } else {
+            self.observations.record(sample);
         }
         self.update_green(session);
     }
@@ -80,8 +95,7 @@ impl History {
             session.finished == 0 && session.schedule.kind == 10 && session.schedule.present != 0;
         if let Some(mut early) = pending {
             if self.active {
-                self.latest = early.latest;
-                self.first_deficit = early.first_deficit;
+                self.observations = early.observations;
             } else if clock.present == 0 {
                 early.index = Some(clock.index);
                 self.pending = Some(early);
@@ -91,16 +105,21 @@ impl History {
     }
 
     fn update_green(&mut self, session: &Session) {
+        self.latest = self.observations.recent[0];
         if session.valid == 0 || session.schedule.kind != 10 {
             self.before_green = None;
             self.first_one_lap_gap_before_green = None;
             return;
         }
         let before = |s: &Standing| relative(f64::from(s.poll_ms), session.schedule.bounds[3]) < 0.;
-        self.first_one_lap_gap_before_green = self.first_deficit.filter(before);
+        self.first_one_lap_gap_before_green = self.observations.first_deficit.filter(before);
         self.before_green = self
-            .latest
-            .filter(before)
+            .observations
+            .recent
+            .iter()
+            .flatten()
+            .copied()
+            .find(before)
             .or_else(|| self.before_green.filter(before));
     }
 }

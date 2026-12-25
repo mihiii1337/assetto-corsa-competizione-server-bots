@@ -101,6 +101,80 @@ fn keep_tables_between_grid_and_race_clock() -> io::Result<()> {
 }
 
 #[test]
+fn recover_the_last_poll_before_a_late_or_revised_start_time() -> io::Result<()> {
+    let (mut p, _s, _t) = local_pair()?;
+    p.ready = true;
+    let f = frame(&table(&[(p.car, 0), (7, 0)], true));
+    let gap = frame(&table(&[(7, 1), (p.car, 0)], true));
+    let [lo, hi] = p.car.to_le_bytes();
+    p.rx = schedule(4, Some(20.));
+    p.rx.extend(frame(&[0x3f, 1, lo, hi, 1, 0, 0, 0, 0, 2]));
+    p.rx.extend(&f);
+    p.parse(80)?;
+    p.rx = schedule(10, None);
+    p.rx.extend(&gap);
+    p.parse(90)?;
+    p.rx = f.clone();
+    p.parse(100)?;
+    p.rx = schedule(10, Some(100.));
+    p.parse(110)?;
+    let key = "firstOneLapGapBeforeGreen";
+    let deficit = json!({"pollMs":90,"position":2,"laps":0,"leaderLaps":1});
+    assert_eq!(order(&p)["latest"]["pollMs"], 100);
+    assert_eq!(order(&p)["beforeGreen"], deficit);
+    assert_eq!(order(&p)[key], deficit);
+
+    // A poll exactly at the new signal is no longer a pre-start poll.
+    p.rx = schedule(10, Some(90.));
+    p.parse(111)?;
+    assert_eq!(order(&p)["beforeGreen"]["pollMs"], 80);
+    assert!(order(&p).get(key).is_none());
+    p.rx = schedule(10, Some(95.));
+    p.parse(112)?;
+    assert_eq!(order(&p)["beforeGreen"], deficit);
+    assert_eq!(order(&p)[key], deficit);
+    p.rx = frame(&[0x40]);
+    p.rx.extend(schedule(10, Some(120.)));
+    p.parse(113)?;
+    assert_eq!(order(&p), json!({"latest":null,"beforeGreen":null}));
+    assert!(p.tx.is_empty() && p.times.laps == 0);
+    Ok(())
+}
+
+#[test]
+fn retain_one_row_per_poll_and_keep_the_confirmed_row_after_eight_polls() -> io::Result<()> {
+    let (mut p, _s, _t) = local_pair()?;
+    p.ready = true;
+    let equal = frame(&table(&[(p.car, 0), (7, 0)], true));
+    let gap = frame(&table(&[(7, 1), (p.car, 0)], true));
+    p.rx = schedule(10, None);
+    p.rx.extend(&equal);
+    p.parse(u32::MAX - 1)?;
+    p.rx = gap.clone();
+    p.rx.extend(&equal);
+    p.parse(u32::MAX)?;
+    for time in 0..7 {
+        for _ in 0..12 {
+            p.rx.extend(&equal);
+        }
+        p.parse(time)?;
+    }
+    p.rx = schedule(10, Some(0.));
+    p.parse(10)?;
+    let previous = json!({"pollMs":u32::MAX,"position":1,"laps":0,"leaderLaps":0});
+    assert_eq!(order(&p)["beforeGreen"], previous);
+    assert_eq!(order(&p)["firstOneLapGapBeforeGreen"]["position"], 2);
+    for time in 11..21 {
+        p.rx.extend(&gap);
+        p.parse(time)?;
+    }
+    assert_eq!(order(&p)["beforeGreen"], previous);
+    assert_eq!(order(&p)["latest"]["pollMs"], 20);
+    assert_eq!(order(&p).as_object().unwrap().len(), 3);
+    Ok(())
+}
+
+#[test]
 fn keep_the_last_table_before_green_after_an_update_at_green() -> io::Result<()> {
     let (mut p, _s, _t) = local_pair()?;
     p.ready = true;
