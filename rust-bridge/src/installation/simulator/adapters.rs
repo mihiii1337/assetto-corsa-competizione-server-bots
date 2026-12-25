@@ -171,8 +171,18 @@ impl Adapters {
             self.race.at("spacing_lift")?,
         ))
     }
+    pub(super) fn grid_hold(&self, g: &Guest, id: i32, hold: bool) -> Result<()> {
+        if !(1..=24).contains(&id) {
+            return Err(INVALID);
+        }
+        g.write(self.race.at("grid_hold")? + id as u64, u8::from(hold))
+    }
     pub(super) fn cancel_start(&self, g: &Guest, id: i32) -> Result<()> {
-        if self.spacing.is_some() && (1..=24).contains(&id) {
+        if !(1..=24).contains(&id) {
+            return Ok(());
+        }
+        self.grid_hold(g, id, false)?;
+        if self.spacing.is_some() {
             g.write(self.race.at("spacing_start")? + id as u64, 0u8)?;
         }
         Ok(())

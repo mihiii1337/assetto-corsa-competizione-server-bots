@@ -258,6 +258,73 @@ fn measured_circuit_start() {
 
 #[test]
 #[ignore = "Requires ACC_BOT_TEST_GAME, a local Austin profile or pack and Windows Hypervisor Platform"]
+fn hold_the_grid_after_a_rolling_session() {
+    let _guard = OFFLINE_WORLD.lock().unwrap_or_else(|e| e.into_inner());
+    let (root, track) = measured_profile();
+    assert_eq!(track, Circuit::Cota);
+    let mut world = cold_world(&root, track);
+    let mut ids: Vec<_> = world.models.keys().copied().collect();
+    ids.sort_unstable();
+    ids.truncate(15);
+    for (i, &id) in ids.iter().enumerate() {
+        world.park(id, i + 1).unwrap();
+        world.set_member(id, true).unwrap();
+    }
+    world
+        .adapters
+        .as_ref()
+        .unwrap()
+        .limit(&world.g, 70.)
+        .unwrap();
+    for round in 0..2 {
+        let now = world.epoch.unwrap() + world.tick as f64 * 2.5;
+        let mut grid = Vec::new();
+        for (i, &id) in ids.iter().enumerate() {
+            // Assign the last cars after the first wait command.
+            if i == 10 {
+                world.start_phase(1, now, 0.9).unwrap();
+            }
+            world.place_on_grid(id, i + 4).unwrap();
+            grid.push((id, world.position(id).unwrap()));
+        }
+        world.start_phase(1, now, 0.9).unwrap();
+        let mut max_m = 0.0_f64;
+        for _ in 0..3200 {
+            world.step().unwrap();
+            if lap_sample_due(world.tick) {
+                for &(id, initial) in &grid {
+                    let [x, _, z] = sample(&mut world, id);
+                    let distance = (x - initial[0]).hypot(z - initial[2]);
+                    assert!(distance.is_finite());
+                    max_m = max_m.max(distance);
+                }
+            }
+        }
+        eprintln!("Grid {round}, maximum movement {max_m:.4} m");
+        // Allow the tyres and the suspension to settle on the road.
+        assert!(max_m < 0.2);
+        world.start_phase(2, now + 8000., 0.9).unwrap();
+        for _ in 0..400 {
+            world.step().unwrap();
+        }
+        for tick in 0..15200 {
+            world
+                .start_phase(3, now + 9000. + tick as f64 * 2.5, 0.9)
+                .unwrap();
+            world.step().unwrap();
+        }
+        for (id, initial) in grid {
+            assert!(
+                dist(world.position(id).unwrap(), initial) > 5.,
+                "Car {id} did not start"
+            );
+        }
+        world.end_grid().unwrap();
+    }
+}
+
+#[test]
+#[ignore = "Requires ACC_BOT_TEST_GAME, a local Austin profile or pack and Windows Hypervisor Platform"]
 fn different_green_times_at_austin() {
     let _guard = OFFLINE_WORLD.lock().unwrap_or_else(|e| e.into_inner());
     let (root, track) = measured_profile();
