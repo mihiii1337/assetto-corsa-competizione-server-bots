@@ -4,6 +4,7 @@ use super::{Clock, Crossing, Sample, ELIGIBLE, MISSING};
 use crate::course::Course;
 use crate::track::Circuit;
 
+mod austin;
 mod crest;
 mod reverse;
 mod ricard;
@@ -15,6 +16,7 @@ pub(crate) struct Support {
     pub(crate) first_reset: Option<Reset>,
     on_road: bool,
     check_crest: bool,
+    left_edge: Option<austin::Edge>,
     kerb: Option<ricard::Kerb>,
     rear: Option<crest::Descent>,
     reverse: Option<reverse::Motion>,
@@ -47,6 +49,7 @@ impl Support {
     pub(crate) fn for_circuit(circuit: Circuit) -> Self {
         Self {
             check_crest: circuit == Circuit::MountPanorama,
+            left_edge: (circuit == Circuit::Cota).then(austin::Edge::default),
             kerb: (circuit == Circuit::PaulRicard).then(ricard::Kerb::default),
             ..Self::default()
         }
@@ -56,6 +59,7 @@ impl Support {
         self.pending
             .as_ref()
             .map(|span| span.first_low.serial)
+            .or_else(|| self.left_edge.as_ref()?.pending_tick())
             .or_else(|| self.kerb.as_ref()?.pending_tick())
     }
 
@@ -98,6 +102,12 @@ impl Support {
             last_road.is_some() && self.last_road.is_some(),
             &mut body,
         );
+
+        if let Some(edge) = &mut self.left_edge {
+            if edge.defer(clock, s, course) {
+                return clock.observe_inner(s, out, true, false, report);
+            }
+        }
 
         // The kerb requires two tyres off the road. It cannot overlap the
         // intervals below, which require four road surfaces at the start.
