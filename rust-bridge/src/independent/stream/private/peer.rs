@@ -652,10 +652,7 @@ impl Outside {
         let stamp = u32::from_le_bytes(row[3..7].try_into().unwrap());
         let car = relay::observe(row, number, f64::from(stamp), 0).map_err(io::Error::other)?;
         if let Some((received, old)) = self.cars.get(&id) {
-            let dt = stamp.wrapping_sub(old.stamp_ms);
-            if now.duration_since(*received) <= Duration::from_millis(70)
-                && (dt == 0 || dt > i32::MAX as u32)
-            {
+            if now.duration_since(*received) <= Duration::from_millis(70) && !car.newer_than(old) {
                 return Ok(());
             }
         }
@@ -894,6 +891,38 @@ mod tests {
         row[..2].copy_from_slice(&1001u16.to_le_bytes());
         cache.store(&row, now).unwrap();
         assert_eq!(cache.len(), 3);
+    }
+
+    #[test]
+    fn use_the_forward_sequence_when_the_server_repeats_a_time() {
+        let mut cache = Outside::default();
+        let start = Instant::now();
+        let mut store = |seq: u8, stamp: u32, ms: u64, x: f32| {
+            let mut row = [0; 63];
+            row[..2].copy_from_slice(&14u16.to_le_bytes());
+            row[2] = seq;
+            row[3..7].copy_from_slice(&stamp.to_le_bytes());
+            row[9..13].copy_from_slice(&x.to_le_bytes());
+            row[33..37].copy_from_slice(&40f32.to_le_bytes());
+            cache
+                .store(&row, start + Duration::from_millis(ms))
+                .unwrap();
+        };
+        store(254, 900, 0, 1.);
+        store(255, 900, 15, 1.6);
+        store(0, 900, 25, 2.);
+        store(0, 900, 30, 5.); // Duplicate.
+        store(255, 900, 40, 6.); // Previous sequence.
+        store(128, 900, 45, 7.); // Ambiguous half range.
+        store(1, 899, 50, 8.); // Earlier time.
+        let snapshot = cache.snapshot(start + Duration::from_millis(55));
+        assert_eq!(snapshot.len(), 1);
+        assert_eq!(snapshot[0].x_m, 3.2);
+        assert_eq!(cache.samples[0].stamp_ms, 900);
+        assert_eq!(cache.samples[0].pose.x_m, 2.);
+        assert_eq!(cache.samples[0].age_s, 0.03);
+        assert_eq!(cache.snapshot(start + Duration::from_millis(95)).len(), 1);
+        assert!(cache.snapshot(start + Duration::from_millis(96)).is_empty());
     }
 
     #[test]

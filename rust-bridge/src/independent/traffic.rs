@@ -111,6 +111,7 @@ impl Traffic {
 #[derive(Clone, Copy)]
 pub(super) struct RelaySample {
     pub id: u16,
+    pub sequence: u8,
     pub stamp_ms: u32,
     pub y_m: f64,
     pub vy_mps: f64,
@@ -119,6 +120,15 @@ pub(super) struct RelaySample {
 }
 
 impl RelaySample {
+    // The relay can give consecutive reports the same receiver time.
+    // Use the sequence only to break a tie. Half a cycle is ambiguous.
+    pub fn newer_than(&self, old: &Self) -> bool {
+        match self.stamp_ms.wrapping_sub(old.stamp_ms) {
+            0 => (1..128).contains(&self.sequence.wrapping_sub(old.sequence)),
+            delta => delta <= i32::MAX as u32,
+        }
+    }
+
     pub fn projected(self) -> Observation {
         let mut car = self.pose;
         car.x_m += self.age_s * car.vx_mps;
@@ -147,15 +157,14 @@ impl EntryHistory {
                 next.push(new);
                 continue;
             };
-            let elapsed = new.stamp_ms.wrapping_sub(old.stamp_ms);
-            if elapsed == 0 || elapsed > i32::MAX as u32 {
-                // A second copy or a late packet cannot supply a turn
-                // or move the reference time back.
+            if !new.newer_than(&old) {
                 next.push(old);
                 continue;
             }
             next.push(new);
-            if elapsed > 100 || new.age_s > 0.07 {
+            // A new position at the same time supplies a reference only.
+            let elapsed = new.stamp_ms.wrapping_sub(old.stamp_ms);
+            if elapsed == 0 || elapsed > 100 || new.age_s > 0.07 {
                 continue;
             }
             let dt = f64::from(elapsed) / 1000.;
