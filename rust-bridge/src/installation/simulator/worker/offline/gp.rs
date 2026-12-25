@@ -325,6 +325,65 @@ fn hold_the_grid_after_a_rolling_session() {
 
 #[test]
 #[ignore = "Requires ACC_BOT_TEST_GAME, a local Austin profile or pack and Windows Hypervisor Platform"]
+fn leave_the_pit_while_other_cars_wait_on_the_grid() {
+    let _guard = OFFLINE_WORLD.lock().unwrap_or_else(|e| e.into_inner());
+    let (root, track) = measured_profile();
+    assert_eq!(track, Circuit::Cota);
+    let mut world = cold_world(&root, track);
+    let brakes = |world: &Simulator| {
+        world
+            .adapters
+            .as_ref()
+            .unwrap()
+            .grid_brakes(&world.g)
+            .unwrap()
+    };
+    let mut expected = [0u8; 25];
+    // Use different driver IDs, pit numbers and grid positions.
+    for (id, pit, slot) in [(3, 1, 4), (24, 2, 5), (7, 3, 6)] {
+        world.park(id, pit).unwrap();
+        world.set_member(id, true).unwrap();
+        world.place_on_grid(id, slot).unwrap();
+        expected[id as usize] = 1;
+    }
+    let now = world.epoch.unwrap() + world.tick as f64 * 2.5;
+    world.start_phase(1, now, 0.9).unwrap();
+    assert_eq!(brakes(&world), expected);
+    let waiting = [3, 7].map(|id| (id, world.position(id).unwrap()));
+    let mut maximum = 0.0_f64;
+    let mut wait = |world: &mut Simulator, expected: [u8; 25], steps: usize| {
+        for _ in 0..steps {
+            world.step().unwrap();
+            if lap_sample_due(world.tick) {
+                assert_eq!(brakes(world), expected);
+                sample(world, 24);
+                for (id, initial) in waiting {
+                    let [x, _, z] = sample(world, id);
+                    let distance = (x - initial[0]).hypot(z - initial[2]);
+                    assert!(distance.is_finite());
+                    maximum = maximum.max(distance);
+                }
+            }
+        }
+    };
+    wait(&mut world, expected, 400);
+    world.park(24, 2).unwrap();
+    assert!(!world.grid_slots.contains_key(&24));
+    expected[24] = 0;
+    assert_eq!(brakes(&world), expected);
+    let pit = world.position(24).unwrap();
+    world.depart(24).unwrap();
+    wait(&mut world, expected, 3200);
+    let travel = dist(world.position(24).unwrap(), pit);
+    eprintln!("Movement from the box {travel:.3} m, maximum on the grid {maximum:.3} m");
+    assert!(travel > 2.);
+    assert!(maximum < 0.2);
+    world.end_grid().unwrap();
+    assert_eq!(brakes(&world), [0; 25]);
+}
+
+#[test]
+#[ignore = "Requires ACC_BOT_TEST_GAME, a local Austin profile or pack and Windows Hypervisor Platform"]
 fn different_green_times_at_austin() {
     let _guard = OFFLINE_WORLD.lock().unwrap_or_else(|e| e.into_inner());
     let (root, track) = measured_profile();
