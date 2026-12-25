@@ -21,6 +21,9 @@ pub static mut race_original_controls: Option<Controls> = None;
 pub static mut race_group_rule: Option<Rules> = None;
 #[no_mangle]
 pub static mut race_limit_kmh: f64 = 0.;
+// Only the cars on the stationary grid get a brake command.
+#[no_mangle]
+pub static mut grid_hold: [u8; 25] = [0; 25];
 // The host sets one demand per simulation ID. Zero keeps the usual controls.
 #[no_mangle]
 pub static mut formation_gap: [f32; 25] = [0.; 25];
@@ -70,6 +73,11 @@ pub unsafe extern "C" fn race_limited_controls(
     };
     let owned = (1..=24).contains(&id);
     let in_lane = owned && pit_lane_limited[id as usize] == 1;
+    if owned && !in_lane && grid_hold[id as usize] == 1 {
+        inputs.add(0x14).cast::<f32>().write_unaligned(0.);
+        inputs.add(0x18).cast::<f32>().write_unaligned(1.);
+        return;
+    }
     let approach = owned && !in_lane && approach_enabled[id as usize] == 1 && launch <= 0.;
     if owned && !approach {
         APPROACH_CONTROLS[id as usize] = approach::Control::NEW;

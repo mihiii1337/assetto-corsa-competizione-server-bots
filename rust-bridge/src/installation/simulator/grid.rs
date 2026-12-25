@@ -122,6 +122,9 @@ impl Simulator {
             self.g.write(self.engine + 0xa8, mode.steering)?;
         }
         if let Some(adapter) = &self.adapters {
+            for &id in self.grid_slots.keys() {
+                adapter.grid_hold(&self.g, id, false)?;
+            }
             adapter.spacing_phase(&self.g, false, [0; 25])?;
         }
         self.pre_race = None;
@@ -206,6 +209,10 @@ impl Simulator {
         }
         if let Some(adapter) = &self.adapters {
             adapter.pit_launch(&self.g, id, None)?;
+            // A late grid assignment can arrive without a change of phase.
+            // Command 0 identifies the wait. Mode 1 also applies after green.
+            let hold = self.formation.is_none_or(|f| f.command == 0);
+            adapter.grid_hold(&self.g, id, hold)?;
             self.pit_exits.remove(&id);
         }
         self.parked.remove(&id);
@@ -255,6 +262,9 @@ impl Simulator {
         }
         if self.formation.is_none() || next.command != previous.command {
             for id in self.grid_slots.keys() {
+                if let Some(adapter) = &self.adapters {
+                    adapter.grid_hold(&self.g, *id, next.command == 0)?;
+                }
                 let car = self.drivers.get(id).ok_or(INVALID)?.0;
                 check(bridge_vehicle_start_command(
                     self.g.vm,
