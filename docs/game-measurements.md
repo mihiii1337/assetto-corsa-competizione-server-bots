@@ -283,6 +283,17 @@ The test checks three timed laps for each of the 24 cars. It checks the sector o
 
 At the last required finish for each car, the race tests report the longest continuous interval outside the measured track width. The log gives the race number, driver ID, duration in milliseconds and the first and last physics steps. The duration is the time between the first and last samples. The tests sample every 10 ms. If two intervals have the same duration, the log gives the first one. If no two consecutive samples are outside the track, there is no interval to report.
 
+### Check a change from the grid to the pit at Austin
+
+Select the Austin profile or circuit pack. Run the two tests separately.
+
+```powershell
+cargo test --locked --manifest-path .\rust-bridge\Cargo.toml --lib --profile release-test hold_the_grid_after_a_rolling_session -- --ignored --nocapture --test-threads 1
+cargo test --locked --manifest-path .\rust-bridge\Cargo.toml --lib --profile release-test leave_the_pit_while_other_cars_wait_on_the_grid -- --ignored --nocapture --test-threads 1
+```
+
+The first test checks two starts with 15 cars. The second test moves the car in slot 5 to pit box 2 after one second. The test then releases this car from the box. In eight seconds, it must move more than 2 m. The cars in slots 4 and 6 must stay within 0.2 m of their grid positions during the full test. The test checks the brake command for each driver. It does not connect to a server.
+
 ### Check car contacts during a race
 
 Run this optional test separately. Use the same profile and grid as for the three-lap test.

@@ -171,6 +171,10 @@ impl Adapters {
             self.race.at("spacing_lift")?,
         ))
     }
+    #[cfg(test)]
+    pub(super) fn grid_brakes(&self, g: &Guest) -> Result<[u8; 25]> {
+        g.read(self.race.at("grid_hold")?)
+    }
     pub(super) fn grid_hold(&self, g: &Guest, id: i32, hold: bool) -> Result<()> {
         if !(1..=24).contains(&id) {
             return Err(INVALID);
