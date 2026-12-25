@@ -331,13 +331,15 @@ For a lap with the reason `Missing evidence`, check `lastMeasuredLap.issue.missi
 
 For example, a report can show four loaded tyres, three tyres on the road and one tyre with no surface data. If the read was incomplete or the load was invalid, the record is absent. A later track limit failure can determine the result instead. In that case, check `limitSample`.
 
+For `Missing evidence`, check `missingSurface.consecutiveSamples`. This count starts at the first sample that determined the lap result. Each sample in the interval must have a valid load and an unknown surface for at least one loaded tyre. The tyre can change. The tyre states and distances describe the first sample only. A gap, an incomplete reading, a different result or the end of the lap stops the count. Three consecutive samples span 20 ms. One sample gives no duration. An older record can omit this count.
+
 For a lap with the reason `Fewer than two loaded tyres`, check `lastMeasuredLap.issue.lowLoad`. This optional record gives the distances and the tyre counts at the first sample that determined the result. If the timing system accepts a short loss of load, that loss does not give a lap issue.
 
 ### Check how long the condition continued
 
-In the driver list, put the pointer on the lap reason. **First failed check** shows one sample. **First interval** shows consecutive samples with the same failure, starting at that sample. A different failure, a good sample, a gap or missing contact data ends the interval. The report stops at the finish. A later failure on the same lap does not extend the interval.
+In the driver list, put the pointer on the lap reason. **First failed check** shows one sample. **First interval** shows consecutive samples with the same failure, starting at that sample. A different failure, a good sample, a gap or an incomplete reading ends the interval. The report stops at the finish. A later failure on the same lap does not extend the interval.
 
-Use `lastMeasuredLap.issue.limitInterval` in the status file or `First failed interval` in the offline race and qualifying logs.
+For a track limit or a low load, use `lastMeasuredLap.issue.limitInterval` in the status file or `First failed interval` in the offline race and qualifying logs.
 
 - `samples` is the number of observations at 10 ms intervals. For 16 samples, the time between the first and last samples is 150 ms. One sample gives no duration.
 - `minLoadedTyres` and `minRoadTyres` are the lowest counts of loaded tyres and loaded tyres on the road. These counts can occur at different times.

@@ -187,6 +187,7 @@ impl Course {
         (missing_tyres > 0).then_some(crate::clock::MissingSurface {
             sample,
             missing_tyres,
+            consecutive_samples: 1,
         })
     }
 
