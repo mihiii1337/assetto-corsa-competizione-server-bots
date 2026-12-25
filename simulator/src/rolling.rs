@@ -272,7 +272,9 @@ impl GridLayout {
         let row = (index / 2) as f64;
         match self {
             Self::Paired => row * ROW_M,
-            Self::Staggered => row * 14. + (index % 2) as f64 * 3.,
+            // Allow for the difference between the two controllers'
+            // projections of the grid in the bend at Austin.
+            Self::Staggered => row * 14. + (index % 2) as f64 * 4.5,
         }
     }
 
@@ -878,6 +880,24 @@ mod tests {
     use crate::dynamics::Vehicle;
 
     #[test]
+    fn keep_the_even_slot_behind_a_row_on_a_different_path() {
+        // Two controllers can project the same bend onto different paths.
+        // The other controller puts its row up to 3.75 m farther back.
+        let path: Vec<_> = (0..=600).map(|x| [f64::from(x), 0.]).collect();
+        let road = Road::new(&path, 5.).unwrap();
+        let first = 250.;
+        let slots: Vec<_> = (2..=24).step_by(2).collect();
+        let field =
+            RollingField::with_gearing(&slots, &path, first, &road, None, GridLayout::Staggered)
+                .unwrap();
+        for car in field.samples() {
+            let row = first - f64::from((car.slot - 1) / 2) * 14.;
+            assert!(car.center[0] < row - 3.75, "slot {}", car.slot);
+            assert!(car.center[0] > row - 14. + STOP_GAP_M);
+        }
+    }
+
+    #[test]
     fn use_the_full_staggered_grid_width_for_a_partial_field() {
         let points: Vec<_> = (0..=600).map(|x| [f64::from(x), 0.]).collect();
         let road = Road::new(&points, 5.).unwrap();
@@ -890,7 +910,7 @@ mod tests {
             field
                 .samples()
                 .iter()
-                .zip([[93., 2.5], [250., -2.5], [247., 2.5], [236., -2.5]])
+                .zip([[91.5, 2.5], [250., -2.5], [245.5, 2.5], [236., -2.5]])
         {
             // The line interpolates between samples at the ends of the blend.
             assert!((car.center[0] - x).hypot(car.center[1] - y) < 0.0001);

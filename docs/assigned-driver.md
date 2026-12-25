@@ -54,7 +54,7 @@ Build the current driver. Use a private test server with a short formation. The 
 
 For example, a test circuit has a length of 4,000 m. The formation zone starts at 0.75 of a lap. The green zone starts at 0.9375 and ends at 0.98. The reply is `{"shortGreen":0.9375,"formationM":320.0}`.
 
-On the standard short grid at Circuit of the Americas, the signal is after the timing line. The Native Engine puts the first slot 168.5 m after the formation marker. The distance between rows is 14 m. Each even slot is 3 m behind the odd slot in its row. Vacant slots stay in the grid.
+On the standard short grid at Circuit of the Americas, the signal is after the timing line. The Native Engine puts the first slot 168.5 m after the formation marker. The distance between rows is 14 m. Each even slot is 4.5 m behind the odd slot on the Native Engine path. This distance allows for different paths through the bend when two engines share the grid. Vacant slots stay in the grid.
 
 The two columns are 5 m apart across the grid. In a bend, the Native Engine moves both columns up to 0.85 m towards the straight line between the ends of the grid. The columns return to the usual lanes within 40 m after the first slot. The full formation uses the original grid.
 
@@ -894,7 +894,7 @@ With a single local car, this move requires exactly one observed car in the same
 
 On a straight with a paired grid, the driver does not slow down to stay beside the other car in its row. In a bend, the two lanes have different lengths. The driver corrects the difference in progress if the other car follows its lane. It checks for obstacles and traffic in both cases. Missing or late reports can cause gaps.
 
-On a staggered grid, the second car in each row starts 3 m behind the first car. If the first local driver has the second position in a row, the group limits its speed to keep this gap. The check needs a current report from the other car near its assigned lane. The group can follow a car that moves slowly. It does not use a forward speed of 0.05 m/s or less to follow that car.
+On a staggered grid, the second car in each row starts 4.5 m behind the first car on the Native Engine path. If the first local driver has the second position in a row, the group limits its speed to keep this gap. The check needs a current report from the other car near its assigned lane. The group can follow a car that moves slowly. It does not use a forward speed of 0.05 m/s or less to follow that car.
 
 During the first 9 m of the start, the controller first looks for a car within 0.5 m of the expected position. If the first report comes late, the other driver can be behind that position. In this case, the controller can also use a measurement of one driver who is still ahead of the first local car in that row. The driver must move forward within 0.5 m of the centre of the assigned lane. If two drivers meet these conditions, the controller does not select one. A projected position alone cannot start this additional check.
 
