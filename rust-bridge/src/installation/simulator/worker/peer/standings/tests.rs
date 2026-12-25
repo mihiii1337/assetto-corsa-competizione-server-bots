@@ -204,6 +204,10 @@ fn keep_the_last_table_before_green_after_an_update_at_green() -> io::Result<()>
     assert!(p.tx.is_empty() && p.grid.is_none() && p.times.laps == 0);
     p.rx = schedule(10, Some(98.));
     p.parse(110)?;
+    assert_eq!(order(&p)["beforeGreen"], early);
+    // No complete table arrived before the poll at 92 ms.
+    p.rx = schedule(10, Some(92.));
+    p.parse(111)?;
     assert_eq!(order(&p)["beforeGreen"], Value::Null);
     p.rx = frame(&[0x40]);
     p.rx.extend(frame(&table(&[(p.car, 5)], true)));
