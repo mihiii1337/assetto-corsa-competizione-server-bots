@@ -836,8 +836,13 @@ impl RollingField {
             // still accelerate the car. Keep the original check at 70 km/h.
             let bias = 0.1 * grade;
             let margin = cap - state.speed_mps + bias;
-            // Let drag remove small differences between rows.
-            let brake = (-error - COAST_MARGIN_MPS).max(-2. * margin).clamp(0., 1.);
+            // During a shift the engine supplies no braking. On a descent
+            // of 20%, request up to 16% brake at the cap. This exceeds
+            // the downhill force even without engine braking.
+            let brake_gain = if grade < 0. { 8. } else { 2. };
+            let brake = (-error - COAST_MARGIN_MPS)
+                .max(-brake_gain * margin)
+                .clamp(0., 1.);
             let lane = &self.lanes[pos.lane];
             let clearance = if crossings[i].shift != 0. {
                 crossings[i].shift
