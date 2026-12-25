@@ -21,6 +21,7 @@ use std::{
 };
 #[path = "../../../../atomic_file.rs"]
 mod atomic_file;
+mod catch_up;
 mod clock;
 mod disk;
 mod group;
@@ -914,10 +915,11 @@ fn run(c: Config, data: &Path) -> io::Result<()> {
             control.disk.close()?;
             return status(
                 Some(c.track),
-                json!({"phase":"fell-behind-real-time","lagMs":debt*2.5,"tick":w.tick,"slowWorkerCalls":report.slow,"recentPhysicsClock":report.windows,"stagePeaksMs":report.maxima,"finalInterval":last,"preflightWorkerCpuMs":preflight_cpu,"measuredHz":hz}),
+                json!({"phase":"fell-behind-real-time","lagMs":debt*2.5,"tick":w.tick,"slowWorkerCalls":report.slow,"recentPhysicsClock":report.windows,"stagePeaksMs":report.maxima,"finalInterval":last,"preflightWorkerCpuMs":preflight_cpu,"measuredHz":hz,"workerPriority":report.catch_up.status()}),
             );
         }
         report.peak = report.peak.max(debt * 2.5);
+        report.catch_up.update(now, debt * 2.5, !peers.is_empty());
         let show = now - last_info >= Duration::from_millis(350);
         if peers.is_empty() {
             // Start before the next poll. It can take time even when
@@ -1231,6 +1233,7 @@ fn transition(w: &mut Simulator, peers: &mut Peers, stamp: f64, race: &mut bool)
     Ok(())
 }
 struct Report {
+    catch_up: catch_up::Worker,
     interval: clock::Interval,
     preflight_cpu: Option<f64>,
     recovery: recovery::Monitor,
@@ -1248,6 +1251,7 @@ struct Report {
 impl Report {
     fn new(hz: f64, trace: bool, preflight_cpu: Option<f64>) -> Self {
         Self {
+            catch_up: catch_up::Worker::default(),
             interval: clock::Interval::default(),
             preflight_cpu,
             recovery: recovery::Monitor::default(),
@@ -1339,6 +1343,7 @@ impl Report {
                 "pitReleaseHolds": self.holds,
                 "waitingForRelease": peers.iter().filter(|(_,p)|p.release.is_some()).map(|(&n,_)|n).collect::<Vec<_>>(),
                 "stagePeaksMs": self.maxima,
+                "workerPriority": self.catch_up.status(),
                 "preflightWorkerCpuMs": self.preflight_cpu,
                 "externalContacts": traffic.reported,
                 "wireSlotByRaceNumber": assigned,
