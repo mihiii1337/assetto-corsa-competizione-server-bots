@@ -47,6 +47,8 @@ pub(crate) struct MissingSurface {
     #[serde(flatten)]
     pub(crate) sample: LimitSample,
     pub(crate) missing_tyres: u8,
+    /// The first sample and the consecutive samples with missing surface data.
+    pub(crate) consecutive_samples: u32,
 }
 
 /// Consecutive timing samples with the same failed check, from the first issue.

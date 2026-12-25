@@ -48,6 +48,14 @@ impl Reading {
     }
 
     fn extend(&mut self, next: &Self) {
+        // Only count complete readings. The tyre that has no surface data can change.
+        // Keep the first tyre states. Do not count unknown surfaces as off the road.
+        if let (Detail::Missing(first), Detail::Missing(_)) = (&mut self.detail, next.detail) {
+            if next.tick.checked_sub(self.tick) == Some(u64::from(first.consecutive_samples) * 4) {
+                first.consecutive_samples = first.consecutive_samples.saturating_add(1);
+            }
+            return;
+        }
         let (Some(span), Some(sample)) = (&mut self.interval, next.interval) else {
             return;
         };
@@ -201,7 +209,7 @@ fn keep_only_the_missing_surface_that_determined_the_lap_result() {
     let mut reports = Vec::new();
     for serial in 0..=6000 {
         let reason = match serial {
-            1080 | 1081 | 2050 | 3000 | 5100 | 5200 => 2,
+            1080 | 1081 | 1083 | 2050 | 3000 | 5100 | 5200 => 2,
             2090 => 4,
             _ => 1,
         };
@@ -221,6 +229,7 @@ fn keep_only_the_missing_surface_that_determined_the_lap_result() {
                     right_margin_m: 5.,
                 },
                 missing_tyres: 1,
+                consecutive_samples: 1,
             })),
             (4, _) => Some(Detail::Limit("width", None)),
             _ => None,
@@ -228,22 +237,26 @@ fn keep_only_the_missing_surface_that_determined_the_lap_result() {
         let sample = Sample {
             time: serial as f64 * 10.,
             position: (serial % 1000) as f64 / 1000.,
-            serial,
+            serial: serial * 4,
             reason,
             ..Sample::default()
         };
         let mut out = [Crossing::default(); 3];
         let n = unsafe { bridge_clock_observe(&mut clock, &sample, &mut out) };
         let events = &out[..n as usize];
-        log.record(&clock, serial, data, None, events);
+        log.record(&clock, sample.serial, data, None, events);
         for &event in events {
             if let Some(issue) = clock.lap_issue(event) {
                 let detail = log.describe(issue);
                 if let Some(surface) = detail.missing_surface {
-                    assert_eq!(surface.sample.left_margin_m, issue.tick as f64 / 1000.);
+                    assert_eq!(surface.sample.left_margin_m, issue.tick as f64 / 4000.);
+                    assert!(detail.limit_interval.is_none());
+                    let json = serde_json::to_value(detail).unwrap();
+                    let count = if issue.tick == 1080 * 4 { 2 } else { 1 };
+                    assert_eq!(json["missingSurface"]["consecutiveSamples"], count);
                 }
                 reports.push((
-                    issue.tick,
+                    issue.tick / 4,
                     detail.missing_surface.is_some(),
                     detail.limit_check,
                 ));
@@ -259,6 +272,33 @@ fn keep_only_the_missing_surface_that_determined_the_lap_result() {
             (5100, false, None)
         ]
     );
+}
+
+#[test]
+fn count_missing_surfaces_only_until_the_first_interruption() {
+    let first = Course::test_surface(true).missing_surface().unwrap();
+    let mut other = first;
+    other.sample.tyre_states.swap(0, 3);
+    let mut reading = Reading::new(12, Detail::Missing(first));
+    reading.extend(&Reading::new(16, Detail::Missing(other)));
+    for end in [
+        Reading::new(20, Detail::Limit("width", None)),
+        Reading::new(24, Detail::Missing(first)),
+    ] {
+        let mut result = reading;
+        result.extend(&end);
+        result.extend(&Reading::new(28, Detail::Missing(other)));
+        let Detail::Missing(surface) = result.detail else {
+            panic!("The first check changed");
+        };
+        assert_eq!(surface.consecutive_samples, 2);
+        assert_eq!(surface.missing_tyres, 1);
+        assert!(matches!(
+            surface.sample.tyre_states[0],
+            crate::clock::TyreState::MissingSurface
+        ));
+        assert!(result.interval.is_none());
+    }
 }
 
 #[test]
@@ -299,10 +339,9 @@ fn match_deferred_contacts_across_a_reset_and_two_finishes() {
         }
         for &event in out[..n].iter().filter(|event| event.sector == 2) {
             let tick = clock.lap_issue(event).map(|issue| {
-                assert_eq!(
-                    log.describe(issue).missing_surface.unwrap().missing_tyres,
-                    1
-                );
+                let surface = log.describe(issue).missing_surface.unwrap();
+                assert_eq!(surface.missing_tyres, 1);
+                assert_eq!(surface.consecutive_samples, 2);
                 issue.tick
             });
             finishes.push((i, event.reason, tick));

@@ -166,6 +166,14 @@ fn tyre_detail(sample: &serde_json::Value, loaded: u64, road: u64, missing: u64)
     (counts == [4 - loaded, road, missing]).then_some(text)
 }
 
+fn sample_span(count: &serde_json::Value) -> Option<String> {
+    match u32::try_from(count.as_u64()?).ok()? {
+        0 => None,
+        1 => Some("One sample. Duration unknown.".into()),
+        n => Some(format!("{n} samples over {} ms", u64::from(n - 1) * 10)),
+    }
+}
+
 fn limit_interval(issue: &serde_json::Value, first: &serde_json::Value) -> Option<String> {
     let span = &issue["limitInterval"];
     let samples = span["samples"].as_u64()?;
@@ -194,12 +202,11 @@ fn limit_interval(issue: &serde_json::Value, first: &serde_json::Value) -> Optio
     {
         return None;
     }
+    let mut text = sample_span(&span["samples"])?;
     if samples == 1 {
-        return Some("One sample. Duration unknown.".into());
+        return Some(text);
     }
-    let ms = (samples - 1) * 10;
-    let mut text =
-        format!("{samples} samples over {ms} ms\nMinimum loaded tyres on the road: {road}");
+    text.push_str(&format!("\nMinimum loaded tyres on the road: {road}"));
     if margin < 0. {
         let excess = if margin > -0.001 {
             "less than 1 mm".to_string()
@@ -269,11 +276,14 @@ fn limit_detail(car: &serde_json::Value) -> Option<String> {
         "First failed check\nLoaded tyres: {loaded} of 4\nLoaded tyres on the road: {road}{surface}{tyres}\n\nCar centre\nLeft: {}\nRight: {}",
         margin("leftMarginM")?, margin("rightMarginM")?
     );
-    if !missing {
-        if let Some(interval) = limit_interval(issue, sample) {
-            text.push_str("\n\nFirst interval\n");
-            text.push_str(&interval);
-        }
+    let interval = if missing {
+        sample_span(&sample["consecutiveSamples"])
+    } else {
+        limit_interval(issue, sample)
+    };
+    if let Some(interval) = interval {
+        text.push_str("\n\nFirst interval\n");
+        text.push_str(&interval);
     }
     Some(text)
 }
@@ -1220,6 +1230,40 @@ mod tests {
         assert!(limit_detail(&car).is_none());
         car["lastMeasuredLap"]["issue"]["limitSample"] = json!(null);
         assert!(limit_detail(&car).is_none());
+    }
+
+    #[test]
+    fn show_the_first_interval_with_missing_surface_data() {
+        use serde_json::json;
+        let mut car = json!({"lastMeasuredLap":{"issue":{
+            "reason":"Missing evidence","missingSurface":{
+                "leftMarginM":14.01,"rightMarginM":1.99,
+                "loadedTyres":4,"roadTyres":3,"missingTyres":1,
+                "tyreStates":["road","road","road","missingSurface"]
+            }
+        }}});
+        let first = limit_detail(&car).unwrap();
+        assert!(!first.contains("First interval"));
+        for count in [
+            json!(null),
+            json!(0),
+            json!(-1),
+            json!(1.5),
+            json!(u64::MAX),
+        ] {
+            car["lastMeasuredLap"]["issue"]["missingSurface"]["consecutiveSamples"] = count;
+            assert_eq!(limit_detail(&car).unwrap(), first);
+        }
+        for (n, text) in [
+            (1, "One sample. Duration unknown."),
+            (3, "3 samples over 20 ms"),
+        ] {
+            car["lastMeasuredLap"]["issue"]["missingSurface"]["consecutiveSamples"] = json!(n);
+            assert_eq!(
+                limit_detail(&car).unwrap(),
+                format!("{first}\n\nFirst interval\n{text}")
+            );
+        }
     }
 
     #[test]
