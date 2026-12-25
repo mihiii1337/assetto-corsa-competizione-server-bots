@@ -555,12 +555,12 @@ A null value means that the field is unavailable. The two slots can differ durin
 
 ### Check a gap of one lap during formation
 
-The first race table can arrive after the grid but before the race clock. If the grid includes the local car, the driver keeps the latest observation and the first gap of one lap. The report shows these observations only after the clock confirms the race. A replacement grid, a result message, a reset or a clock for another session cancels the pending observations.
+The first race table can arrive after the grid but before the race clock. If the grid includes the local car, the driver keeps recent observations and the first gap of one lap. The report shows these observations only after the clock confirms the race. A replacement grid, a result message, a reset or a clock for another session cancels the pending observations.
 
 1. Save the report and a picture of the game display at the same time. Check the race number.
 2. Read `serverOrder.latest`. The application uses the server car ID to find the row. `position` is the row number, starting at 1. Compare `laps` for this car with `leaderLaps` for the first row in the same table.
 3. Check `pollMs`. This is the local network clock in milliseconds at the start of the poll that read the last byte of the table. It is a 32-bit clock. It does not give the time when the server sent the table. The server can omit a table if the order and the other values did not change.
-4. After green, check `serverOrder.beforeGreen`. The application compares the poll time with `greenMs` when the race schedule is valid. A change to the schedule can remove an observation. The application does not keep a full history.
+4. After green, check `serverOrder.beforeGreen`. If the start time arrives late or changes, the application checks the last eight different poll times for this car. For each time it keeps the last row. A poll at `greenMs` does not qualify. Later polls do not remove a confirmed row while it remains before green. If the schedule changes, an older row can be unavailable.
 5. Check `serverOrder.firstOneLapGapBeforeGreen`. A later table can show equal lap counts. Compare the poll times and the time of the picture. Two tables can have the same poll time. The first observation does not tell you how long the difference lasted.
 6. If the field is absent, check the schedule and the server log. The application can only check tables that it received.
 
