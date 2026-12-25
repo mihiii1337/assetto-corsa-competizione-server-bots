@@ -253,6 +253,8 @@ impl Peer {
                     if let Some(s) = Schedule::decode(data) {
                         self.session.update(s);
                         schedule_changed = true;
+                    } else {
+                        self.standings.grid(false);
                     }
                 }
                 0x36 => self
@@ -276,6 +278,7 @@ impl Peer {
                         .iter()
                         .find(|row| row.car_id == self.car)
                         .map(|row| usize::from(row.slot));
+                    self.standings.grid(self.grid.is_some());
                 }
                 0x3e => self.session.reset(data != [0x3e, 0]),
                 0x40 => self.session.reset(false),
@@ -284,10 +287,11 @@ impl Peer {
             if self.session.epoch != old {
                 self.times = Times::default();
                 self.first_race_lap = None;
-                self.standings = Default::default();
             }
             if schedule_changed {
-                self.standings.schedule(&self.session);
+                self.standings.schedule(&self.session, self.session.epoch != old);
+            } else if self.session.epoch != old {
+                self.standings = Default::default();
             }
             used = end;
         }

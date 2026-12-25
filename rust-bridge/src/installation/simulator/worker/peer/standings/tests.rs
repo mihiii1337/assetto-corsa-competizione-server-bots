@@ -53,6 +53,54 @@ fn order(peer: &Peer) -> Value {
 }
 
 #[test]
+fn keep_tables_between_grid_and_race_clock() -> io::Result<()> {
+    let empty = |index| {
+        let mut data = [0; 32];
+        data[0] = 40;
+        data[1] = index;
+        data[27] = 10;
+        frame(&data)
+    };
+    for (intermediate, keep) in [
+        (None, true),
+        (Some(empty(1)), true),
+        (Some(empty(2)), false),
+        (Some(frame(&[0x40])), false),
+        (Some(frame(&[0x3e, 0])), false),
+        (Some(frame(&[0x3f, 0])), false),
+        (Some(schedule(4, None)), false),
+    ] {
+        let (mut p, _s, _t) = local_pair()?;
+        p.ready = true;
+        let [lo, hi] = p.car.to_le_bytes();
+        p.rx = schedule(4, Some(100.));
+        p.rx.extend(frame(&[0x3f, 1, lo, hi, 1, 0, 0, 0, 0, 2]));
+        p.rx.extend(frame(&table(&[(7, 1), (p.car, 0)], true)));
+        p.parse(23)?;
+        p.rx = frame(&table(&[(7, 0), (p.car, 0)], true));
+        p.parse(47)?;
+        assert_eq!(order(&p), json!({"latest":null,"beforeGreen":null}));
+        if let Some(data) = &intermediate {
+            p.rx.extend(data);
+            p.parse(49)?;
+            assert_eq!(order(&p), json!({"latest":null,"beforeGreen":null}));
+        }
+        p.rx.extend(schedule(10, None));
+        p.parse(50)?;
+        p.rx = schedule(10, Some(100.));
+        p.parse(103)?;
+        if !keep {
+            assert_eq!(order(&p), json!({"latest":null,"beforeGreen":null}));
+        } else {
+            assert_eq!(order(&p)["firstOneLapGapBeforeGreen"]["pollMs"], 23);
+            assert_eq!(order(&p)["beforeGreen"]["pollMs"], 47);
+            assert_eq!(order(&p)["latest"]["laps"], 0);
+        }
+    }
+    Ok(())
+}
+
+#[test]
 fn keep_the_last_table_before_green_after_an_update_at_green() -> io::Result<()> {
     let (mut p, _s, _t) = local_pair()?;
     p.ready = true;

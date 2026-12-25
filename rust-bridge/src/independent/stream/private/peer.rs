@@ -169,6 +169,35 @@ impl StartTables {
     }
 }
 
+// The grid and a forced race table can precede the first race clock.
+// Hold only the two receipt times until the clock supplies the race index.
+#[derive(Default)]
+struct GridReceipts {
+    index: Option<u8>,
+    first: Option<Instant>,
+    gap: Option<Instant>,
+}
+
+impl GridReceipts {
+    fn observe(&mut self, frame: &[u8], id: u16, now: Instant) {
+        if let Some((row, leader)) = crate::roster::race_standing(frame, id) {
+            self.first.get_or_insert(now);
+            if leader.checked_sub(row.laps) == Some(1) {
+                self.gap.get_or_insert(now);
+            }
+        }
+    }
+
+    fn confirm(self, index: u8, tables: &StartTables) {
+        if let Some(first) = self.first {
+            tables.first.get_or_init(|| (index, first));
+        }
+        if let Some(gap) = self.gap {
+            tables.gap.get_or_init(|| (index, gap));
+        }
+    }
+}
+
 fn read_frames(
     tcp: &TcpStream,
     number: u16,
@@ -182,6 +211,7 @@ fn read_frames(
         .spawn(move || {
             let mut length = [0; 2];
             let mut race = None;
+            let mut pending: Option<GridReceipts> = None;
             while input.read_exact(&mut length).is_ok() {
                 let mut packet = vec![0; usize::from(u16::from_le_bytes(length))];
                 if packet.is_empty() {
@@ -194,16 +224,38 @@ fn read_frames(
                 }
                 match packet[0] {
                     0x28 => {
-                        race = Schedule::decode(&packet)
-                            .filter(|s| s.kind == 10 && s.present != 0)
-                            .map(|s| s.index)
+                        let clock = Schedule::decode(&packet).filter(|s| s.kind == 10);
+                        race = clock.filter(|s| s.present != 0).map(|s| s.index);
+                        if let (Some(s), Some(mut early)) = (clock, pending.take()) {
+                            // A clock with no times announces the next session index.
+                            if early.index.is_none_or(|index| index == s.index) {
+                                if s.present == 0 {
+                                    early.index = Some(s.index);
+                                    pending = Some(early);
+                                } else {
+                                    early.confirm(s.index, &tables);
+                                }
+                            }
+                        }
                     }
                     0x36 => {
                         if let Some(index) = race {
                             tables.observe(index, &packet, id, Instant::now());
+                        } else if let Some(early) = &mut pending {
+                            early.observe(&packet, id, Instant::now());
                         }
                     }
-                    0x40 => race = None,
+                    0x3f if race.is_none() => {
+                        pending = crate::grid::grid(&packet[1..])
+                            .is_ok_and(|rows| rows.iter().any(|row| row.car_id == id))
+                            .then(GridReceipts::default);
+                    }
+                    0x3e | 0x40 => {
+                        pending = None;
+                        if packet[0] == 0x40 {
+                            race = None;
+                        }
+                    }
                     _ => {}
                 }
                 if matches!(packet[0], 40 | 62..=64) && tx.send(packet).is_err() {
