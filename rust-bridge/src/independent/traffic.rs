@@ -112,6 +112,8 @@ impl Traffic {
 pub(super) struct RelaySample {
     pub id: u16,
     pub stamp_ms: u32,
+    pub y_m: f64,
+    pub vy_mps: f64,
     pub pose: Observation,
     pub age_s: f64,
 }

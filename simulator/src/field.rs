@@ -2,6 +2,8 @@
 //! Each step has a fixed limit on overlap and velocity corrections.
 
 mod impact;
+mod remote;
+pub use remote::RemoteReport;
 
 use crate::contact::{resolve, Body, Contact};
 use crate::dynamics::{Controls, Vehicle};
@@ -38,6 +40,7 @@ pub struct Field {
     bodies: Vec<Body>,
     events: Vec<FieldContact>,
     contacts: impact::Solver,
+    remote: remote::Contacts,
 }
 
 // The sum of the half extents bounds either projected radius at any yaw.
@@ -82,6 +85,7 @@ impl Field {
             bodies,
             events: Vec::new(),
             contacts: impact::Solver::default(),
+            remote: remote::Contacts::default(),
         })
     }
 
@@ -117,6 +121,7 @@ impl Field {
 
     pub(crate) fn remove(&mut self, index: usize) {
         self.events.clear();
+        self.remote.remove(index);
         self.restarts.copy_within(index + 1..self.cars.len(), index);
         self.bodies.remove(index);
         self.next.remove(index);
@@ -141,7 +146,7 @@ impl Field {
         controls: &[Controls],
         road: &RoadSamples,
     ) -> Result<&[FieldContact], String> {
-        self.step_with_launch(controls, road, false)
+        self.step_with_launch(controls, road, false, (&[], &[]))
     }
 
     pub(crate) fn step_with_launch(
@@ -149,6 +154,7 @@ impl Field {
         controls: &[Controls],
         road: &RoadSamples,
         timed_formation: bool,
+        remote: (&[Body], &[RemoteReport]),
     ) -> Result<&[FieldContact], String> {
         if controls.len() != self.cars.len() {
             return Err("expected one set of controls per car".into());
@@ -171,6 +177,7 @@ impl Field {
             }
         }
 
+        let affected = self.remote.apply(&mut self.bodies, road, remote.0, remote.1)?;
         let changed = self.contacts.solve(
             &mut self.bodies,
             &self.walls,
@@ -178,7 +185,7 @@ impl Field {
             &road.heights_m,
         )?;
         for (i, body) in self.bodies.iter().enumerate() {
-            if changed[i] {
+            if changed[i] || affected & (1 << i) != 0 {
                 self.next[i].apply_body(*body);
             }
         }

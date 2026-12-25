@@ -19,7 +19,7 @@ use crate::{
 const MIN_PASS_SPEED_MPS: f64 = 10.;
 
 /// A rolling start with individual speed targets and two available lanes.
-/// Keep the same road for every step. A contact or a cut ends the run.
+/// Keep the same road for every step. A local contact or a cut ends the run.
 pub struct PassingField<'a> {
     field: RollingField,
     plan: Plan<'a>,

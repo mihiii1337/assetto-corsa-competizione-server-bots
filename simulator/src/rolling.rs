@@ -45,6 +45,7 @@ pub struct EntryTurn {
 pub(crate) enum TrafficStep<'a> {
     Measured(&'a [f64]),
     Relay(&'a [f64], &'a [EntryTurn]),
+    Racing(&'a [crate::field::RemoteReport]),
     Projected,
 }
 
@@ -534,9 +535,13 @@ impl RollingField {
             }
         }
         let timed = phase == Phase::Formation && self.timed_formation();
+        let remote = match step {
+            TrafficStep::Racing(reports) if elevation.is_some() => (traffic, reports),
+            _ => (&[][..], &[][..]),
+        };
         if !self
             .field
-            .step_with_launch(&self.commands, &road, timed)?
+            .step_with_launch(&self.commands, &road, timed, remote)?
             .is_empty()
         {
             return Err("contact during the rolling start".into());
@@ -633,7 +638,7 @@ impl RollingField {
         }
         let rates: &[f64] = match step {
             TrafficStep::Measured(rates) | TrafficStep::Relay(rates, _) => rates,
-            TrafficStep::Projected => &[],
+            TrafficStep::Projected | TrafficStep::Racing(_) => &[],
         };
         let allowance = self.row_allowance_m;
         let mut reductions = [0.; crate::field::MAX_CARS];

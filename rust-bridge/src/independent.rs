@@ -464,6 +464,7 @@ impl<'a> Worker<'a> {
         // Projection keeps the order of the current batch. The next
         // snapshot can list the same drivers in a different order.
         let mut numbers = [0; traffic::MAX_OBSERVED];
+        let mut reports = [server_bots_sim::field::RemoteReport::default(); traffic::MAX_OBSERVED];
         if let Some(snapshot) = snapshot {
             for (number, car) in numbers.iter_mut().zip(&snapshot.cars) {
                 *number = car.number;
@@ -509,7 +510,19 @@ impl<'a> Worker<'a> {
             };
             let ids = &numbers[..observed.len()];
             let tick = self.field.tick() + 1;
-            let state = if age == 0 {
+            let state = if phase == Phase::Green && !samples.is_empty() {
+                for (report, source) in reports.iter_mut().zip(samples) {
+                    let age_s = source.age_s + f64::from(age + 1) / f64::from(HZ);
+                    *report = server_bots_sim::field::RemoteReport {
+                        id: source.id,
+                        stamp_ms: source.stamp_ms,
+                        age_s,
+                        height_m: source.y_m - self.course.green_y_m() + source.vy_mps * age_s,
+                    };
+                }
+                self.field
+                    .step_with_race_reports(&observed, ids, &reports[..samples.len()])
+            } else if age == 0 {
                 let turns = match &entry {
                     Some(estimates) if phase == Phase::Formation => &estimates[..samples.len()],
                     _ => &[],

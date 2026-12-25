@@ -11,8 +11,8 @@ const HALF_WIDTH: f64 = 1.75;
 const RESERVE_S: f64 = 1.0;
 const ACCEL_MPS2: f64 = 5.0;
 
-/// Observations come from another controller. They have no local slot
-/// or contact response. Reject the entire set before any car moves.
+/// Observations have no local slot. A planar observation alone cannot
+/// cause an impact. Reject the entire set before any car moves.
 pub(crate) fn validate_observations(traffic: &[Body]) -> Result<(), String> {
     if traffic.len() > crate::field::MAX_CARS
         || traffic.iter().any(|b| {

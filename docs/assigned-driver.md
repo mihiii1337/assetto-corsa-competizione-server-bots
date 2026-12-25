@@ -603,6 +603,14 @@ Build the current source. A local controller can supply server motion messages t
 
 The driver uses the X and Z positions and velocities. It projects each position to the start of the command at constant velocity. It adds a quarter turn to the reported heading. The initial turn rate of the vehicle body stays at zero. The [formation checks](#formation-with-more-than-one-controller) still apply.
 
+After green in a race, the Native Engine also uses the Y position and vertical speed for contact. This check requires a circuit height profile and server motion reports. It applies to the relay input and private sessions. The direct `traffic` input has no height or source clock. It continues to supply observations for driving decisions only.
+
+- The driver must receive two reports with different times for the same car. The interval must not exceed 100 ms. A missing car loses its contact history.
+- The driver compares the projected positions at the end of each physics step. It ignores a height difference of more than 3 m and an overlap of more than 0.75 m. These limits reject separate road levels and large position changes. They can also exclude an impact after a late report.
+- The calculation uses a copy of the other car with the mass and rotational inertia of the local car. Only the local car gets a correction. A repeated report can correct the separation. It cannot apply a second impulse to the same pair.
+
+The two controllers do not share one physics calculation. A contact can still move a car outside the road or into a local car. The field stops if a local contact or a road check fails.
+
 During formation, the driver can open a gap to the car behind before a close outside pass. The private session and the relay input use the same check.
 
 - Match the car ID and race number in two successive reports. Use the original positions and times. A repeated or earlier time cannot give a new turn estimate.

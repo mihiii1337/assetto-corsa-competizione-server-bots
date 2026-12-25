@@ -342,6 +342,26 @@ impl<'a> AssignedField<'a> {
         self.step_numbered(phase, traffic, numbers, TrafficStep::Projected)
     }
 
+    /// Step after green with a height and a source clock for each other car.
+    /// Positions refer to the start of the step. Heights and ages refer to the end.
+    pub fn step_with_race_reports(
+        &mut self,
+        traffic: &[Body],
+        numbers: &[u16],
+        reports: &[crate::field::RemoteReport],
+    ) -> Result<&[AssignedCar], String> {
+        if reports.len() != traffic.len()
+            || reports.len() > crate::field::MAX_CARS
+            || reports
+                .iter()
+                .enumerate()
+                .any(|(i, r)| reports[..i].iter().any(|p| p.id == r.id))
+        {
+            return Err("Supply one different source ID for each observed car.".into());
+        }
+        self.step_numbered(Phase::Green, traffic, numbers, TrafficStep::Racing(reports))
+    }
+
     fn step_numbered(
         &mut self,
         phase: Phase,
